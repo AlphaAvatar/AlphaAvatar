@@ -36,13 +36,12 @@ CONFIG = {
     "memory": {"vdb_config": {"url": "https://vectors.invalid", "api_key": SECRETS["vdb"]}},
     "tools": {
         "mcp": {
-            "enabled": True,
             "servers": {
                 "docs": {
                     "url": f"https://user:{SECRETS['url']}@mcp.invalid/x?key={SECRETS['query']}",
                     "headers": {"Authorization": "Bearer <MCP_DOCS_TOKEN>"},
                 }
-            },
+            }
         }
     },
 }

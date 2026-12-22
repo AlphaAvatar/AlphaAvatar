@@ -13,11 +13,17 @@
 # limitations under the License.
 from pydantic import BaseModel, ConfigDict, Field
 
+from alphaavatar.agents.configs.setup_marks import SWITCH
+
 
 class FaceConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = True
+    enabled: bool = Field(
+        default=True,
+        description="People recognized by their face, on this machine.",
+        json_schema_extra=SWITCH,
+    )
 
     # Seconds between the frames of one source that face analysis samples.
     sample_interval_sec: float = Field(default=0.2, gt=0, allow_inf_nan=False)

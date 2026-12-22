@@ -74,6 +74,34 @@ MCP 在其隔离的 runner 中拥有原生 MCP 客户端会话。每个连接的
 
 配置按能力类型和名称选择每个实现：`voice.stt.plugin: openai_segment` 选择 `voice.stt` 类型下的 `openai_segment`。已安装的包在 `alphaavatar.<type>` 组中以该名称声明一个 entry point，指向其 `AvatarModulePlugin` 类；内置插件在各自的 `pyproject.toml` 中以同样方式声明，查找它们时不会导入任何包。工厂校验其 `init_config`（`settings`），并给出它使用的推理 runner（`inference_runners`）；`config check`、Doctor 和 start 都在会话开始前解析这些选择，再根据这些 runner 规划 worker。缺失、重复或无法加载的实现会在选择它的设置处报错。工厂创建已配置的实例，不拥有任何特定于某次执行的状态。
 
+工厂还说明其实现读取什么，供 setup 和启动前的检查使用：`credentials(section)` 给出其设置使它读取的变量（设置中 `api_key_env` 指定的变量，否则是它自己的默认变量）；供应商后端的 `providers(task)` 列出其任务可以指定的供应商，每个都附有其 key 所在的变量、缺少 key 时能否工作、代替读取的变量，以及能否由自有服务器代替。每个后端各自列出自己的供应商。Host 只负责汇总，不另外维护清单。
+
+### setup 会询问的设置
+
+只有字段的 `json_schema_extra` 带有 `alphaavatar.agents.configs.setup_marks` 中的某个标记，`alphaavatar setup` 才会就这个设置询问用户。Setup 不维护清单，插件只需给字段加上标记；没有标记的设置按 schema 的默认值，不会被询问：
+
+| 标记 | 怎么问 | 例子 |
+| --- | --- | --- |
+| `SWITCH` | 在 03 Capabilities 问该能力是否开启，先给出 schema 的值。关闭后，它下面的供应商任务不再问模型，它的凭据也不再询问 | Memory `environment` 的 `enabled` |
+| `ASKED` | 在 04 Models 问它的值；只有默认实现才提供默认值；schema 允许为空时，按 Enter 留空 | 语音的 `model` 和 `speaker` |
+| `SERVER` | 在 04 Models 问是否由自有服务器提供服务，再问 URL；key 从按该 URL 命名的变量读取 | 语音的 `base_url` |
+
+```python
+from pydantic import BaseModel, Field
+
+from alphaavatar.agents.configs.setup_marks import SWITCH
+
+
+class EnvironmentConfig(BaseModel):
+    enabled: bool = Field(
+        default=True,
+        description="Memories drawn from the session's audio and video by a model.",
+        json_schema_extra=SWITCH,
+    )
+```
+
+字段的 `description` 就是 Setup 和 App 为它显示的说明，也是 profile 中写在它上方的注释。只给需要用户选择的开关加标记：能力会调用有费用或需要凭据的模型、会在本机运行模型，或会把看到、听到的内容送出去。调节行为细节的开关、其他能力离不开的开关，以及 `trace.enabled` 这类诊断开关，都不要标记。由「选不选」（`plugin: null`）决定的部分，不需要自己的 `enabled`。
+
 `alphaavatar.core.lifecycle.LifecycleComponent` 定义 `on_start()` 和 `on_stop()`。`LifecycleGroup` 负责有序的启动阶段、同一阶段内独立组件的并行运行，以及按相反阶段顺序进行的清理。清理同样覆盖部分完成和尚未启动的初始化。重复的关闭请求共享所属的工作，已关闭的实例不会重新启动。
 
 处理器接口可以保留各自的 `start()` / `stop()` 方法和有意义的收尾参数。Memory 和 Persona 在各自的运行时中保留业务专属的记录排空和持久化；这些职责不属于 Core。

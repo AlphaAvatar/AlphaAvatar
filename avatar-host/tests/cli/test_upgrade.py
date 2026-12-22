@@ -159,7 +159,7 @@ def test_the_target_loads_its_bundle_with_the_env_file_this_command_read(
     paths = application_paths()
     create_bundle(paths, "avatar", avatar_id="avatar", make_default=True)
     (paths.configs.profiles_dir / "avatar/plugins/tools/tools.yaml").write_text(
-        "mcp:\n  plugin: default\n  enabled: true\n  servers:\n    docs:\n"
+        "mcp:\n  plugin: default\n  servers:\n    docs:\n"
         "      url: https://mcp.invalid/\n"
         "      headers:\n        Authorization: Bearer <MODEL_AUTH>\n"
     )

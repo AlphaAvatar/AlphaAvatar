@@ -16,13 +16,16 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from alphaavatar.agents.avatar.provider.enums import ModelInputType
+from alphaavatar.agents.configs.setup_marks import SWITCH
 from alphaavatar.agents.constants import VIDEO_VISION_INTERVAL_SEC
 
 
 class VisionConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = False
+    enabled: bool = Field(
+        default=True, description="Camera frames reach the model.", json_schema_extra=SWITCH
+    )
     input_mode: ModelInputType = ModelInputType.VLM
     sample_interval_sec: float = Field(default=VIDEO_VISION_INTERVAL_SEC, gt=0, le=10.0)
     max_frames: int = Field(default=4, ge=1, le=32)

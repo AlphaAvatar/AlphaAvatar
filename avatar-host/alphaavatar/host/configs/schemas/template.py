@@ -14,21 +14,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-
-@dataclass(frozen=True, slots=True)
-class Change:
-    """A setting a choice changes in a default profile, where it is; one the profile lacks is
-    added under its parent, after the sibling ``after`` names. ``note`` replaces its comment."""
-
-    path: tuple[str, ...]
-    value: Any
-    note: str | None = None
-    after: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

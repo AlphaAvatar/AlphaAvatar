@@ -164,13 +164,13 @@ def avatar_runtime(root: Path, providers: ProviderService) -> AvatarRuntime:
 def memory_for(runtime: AvatarRuntime, *, environment: bool = False):
     """Memory as configured for these tests; with ``environment``, its capture on too."""
     init_config = {
-        "retrieval": {"enabled": False},
         "conversation": {
             "provider": {"task": "task", "gateway": gateway("conversation")},
             "pipeline": {"consolidation": {"mode": "off"}},
         },
         "tool": {"provider": {"task": "task", "gateway": gateway("tool")}},
     }
+    init_config["environment"] = {"enabled": False}  # Its schema's default is on.
     if environment:
         init_config["environment"] = {
             "enabled": True,
@@ -272,15 +272,15 @@ async def test_failed_extraction_keeps_checkpoint_and_input_while_empty_success_
 
 async def test_a_turn_is_ready_for_context_before_memory_records_it(tmp_path: Path) -> None:
     # Context reads nothing Memory records from a Turn, so its readiness never waits for
-    # Memory's Turn consumer, which records the Turn on its own.
+    # Memory's Turn consumer, which records the Turn on its own; only for passive recall.
     runtime = avatar_runtime(tmp_path, ScriptedProviders(conversation=empty, tool=empty))
     memory, actor = memory_for(runtime), speaker(runtime)
     await memory.on_start()
     snapshot = commit_turn(runtime, actor, 0, "hello")
     state = memory.context_state(memory.root_context_id)
     assert state.message_sequence == 0  # Memory has not run since the commit
-    assert runtime.turn.pending_context_consumers(snapshot) == ()
-    assert await runtime.turn.wait_context_ready(snapshot, timeout=0)
+    pending = runtime.turn.pending_context_consumers(snapshot)
+    assert [name for name in pending if "retrieval" not in name] == [], pending
 
     await wait_until(lambda: state.message_sequence == 1, "Memory never recorded the Turn")
     await memory.on_stop()

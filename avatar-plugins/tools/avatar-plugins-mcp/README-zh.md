@@ -22,7 +22,6 @@ AvatarEngine -> Loop -> CapabilityRegistry -> MCPHost
 tools:
   mcp:
     plugin: default
-    enabled: true
     init_config: {}
 
     vdb_config:

@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 from alphaavatar.agents.avatar.provider.schemas import ProviderUsage
+from alphaavatar.agents.runtime.plugin import ServedProvider
 
+from .. import ANTHROPIC, CHAT, GOOGLE_CHAT, OPENROUTER
 from .anthropic import AnthropicUsageNormalizer
 from .base import UsageNormalizer
 from .google import GoogleUsageNormalizer
@@ -21,20 +23,13 @@ from .openrouter import OpenRouterUsageNormalizer
 
 
 def get_usage_normalizer(provider: str) -> UsageNormalizer:
-    provider = provider.lower().strip()
-
-    if provider == "openai":
-        return OpenAIUsageNormalizer()
-
-    if provider == "openrouter":
+    served = ServedProvider.find(CHAT, provider)
+    if served is OPENROUTER:
         return OpenRouterUsageNormalizer()
-
-    if provider in {"google", "gemini", "google_genai"}:
+    if served is GOOGLE_CHAT:
         return GoogleUsageNormalizer()
-
-    if provider in {"anthropic", "claude"}:
+    if served is ANTHROPIC:
         return AnthropicUsageNormalizer()
-
     return OpenAIUsageNormalizer()
 
 

@@ -18,12 +18,14 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
+from .. import OPENAI
+
 
 class OpenAIClientConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     api_key: SecretStr | None = None
-    api_key_env: str = Field(default="OPENAI_API_KEY", min_length=1)
+    api_key_env: str = Field(default=OPENAI.credential, min_length=1)
     base_url: str = "https://api.openai.com/v1"
     organization: str | None = None
     project: str | None = None

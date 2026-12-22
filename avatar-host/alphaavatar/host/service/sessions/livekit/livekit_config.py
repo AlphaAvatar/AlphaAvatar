@@ -20,9 +20,16 @@ from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from alphaavatar.agents.runtime.plugin import CredentialNeed
 from alphaavatar.agents.utils import credential
 
 from .enums import ConnectionMode
+
+LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET = (
+    "LIVEKIT_URL",
+    "LIVEKIT_API_KEY",
+    "LIVEKIT_API_SECRET",
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -50,6 +57,15 @@ class LiveKitConfig(BaseModel):
         if self.pong_timeout <= self.ping_interval:
             raise ValueError("pong_timeout must exceed ping_interval")
         return self
+
+
+def livekit_credentials() -> tuple[CredentialNeed, ...]:
+    """What a LiveKit session backend reads, whatever its settings: its server and its keys."""
+    return (
+        CredentialNeed(LIVEKIT_URL, "the LiveKit server sessions use", secret=False),
+        CredentialNeed(LIVEKIT_API_KEY, "sessions", source="LiveKit"),
+        CredentialNeed(LIVEKIT_API_SECRET, "sessions", source="LiveKit"),
+    )
 
 
 def websocket_url(value: str) -> str:
@@ -95,12 +111,12 @@ class LiveKitCredentials:
         """The credentials start reads, from ``env`` (the process environment by default);
         checked offline, never contacting the server."""
         env = os.environ if env is None else env
-        names = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
+        names = [need.name for need in livekit_credentials()]
         if missing := [name for name in names if credential(name, env) is None]:
             listed = (
                 ", ".join(missing[:-1]) + " and " + missing[-1] if len(missing) > 1 else missing[0]
             )
             raise ValueError(f"{listed} {'are' if len(missing) > 1 else 'is'} required")
 
-        url = websocket_url(env["LIVEKIT_URL"])
-        return cls(url=url, api_key=env["LIVEKIT_API_KEY"], api_secret=env["LIVEKIT_API_SECRET"])
+        url = websocket_url(env[LIVEKIT_URL])
+        return cls(url=url, api_key=env[LIVEKIT_API_KEY], api_secret=env[LIVEKIT_API_SECRET])

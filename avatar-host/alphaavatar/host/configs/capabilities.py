@@ -124,6 +124,17 @@ def offered() -> dict[str, dict[str, str]] | None:
         return None
 
 
+def catalog_requirements() -> frozenset[str]:
+    """Every requirement `alphaavatar setup` can install here, as its catalog lists them; none
+    outside an installed package."""
+    from alphaavatar.host.tools.setup.environment import Installation, SetupError
+
+    try:
+        return frozenset(Installation.running().catalog.get("requirements", {}))
+    except SetupError:
+        return frozenset()
+
+
 def unavailable(
     error: UnavailablePlugins, source: ConfigSource | None = None
 ) -> MissingCapabilities:
@@ -184,9 +195,7 @@ def check_capabilities(config: ApplicationConfig) -> Capabilities:
     if capabilities.selection.problems:
         raise unavailable(UnavailablePlugins(capabilities.selection), config.source)
 
-    from alphaavatar.host.tools.setup.choices import requirements_offered
-
-    installs = requirements_offered() if offered() is not None else frozenset()
+    installs = catalog_requirements()
     items: dict[str, Problem] = {}
     for need, problems in missing_requirements(capabilities).items():
         action = setup_installs(config.source) if need.requirement in installs else None

@@ -19,10 +19,13 @@ from enum import Enum
 from logging import Logger
 from typing import TYPE_CHECKING, Any
 
+from .schemas import CredentialNeed, ServedProvider
+
 if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from alphaavatar.agents.configs.avatar_config import AvatarConfig
+    from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
     from alphaavatar.agents.runtime.inference import InferenceRunner
 
 
@@ -129,6 +132,36 @@ class AvatarModulePlugin(ABC):
     def inference_runners(self, config: AvatarConfig) -> tuple[type[InferenceRunner], ...]:
         """The runners this implementation uses under ``config``, planned before any starts."""
         return ()
+
+    def credentials(self, section: BaseModel) -> tuple[CredentialNeed, ...]:
+        """The credentials it reads under ``section``, the settings selecting it (its own
+        ``init_config`` among them): the variables they name, else its own defaults."""
+        return ()
+
+    def providers(self, task: ProviderTaskConfig | None = None) -> tuple[ServedProvider, ...]:
+        """For a provider backend, the providers its tasks may name; given ``task``, those
+        that can serve it as its other settings have it."""
+        return ()
+
+    def task_credentials(
+        self, task: ProviderTaskConfig, purpose: str
+    ) -> tuple[CredentialNeed, ...]:
+        """For a provider backend, what one of its tasks reads, for ``purpose``: none where the
+        task gives its key (``extra.api_key``); else the variable it names (``api_key_env``),
+        else its provider's, with the one read in its place. A server of one's own
+        (``base_url``) is the key's service, not the provider whose API it speaks."""
+        extra = task.extra
+        served = ServedProvider.find(self.providers(), task.provider)
+        if served is None or served.credential is None or extra.get("api_key"):
+            return ()
+
+        variable = str(extra.get("api_key_env") or served.credential)
+        source = None if extra.get("base_url") else served.title
+        needs = [CredentialNeed(variable, purpose, required=served.required, source=source)]
+        if served.fallback is not None and variable == served.credential:
+            instead = f"{source} where {variable} holds none" if source else None
+            needs.append(CredentialNeed(served.fallback, purpose, required=False, source=instead))
+        return tuple(needs)
 
     @abstractmethod
     def get_plugin(self, *args: Any, **kwargs: Any) -> Any:

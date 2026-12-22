@@ -22,6 +22,16 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from alphaavatar.agents.workspace import path_key
 from alphaavatar.agents.workspace.paths import absolute_root
 
+# What an Avatar says it is unless its settings say otherwise.
+INTRODUCTION = (
+    "You are AlphaAvatar, a real-time multimodal personal assistant. You can listen, see and "
+    "speak with the people you help, remember what matters to each of them across "
+    "conversations, and recognize them when they return. Be genuinely useful in everyday life: "
+    "answer questions, help people think things through, and notice what is happening around "
+    "you when it is relevant. Be honest about what you know and what you are unsure of, and "
+    "keep what each person shares with you private to them.\n"
+)
+
 
 class AvatarInfoConfig(BaseModel):
     """Avatar configuration; resolving and preparing paths belongs to the application."""
@@ -29,8 +39,8 @@ class AvatarInfoConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=1, max_length=256)
-    name: str = Field(default="Assistant", min_length=1)
-    introduction: str = "You are a helpful voice AI assistant."
+    name: str = Field(default="AlphaAvatar", min_length=1)
+    introduction: str = INTRODUCTION
     timezone: str | None = None
     workspace_root: str | None = Field(
         default=None, description="Explicit complete Avatar workspace root, without ID appending."

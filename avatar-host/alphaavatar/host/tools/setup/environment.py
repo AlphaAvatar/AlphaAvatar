@@ -346,11 +346,27 @@ def switch_current(prefix: Path, target: Path, stage: Path) -> None:
 
 
 def _create(installation: Installation, environment: Path, wheels: list[Path]) -> None:
-    """The virtual environment over the base Python, each wheel in it, and its command; the
-    directory exists already, marked as setup's."""
+    """The virtual environment over the base Python, each wheel in it, in the plan's order, and
+    its command; the directory exists already, marked as setup's.
+
+    Two wheels may hold the same file (a module a fork keeps the name of, a script of the same
+    name): the later one's is kept, as pip and uv install them. A file anything else put there
+    is never written over.
+    """
     from installer import install
     from installer.destinations import SchemeDictionaryDestination
     from installer.sources import WheelFile
+
+    written: set[str] = set()
+
+    class Destination(SchemeDictionaryDestination):
+        def write_to_fs(self, scheme, path, stream, is_executable):
+            target = os.path.join(self.scheme_dict[scheme], path)
+            if target in written:
+                os.unlink(target)  # An earlier wheel's, in this environment alone.
+            record = super().write_to_fs(scheme, path, stream, is_executable)
+            written.add(target)
+            return record
 
     venv = ["-m", "venv", "--without-pip", "--system-site-packages", str(environment)]
     subprocess.run([installation.python, "-I", *venv], check=True, cwd="/")
@@ -369,7 +385,7 @@ def _create(installation: Installation, environment: Path, wheels: list[Path]) -
         "scripts": paths["scripts"],
         "data": paths["data"],
     }
-    destination = SchemeDictionaryDestination(scheme, interpreter=str(python), script_kind="posix")
+    destination = Destination(scheme, interpreter=str(python), script_kind="posix")
     for wheel in wheels:
         with WheelFile.open(wheel) as source:
             install(source, destination, additional_metadata={"INSTALLER": b"alphaavatar-setup\n"})

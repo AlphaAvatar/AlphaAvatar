@@ -59,7 +59,6 @@ def avatar(identity: str, *, vector_key: str | None = None, token: str = "<MCP_T
             "deepresearch": {"plugin": None},
             "rag": {"plugin": None},
             "mcp": {
-                "enabled": True,
                 "vdb_config": {"collection_name": "mcp", "embedding": EMBEDDING},
                 "servers": {
                     "docs": {

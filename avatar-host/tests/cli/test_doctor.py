@@ -248,7 +248,8 @@ def test_doctor_selects_and_loads_configurations_as_config_check_does(
     assert "not isolable: memory's Qdrant store" in checks["session.start"]["details"]
 
     # Refusals match config check's, including a built-in plugin's own schema, with exit 1.
-    no_model = write(tmp_path / "no-model.json", CONFIG | {"loop": {"plugin": "realtime"}})
+    no_model = {"plugin": "realtime", "init_config": {"model": None}}  # Left out: the default.
+    no_model = write(tmp_path / "no-model.json", CONFIG | {"loop": no_model})
     before = files(tmp_path)
     for argv in (["nope"], ["alpha", "persona.init_config.unknown=1"], [str(no_model)]):
         assert main(["config", "check", *argv]) == 2
@@ -280,7 +281,7 @@ def test_provider_backends_follow_defaults_and_skip_what_start_does_not_create(
     doubles.resolvable(
         monkeypatch, (AvatarModule.MEMORY, "custom"), (AvatarModule.PERSONA, "custom")
     )
-    without_mcp = CONFIG["tools"] | {"mcp": {"enabled": False}}
+    without_mcp = CONFIG["tools"] | {"mcp": {"plugin": None}}
 
     def providers(model: dict, **sections: object) -> tuple[list[str], dict[str, dict]]:
         loop = {"plugin": "realtime", "init_config": {"model": model}}

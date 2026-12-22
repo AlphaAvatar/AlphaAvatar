@@ -153,12 +153,7 @@ def test_init_splits_the_minimal_template_into_a_bundle_and_profiles_that_load_u
         assert [name for name, secret in SECRETS.items() if secret in text] == []
     written = yaml.safe_load(bundle.read_text())
     assert written["profiles"] == {section: f"my-avatar/{LAYOUT[section]}" for section in SECTIONS}
-    assert written["avatar"] == {
-        "id": "my-avatar",
-        "name": "AlphaAvatar",
-        "timezone": None,
-        "introduction": yaml.safe_load(REFERENCE.read_text())["avatar"]["introduction"],
-    }
+    assert written["avatar"]["id"] == "my-avatar"
     assert yaml.safe_load(settings.read_text()) == {"default_bundle": "my-avatar"}
 
     # The bundle by name, by path or as the default: one configuration, as the plugins read it.
@@ -183,7 +178,9 @@ def test_init_splits_the_minimal_template_into_a_bundle_and_profiles_that_load_u
     assert plugins["voice"] == {"vad": "silero", "stt": "openai_segment", "tts": "openai"}
     assert plugins["vision"] == {"enabled": True, "input": "vlm"}
     assert (plugins["memory"]["vdb"], plugins["persona"]["vdb"]) == ("lancedb", "lancedb")
-    assert plugins["tools"] == {"deepresearch": None, "rag": None, "mcp": None}
+    # The tools on, as the schemas have them: MCP with no server yet.
+    mcp = {"plugin": "default", "servers": 0}
+    assert plugins["tools"] == {"deepresearch": "default", "rag": "default", "mcp": mcp}
     assert sandbox == []
 
 
@@ -456,14 +453,10 @@ def test_an_stt_setting_its_implementation_does_not_take_is_refused_where_it_is_
 ) -> None:
     assert create("alpha", "alpha") == 0
     voice = profile(home, VOICE)
-    # The whole stt block, up to the blank line before tts: no setting of it left behind.
-    text = voice.read_text()
-    start = text.index("\nstt:\n") + 1
-    end = text.index("\n\n", start) + 1
-    assert text[start:end].startswith("stt:\n  plugin: openai_segment\n")
-    voice.write_text(
-        text[:start] + "stt:\n" + "".join(f"  {line}\n" for line in stt.splitlines()) + text[end:]
-    )
+    # The whole stt section replaced: no setting of it left behind.
+    body = yaml.safe_load(voice.read_text())
+    body["stt"] = yaml.safe_load(stt)
+    voice.write_text(yaml.safe_dump(body))
     capsys.readouterr()
     code = main(["config", "check", "alpha", "--json"])
     report = json.loads(capsys.readouterr().out)

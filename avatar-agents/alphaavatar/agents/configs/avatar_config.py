@@ -42,17 +42,19 @@ class AvatarConfig(BaseModel):
     runtime: RuntimeConfig = Field(default_factory=RuntimeConfig)
 
     # Foundation plugins.
-    context: ContextConfig = Field(default_factory=ContextConfig)
-    loop: LoopConfig = Field(default_factory=LoopConfig)
+    context: ContextConfig = Field(default_factory=ContextConfig, title="Context")
+    loop: LoopConfig = Field(default_factory=LoopConfig, title="Conversation loop")
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     vision: VisionConfig = Field(default_factory=VisionConfig)
 
     # Agent-owned plugins.
-    status: StatusConfig = Field(default_factory=StatusConfig)
-    router: RouterConfig = Field(default_factory=RouterConfig)
-    character: VirtualCharacterConfig = Field(default_factory=VirtualCharacterConfig)
-    memory: MemoryConfig = Field(default_factory=MemoryConfig)
-    persona: PersonaConfig = Field(default_factory=PersonaConfig)
+    status: StatusConfig = Field(default_factory=StatusConfig, title="Status events")
+    router: RouterConfig = Field(default_factory=RouterConfig, title="Interaction router")
+    character: VirtualCharacterConfig = Field(
+        default_factory=VirtualCharacterConfig, title="Virtual character"
+    )
+    memory: MemoryConfig = Field(default_factory=MemoryConfig, title="Memory")
+    persona: PersonaConfig = Field(default_factory=PersonaConfig, title="Persona")
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
 
     @model_validator(mode="before")
@@ -69,30 +71,41 @@ class AvatarConfig(BaseModel):
         # YAML aliases are already expanded. This is authoring data, not a runtime section.
         return {key: item for key, item in value.items() if key != "defaults"}
 
+    @staticmethod
+    def selections() -> dict[str, AvatarModule]:
+        """Each setting that selects an implementation, with the capability type it selects."""
+        return {
+            "loop.plugin": AvatarModule.LOOP,
+            "context.plugin": AvatarModule.CONTEXT,
+            "voice.vad.plugin": AvatarModule.VOICE_VAD,
+            "voice.stt.plugin": AvatarModule.VOICE_STT,
+            "voice.tts.plugin": AvatarModule.VOICE_TTS,
+            "status.plugin": AvatarModule.STATUS,
+            "router.plugin": AvatarModule.ROUTER,
+            "character.plugin": AvatarModule.CHARACTER,
+            "memory.plugin": AvatarModule.MEMORY,
+            "persona.plugin": AvatarModule.PERSONA,
+            "tools.deepresearch.plugin": AvatarModule.DEEPRESEARCH,
+            "tools.rag.plugin": AvatarModule.RAG,
+            "tools.mcp.plugin": AvatarModule.MCP,
+        }
+
     def plugin_factories(self) -> dict[str, tuple[AvatarModule, str]]:
         """The capability type and implementation name each setting selects, as start creates
         them: ``voice.stt.plugin`` selects ``(voice.stt, openai_segment)``. A part switched off
         selects nothing."""
-        voice, tools = self.voice, self.tools
-        selected = {
-            "loop.plugin": (AvatarModule.LOOP, self.loop.plugin),
-            "context.plugin": (AvatarModule.CONTEXT, self.context.plugin),
-            "voice.vad.plugin": (AvatarModule.VOICE_VAD, voice.vad.plugin),
-            "voice.stt.plugin": (AvatarModule.VOICE_STT, voice.stt.plugin),
-            "voice.tts.plugin": (AvatarModule.VOICE_TTS, voice.tts.plugin),
-            "status.plugin": (AvatarModule.STATUS, self.status.plugin),
-            "router.plugin": (AvatarModule.ROUTER, self.router.plugin),
-            "character.plugin": (AvatarModule.CHARACTER, self.character.plugin),
-            "memory.plugin": (AvatarModule.MEMORY, self.memory.plugin),
-            "persona.plugin": (AvatarModule.PERSONA, self.persona.plugin),
-            "tools.deepresearch.plugin": (AvatarModule.DEEPRESEARCH, tools.deepresearch.plugin),
-            "tools.rag.plugin": (AvatarModule.RAG, tools.rag.plugin),
-            "tools.mcp.plugin": (AvatarModule.MCP, tools.mcp.plugin if tools.mcp.enabled else None),
-        }
-        return {location: factory for location, factory in selected.items() if factory[1]}
+        found = {}
+        for location, module in self.selections().items():
+            section: Any = self.section(location)
+            # On with no server, MCP creates nothing, so selects nothing.
+            if module == AvatarModule.MCP and not section.servers:
+                continue
+            if section.plugin:
+                found[location] = (module, section.plugin)
+        return found
 
     def section(self, location: str) -> BaseModel:
-        """The section a setting belongs to: ``tools.mcp`` for ``tools.mcp.enabled``."""
+        """The section a setting belongs to: ``tools.mcp`` for ``tools.mcp.plugin``."""
         section: BaseModel = self
         for part in location.split(".")[:-1]:
             section = getattr(section, part)

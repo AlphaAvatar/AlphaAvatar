@@ -24,6 +24,7 @@ from alphaavatar.agents.tools.schemas import ToolError
 from alphaavatar.agents.utils import credential, url_to_filename_id
 from alphaavatar.core.cleanup import wait_for_cleanup
 
+from . import TAVILY_API_KEY
 from .namespace import NAMESPACE
 from .schemas import TavilyExtractObj, TavilySearchObj
 
@@ -37,9 +38,9 @@ class TavilyDeepResearchTool:
     def __init__(
         self, *, session_path: SessionPath, tavily_api_key: str | None = None, timeout: float = 30.0
     ) -> None:
-        key = tavily_api_key or credential("TAVILY_API_KEY")
+        key = tavily_api_key or credential(TAVILY_API_KEY)
         if not key:
-            raise ValueError("TAVILY_API_KEY is required")
+            raise ValueError(f"{TAVILY_API_KEY} is required")
         if not 0 < timeout < float("inf"):
             raise ValueError("Tavily timeout must be finite and positive")
 

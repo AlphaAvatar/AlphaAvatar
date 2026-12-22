@@ -347,8 +347,8 @@ def upgrade(
     None) and end; ``progress`` what goes on within one.
     """
     from alphaavatar.host.configs.credentials import (
-        DEFAULT_CREDENTIALS,
         FILE_VALUES,
+        default_credentials,
         fill_credentials,
         read_stored,
     )
@@ -360,7 +360,7 @@ def upgrade(
         # and the plan and the check take the same bundle and credentials.
         settings = read_stored(paths)
         environ, stored = dict(environ), settings.credentials
-        fill_credentials(environ, (*DEFAULT_CREDENTIALS, *stored), file or {}, stored)
+        fill_credentials(environ, (*default_credentials(), *stored), file or {}, stored)
         environ[FILE_VALUES] = json.dumps(dict(file or {}))  # In the environment, not argv.
 
         bundle = None

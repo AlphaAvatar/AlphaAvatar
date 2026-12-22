@@ -15,9 +15,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
+from alphaavatar.agents.runtime.plugin import AvatarModulePlugin, CredentialNeed
 
 from .version import __version__
+
+TAVILY_API_KEY = "TAVILY_API_KEY"
 
 if TYPE_CHECKING:
     from alphaavatar.agents.runtime import AvatarRuntime
@@ -27,6 +29,12 @@ if TYPE_CHECKING:
 class DeepResearchToolPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__("DeepResearch", __version__, __name__)
+
+    def credentials(self, section: Any) -> tuple[CredentialNeed, ...]:
+        """Tavily's key, unless its settings give it (``tavily_api_key``)."""
+        if section.init_config.get("tavily_api_key"):
+            return ()
+        return (CredentialNeed(TAVILY_API_KEY, "web search", source="Tavily"),)
 
     def get_plugin(self, *, runtime: AvatarRuntime, init_config: dict[str, Any]) -> ToolBase:
         from .service import DeepResearchService

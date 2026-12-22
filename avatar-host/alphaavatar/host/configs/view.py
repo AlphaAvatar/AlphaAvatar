@@ -231,7 +231,7 @@ def describe_summary(
 
     memory = store(avatar.memory)
     if "memory" in settings:
-        names = ("retrieval", "conversation", "tool", "environment")
+        names = ("conversation", "tool", "environment")
         memory |= switches(settings["memory"], **{name: name for name in names})
 
     persona = store(avatar.persona)
@@ -244,7 +244,6 @@ def describe_summary(
     if "router" in settings:
         router |= switches(
             settings["router"],
-            audio_activity="audio_activity",
             semantic_addressing="addressing.semantic",
             visual_addressing="addressing.visual",
             turn_taking="turn_taking",
@@ -278,7 +277,7 @@ def describe_summary(
                     "input": avatar.vision.input_mode.value,
                 },
                 "router": router,
-                "status": {"plugin": avatar.status.plugin, "enabled": avatar.status.enabled},
+                "status": avatar.status.plugin,
                 "character": avatar.character.plugin,
                 "memory": memory,
                 "persona": persona,
@@ -286,7 +285,7 @@ def describe_summary(
                     "deepresearch": avatar.tools.deepresearch.plugin,
                     "rag": avatar.tools.rag.plugin,
                     "mcp": {"plugin": mcp.plugin, "servers": len(mcp.servers)}
-                    if mcp.enabled and mcp.plugin is not None
+                    if mcp.plugin is not None
                     else None,
                 },
             },

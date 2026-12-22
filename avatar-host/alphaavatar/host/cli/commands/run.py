@@ -51,6 +51,11 @@ def _develop(target: str | None, overrides: Sequence[str]) -> int:
             stage = error.stage
             raise error.error from None
 
+        stage = "check the credentials"
+        from alphaavatar.host.configs.credentials import check_credentials
+
+        check_credentials(config)  # As its parts say they read them.
+
         stage = "activate Host logging"
         logs.activate(config.host.log, workspace=str(config.workspace.root))
         result = 1

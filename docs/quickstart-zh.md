@@ -5,9 +5,9 @@
 ## 准备条件
 
 - Linux x86_64，glibc 2.28 或更新版本，以及 `tar`、`gzip`、coreutils 和 `curl`。安装包自带 Python：不需要 Python、Node 或编译器。
-- 参考 bundle 约需下载 515 MB（本机只运行语音活动检测时约 210 MB），并需要约四倍于此的可用空间；语义寻址需要 x86-64-v3 CPU。
+- 默认 bundle 约需下载 815 MB（本机除语音活动检测外不运行任何模型、RAG 也关闭时约 220 MB），并需要约四倍于此的可用空间；语义寻址需要 x86-64-v3 CPU。
 - 一台 LiveKit 服务器，即已实现的会话传输：`LIVEKIT_URL`（除非服务器就在本机，否则为 `wss://`）、`LIVEKIT_API_KEY` 和 `LIVEKIT_API_SECRET`。
-- 所选模型供应商的密钥：参考配置使用 OpenAI（`OPENAI_API_KEY`），ENV memory 使用 Google（`GOOGLE_API_KEY`）；setup 也提供其他供应商和你自己的服务器。
+- 所选供应商的密钥：默认使用 OpenAI（`OPENAI_API_KEY`），DeepResearch 使用 Tavily（`TAVILY_API_KEY`）；ENV memory 在设置了 Google 的密钥（`GOOGLE_API_KEY`）时读取它。setup 也提供其他供应商和你自己的服务器。
 - 一个加入 LiveKit 房间的客户端；本仓库不提供客户端（`avatar-app/` 为预留目录）。
 
 ## 安装最新发布版本
@@ -24,7 +24,7 @@ curl -fsSL https://github.com/AlphaAvatar/AlphaAvatar/releases/latest/download/i
 alphaavatar setup
 ```
 
-setup 从参考配置开始，逐步询问：能力、每个部分的供应商和模型、所选内容读取的凭据，最后是安装计划；按 Enter 保留参考配置的答案。输入的凭据只有在你同意时才会存储，存入 `<home>/settings/credentials-<id>.env`，只有你可读，绝不写入 bundle 或 profile 文件。setup 安装并检查该计划，之后才把这个 bundle 设为默认；失败时一切保持原样。默认不启用任何工具：在 bundle 的 tools profile 中启用 DeepResearch 或 MCP，然后运行 `alphaavatar setup <bundle>`。
+setup 逐步询问：bundle 名称和每个部分的实现，然后是安装计划；安装后，按已安装的包所说的，询问各部分选择的每个模型和它们读取的凭据。按 Enter 保留每个默认值。输入的凭据只有在你同意时才会存储，存入 `<home>/settings/credentials-<id>.env`，只有你可读，绝不写入 bundle 或 profile 文件。setup 检查该 bundle，之后才写出它并设为默认；失败时一切保持原样。工具按其默认值开启：DeepResearch、RAG，以及不带服务器的 MCP（在 bundle 的 tools profile 中添加服务器之前不连接任何服务器）。
 
 如果要先编辑 bundle，或者没有终端（例如在 CI 中），先创建 bundle，再按名称对它运行 setup，凭据取自环境、`.env` 或已存储的凭据：
 
@@ -58,7 +58,7 @@ curl --fail http://127.0.0.1:8081/ready   # in another terminal
 
 ## 从源码运行，用于开发
 
-默认分支包含尚未发布的改动。它面向 CPython 3.13，需要 uv 0.10.0 或更新版本；`uv sync` 会安装所有包，因此不需要 Linux 安装包的 `setup`、`upgrade` 和 `cleanup`：
+默认分支包含尚未发布的改动。它面向 CPython 3.13，需要 uv 0.14.0 或更新版本；`uv sync` 会安装所有包，因此不需要 Linux 安装包的 `setup`、`upgrade` 和 `cleanup`：
 
 ```bash
 git clone --recurse-submodules https://github.com/AlphaAvatar/AlphaAvatar.git

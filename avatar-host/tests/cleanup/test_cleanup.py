@@ -32,6 +32,8 @@ from pathlib import Path
 import pytest
 from upgrade_samples import VERSION, build, installed, listing
 
+# Imported at collection: the persona plugin's OpenCV adjusts process variables (O-2).
+import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.host.configs import application_paths
 from alphaavatar.host.tools.cleanup import cleanup
 from alphaavatar.host.tools.cleanup.schemas import Entry, Survey

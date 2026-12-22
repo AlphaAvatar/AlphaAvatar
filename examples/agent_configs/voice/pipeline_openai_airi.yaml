@@ -110,7 +110,6 @@ router:
 
   init_config:
     audio_activity:
-      enabled: true
       pre_roll_sec: 0.3
       max_buffer_sec: 2.0
 
@@ -149,7 +148,6 @@ router:
 
 status:
   plugin: default
-  enabled: true
   init_config: {}
 
 # Hiyori voice/persona only; the SDK-dependent animated Character is not enabled.
@@ -168,7 +166,6 @@ memory:
 
   init_config:
     retrieval:
-      enabled: true
       passive_timeout_sec: 3.0
       search_context: 3
       recall_num: 6
@@ -237,5 +234,4 @@ tools:
 
   mcp:
     plugin: default
-    enabled: false
     init_config: {}

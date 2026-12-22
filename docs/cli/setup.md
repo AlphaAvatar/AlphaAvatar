@@ -5,7 +5,7 @@ x86_64 package: [install it](../DEPLOY.md#or-install-the-linux-package-then-choo
 with `install.sh` first.
 
 ```bash
-alphaavatar setup                    # a new bundle, asked part by part from the reference
+alphaavatar setup                    # a new bundle, asked part by part
 alphaavatar setup my-avatar          # an existing bundle, as config init made it or as edited
 alphaavatar setup my-avatar --plan   # print the install plan, change nothing
 ```
@@ -19,48 +19,46 @@ alphaavatar setup my-avatar --plan   # print the install plan, change nothing
 
 ## Asked: a new bundle
 
-`alphaavatar setup` starts from the reference configuration `config init` writes, and Enter
-keeps each of its answers. In a terminal, it asks step by step:
+`alphaavatar setup` makes a new bundle as `config init` makes one, asking what a person
+chooses; Enter keeps each default. Every default is the schema's own, the values the demo
+configuration runs with. In a terminal, it asks step by step:
 
-1. **Capabilities**: voice (speech in and out, voice activity detected on this machine), vision
-   (camera frames reach the model), models on this machine (turn taking, addressing, face and
-   speaker recognition), ENV memory (memories drawn from the session's audio and video by
-   Google's Gemini), and where memory and persona keep vectors (LanceDB in the Avatar
-   workspace, or your Qdrant). A part switched off keeps its settings, to switch it on later,
-   and asks nothing more: no model, no credential. No tool is on, the default, and it says how
-   to switch one on: DeepResearch or MCP in the bundle's tools profile, then
-   `alphaavatar setup <bundle>`; this release's setup does not install RAG. Then the bundle name,
-   asked again if a bundle has it, and the Avatar ID.
-2. **Models**: each running part's provider, then its model.
+1. **Parts**: the bundle name, asked again if a bundle has it, and the Avatar ID; then each
+   setting that selects an implementation, as the Avatar configuration lists them, asked by
+   the part's name its schema gives (`Speech recognition` for `voice.stt.plugin`, `RAG` for
+   `tools.rag.plugin`, …): one of the implementations this release's catalog installs, or `Off`
+   where the setting can be off (speech, Status events, the virtual character and the tools).
+   One the catalog does not offer, such as Character in this release, is off. MCP is on with no
+   server: it connects to nothing until a server is added to its settings.
+2. **Install**: the bundle, each part's implementation and the plan, then whether to install.
+3. **Capabilities**, listed as the installed packages' schemas have them: each capability a
+   part's schema marks as one a person switches (vision; memory drawn from the conversation,
+   from tool use and from the session's audio and video; persona's profiles, speaker and face
+   recognition), on or off, with what its schema says of it, its setting, and what it uses while
+   on: its models and their providers, the keys they read (`if set` where it works without), the
+   models it runs on this machine. Enter takes them as listed; a number or a name, such as
+   `4` or `environment`, switches it and lists it again, until Enter. One off asks no model or
+   credential of its own.
+4. **Models**, asked of the installed packages: each model the bundle's settings choose
+   for the capabilities on (the conversation model, each memory and persona task, each store's
+   embeddings, speech's model and voice). A task's provider is chosen from those its backend
+   serves, its current one marked: ENV memory, which reads audio and video, takes Google alone. A
+   model already chosen for a task of the same kind is offered first
+   (`As for memory.conversation_delta: …`), and a server of your own where a provider's API can
+   stand in for it, asked for its URL. Then its model, the default's offered only for the
+   default's provider. Speech's model and voice likewise offer their defaults for the default
+   implementation alone; a voice the implementation does without (Voice.ai's) can be left unset
+   with Enter. Speech in and out each asks whether a server of your own serves its
+   implementation's API, `https://` unless the server is on this machine; a URL the backends
+   would refuse is asked again. A server reads its own key variable (see
+   [Credentials](#credentials)).
+5. **Credentials**: what the parts read, as their installed packages say (see
+   [Credentials](#credentials)); then whether to store them.
+6. **Validate**: `config check` of the bundle in the new environment, then the bundle is
+   written as those packages describe it and made the default.
 
-   | Part | Providers |
-   | --- | --- |
-   | The conversation | OpenAI, or a server of your own with OpenAI's Responses API |
-   | Memory, tool memory, persona profiles | OpenAI, Anthropic, Google, OpenRouter, or a server of your own |
-   | ENV memory | Google |
-   | Embeddings | OpenAI, Google, or a server of your own |
-   | Speech recognition | `openai_segment`, `openai_realtime`, or a server of your own with OpenAI's audio API |
-   | Speech synthesis | `openai`, `voiceai`, or a server of your own with OpenAI's audio API |
-
-   The reference's provider is the default, with its model offered; another provider's model is
-   typed, none carried over. Memory, tool memory and persona profiles can take a model chosen for
-   an earlier part (`As for memory: …`). A server of your own is asked for its URL, the one typed
-   before offered; speech needs `https://` unless the server is on this machine, and a URL the
-   backends would refuse is asked again. Speech synthesis asks for a voice (optional for
-   Voice.ai) and a speed where the implementation takes one; a model that reads no instructions
-   (`tts-1`, `tts-1-hd`, Voice.ai) is written with `instructions: null`.
-3. **Credentials**: each variable the choice reads, once, with the parts that read it; then
-   whether to store them.
-4. **Install**: what the bundle runs with and the plan, in groups (the bundle, its
-   capabilities, each part's model, speech, where vectors are kept and the tools, then the
-   installation), then whether to install and enable it. An existing bundle's come from its
-   settings as written: each processor's model as the task it selects names it (`provider.task`,
-   persona's `profile_delta_task`), one switched off shown `Off` with the model its settings
-   keep, each store's embedding (one row where memory, persona and MCP share it, else a line
-   each with its stores), its tools on, its stores where they are, a server of its own by its
-   address alone, without credential, query or fragment. What the settings leave to a plugin
-   other than the default, or a task its gateway lacks, is shown as not told, never as another
-   model.
+Speech synthesis that takes no speed or instructions (Voice.ai; `tts-1`, `tts-1-hd`) is written
+with speed 1.0 and `instructions: null`; a configuration that leaves them out takes those too.
 
 On a terminal, a provider is chosen from a list: the arrow keys move, typing narrows it to the
 options holding what is typed, Escape clears that, Enter takes the marked one. With `TERM=dumb`
@@ -110,19 +108,23 @@ FAIL  Setup failed; nothing was enabled
       required, in the environment, .env or the stored credentials
 ```
 
-Without a terminal, the plan's confirmation is not asked. The check after installing is
-`config check` of the bundle in the new environment, so a credential it needs and lacks fails
-there too, and nothing is enabled.
+Without a terminal, the plan's confirmation is not asked. Once installed, the capabilities and
+models its settings choose are shown as its installed packages read them, nothing asked; then the
+credentials its parts read are checked as `start` checks them: one missing fails, named, and
+nothing is enabled. Then `config check` of the bundle runs in the new environment.
 
 ## Credentials
 
-| Variable | Asked for |
-| --- | --- |
-| `OPENAI_API_KEY` | What comes from OpenAI: models, embeddings, tasks, speech |
-| `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, `VOICEAI_API_KEY` | The parts chosen from that provider; Google's for ENV memory too, while it is on |
-| `ALPHAAVATAR_SERVER_KEY_<hash>` | Each server of your own, named after its URL; any text if it needs none |
-| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Session transport |
-| `QDRANT_URL`, `QDRANT_API_KEY` | Your Qdrant, when the vectors go there; the key only if it asks for one |
+Setup asks for what the bundle reads, as start reads and checks it: each part's installed
+implementation says which variables its settings make it read (its `api_key_env`, else its
+own default), a provider backend which one each provider of a task reads, and the session
+transport its own. Each variable is asked once, with every part that reads it; a part off reads
+none, and a provider not chosen asks nothing. A server of your own reads its own
+`ALPHAAVATAR_SERVER_KEY_<hash>`, any text if it needs none. A variable read only where it is set,
+such as Google's key for ENV memory (its models take application default credentials without
+one), is listed on one line and not asked. `start` and `dev` refuse a configuration whose parts
+need a variable that holds no value, before anything runs, naming each (stage
+`check the credentials`).
 
 - A server's variable is named after its URL: scheme, host, port and path. A default port
   and a trailing `/` are the same URL; another path is another server. Its key is sent to
@@ -140,9 +142,9 @@ there too, and nothing is enabled.
 ## What it does
 
 - Plans from the catalog in the package: every artifact with its version and SHA-256. What the
-  current environment holds stays in the plan, so earlier bundles keep working. The reference
-  bundle downloads about 515 MB (semantic addressing needs an x86-64-v3 CPU); with no model on
-  this machine but voice activity detection, about 210 MB.
+  current environment holds stays in the plan, so earlier bundles keep working. The default
+  bundle downloads about 815 MB (semantic addressing needs an x86-64-v3 CPU); with no model on
+  this machine but voice activity detection, RAG off too, about 220 MB.
 - Checks the machine (glibc, CPU) and the free space (about four times the download) first.
 - Installs into `<prefix>/envs/<plan>/` beside the current version, or reuses the environment
   of the same plan, then checks it: its native libraries load and its `alphaavatar config check`
@@ -160,195 +162,182 @@ there too, and nothing is enabled.
   prefix is refused while one runs. A lock that is not a regular file, a link or a pipe, is
   refused and left as it is.
 
-It reports in five steps, each on one line once done. On a terminal, the current step is in
+It reports in six steps, each on one line once done. On a terminal, the current step is in
 signal cyan, and its line shows the download in progress; a pipe, a log or `NO_COLOR` gets each
 artifact on a line of its own. Asked, each step's questions go under it, and the plan comes
-before the confirmation:
+before the confirmation. A list, while it is asked, marks the option Enter takes; the capabilities
+are listed, then taken as they are or switched first:
 
 ```text
-AlphaAvatar / Setup
-
-01  Capabilities
-    Each question starts from the reference configuration: Enter keeps its answer.
-    Voice: speech in and out, voice activity detected on this machine? [Y/n]:
-    Models on this machine: turn taking, addressing, face and speaker recognition? [Y/n]: n
+01  Parts
     …
-    Tools  None enabled (default)
-           Enable DeepResearch or MCP in the tools profile,
-           then run: alphaavatar setup <bundle>
-           RAG is not available through setup in this release.
+    Speech recognition: ↑↓ to move, type to narrow, Enter to choose
+      openai_realtime
+    › openai_segment  (default)
+      Off
     …
-01  Capabilities   Bundle first · Voice on · Vision on · Local models off · ENV memory on
-02  Models
-    Provider for the conversation: OpenAI
-      Model for the conversation [gpt-5.6-luna]:
-    Provider for memory: ↑↓ to move, type to narrow, Enter to choose
-      As for the conversation: OpenAI gpt-5.6-luna
+03  Capabilities
+    Each as its schema has it; switch any by its number or name, or press Enter to take them as
+    listed.
+      1  on   Camera frames reach the model (vision.enabled)
+      …
+      4  on   Memories drawn from the session's audio and video by a model
+              (memory.init_config.environment.enabled)
+              model memory.env_delta: google gemini-2.5-flash · key GOOGLE_API_KEY if set
+      …
+      7  on   People recognized by their face, on this machine (persona.init_config.face.enabled)
+              runs on this machine: alphaavatar.persona.face.analysis
+    Switch which (Enter takes them as listed): environment
+      4  off  Memories drawn from the session's audio and video by a model
+              (memory.init_config.environment.enabled)
+              model memory.env_delta: google gemini-2.5-flash · key GOOGLE_API_KEY if set
+    Switch which (Enter takes them as listed):
+03  Capabilities   6 on · 1 off
+04  Models
+    …
+    Provider for memory.conversation_delta: ↑↓ to move, type to narrow, Enter to choose
+      As for loop.init_config.model: gpt-5.6-luna
     › OpenAI  (default)
       Anthropic
-      …
-02  Models         OpenAI · Google
-03  Credentials    Ready
-04  Install
-
-    Configuration
-      Bundle          first · will become the default
-      Avatar ID       first
-      Version         0.6.9 · linux-x86_64
-
-    Capabilities
-      Voice           On
-      Vision          On
-      Local models    Off
-      ENV memory      On
-
-    Models
-      Conversation    OpenAI       gpt-5.6-luna
-      …
-
-    Storage & Tools
-      Vectors         LanceDB · Avatar workspace
-      Tools           None enabled (default)
-                      Enable DeepResearch or MCP in the tools profile,
-                      then run: alphaavatar setup first
-                      RAG is not available through setup in this release.
-
-    Installation
-      Packages        85
-      Download        212 MB
-      Plan            97138f31be7bfc50
-      Environment     ~/.local/lib/alphaavatar/envs/97138f31be7bfc50
-
-    Install and enable? [Y/n]: y
-04  Install        85 packages · 212 MB
-05  Validate       PASS · 3 runners
-
-OK    Bundle enabled
-      Default       first
-      Environment   ~/.local/lib/alphaavatar/envs/97138f31be7bfc50
-      Start reads OPENAI_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET from the
-      environment or .env.
-
-Next
-  alphaavatar doctor first
+      Google
+      OpenRouter
+      A server of your own with OpenAI's API
 ```
 
-A first setup as a terminal showed it, colors and all: `alphaavatar setup --artifacts DIR` on
-Linux at 100 columns, recorded on 2026-11-24 (first recorded on 2026-11-23) with a 0.6.8
-package built that day, fictional credentials and no model on the machine;
+A first setup as a terminal showed it once done, colors and all: `alphaavatar setup --artifacts
+DIR` on Linux at 100 columns, recorded on 2026-12-22 with a package built that day from this
+source, each part, capability and model at its default and fictional credentials;
 [cli.html](cli.html) holds it with the other recordings:
 
 ```terminal setup-first
 AlphaAvatar / Setup
 
-01  Capabilities
-    Each question starts from the reference configuration: Enter keeps its answer.
-    Voice: speech in and out, voice activity detected on this machine? [Y/n]:
-    Vision: camera frames reach the model? [Y/n]:
-    Models on this machine: turn taking, addressing, face and speaker recognition? [Y/n]: n
-    ENV memory: memories drawn from the session's audio and video by Google's Gemini, an external
-    model? [Y/n]:
-    Vectors for memory and persona: LanceDB in the Avatar workspace
-    Tools  None enabled (default)
-           Enable DeepResearch or MCP in the tools profile,
-           then run: alphaavatar setup <bundle>
-           RAG is not available through setup in this release.
+01  Parts
+    Each part starts from its default: Enter keeps it.
     Bundle name [avatar]: first
     Avatar ID [first]:
-01  Capabilities   Bundle first · Voice on · Vision on · Local models off · ENV memory on
-02  Models
-    Provider for the conversation: OpenAI
-      Model for the conversation [gpt-5.6-luna]:
-    Provider for memory: OpenAI
-      Model for memory [gpt-4o]:
-    Provider for tool memory: OpenAI
-      Model for tool memory [gpt-4o]:
-    Provider for persona profiles: OpenAI
-      Model for persona profiles [gpt-4o]:
-    ENV memory: from Google, the only one
-      Model for ENV memory [gemini-2.5-flash]:
-    Provider for embeddings: OpenAI
-      Model for embeddings [text-embedding-3-small]:
-    Provider for speech recognition: OpenAI, segment by segment (openai_segment)
-      Model for speech recognition [gpt-4o-transcribe]:
-    Provider for speech synthesis: OpenAI (openai)
-      Model for speech synthesis [gpt-4o-mini-tts]:
-      Voice [ash]:
-      Speed, 0.25 to 4.0 [1.15]:
-02  Models         OpenAI · Google
-03  Credentials
-    OPENAI_API_KEY, for the conversation model, memory, tool memory, persona profiles, embeddings,
-    speech recognition, speech synthesis, from OpenAI:
-    GOOGLE_API_KEY, for ENV memory, from Google:
-    LIVEKIT_URL, for the LiveKit server sessions use: wss://livekit.example.com
-    LIVEKIT_API_KEY, for LiveKit:
-    LIVEKIT_API_SECRET, for LiveKit:
-    Store OPENAI_API_KEY, GOOGLE_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET in
-    /home/tester/.local/share/alphaavatar/settings, readable
-    only by you? [y/N]: n
-    Not stored: start reads them from the environment or .env
-03  Credentials    Ready
-04  Install
+    Conversation loop: realtime, the only one
+    Context: default, the only one
+    Voice activity detection: silero
+    Speech recognition: openai_segment
+    Speech synthesis: openai
+    Status events: default
+    Interaction router: default, the only one
+    Virtual character: Off, the only one
+    Memory: default, the only one
+    Persona: default, the only one
+    DeepResearch: default
+    RAG: default
+    MCP: default
+01  Parts          Bundle first · 11 parts
+02  Install
 
     Configuration
-      Bundle          first · will become the default
-      Avatar ID       first
-      Version         0.6.8 · linux-x86_64
+      Bundle                     first · will become the default
+      Avatar ID                  first
+      Version                    0.6.9 · linux-x86_64
 
-    Capabilities
-      Voice           On
-      Vision          On
-      Local models    Off
-      ENV memory      On
-
-    Models
-      Conversation    OpenAI       gpt-5.6-luna
-      Memory          OpenAI       gpt-4o
-      Tool memory     OpenAI       gpt-4o
-      ENV memory      Google       gemini-2.5-flash
-      Persona         OpenAI       gpt-4o
-      Embedding       OpenAI       text-embedding-3-small
-
-    Speech
-      STT             openai_segment · gpt-4o-transcribe
-      TTS             openai · gpt-4o-mini-tts
-      Voice / Speed   ash · 1.15
-
-    Storage & Tools
-      Vectors         LanceDB · Avatar workspace
-      Tools           None enabled (default)
-                      Enable DeepResearch or MCP in the tools profile,
-                      then run: alphaavatar setup first
-                      RAG is not available through setup in this release.
+    Parts
+      Conversation loop          realtime
+      Context                    default
+      Voice activity detection   silero
+      Speech recognition         openai_segment
+      Speech synthesis           openai
+      Status events              default
+      Interaction router         default
+      Virtual character          Off
+      Memory                     default
+      Persona                    default
+      DeepResearch               default
+      RAG                        default
+      MCP                        default · no server yet: add one in its settings
 
     Installation
-      Packages        85
-      Download        212 MB
-      Plan            993ef4cfdb9932b4
-      Environment     ~/.local/lib/alphaavatar/envs/993ef4cfdb9932b4
+      Packages                   219
+      Download                   815 MB
+      Plan                       17aa1ac700b63c42
+      Environment                ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42
 
-    Install and enable? [Y/n]: y
-04  Install        85 packages · 212 MB
-05  Validate       PASS · 3 runners
+    Install, then choose the models and enable? [Y/n]:
+02  Install        219 packages
+03  Capabilities
+    Each as its schema has it; switch any by its number or name, or press Enter to take them as
+    listed.
+      1  on   Camera frames reach the model (vision.enabled)
+      2  on   Memories extracted from the conversation by a model
+              (memory.init_config.conversation.enabled)
+              model memory.conversation_delta: openai gpt-4o · key OPENAI_API_KEY
+      3  on   Memories of the tools used, extracted by a model (memory.init_config.tool.enabled)
+              model memory.tool_delta: openai gpt-4o · key OPENAI_API_KEY
+      4  on   Memories drawn from the session's audio and video by a model
+              (memory.init_config.environment.enabled)
+              model memory.env_delta: google gemini-2.5-flash · key GOOGLE_API_KEY if set
+      5  on   User profiles extracted from the conversation by a model
+              (persona.init_config.profiler.enabled)
+              model persona.profile_delta: openai gpt-4o · key OPENAI_API_KEY
+      6  on   Speakers recognized by their voice, on this machine
+              (persona.init_config.speaker.enabled)
+              runs on this machine: alphaavatar.persona.speaker.attribute,
+              alphaavatar.persona.speaker.vector
+      7  on   People recognized by their face, on this machine (persona.init_config.face.enabled)
+              runs on this machine: alphaavatar.persona.face.analysis
+    Switch which (Enter takes them as listed):
+03  Capabilities   7 on · 0 off
+04  Models
+    Provider for loop.init_config.model: OpenAI
+      Model for loop.init_config.model [gpt-5.6-luna]:
+    Provider for memory.conversation_delta: OpenAI
+      Model for memory.conversation_delta [gpt-4o]:
+    Provider for memory.tool_delta: OpenAI
+      Model for memory.tool_delta [gpt-4o]:
+    Provider for memory.env_delta: Google
+      Model for memory.env_delta [gemini-2.5-flash]:
+    Provider for persona.profile_delta: OpenAI
+      Model for persona.profile_delta [gpt-4o]:
+    voice.stt.model [gpt-4o-transcribe]:
+    voice.stt.base_url: a server of your own with openai_segment's API? [y/N]:
+    voice.tts.model [gpt-4o-mini-tts]:
+    voice.tts.speaker [ash]:
+    voice.tts.base_url: a server of your own with openai's API? [y/N]:
+    Provider for memory.vdb_config.embedding: OpenAI
+      Model for memory.vdb_config.embedding [text-embedding-3-small]:
+    Provider for persona.vdb_config.embedding: OpenAI
+      Model for persona.vdb_config.embedding [text-embedding-3-small]:
+04  Models         10 chosen
+05  Credentials
+    Read if set: GOOGLE_API_KEY, for memory.env_delta, from Google
+    OPENAI_API_KEY, for speech recognition, speech synthesis, RAG, loop, memory.conversation_delta,
+    memory.tool_delta, persona.profile_delta, memory embeddings, persona embeddings, from OpenAI:
+    TAVILY_API_KEY, for web search, from Tavily:
+    LIVEKIT_URL, for the LiveKit server sessions use: wss://livekit.example.com
+    LIVEKIT_API_KEY, for sessions, from LiveKit:
+    LIVEKIT_API_SECRET, for sessions, from LiveKit:
+    Store OPENAI_API_KEY, TAVILY_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET in
+    ~/.local/share/alphaavatar/settings, readable only by you? [y/N]:
+    Not stored: start reads them from the environment or .env
+05  Credentials    Ready
+06  Validate       PASS · 8 runners
 
 OK    Bundle enabled
       Default       first
-      Environment   ~/.local/lib/alphaavatar/envs/993ef4cfdb9932b4
-      Start reads OPENAI_API_KEY, GOOGLE_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
+      Environment   ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42
+      Start reads OPENAI_API_KEY, TAVILY_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
       from the environment or .env.
 
 Next
   alphaavatar doctor first
 ```
 
-An existing bundle reports the same steps from its settings:
+An existing bundle is asked nothing but whether to install; once installed, its capabilities
+and models are shown and the credentials its parts read are checked:
 
 ```text
-01  Capabilities   Bundle reference · Voice on · Vision on · Local models on · ENV memory on
-02  Models         As the bundle's settings choose them
-03  Credentials    From the environment, .env or those stored
-04  Install        105 packages · 514 MB
-05  Validate       PASS · 8 runners
+01  Parts          Bundle reference · as its settings choose them
+02  Install        219 packages
+03  Capabilities   As the bundle's settings choose them
+04  Models         As the bundle's settings choose them
+05  Credentials    From the environment, .env or those stored
+06  Validate       PASS · 8 runners
 ```
 
 `Validate` counts the inference runners the new environment's `config check` plans. A failure,

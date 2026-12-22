@@ -180,12 +180,13 @@ def test_a_host_that_cannot_move_its_files_says_where_both_are_and_what_to_do(en
 def test_start_on_a_running_host_says_why_its_avatar_failed_and_the_host_stays(host, environ):
     assert cli("config", "init", "demo", "--avatar-id", "demo", environ=environ).returncode == 0
     started = cli("start", "demo", environ=environ)
-    assert started.returncode == 1, started.stdout + started.stderr
-    assert "Cannot construct Host" in started.stdout  # No LiveKit server: its reason, shown
+    assert started.returncode == 2, started.stdout + started.stderr  # A configuration's.
+    # No credential its parts read is set: its reason, shown, naming them.
+    assert "Cannot check the credentials" in started.stdout and "LIVEKIT_URL" in started.stdout
 
     status = json.loads(cli("host", "status", "--json", environ=environ).stdout)
     assert status["pid"] == host.pid and status["avatar"]["state"] == "failed"
-    assert status["avatar"]["run"]["failure"]["stage"] == "construct Host"
+    assert status["avatar"]["run"]["failure"]["stage"] == "check the credentials"
 
 
 def test_start_without_a_host_runs_one_that_ends_with_its_avatar(environ):

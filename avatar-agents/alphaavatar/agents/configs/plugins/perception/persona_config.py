@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from alphaavatar.agents.persona import PersonaBase
 from alphaavatar.agents.runtime import AvatarRuntime
 from alphaavatar.agents.runtime.plugin import AvatarModule, AvatarModulePlugin
-from alphaavatar.agents.utils.vdb.backend import snapshot_vdb_config
+from alphaavatar.agents.utils.vdb.backend import default_embedding, snapshot_vdb_config
 
 
 class PersonaConfig(BaseModel):
@@ -28,7 +28,14 @@ class PersonaConfig(BaseModel):
 
     plugin: str = Field(default="default", description="Persona runtime plugin name.")
     vdb_config: dict[str, Any] = Field(
-        default_factory=dict, repr=False, description="Persona VDB initialization parameters."
+        default_factory=lambda: {
+            "profiler_collection_name": "persona_profiler",
+            "speaker_collection_name": "persona_speaker",
+            "face_collection_name": "persona_face",
+            "embedding": default_embedding(),
+        },
+        repr=False,
+        description="Persona VDB initialization parameters.",
     )
     init_config: dict[str, Any] = Field(
         default_factory=dict, description="Persona plugin-owned configuration."

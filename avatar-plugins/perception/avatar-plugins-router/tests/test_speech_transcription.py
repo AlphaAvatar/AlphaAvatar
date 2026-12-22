@@ -59,7 +59,7 @@ from alphaavatar.plugins.router.processors.turn_taking.coordinator import TurnTa
 from alphaavatar.plugins.router.processors.turn_taking.schemas.state import TranscriptWait
 
 HANG_GUARD = 10
-WAIT, DEADLINE = 0.75, 3.0  # Turn taking's transcript wait and hard deadline, by default
+WAIT, DEADLINE = 0.75, 3.0  # The transcript wait these tests set, and the hard deadline
 MICROPHONE = {"source_id": "microphone", "source_generation": 1}
 
 
@@ -398,8 +398,6 @@ async def test_a_final_later_than_the_transcript_wait_still_commits_before_the_d
     # KD-17: the wait is a point of observation, not a cutoff. Real segment STT finals came
     # 0.9-1.1 s after it began; the input must keep waiting and commit with them.
     held_late(monkeypatch, lag)
-    defaults = TurnTakingConfig()
-    assert (defaults.transcript_wait_sec, defaults.transcript_timeout_sec) == (WAIT, DEADLINE)
     listening.utter(listening.speech(), "segment-a")
     await wait_until(lambda: listening.records("input.transcript_wait"), "no wait observed")
     (stream,) = listening.stt.streams

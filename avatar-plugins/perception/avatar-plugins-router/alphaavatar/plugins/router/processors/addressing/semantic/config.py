@@ -24,7 +24,7 @@ class SemanticAddressingConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = True
-    avatar_identities: tuple[str, ...] = ("AlphaAvatar",)
+    avatar_identities: tuple[str, ...] = ("AlphaAvatar", "Alpha")
     history_turns: int = Field(default=2, ge=0)
     model: SemanticAddressingModelConfig = Field(default_factory=SemanticAddressingModelConfig)
 

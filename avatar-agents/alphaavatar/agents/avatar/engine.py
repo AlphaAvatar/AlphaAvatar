@@ -96,7 +96,7 @@ class AvatarEngine(LifecycleComponent):
         self._loop, self._authorize = foundation.loop, authorize
 
         # Step 1: initialize perception plugins and tools plugins.
-        self._status = avatar_config.status.get_plugin(runtime=runtime)
+        status = avatar_config.status.get_plugin(runtime=runtime)
         self._router = avatar_config.router.get_plugin(runtime=runtime)
         self._memory = avatar_config.memory.get_plugin(
             runtime=runtime, avatar_id=avatar_config.avatar.id
@@ -115,7 +115,7 @@ class AvatarEngine(LifecycleComponent):
         # Step 4: manage Agent-owned consumers before enabling the Router.
         self._plugins = LifecycleGroup(
             phases=(
-                LifecyclePhase.create("avatar-status", (self._status,)),
+                LifecyclePhase.create("avatar-status", (status,)),
                 LifecyclePhase.create("avatar-tools", self._tool_plugins),
                 LifecyclePhase.create("avatar-memory", (self._memory,)),
                 LifecyclePhase.create("avatar-persona", (self._persona,)),

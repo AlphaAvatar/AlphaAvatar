@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
+from alphaavatar.agents.runtime.plugin import AvatarModulePlugin, ServedProvider
 
 from ..version import __version__
 
@@ -23,10 +23,16 @@ if TYPE_CHECKING:
     from alphaavatar.agents.avatar.provider.base import StreamingLLMBase
     from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
 
+# A server of one's own with its Responses API can stand in for it.
+OPENAI = ServedProvider("openai", "OpenAI", "OPENAI_API_KEY", server=True)
+
 
 class OpenAIResponsesPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__("OpenAI Responses", __version__, __name__)
+
+    def providers(self, task: ProviderTaskConfig | None = None) -> tuple[ServedProvider, ...]:
+        return (OPENAI,)
 
     def get_plugin(self, *, config: ProviderTaskConfig) -> StreamingLLMBase:
         from .llms.responses import OpenAIResponsesLLM

@@ -27,6 +27,8 @@ from unittest import mock
 
 import pytest
 
+# Imported at collection: the persona plugin's OpenCV adjusts process variables (O-2).
+import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.core.log.records import LOG_CLIENT_ENV
 from alphaavatar.host.log.log_config import LogConfig
 from alphaavatar.host.log.runtime import HostLog
@@ -110,7 +112,7 @@ def test_the_keys_a_configuration_names_never_reach_the_log_output(
     # MCP servers as a profile writes them: a placeholder, and an interpolation that reads its
     # variable as the file loads, beside a header that reads an ordinary one, which stays shown.
     (paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml").write_text(
-        "mcp:\n  plugin: default\n  enabled: true\n  servers:\n"
+        "mcp:\n  plugin: default\n  servers:\n"
         "    docs:\n      url: https://mcp.invalid/\n"
         "      headers:\n        Authorization: Bearer <MCP_PAT>\n"
         "    code:\n      url: https://code.invalid/\n"

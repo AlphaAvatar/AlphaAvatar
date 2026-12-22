@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from .choices import Credential, Part, Shown
+from .choices import Choice
 from .plan import FORMAT, Artifact, Plan
 
-__all__ = ["FORMAT", "Artifact", "Credential", "Part", "Plan", "Shown"]
+__all__ = ["FORMAT", "Artifact", "Choice", "Plan"]

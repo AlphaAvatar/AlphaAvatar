@@ -1722,12 +1722,12 @@ async def remembered_session(tmp_path: Path, **speaker: object):
         maximum_memory_num=24,
         vdb_config={},
         init_config={
-            "retrieval": {"enabled": False},
             "conversation": {
                 "provider": {"task": "task", "gateway": gateway("conversation")},
                 "pipeline": {"consolidation": {"mode": "off"}},
             },
             "tool": {"enabled": False},
+            "environment": {"enabled": False},
         },
     )
     await memory.on_start()

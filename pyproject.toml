@@ -1,6 +1,6 @@
 # Workspace policy and development tools live here; runtime metadata stays in each package.
 [tool.uv]
-required-version = ">=0.10.0"
+required-version = ">=0.14.0"
 default-groups = ["dev", "avatar-agent-all"]
 
 [tool.uv.workspace]
@@ -64,6 +64,7 @@ setup-catalog = [
     "alpha-avatar-plugins-memory",
     "alpha-avatar-plugins-persona[face,speaker]",
     "alpha-avatar-plugins-provider[langchain,openai]",
+    "alpha-avatar-plugins-rag",
     "alpha-avatar-plugins-router[semantic,turn-taking]",
     "alpha-avatar-plugins-status",
     "alpha-avatar-plugins-voice[silero]",

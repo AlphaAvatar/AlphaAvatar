@@ -17,7 +17,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class RetrievalConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    enabled: bool = True
     passive_timeout_sec: float = Field(default=3.0, gt=0, le=30.0)
     max_pending_recalls: int = Field(default=8, ge=1, le=64)
     max_retained_turns: int = Field(default=32, ge=1, le=256)
@@ -27,7 +26,7 @@ class RetrievalConfig(BaseModel):
         default=3, ge=1, le=32, description="The number of recent user Turns used for recall."
     )
     recall_num: int = Field(
-        default=10, ge=1, le=64, description="The number of memory items to recall."
+        default=6, ge=1, le=64, description="The number of memory items to recall."
     )
 
     @model_validator(mode="after")

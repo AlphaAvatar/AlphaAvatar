@@ -30,7 +30,6 @@ MCP is configured under `tools.mcp` in a complete Avatar configuration:
 tools:
   mcp:
     plugin: default
-    enabled: true
     init_config: {}
 
     vdb_config:

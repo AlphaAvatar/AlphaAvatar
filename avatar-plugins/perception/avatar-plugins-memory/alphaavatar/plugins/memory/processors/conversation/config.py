@@ -13,7 +13,11 @@
 # limitations under the License.
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from alphaavatar.agents.configs.plugins.foundation.provider_config import ProvidersConfig
+from alphaavatar.agents.configs.plugins.foundation.provider_config import (
+    ProvidersConfig,
+    ProviderTaskConfig,
+)
+from alphaavatar.agents.configs.setup_marks import SWITCH
 
 from .consolidation import ConsolidationConfig
 
@@ -22,7 +26,11 @@ class ConversationProviderConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     task: str = "memory.conversation_delta"
-    gateway: ProvidersConfig = Field(default_factory=ProvidersConfig)
+    gateway: ProvidersConfig = Field(
+        default_factory=lambda: ProvidersConfig(
+            tasks={"memory.conversation_delta": ProviderTaskConfig(model="gpt-4o")}
+        )
+    )
 
 
 class ExtractionConfig(BaseModel):
@@ -66,6 +74,10 @@ class ConversationPipelineConfig(BaseModel):
 class ConversationConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = True
+    enabled: bool = Field(
+        default=True,
+        description="Memories extracted from the conversation by a model.",
+        json_schema_extra=SWITCH,
+    )
     provider: ConversationProviderConfig = Field(default_factory=ConversationProviderConfig)
     pipeline: ConversationPipelineConfig = Field(default_factory=ConversationPipelineConfig)

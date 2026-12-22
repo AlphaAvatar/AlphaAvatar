@@ -20,6 +20,8 @@ from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
 from .version import __version__
 
 if TYPE_CHECKING:
+    from pydantic import BaseModel
+
     from alphaavatar.agents.runtime import AvatarRuntime
     from alphaavatar.agents.status import StatusBase
 
@@ -28,12 +30,15 @@ class DefaultStatusPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__("Status", __version__, __name__)
 
-    def get_plugin(
-        self, *, runtime: AvatarRuntime, enabled: bool = True, init_config: dict[str, Any]
-    ) -> StatusBase:
+    def settings(self, init_config: dict[str, Any]) -> BaseModel:
+        from .config import StatusRuntimeConfig
+
+        return StatusRuntimeConfig.model_validate(init_config)
+
+    def get_plugin(self, *, runtime: AvatarRuntime, init_config: dict[str, Any]) -> StatusBase:
         from .config import StatusRuntimeConfig
         from .runtime import StatusRuntime
 
         return StatusRuntime(
-            runtime=runtime, enabled=enabled, config=StatusRuntimeConfig.model_validate(init_config)
+            runtime=runtime, config=StatusRuntimeConfig.model_validate(init_config)
         )

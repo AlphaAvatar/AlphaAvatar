@@ -60,14 +60,14 @@ profiles:
 2. `ENV_FILE` 指定的 `.env` 文件（默认 `.env`）；
 3. [`alphaavatar setup`](setup.md) 存储的凭据，位于设置指定的文件中。
 
-- 凭据是配置为其指定的变量，名称不限：每个 `api_key_env` 插值后的结果，例如 `${oc.env:TTS_KEY_NAME,MODEL_AUTH}`（bundle 自己的变量、自有服务器的 `ALPHAAVATAR_SERVER_KEY_<hash>`）；其 MCP 服务器中，每个 `<NAME>` 占位符和 `Authorization` 头中的每个 `${oc.env:NAME}`；配置未指定时各组件读取的变量（`OPENAI_API_KEY`、`OPENROUTER_API_KEY`、`ANTHROPIC_API_KEY`、`GOOGLE_API_KEY`、`VOICEAI_API_KEY`、`TAVILY_API_KEY`、`QDRANT_URL`、`QDRANT_API_KEY` 和三个 `LIVEKIT_*`）；以及 setup 存储的凭据。
+- 凭据是配置为其指定的变量，名称不限：每个 `api_key_env` 插值后的结果，例如 `${oc.env:TTS_KEY_NAME,MODEL_AUTH}`（bundle 自己的变量、自有服务器的 `ALPHAAVATAR_SERVER_KEY_<hash>`）；其 MCP 服务器中，每个 `<NAME>` 占位符和 `Authorization` 头中的每个 `${oc.env:NAME}`；配置未指定时其各部分读取的变量，由每个已安装的实现说明（例如 `OPENAI_API_KEY` 或 `TAVILY_API_KEY`），以及会话传输的三个 `LIVEKIT_*` 和向量库的 `QDRANT_URL`、`QDRANT_API_KEY`；以及 setup 存储的凭据。
 - 空的或只含空白的凭据视为未设置：它让位于下一个来源，绝不会取代其他来源的值；值按其设置原样取用，包括其中的空格。
 - `.env` 本身按 python-dotenv 的方式加载：环境已设置的变量保持不变，即使为空也是如此，因此空的 `CUDA_VISIBLE_DEVICES` 仍会隐藏所有 GPU，空的 `ALPHAAVATAR_MODEL_OFFLINE` 仍允许下载；值为空的行会把对应变量设为空。它只解析一次：`${NAME}` 先读取环境中的值，再读取文件中前面的行，绝不读取后面的行；它按环境中的原样读取凭据，即在凭据填入之前读取。
 - 在配置中，`${oc.env:NAME}` 读取默认凭据或已存储的凭据，以及 `Authorization` 头所指定的凭据，读取发生在凭据填入之后。其他任何 `${oc.env:NAME}`，例如 MCP 服务器的 `X-Region: ${oc.env:REGION}`，按环境中的原样读取普通变量，即使为空也是如此，并且日志会显示其值。`\${oc.env:NAME}` 是文本，因为 OmegaConf 对其做了转义，它不读取任何东西。
 - `upgrade` 只读取一次 `.env`；目标构建的计划和检查从 `/` 运行，读取的是这些值而不是文件：它们读到的正是 `upgrade` 读到的值。
 - `ALPHAAVATAR_HOME` 决定存储凭据的应用主目录，它为空或只含空白时同样视为未设置：此时由文件中的值决定。
-- 在所有来源中都未设置、为空或只含空白的凭据即为缺失：读取它的组件拒绝启动，并指出变量名，绝不显示其值。日志会隐藏配置所指定凭据的值和服务器 key 的值，就像隐藏名称表明其为凭据的变量的值一样。
-- 配置本身读取、但没有值的变量，在每个命令中都会导致加载失败，并在读取它的设置项处按名称指出：在会创建 MCP 的情况下（`enabled` 且有 `plugin`），服务器凭据在填入后仍未设置、为空或只含空白，无论是通过 `<NAME>` 占位符还是通过 `Authorization` 中的 `${oc.env:NAME}`（绝不会以 `Bearer ` 发送）；以及其他任何没有默认值、且变量未设置的 `${oc.env:NAME}`（设置为空的变量插值为空；空默认值写作 `${oc.env:NAME,''}`：`${oc.env:NAME,}` 含义相同，但 OmegaConf 会警告这种写法已弃用）。在 `Authorization` 中，每次调用都按 OmegaConf 的求值方式处理，包括嵌套的默认值：`${oc.env:NAME,default}` 只在 `NAME` 未设置时才取默认值，因此 `NAME` 为空或只含空白，或默认值本身没有值，同样会被拒绝。未创建的 MCP 不发送任何内容，也不要求任何凭据，但其设置仍会进行插值。[`config check`](#config-check) 展示了这种情况如何报告。
+- 在所有来源中都未设置、为空或只含空白的凭据即为缺失：配置中的部分按其已安装实现的说明需要它时，`start` 和 `dev` 在运行任何内容之前拒绝启动（阶段 `check the credentials`），指出每个缺失的变量和读取它的部分，绝不显示其值。日志会隐藏配置所指定凭据的值和服务器 key 的值，就像隐藏名称表明其为凭据的变量的值一样。
+- 配置本身读取、但没有值的变量，在每个命令中都会导致加载失败，并在读取它的设置项处按名称指出：在会创建 MCP 的情况下（选择了 `plugin`），服务器凭据在填入后仍未设置、为空或只含空白，无论是通过 `<NAME>` 占位符还是通过 `Authorization` 中的 `${oc.env:NAME}`（绝不会以 `Bearer ` 发送）；以及其他任何没有默认值、且变量未设置的 `${oc.env:NAME}`（设置为空的变量插值为空；空默认值写作 `${oc.env:NAME,''}`：`${oc.env:NAME,}` 含义相同，但 OmegaConf 会警告这种写法已弃用）。在 `Authorization` 中，每次调用都按 OmegaConf 的求值方式处理，包括嵌套的默认值：`${oc.env:NAME,default}` 只在 `NAME` 未设置时才取默认值，因此 `NAME` 为空或只含空白，或默认值本身没有值，同样会被拒绝。未创建的 MCP 不发送任何内容，也不要求任何凭据，但其设置仍会进行插值。[`config check`](#config-check) 展示了这种情况如何报告。
 
 - 默认 bundle 与已存储的凭据来自对设置的同一次读取：其间提交的 setup 不会改变其中任何一个。
 - 无法读取的设置或已存储凭据（YAML 或 UTF-8 无效、存储的文件缺失、不是普通文件）不提供任何已存储凭据：按名称指定的 bundle 或文件仍会加载，而不带配置参数的运行会失败，并指出需要修复的文件。
@@ -76,7 +76,7 @@ profiles:
 
 ## `config init`
 
-创建参考 bundle 及其 profile，并在尚未设置默认 bundle 时将其设为默认：内容是不开启任何工具的参考配置（`examples/agent_configs/roles/demo.yaml`）。语音和视觉开启，Memory（含 ENV 记忆）和 Persona 开启，模型来自 OpenAI，ENV 记忆的模型来自 Google。
+创建一个 bundle 及其 profile，并在尚未设置默认 bundle 时将其设为默认；每个设置都取其 schema 的默认值，也就是 demo 配置所用的取值。语音和视觉开启，Memory（含 ENV 记忆）和 Persona 开启，模型来自 OpenAI，ENV 记忆的模型来自 Google；工具开启：DeepResearch、RAG，以及不带服务器的 MCP（添加服务器之前它不连接任何服务器）。
 
 ```bash
 alphaavatar config init <name> --avatar-id <id>
@@ -93,17 +93,22 @@ Configuration
 
 Required credentials
   OPENAI_API_KEY
+  TAVILY_API_KEY
+  LIVEKIT_URL
+  LIVEKIT_API_KEY
+  LIVEKIT_API_SECRET
+
+Read if set
   GOOGLE_API_KEY
-  LIVEKIT_URL · LIVEKIT_API_KEY · LIVEKIT_API_SECRET
 
 Next
   alphaavatar config check my-avatar
   alphaavatar doctor my-avatar
 ```
 
-- 已设置默认 bundle 时，`Default` 显示那个已有的 bundle，并标注 `(unchanged)`。凭据只列出名称，绝不显示其值。在 Linux 包中，[`alphaavatar setup`](setup.md) 运行之前，`Next` 为 `alphaavatar setup my-avatar`，它会安装该 bundle 所需的内容、检查并启用它。
+- 已设置默认 bundle 时，`Default` 显示那个已有的 bundle，并标注 `(unchanged)`。列出的凭据是已安装的各部分说明它们读取的变量，只列名称，绝不显示其值；各部分尚未安装时不列出，由 `config check` 指出缺少什么。在 Linux 包中，[`alphaavatar setup`](setup.md) 运行之前，`Next` 为 `alphaavatar setup my-avatar`，它会安装该 bundle 所需的内容、询问凭据、检查并启用它。
 
-- 写入给定的 Avatar ID，并写出所有公开设置：取参考配置中的值，参考配置未指定时取其 schema 的默认值，并附有注释，供编辑。这些 profile 随包提供，不需要参考文件。工具关闭。在 `tools.yaml` 中开启后，DeepResearch 和 MCP 由 `alphaavatar setup <bundle>` 安装，因为此版本的 catalog 提供它们；catalog 不提供 RAG，`config check` 和 `setup` 会在 `tools.rag.plugin` 处指出这一点。
+- 写入给定的 Avatar ID，并按各设置所属的 schema 写出所有公开设置：Avatar 的各段来自 Agents，Host 的来自 Host，每个所选实现自己的设置来自其已安装的包；每个值取其 schema 的默认值，每条说明作为注释，供编辑。之后从文件中删去的设置，同样取其 schema 的默认值。在 Linux 包中 setup 安装各部分之前，实现自己的设置（`init_config`）写为空，按其 schema 的默认值运行；由 `alphaavatar setup` 创建的 bundle 会写出这些设置。在 Linux 包中，catalog 无法安装的部分按 setup 的提供方式写为关闭；开启后，`config check` 和 `setup` 会在选择它的设置处指出这一点。
 
 ```text
 configs/bundles/my-avatar.yaml                 avatar, plus the profiles below

@@ -30,7 +30,6 @@ class StatusConfig(BaseModel):
     plugin: str = Field(
         default="default", description="Avatar status plugin to use for intermediate status events."
     )
-    enabled: bool = Field(default=True, description="Whether to enable intermediate status events.")
     action_topic: str = Field(
         default="agent.status.action",
         description="Avatar data topic for structured status action events.",
@@ -41,11 +40,7 @@ class StatusConfig(BaseModel):
 
     def get_plugin(self, *, runtime: AvatarRuntime) -> StatusBase:
         plugin = AvatarModulePlugin.create(
-            AvatarModule.STATUS,
-            self.plugin,
-            runtime=runtime,
-            enabled=self.enabled,
-            init_config=self.init_config,
+            AvatarModule.STATUS, self.plugin, runtime=runtime, init_config=self.init_config
         )
 
         if not isinstance(plugin, StatusBase):

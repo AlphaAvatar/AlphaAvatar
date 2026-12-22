@@ -19,8 +19,10 @@ from typing import Any
 import httpx
 
 from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
+from alphaavatar.agents.runtime.plugin import ServedProvider
 from alphaavatar.agents.utils import credential
 
+from .. import ANTHROPIC, CHAT, GOOGLE_CHAT, OPENAI, OPENROUTER
 from ..resources import ModelResources
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -72,8 +74,8 @@ def _create_openai_llm(config: ProviderTaskConfig, resources: ModelResources) ->
     from langchain_openai import ChatOpenAI
 
     kwargs = _build_common_kwargs(config)
-    openrouter = config.provider.strip().lower() == "openrouter"
-    key = _api_key(kwargs, "OPENROUTER_API_KEY" if openrouter else "OPENAI_API_KEY")
+    openrouter = ServedProvider.find(CHAT, config.provider) is OPENROUTER
+    key = _api_key(kwargs, (OPENROUTER if openrouter else OPENAI).credential)
     if openrouter:
         kwargs.setdefault("base_url", OPENROUTER_BASE_URL)
     # Supplying transports bypasses LangChain's default cache. Handle its proxy explicitly.
@@ -88,7 +90,7 @@ def _create_anthropic_llm(config: ProviderTaskConfig, resources: ModelResources)
     from .anthropic import OwnedChatAnthropic
 
     kwargs = _build_common_kwargs(config)
-    key = _api_key(kwargs, "ANTHROPIC_API_KEY")
+    key = _api_key(kwargs, ANTHROPIC.credential)
     proxy = kwargs.pop("anthropic_proxy", None) or os.getenv("ANTHROPIC_PROXY") or None
     client, async_client = _http_clients(resources, proxy=proxy)
     model = OwnedChatAnthropic(
@@ -103,7 +105,7 @@ def _create_google_llm(config: ProviderTaskConfig, resources: ModelResources) ->
     from langchain_google_genai import ChatGoogleGenerativeAI
 
     kwargs = _build_common_kwargs(config)
-    key = _api_key(kwargs, "GOOGLE_API_KEY", required=False)
+    key = _api_key(kwargs, GOOGLE_CHAT.credential, required=GOOGLE_CHAT.required)
     if key:
         kwargs["api_key"] = key
     model = ChatGoogleGenerativeAI(**kwargs)
@@ -123,11 +125,11 @@ def _create_google_llm(config: ProviderTaskConfig, resources: ModelResources) ->
 
 def create_llm_model(config: ProviderTaskConfig, resources: ModelResources) -> Any:
     """Blocking construction only; the owner runs this in a tracked initialization task."""
-    provider = config.provider.strip().lower()
-    if provider in {"openai", "openrouter"}:
+    served = ServedProvider.find(CHAT, config.provider)
+    if served in (OPENAI, OPENROUTER):
         return _create_openai_llm(config, resources)
-    if provider in {"google", "gemini", "google_genai"}:
+    if served is GOOGLE_CHAT:
         return _create_google_llm(config, resources)
-    if provider in {"anthropic", "claude"}:
+    if served is ANTHROPIC:
         return _create_anthropic_llm(config, resources)
     raise ValueError(f"Unsupported LLM provider: {config.provider!r}")

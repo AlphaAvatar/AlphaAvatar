@@ -19,6 +19,7 @@ JSON stays plain.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -106,9 +107,7 @@ def _lines(summary: dict[str, Any]) -> dict[str, dict[str, str | Span]]:
             "voice": "  ".join(f"{part}={_name(name)}" for part, name in plugins["voice"].items())
         },
         "vision": {"vision": f"on  (input: {vision['input']})" if vision["enabled"] else "off"},
-        "status": {
-            "status": _name(plugins["status"]["plugin"]) if plugins["status"]["enabled"] else "off"
-        },
+        "status": {"status": _name(plugins["status"])},
         "router": {"router": router},
         "character": {"character": _name(plugins["character"])},
         "memory": {"memory": stores["memory"]},
@@ -211,16 +210,23 @@ def check(target: str | None, overrides: Sequence[str], *, as_json: bool) -> int
 
 def init(name: str, *, avatar_id: str) -> int:
     from alphaavatar.host.configs import (
-        REQUIRED_ENVIRONMENT,
+        ConfigSource,
         application_paths,
         create_bundle,
         format_failure,
+        load_application,
     )
-    from alphaavatar.host.configs.credentials import load_env_file
+    from alphaavatar.host.configs.capabilities import MissingCapabilities, offered
+    from alphaavatar.host.configs.credentials import configuration_needs, load_env_file
+    from alphaavatar.host.tools.setup.choices import choices, given
 
     try:
         load_env_file()  # ALPHAAVATAR_HOME may come from the same .env that start reads.
-        created = create_bundle(application_paths(), name, avatar_id=avatar_id)
+        # In a package, the parts as setup offers them: one its catalog installs nothing for
+        # is off, so setup can install the bundle; elsewhere, each schema's default.
+        catalog = offered()
+        chosen = given({c.location: c.default for c in choices(catalog)}) if catalog else None
+        created = create_bundle(application_paths(), name, avatar_id=avatar_id, given=chosen)
     except FileExistsError as error:
         report = Report(sys.stderr)
         report.title("Config init")
@@ -252,13 +258,24 @@ def init(name: str, *, avatar_id: str) -> int:
     for key, value in facts.items():
         report.row(key, value, column=column)
 
-    # Their names only: they are set in the environment or .env, never in the files.
-    report.heading("Required credentials")
-    for names, _ in REQUIRED_ENVIRONMENT:
-        report.row(" · ".join(names.split(", ")))
+    # Their names only, as the installed parts say they read them: set in the environment or
+    # .env, never in the files. Parts not installed yet say nothing: setup asks once it has
+    # installed them, and check names what is missing.
+    bare, needs = _bare_package(), ()
+    if not bare:
+        source = ConfigSource(created.bundle, name, home=application_paths().root)
+        with contextlib.suppress(MissingCapabilities):
+            needs = configuration_needs(load_application(source))
+    if needs:
+        report.heading("Required credentials")
+        for need in (need for need in needs if need.required):
+            report.row(need.name)
+        if optional := [need.name for need in needs if not need.required]:
+            report.heading("Read if set")
+            report.row(" · ".join(optional))
 
     report.heading("Next")
-    if _bare_package():
+    if bare:
         # Setup installs what this bundle's settings need, then checks and enables it.
         report.command(f"alphaavatar setup {name}")
     else:

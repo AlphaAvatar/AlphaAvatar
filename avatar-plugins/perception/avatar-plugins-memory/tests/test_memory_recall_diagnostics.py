@@ -144,11 +144,7 @@ async def recall(request: pytest.FixtureRequest, tmp_path: Path):
         inference=inference,
         foundation=SimpleNamespace(provider=providers, aclose=providers.aclose),
     )
-    retrieval = {
-        "enabled": True,
-        "passive_timeout_sec": HANG_GUARD,
-        **getattr(request, "param", {}),
-    }
+    retrieval = {"passive_timeout_sec": HANG_GUARD, **getattr(request, "param", {})}
     memory = AvatarModulePlugin.create(
         AvatarModule.MEMORY,
         "default",

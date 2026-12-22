@@ -70,7 +70,6 @@ PERSONA_TABLES = {
     "face_collection_name": "faces",
 }
 MCP = {
-    "enabled": True,
     "vdb_config": {"collection_name": "mcp_tools", "embedding": EMBEDDING},
     "servers": {
         "docs": {
@@ -80,9 +79,7 @@ MCP = {
     },
 }
 # Processors needing a Foundation provider are disabled; runner selection does not depend on them.
-QUIET_MEMORY = {
-    name: {"enabled": False} for name in ("retrieval", "conversation", "tool", "environment")
-}
+QUIET_MEMORY = {name: {"enabled": False} for name in ("conversation", "tool", "environment")}
 LOCAL = {
     "avatar": {"id": "alphaavatar_demo"},
     "loop": LOOP,

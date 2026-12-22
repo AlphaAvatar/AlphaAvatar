@@ -25,6 +25,8 @@ from livekit import api, rtc
 from alphaavatar.agents.character import CharacterConnection, CharacterTransport
 from alphaavatar.agents.utils import credential
 
+from .livekit_config import LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_URL
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -70,10 +72,10 @@ class LiveKitCharacterTransport(CharacterTransport):
     ) -> None:
         # The room, the Agent it publishes for, and the server and credentials it mints from.
         self._room, self._agent_device_id = room, agent_device_id
-        self._url = livekit_url if livekit_url is not None else credential("LIVEKIT_URL") or ""
-        self._api_key = api_key if api_key is not None else credential("LIVEKIT_API_KEY") or ""
+        self._url = livekit_url if livekit_url is not None else credential(LIVEKIT_URL) or ""
+        self._api_key = api_key if api_key is not None else credential(LIVEKIT_API_KEY) or ""
         self._api_secret = (
-            api_secret if api_secret is not None else credential("LIVEKIT_API_SECRET") or ""
+            api_secret if api_secret is not None else credential(LIVEKIT_API_SECRET) or ""
         )
         _check_access(self._url, agent_device_id, self._api_key, self._api_secret)
 

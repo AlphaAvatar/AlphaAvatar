@@ -25,6 +25,7 @@ from alphaavatar.agents.tools.schemas import ToolError
 from alphaavatar.agents.utils import credential
 from alphaavatar.core.cleanup import wait_for_cleanup
 
+from . import OPENAI_API_KEY
 from .namespace import NAMESPACE
 
 if TYPE_CHECKING:
@@ -38,7 +39,7 @@ class RAGAnythingTool:
         self,
         *,
         session_path: SessionPath,
-        doc_parser: Literal["mineru", "docling"] = "mineru",
+        doc_parser: Literal["mineru", "docling"] = "docling",
         openai_api_key: str | None = None,
         openai_base_url: str | None = None,
     ) -> None:
@@ -46,7 +47,7 @@ class RAGAnythingTool:
             raise ValueError("Unknown document parser")
         self.session_path = session_path
         self._parser = doc_parser
-        self._key = openai_api_key or credential("OPENAI_API_KEY")
+        self._key = openai_api_key or credential(OPENAI_API_KEY)
         self._base_url = openai_base_url or os.getenv("OPENAI_BASE_URL")
         self._load_task: asyncio.Task[Any] | None = None
         self._close_task: asyncio.Task[None] | None = None
@@ -90,7 +91,7 @@ class RAGAnythingTool:
 
     async def _load(self):
         if self._key is None:  # Else its libraries read OPENAI_API_KEY, blank as it may be.
-            raise ValueError("OPENAI_API_KEY is required for RAG")
+            raise ValueError(f"{OPENAI_API_KEY} is required for RAG")
         (
             LightRAG,
             initialize_pipeline_status,

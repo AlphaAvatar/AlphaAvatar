@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 import time
 from pathlib import Path
@@ -107,6 +108,43 @@ async def test_a_configuration_that_does_not_load_fails_the_run_and_a_retry_star
     )  # The cause fixed: a retry.
     assert retried.state == OperationState.SUCCEEDED and calls == ["broken", "demo"]
     await operations.settled(await avatar.stop(OWNER))
+
+
+async def test_a_run_whose_parts_need_a_credential_holding_none_fails_before_anything_starts(paths):
+    """Start's own check, as the service runs it: each credential the bundle's installed parts
+    read holds a value, or the run fails naming what is missing, never a value, and builds
+    nothing."""
+    from alphaavatar.host.configs import ConfigSource, load_application
+    from alphaavatar.host.configs.template import create_bundle
+    from alphaavatar.host.service.application import application
+    from alphaavatar.host.service.management.components.avatar.schemas import LoadedAvatar
+    from alphaavatar.host.service.management.components.configuration.files import revision
+
+    create_bundle(paths, "demo", avatar_id="demo")
+    source = ConfigSource(paths.configs.bundles_dir / "demo.yaml", "demo", home=paths.root)
+    files = {"bundles/demo": revision(source.path.read_bytes())}
+    given = {
+        "OPENAI_API_KEY": "sk-fictional-0042",
+        "LIVEKIT_URL": "wss://livekit.invalid",
+        "LIVEKIT_API_KEY": "lk-fictional",
+        "LIVEKIT_API_SECRET": "lk-fictional-secret",
+    }
+    operations = Operations()
+    avatar = AvatarService(
+        paths,
+        operations,
+        environ={},
+        load=lambda target, overrides: LoadedAvatar(load_application(source), source, files),
+    )
+    with mock.patch.object(application, "AvatarHost") as built, mock.patch.dict(os.environ, given):
+        os.environ.pop("TAVILY_API_KEY", None)  # DeepResearch's, on by default.
+        failed = await operations.settled(await avatar.start(OWNER, "demo", []))
+    assert failed.state == OperationState.FAILED and not built.called
+    view = await avatar.describe(OWNER)
+    failure = view["run"]["failure"]
+    assert view["state"] == "failed" and failure["stage"] == "check the credentials"
+    assert "TAVILY_API_KEY" in str(failure)
+    assert not [value for value in given.values() if value in str(view)]
 
 
 async def test_a_start_bound_to_what_was_reviewed_runs_nothing_when_its_file_loads_otherwise(paths):

@@ -15,7 +15,10 @@
 import os
 
 from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
+from alphaavatar.agents.runtime.plugin import ServedProvider
 from alphaavatar.agents.utils import credential
+
+from .. import EMBEDDINGS, GOOGLE_EMBEDDINGS, OPENAI
 
 
 def _create_openai_embedding(config: ProviderTaskConfig):
@@ -29,7 +32,7 @@ def _create_openai_embedding(config: ProviderTaskConfig):
 
     kwargs = dict(config.extra or {})
     # Explicitly, as the LLMs read theirs: unset, the client would fall back to OPENAI_API_KEY.
-    env_name = kwargs.pop("api_key_env", "OPENAI_API_KEY")
+    env_name = kwargs.pop("api_key_env", OPENAI.credential)
     key = kwargs.pop("api_key", None) or credential(env_name)
     if not key:
         raise RuntimeError(f"Environment variable {env_name!r} is required")
@@ -71,10 +74,10 @@ def _create_google_embedding(config: ProviderTaskConfig):
     kwargs = dict(config.extra or {})
     # An API key as the LLMs read theirs: given, or from the environment, .env or stored, a
     # blank one none; GEMINI_API_KEY too, as the SDK reads it, unless another variable is named.
-    env_name = kwargs.pop("api_key_env", "GOOGLE_API_KEY")
+    env_name = kwargs.pop("api_key_env", GOOGLE_EMBEDDINGS.credential)
     key = kwargs.pop("api_key", None) or kwargs.pop("google_api_key", None) or credential(env_name)
-    if key is None and env_name == "GOOGLE_API_KEY":
-        key = credential("GEMINI_API_KEY")
+    if key is None and env_name == GOOGLE_EMBEDDINGS.credential:
+        key = credential(GOOGLE_EMBEDDINGS.fallback)
     if key is not None:
         kwargs["api_key"] = key
     elif not _vertex(kwargs):
@@ -85,12 +88,9 @@ def _create_google_embedding(config: ProviderTaskConfig):
 
 
 def create_embedding_model(config: ProviderTaskConfig):
-    provider = config.provider.lower().strip()
-
-    if provider == "openai":
+    served = ServedProvider.find(EMBEDDINGS, config.provider)
+    if served is OPENAI:
         return _create_openai_embedding(config)
-
-    if provider in {"google", "gemini", "google_genai"}:
+    if served is GOOGLE_EMBEDDINGS:
         return _create_google_embedding(config)
-
     raise ValueError(f"Unsupported embedding provider: {config.provider}")

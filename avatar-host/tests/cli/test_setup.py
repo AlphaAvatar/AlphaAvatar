@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """`alphaavatar setup`, asked or given an existing bundle: refused early, or enabled only after
-installing."""
+installing; a new bundle's models and credentials asked of what is installed."""
 
 from __future__ import annotations
 
@@ -26,112 +26,114 @@ import stat
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import pytest
 import yaml
+from setup_catalog import catalog_keys, catalog_modules, catalog_plugins
 
 # Imported at collection: the persona plugin's OpenCV adjusts process variables (O-2).
 import alphaavatar.plugins.persona.factory  # noqa: F401
+from alphaavatar.agents.utils.env_utils import server_key
 from alphaavatar.host.cli.app import main
 from alphaavatar.host.tools.setup import environment
-from alphaavatar.host.tools.setup.choices import (
-    Selection,
-    requirements,
-    requirements_offered,
-    sections,
-)
 
 CREDENTIALS = {
     "OPENAI_API_KEY": "sk-fictional-0042",
-    "GOOGLE_API_KEY": "google-fictional-0042",  # ENV memory's, on as the reference has it.
+    "TAVILY_API_KEY": "tvly-fictional-0042",  # DeepResearch's, on as the defaults have it.
     "LIVEKIT_URL": "wss://livekit.invalid",
     "LIVEKIT_API_KEY": "lk-fictional",
     "LIVEKIT_API_SECRET": "lk-fictional-secret",
 }
-
-
-def installed_plugins() -> dict[str, dict[str, str]]:
-    """What installs each implementation, as the Linux build's catalog records it."""
-    from importlib import metadata
-
-    from alphaavatar.agents.runtime.plugin import AvatarModule
-    from alphaavatar.host.configs.capabilities import with_extra
-
-    found: dict[str, dict[str, str]] = {}
-    for module in AvatarModule:
-        for entry in metadata.entry_points(group=module.group):
-            found.setdefault(module.value, {})[entry.name] = with_extra(entry.dist.name, entry.name)
-    return found
-
-
-def installed_modules() -> dict[str, dict[str, str]]:
-    """The module each implementation's entry point names, as the Linux build's catalog records
-    it."""
-    from importlib import metadata
-
-    from alphaavatar.agents.runtime.plugin import AvatarModule
-
-    return {
-        module.value: {entry.name: entry.module for entry in found}
-        for module in AvatarModule
-        if (found := metadata.entry_points(group=module.group))
-    }
+CATALOG = "share/alphaavatar/catalog.json"
+NEW = "Install, then choose the models and enable?"
 
 
 @pytest.fixture
 def package(tmp_path: Path) -> environment.Installation:
-    """An installed base whose catalog holds what any selection setup offers needs."""
+    """An installed base whose catalog is a release's: what its setup-catalog group offers."""
     base = tmp_path / "prefix" / "versions" / "base-1"
     (base / "share" / "alphaavatar").mkdir(parents=True)
-    offered = sorted(requirements_offered())
-    names = sorted({text.split("[")[0] for text in offered})
-    keys = {text: [text.split("[")[0]] for text in offered}
-    keys |= {name: [name] for name in names}
+    keys = catalog_keys()
+    names = sorted({key.split("[")[0] for key in keys})
+    artifact = {"version": "1", "sha256": "0" * 64, "size": 1, "url": None}
     catalog = {
         "format": 1,
         "version": "1.0",
         "platform": "linux-x86_64",
         "base": [],
-        "requirements": keys,
-        # As a build's catalog: the implementations of the wheels it plans.
-        "plugins": {
-            module: {name: need for name, need in names.items() if need in keys}
-            for module, names in installed_plugins().items()
-        },
-        "modules": installed_modules(),
-        "distributions": {
-            name: {
-                "version": "1",
-                "file": f"{name}.whl",
-                "sha256": "0" * 64,
-                "size": 1,
-                "url": None,
-            }
-            for name in names
-        },
+        "requirements": {key: [key.split("[")[0]] for key in keys},
+        "plugins": catalog_plugins(keys),
+        "modules": catalog_modules(),
+        "distributions": {name: artifact | {"file": f"{name}.whl"} for name in names},
     }
-    (base / "share/alphaavatar/catalog.json").write_text(json.dumps(catalog))
+    (base / CATALOG).write_text(json.dumps(catalog))
     # A release's: its own wheels come from its assets unless --artifacts says otherwise.
     manifest = {"id": "base-1", "release": "v1.0"}
     (base / "share/alphaavatar/manifest.json").write_text(json.dumps(manifest))
     return environment.Installation(base.parent.parent, base)
 
 
+@pytest.fixture(autouse=True)
+def described() -> Iterator[None]:
+    """What the installed packages say of a bundle, asked here: this checkout holds them. The
+    new environment's own interpreter answering is test_describe's."""
+    from alphaavatar.host.tools.setup.describe import describe
+
+    with mock.patch(
+        "alphaavatar.host.cli.commands.setup._described",
+        lambda environment, request, env: json.loads(json.dumps(describe(request))),
+    ):
+        yield
+
+
+def installed(installation, plan, sources, *, check, enable, **kwargs):
+    """An installation that succeeds: checked, as the new environment is, then enabled."""
+    target = installation.environment(plan)
+    check(target)
+    enable()
+    return target
+
+
+@contextlib.contextmanager
+def setting_up(
+    package: environment.Installation,
+    *,
+    terminal: bool,
+    environ: dict[str, str] | None = None,
+    install: Any = installed,
+) -> Iterator[None]:
+    with (
+        mock.patch.object(environment.Installation, "running", return_value=package),
+        mock.patch.object(environment, "install", install),
+        mock.patch.object(environment, "check_environment", lambda *args: 3),
+        mock.patch("sys.stdin.isatty", return_value=terminal),
+        mock.patch.dict(os.environ, CREDENTIALS if environ is None else environ),
+    ):
+        yield
+
+
+def init(package: environment.Installation, name: str) -> None:
+    """``config init`` in the package: its parts as its setup offers them."""
+    with mock.patch.object(environment.Installation, "running", return_value=package):
+        assert main(["config", "init", name, "--avatar-id", name]) == 0
+
+
+def create(package: environment.Installation, name: str, **kwargs: Any) -> None:
+    """A bundle as ``config init`` makes it in the package, with ``kwargs`` for its files."""
+    from alphaavatar.host.configs import application_paths
+    from alphaavatar.host.configs.template import create_bundle
+    from alphaavatar.host.tools.setup.choices import choices, given
+
+    plugins = json.loads((package.base / CATALOG).read_text())["plugins"]
+    chosen = given({choice.location: choice.default for choice in choices(plugins)})
+    create_bundle(application_paths(), name, avatar_id=name, given=chosen, **kwargs)
+
+
 def home_files() -> list[str]:
     home = Path.home() / ".local/share/alphaavatar"
     return sorted(str(p.relative_to(home)) for p in home.rglob("*")) if home.exists() else []
-
-
-def test_setup_needs_a_package_and_a_terminal_or_a_bundle(capsys: pytest.CaptureFixture) -> None:
-    assert main(["setup", "reference"]) == 1  # A checkout is no package.
-    assert "setup installs into an AlphaAvatar package" in capsys.readouterr().err
-    with mock.patch("sys.stdin.isatty", return_value=False):
-        assert main(["setup"]) == 1
-    assert "`alphaavatar setup <bundle>`" in capsys.readouterr().err
-    with pytest.raises(SystemExit):
-        main(["setup", "reference", "--name", "other"])  # Names belong to a new bundle.
-    assert home_files() == []
 
 
 def profile(name: str, section: str) -> Path:
@@ -146,231 +148,6 @@ def edit(path: Path, *keys: str, value: object) -> None:
         target = target.setdefault(key, {})
     target[keys[-1]] = value
     path.write_text(yaml.safe_dump(body))
-
-
-def test_an_existing_bundle_is_planned_from_its_settings_and_refused_what_none_installs(
-    package: environment.Installation, capsys: pytest.CaptureFixture
-) -> None:
-    installed = mock.Mock(side_effect=AssertionError("nothing installs"))
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch.object(environment, "install", installed),
-        mock.patch("sys.stdin.isatty", return_value=False),
-    ):
-        assert main(["setup", "reference", "--plan"]) == 2
-        refused = capsys.readouterr()
-        assert "Bundle 'reference' does not exist" in refused.err
-        # stdout stays JSON, why included, as upgrade reads the target's plan.
-        assert "Bundle 'reference' does not exist" in json.loads(refused.out)["error"]["diagnostic"]
-        assert main(["config", "init", "reference", "--avatar-id", "reference"]) == 0
-        capsys.readouterr()
-        # The plan alone changes nothing, and is the same plan each time.
-        assert main(["setup", "reference", "--plan"]) == 0
-        first = capsys.readouterr()
-        assert main(["setup", "reference", "--plan"]) == 0
-        assert json.loads(capsys.readouterr().out) == json.loads(first.out)
-        assert json.loads(first.out)["requirements"] == list(requirements(Selection()))
-        steps = (
-            "01  Capabilities   Bundle reference · Voice on · Vision on · Local models on"
-            " · ENV memory on\n"
-        )
-        assert steps in first.err
-        before = home_files()
-        # Edited, it is planned as edited: no face recognition, no package for it.
-        edit(profile("reference", "persona"), "init_config", "face", "enabled", value=False)
-        assert main(["setup", "reference", "--plan"]) == 0
-        planned = json.loads(capsys.readouterr().out)["requirements"]
-        assert planned == [
-            r for r in requirements(Selection()) if r != "alpha-avatar-plugins-persona[face]"
-        ]
-        # A selection this release's setup has nothing for: refused before anything installs.
-        edit(profile("reference", "tools"), "rag", "plugin", value="default")
-        assert main(["setup", "reference"]) == 1
-        refused = capsys.readouterr().err
-        assert (
-            "This release's setup installs nothing for: tools.rag.plugin: tools.rag 'default'"
-            in refused
-        )
-    assert home_files() == before and not (package.prefix / "envs").exists()
-
-
-@pytest.mark.parametrize(
-    ("given", "why"),
-    [
-        ({}, "LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET are required"),
-        (
-            {"LIVEKIT_URL": "wss://lk.invalid"},
-            "LIVEKIT_API_KEY and LIVEKIT_API_SECRET are required",
-        ),
-        (
-            {**CREDENTIALS, "LIVEKIT_URL": "ws://lk.invalid"},
-            "Remote LiveKit connections require TLS",
-        ),
-        # Credentials typed into the URL: as userinfo, as host and port (the parser quotes a
-        # port it cannot read), in IPv6 brackets (it quotes what they hold).
-        (
-            {**CREDENTIALS, "LIVEKIT_URL": "wss://lk-fictional:lk-fictional-secret@lk.invalid"},
-            "LiveKit URL must not contain credentials",
-        ),
-        ({**CREDENTIALS, "LIVEKIT_URL": "wss://lk-fictional:lk-fictional-secret"}, "not valid"),
-        ({**CREDENTIALS, "LIVEKIT_URL": "wss://[lk-fictional-secret]:7880"}, "not valid"),
-    ],
-    ids=["none", "no key", "no TLS", "userinfo", "port", "IPv6"],
-)
-def test_an_existing_bundle_is_refused_before_installing_without_its_session_credentials(
-    package: environment.Installation,
-    capsys: pytest.CaptureFixture,
-    caplog: pytest.LogCaptureFixture,
-    given: dict,
-    why: str,
-) -> None:
-    assert main(["config", "init", "reference", "--avatar-id", "reference"]) == 0
-    capsys.readouterr()
-    before = home_files()
-    environ = {k: v for k, v in os.environ.items() if not k.startswith("LIVEKIT_")} | given
-    caplog.set_level(logging.DEBUG)
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch("sys.stdin.isatty", return_value=False),
-        mock.patch.dict(os.environ, environ, clear=True),
-        mock.patch.object(environment, "install") as install,
-    ):
-        assert main(["setup", "reference", "--artifacts", "/ci/run"]) == 1
-    output = capsys.readouterr()
-    assert not install.called and home_files() == before  # Nothing installed nor enabled.
-    assert "The session transport (livekit) cannot start: " in output.err and why in output.err
-    # Named, never shown: not on either stream, not in a log record.
-    assert "lk-fictional" not in output.err + output.out + caplog.text
-
-
-@pytest.mark.parametrize(
-    "setting", ["api_secret", "connect_timeout"], ids=["unknown key", "wrong type"]
-)
-def test_a_session_setting_the_transport_refuses_is_named_never_shown(
-    package: environment.Installation,
-    capsys: pytest.CaptureFixture,
-    caplog: pytest.LogCaptureFixture,
-    setting: str,
-) -> None:
-    # A secret written into the bundle's transport settings, where no credential belongs, or
-    # as a value of the wrong type: the validator quotes either; setup names the field only.
-    assert main(["config", "init", "reference", "--avatar-id", "reference"]) == 0
-    edit(profile("reference", "host"), "rtc", "init_config", setting, value="TEST_CONFIG_SECRET")
-    capsys.readouterr()
-    before = home_files()
-    caplog.set_level(logging.DEBUG)
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch("sys.stdin.isatty", return_value=False),
-        mock.patch.dict(os.environ, CREDENTIALS),
-        mock.patch.object(environment, "install") as install,
-    ):
-        assert main(["setup", "reference", "--artifacts", "/ci/run"]) == 1
-    output = capsys.readouterr()
-    assert not install.called and home_files() == before  # Nothing installed nor enabled.
-    assert "The session transport (livekit) cannot start: " in output.err
-    assert f"host.rtc.init_config.{setting}" in output.err
-    assert "TEST_CONFIG_SECRET" not in output.err + output.out + caplog.text
-
-
-def test_an_existing_bundle_with_an_stt_plugin_and_no_model_is_refused_before_installing(
-    package: environment.Installation, capsys: pytest.CaptureFixture
-) -> None:
-    # Refused as it validates, at the field, as config check, Doctor and start refuse it (O-10).
-    assert main(["config", "init", "reference", "--avatar-id", "reference"]) == 0
-    edit(profile("reference", "voice"), "stt", "model", value=" ")
-    capsys.readouterr()
-    before = home_files()
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch("sys.stdin.isatty", return_value=False),
-        mock.patch.dict(os.environ, CREDENTIALS),
-        mock.patch.object(environment, "install") as install,
-    ):
-        assert main(["setup", "reference", "--artifacts", "/ci/run"]) == 2
-    output = capsys.readouterr()
-    assert not install.called and home_files() == before  # Nothing installed nor enabled.
-    assert "Setup failed; nothing was enabled" in output.err
-    assert "fields: voice.stt.model" in output.err
-
-
-def test_typed_session_credentials_are_checked_before_anything_is_stored_or_installed(
-    package: environment.Installation,
-    capsys: pytest.CaptureFixture,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # The key and secret typed as the URL, as a host and a port: the values that take
-    # effect, typed over what the environment holds, are the ones checked.
-    person = Person(
-        ("Bundle name", "second"),
-        ("OPENAI_API_KEY, for", "sk-new"),
-        ("LIVEKIT_URL, for", "wss://lk-key:lk-fictional-secret"),
-        ("LIVEKIT_API_KEY, for", "lk-key"),
-        ("LIVEKIT_API_SECRET, for", "lk-fictional-secret"),
-    )
-    caplog.set_level(logging.DEBUG)
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch.object(environment, "install") as install,
-        mock.patch("sys.stdin.isatty", return_value=True),
-        mock.patch.dict(os.environ, CREDENTIALS),
-        person.answering(),
-    ):
-        assert main(["setup"]) == 1
-    assert person.rules == []
-    output = capsys.readouterr()
-    assert "The session transport (livekit) cannot start: LiveKit URL is not valid" in output.err
-    assert "as typed or in the environment" in output.err
-    assert "lk-fictional-secret" not in output.err + output.out + caplog.text
-    assert "Store " not in output.out  # Refused before the question to store them.
-    assert not install.called and home_files() == []  # Nothing stored, nothing written.
-
-
-def test_an_existing_bundle_is_enabled_only_by_a_successful_install(
-    package: environment.Installation, capsys: pytest.CaptureFixture
-) -> None:
-    assert main(["config", "init", "earlier", "--avatar-id", "earlier"]) == 0
-    assert main(["config", "init", "reference", "--avatar-id", "reference"]) == 0
-    capsys.readouterr()
-    # Edited as a person edits it: setup installs for it as it is, never resetting it.
-    edit(profile("reference", "voice"), "tts", "speed", value=1.3)
-    before = home_files()
-    home = Path.home() / ".local/share/alphaavatar"
-    configs = {p: p.read_bytes() for p in (home / "configs").rglob("*") if p.is_file()}
-
-    def default() -> str:
-        return yaml.safe_load((home / "settings/settings.yaml").read_text())["default_bundle"]
-
-    def failed(*args, check, enable, **kwargs):
-        raise environment.SetupError("the environment fails its check")
-
-    def installed(installation, plan, sources, *, check, enable, **kwargs):
-        assert sources == environment.Sources("/ci/run", "v1.0")
-        enable()
-        return installation.environment(plan)
-
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch("sys.stdin.isatty", return_value=False),
-        mock.patch.dict(os.environ, CREDENTIALS),  # As CI exports them
-    ):
-        with mock.patch.object(environment, "install", failed):
-            assert main(["setup", "reference", "--artifacts", "/ci/run"]) == 1
-        output = capsys.readouterr()
-        assert "nothing was enabled" in output.err
-        assert "Bundle enabled" not in output.out  # Said only once checked and enabled.
-        assert (home_files(), default()) == (before, "earlier")
-        with mock.patch.object(environment, "install", installed):
-            assert main(["setup", "reference", "--artifacts", "/ci/run"]) == 0
-    assert default() == "reference"  # Enabled: the default now.
-    assert {p: p.read_bytes() for p in (home / "configs").rglob("*") if p.is_file()} == configs
-    # The environment's credentials stay there: nothing stores them.
-    assert "credentials" not in yaml.safe_load((home / "settings/settings.yaml").read_text())
-    assert not [path.name for path in (home / "settings").iterdir() if "credentials" in path.name]
-    shown = capsys.readouterr().out.splitlines()
-    assert "02  Models         As the bundle's settings choose them" in shown
-    assert "03  Credentials    From the environment, .env or those stored" in shown
-    assert shown[-4:] == ["", "Next", "  alphaavatar doctor reference", ""]
 
 
 class Person:
@@ -409,64 +186,268 @@ class Person:
 
 TYPED = (
     ("OPENAI_API_KEY, for", "sk-new"),
-    ("GOOGLE_API_KEY, for", "google-new"),
+    ("TAVILY_API_KEY, for", "tvly-new"),
     ("LIVEKIT_URL, for", "wss://livekit.invalid"),
     ("LIVEKIT_API_KEY, for", "lk-key"),
     ("LIVEKIT_API_SECRET, for", "lk-secret"),
 )
 
 
+def test_setup_needs_a_package_and_a_terminal_or_a_bundle(capsys: pytest.CaptureFixture) -> None:
+    assert main(["setup", "reference"]) == 1  # A checkout is no package.
+    assert "setup installs into an AlphaAvatar package" in capsys.readouterr().err
+    with mock.patch("sys.stdin.isatty", return_value=False):
+        assert main(["setup"]) == 1
+    assert "`alphaavatar setup <bundle>`" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main(["setup", "reference", "--name", "other"])  # Names belong to a new bundle.
+    assert home_files() == []
+
+
+def test_an_existing_bundle_is_planned_from_its_settings_and_refused_what_none_installs(
+    package: environment.Installation, capsys: pytest.CaptureFixture
+) -> None:
+    nothing = mock.Mock(side_effect=AssertionError("nothing installs"))
+    with setting_up(package, terminal=False, environ={}, install=nothing):
+        assert main(["setup", "reference", "--plan"]) == 2
+        refused = capsys.readouterr()
+        assert "Bundle 'reference' does not exist" in refused.err
+        # stdout stays JSON, why included, as upgrade reads the target's plan.
+        assert "Bundle 'reference' does not exist" in json.loads(refused.out)["error"]["diagnostic"]
+        init(package, "reference")
+        capsys.readouterr()
+        # The plan alone changes nothing, needs no credential, and is the same plan each time.
+        assert main(["setup", "reference", "--plan"]) == 0
+        first = capsys.readouterr()
+        assert main(["setup", "reference", "--plan"]) == 0
+        assert json.loads(capsys.readouterr().out) == json.loads(first.out)
+        planned = json.loads(first.out)["requirements"]
+        assert "alpha-avatar-plugins-persona[face]" in planned
+        assert "01  Parts          Bundle reference · as its settings choose them\n" in first.err
+        before = home_files()
+        # Edited, it is planned as edited: no face recognition, no package for it.
+        edit(profile("reference", "persona"), "init_config", "face", "enabled", value=False)
+        assert main(["setup", "reference", "--plan"]) == 0
+        edited = json.loads(capsys.readouterr().out)["requirements"]
+        assert edited == [r for r in planned if r != "alpha-avatar-plugins-persona[face]"]
+        # A selection this release's setup has nothing for: refused before anything installs.
+        edit(profile("reference", "character"), "plugin", value="airi")
+        assert main(["setup", "reference"]) == 1
+        refused = capsys.readouterr().err
+        assert (
+            "This release's setup installs nothing for: character.plugin: character 'airi'"
+            in refused
+        )
+    assert home_files() == before and not (package.prefix / "envs").exists()
+
+
+@pytest.mark.parametrize(
+    ("given", "why"),
+    [
+        ({}, "LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET are required"),
+        (
+            {"LIVEKIT_URL": "wss://lk.invalid"},
+            "LIVEKIT_API_KEY and LIVEKIT_API_SECRET are required",
+        ),
+        (
+            {**CREDENTIALS, "LIVEKIT_URL": "ws://lk.invalid"},
+            "Remote LiveKit connections require TLS",
+        ),
+        # Credentials typed into the URL: as userinfo, as host and port (the parser quotes a
+        # port it cannot read), in IPv6 brackets (it quotes what they hold).
+        (
+            {**CREDENTIALS, "LIVEKIT_URL": "wss://lk-fictional:lk-fictional-secret@lk.invalid"},
+            "LiveKit URL must not contain credentials",
+        ),
+        ({**CREDENTIALS, "LIVEKIT_URL": "wss://lk-fictional:lk-fictional-secret"}, "not valid"),
+        ({**CREDENTIALS, "LIVEKIT_URL": "wss://[lk-fictional-secret]:7880"}, "not valid"),
+    ],
+    ids=["none", "no key", "no TLS", "userinfo", "port", "IPv6"],
+)
+def test_an_existing_bundle_is_refused_before_installing_without_its_session_credentials(
+    package: environment.Installation,
+    capsys: pytest.CaptureFixture,
+    caplog: pytest.LogCaptureFixture,
+    given: dict,
+    why: str,
+) -> None:
+    init(package, "reference")
+    capsys.readouterr()
+    before = home_files()
+    environ = {k: v for k, v in os.environ.items() if not k.startswith("LIVEKIT_")} | given
+    caplog.set_level(logging.DEBUG)
+    install = mock.Mock()
+    with (
+        setting_up(package, terminal=False, environ={}, install=install),
+        mock.patch.dict(os.environ, environ, clear=True),
+    ):
+        assert main(["setup", "reference", "--artifacts", "/ci/run"]) == 1
+    output = capsys.readouterr()
+    assert not install.called and home_files() == before  # Nothing installed nor enabled.
+    assert "The session transport (livekit) cannot start: " in output.err and why in output.err
+    # Named, never shown: not on either stream, not in a log record.
+    assert "lk-fictional" not in output.err + output.out + caplog.text
+
+
+@pytest.mark.parametrize(
+    "setting", ["api_secret", "connect_timeout"], ids=["unknown key", "wrong type"]
+)
+def test_a_session_setting_the_transport_refuses_is_named_never_shown(
+    package: environment.Installation,
+    capsys: pytest.CaptureFixture,
+    caplog: pytest.LogCaptureFixture,
+    setting: str,
+) -> None:
+    # A secret written into the bundle's transport settings, where no credential belongs, or
+    # as a value of the wrong type: the validator quotes either; setup names the field only.
+    init(package, "reference")
+    edit(profile("reference", "host"), "rtc", "init_config", setting, value="TEST_CONFIG_SECRET")
+    capsys.readouterr()
+    before = home_files()
+    caplog.set_level(logging.DEBUG)
+    install = mock.Mock()
+    with setting_up(package, terminal=False, install=install):
+        assert main(["setup", "reference", "--artifacts", "/ci/run"]) == 1
+    output = capsys.readouterr()
+    assert not install.called and home_files() == before  # Nothing installed nor enabled.
+    assert "The session transport (livekit) cannot start: " in output.err
+    assert f"host.rtc.init_config.{setting}" in output.err
+    assert "TEST_CONFIG_SECRET" not in output.err + output.out + caplog.text
+
+
+def test_an_existing_bundle_with_an_stt_plugin_and_no_model_is_refused_before_installing(
+    package: environment.Installation, capsys: pytest.CaptureFixture
+) -> None:
+    # Refused as it validates, at the field, as config check, Doctor and start refuse it (O-10).
+    init(package, "reference")
+    edit(profile("reference", "voice"), "stt", "model", value=" ")
+    capsys.readouterr()
+    before = home_files()
+    install = mock.Mock()
+    with setting_up(package, terminal=False, install=install):
+        assert main(["setup", "reference", "--artifacts", "/ci/run"]) == 2
+    output = capsys.readouterr()
+    assert not install.called and home_files() == before  # Nothing installed nor enabled.
+    assert "Setup failed; nothing was enabled" in output.err
+    assert "fields: voice.stt.model" in output.err
+
+
+def test_typed_session_credentials_are_checked_before_anything_is_stored_or_enabled(
+    package: environment.Installation,
+    capsys: pytest.CaptureFixture,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The key and secret typed as the URL, as a host and a port: the values that take
+    # effect, typed over what the environment holds, are the ones checked.
+    person = Person(
+        ("Bundle name", "second"),
+        (NEW, "y"),
+        ("OPENAI_API_KEY, for", "sk-new"),
+        ("LIVEKIT_URL, for", "wss://lk-key:lk-fictional-secret"),
+        ("LIVEKIT_API_KEY, for", "lk-key"),
+        ("LIVEKIT_API_SECRET, for", "lk-fictional-secret"),
+    )
+    caplog.set_level(logging.DEBUG)
+    with setting_up(package, terminal=True), person.answering():
+        assert main(["setup"]) == 1
+    assert person.rules == []
+    output = capsys.readouterr()
+    assert "The session transport (livekit) cannot start: LiveKit URL is not valid" in output.err
+    assert "as typed or in the environment" in output.err
+    assert "lk-fictional-secret" not in output.err + output.out + caplog.text
+    assert "Store " not in output.out  # Refused before the question to store them.
+    assert home_files() == []  # Nothing stored, nothing written.
+
+
+def test_an_existing_bundle_is_enabled_only_by_a_successful_install_with_what_its_parts_read(
+    package: environment.Installation, capsys: pytest.CaptureFixture
+) -> None:
+    init(package, "earlier")
+    init(package, "reference")
+    capsys.readouterr()
+    # Edited as a person edits it: setup installs for it as it is, never resetting it.
+    edit(profile("reference", "voice"), "tts", "speed", value=1.3)
+    before = home_files()
+    home = Path.home() / ".local/share/alphaavatar"
+    configs = {p: p.read_bytes() for p in (home / "configs").rglob("*") if p.is_file()}
+
+    def default() -> str:
+        return yaml.safe_load((home / "settings/settings.yaml").read_text())["default_bundle"]
+
+    def failed(*args, check, enable, **kwargs):
+        raise environment.SetupError("the environment fails its check")
+
+    def from_ci(installation, plan, sources, **kwargs):
+        assert sources == environment.Sources("/ci/run", "v1.0")
+        return installed(installation, plan, sources, **kwargs)
+
+    with setting_up(package, terminal=False, install=failed):
+        assert main(["setup", "reference", "--artifacts", "/ci/run"]) == 1
+    output = capsys.readouterr()
+    assert "nothing was enabled" in output.err
+    assert "Bundle enabled" not in output.out  # Said only once checked and enabled.
+    assert (home_files(), default()) == (before, "earlier")
+
+    # A credential its installed parts read, missing: refused once installed, named.
+    without = {k: v for k, v in CREDENTIALS.items() if k != "TAVILY_API_KEY"}
+    with (
+        setting_up(package, terminal=False, environ=without, install=from_ci),
+        mock.patch.dict(os.environ),
+    ):
+        os.environ.pop("TAVILY_API_KEY", None)
+        assert main(["setup", "reference", "--artifacts", "/ci/run"]) == 1
+    assert "Missing credentials: TAVILY_API_KEY" in capsys.readouterr().err
+    assert (home_files(), default()) == (before, "earlier")
+
+    with setting_up(package, terminal=False, install=from_ci):  # As CI exports them.
+        assert main(["setup", "reference", "--artifacts", "/ci/run"]) == 0
+    assert default() == "reference"  # Enabled: the default now.
+    assert {p: p.read_bytes() for p in (home / "configs").rglob("*") if p.is_file()} == configs
+    # The environment's credentials stay there: nothing stores them.
+    assert "credentials" not in yaml.safe_load((home / "settings/settings.yaml").read_text())
+    assert not [path.name for path in (home / "settings").iterdir() if "credentials" in path.name]
+    shown = capsys.readouterr().out.splitlines()
+    # Its capabilities and models shown as its settings choose them, as the installed
+    # packages read them.
+    assert "03  Capabilities   As the bundle's settings choose them" in shown
+    assert "04  Models         As the bundle's settings choose them" in shown
+    assert "    loop.init_config.model: OpenAI gpt-5.6-luna" in shown
+    assert "05  Credentials    From the environment, .env or those stored" in shown
+    assert "06  Validate       PASS · 3 runners" in shown
+    assert shown[-4:] == ["", "Next", "  alphaavatar doctor reference", ""]
+
+
 def test_the_plan_alone_goes_to_stdout_even_when_setup_asks(
     package: environment.Installation, capsys: pytest.CaptureFixture
 ) -> None:
-    # Voice, vision, no local models, ENV memory, LanceDB; the name; then Enter: each default.
-    # Asked on stderr, the prompt is shown there before input() reads: answered in order.
-    queue = ["", "", "n", "", "", "remote"]
+    # The name, then Enter: each part's default. Asked on stderr, the prompt is shown there
+    # before input() reads: answered in order.
+    queue = ["remote"]
 
     def typed(prompt: str = "") -> str:
         sys.stdout.write(prompt)  # As input() shows its prompt.
         return queue.pop(0) if queue else ""
 
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch("sys.stdin.isatty", return_value=True),
-        mock.patch("builtins.input", typed),
-    ):
+    with setting_up(package, terminal=True, environ={}), mock.patch("builtins.input", typed):
         assert main(["setup", "--plan"]) == 0
     output = capsys.readouterr()
     planned = json.loads(output.out)["requirements"]
-    assert planned == list(requirements(Selection(local_models=False)))
+    # The parts the catalog offers at their defaults, the tools among them.
+    assert {"alpha-avatar-plugins-memory", "alpha-avatar-plugins-rag"} <= set(planned)
     # The step and its questions went to stderr: stdout is the plan for a tool to read.
-    assert "Each question starts from the reference configuration" in output.err
-    assert "Provider for the conversation [1]: " in output.err
-    # (Answered here without a terminal's echo, so a prompt and the next line share one.)
-    assert (
-        "01  Capabilities   Bundle remote · Voice on · Vision on · Local models off · ENV memory on\n"
-        in output.err
-    )
-    assert "02  Models         OpenAI · Google\n" in output.err
-    assert queue == [] and output.out.count("Provider for") == 0
+    assert "Each part starts from its default" in output.err
+    assert "Speech recognition [" in output.err
+    assert "01  Parts          Bundle remote · " in output.err
+    assert queue == [] and "plugin [" not in output.out
     assert home_files() == []
 
 
 def test_a_plan_declined_installs_and_enables_nothing(
     package: environment.Installation, capsys: pytest.CaptureFixture
 ) -> None:
-    installed = mock.Mock(side_effect=AssertionError("nothing installs"))
-    # No local models, its name, the credentials set already, not stored; then no.
-    person = Person(
-        ("Models on this machine", "n"),
-        ("Bundle name", "remote"),
-        ("Store ", "n"),
-        ("Install and enable?", "n"),
-    )
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch.object(environment, "install", installed),
-        mock.patch("sys.stdin.isatty", return_value=True),
-        mock.patch.dict(os.environ, CREDENTIALS),
-        person.answering(),
-    ):
+    nothing = mock.Mock(side_effect=AssertionError("nothing installs"))
+    person = Person(("Bundle name", "remote"), (NEW, "n"))
+    with setting_up(package, terminal=True, install=nothing), person.answering():
         assert main(["setup"]) == 1
     output = capsys.readouterr()
     # The plan and what it downloads were shown before the question; then nothing changed.
@@ -479,11 +460,12 @@ def test_a_plan_declined_installs_and_enables_nothing(
 @pytest.mark.parametrize(
     ("question", "stop", "code", "said"),
     [
-        ("Bundle name [avatar]: ", KeyboardInterrupt, 130, "Interrupted"),
-        ("Provider for memory [2]: ", KeyboardInterrupt, 130, "Interrupted"),
-        ("Model for the conversation [gpt-5.6-luna]: ", EOFError, 1, "The input ended"),
+        ("Bundle name [avatar]", KeyboardInterrupt, 130, "Interrupted"),
+        ("Model for loop.init_config.model", EOFError, 1, "The input ended"),
+        ("LIVEKIT_URL, for", KeyboardInterrupt, 130, "Interrupted"),
+        ("OPENAI_API_KEY, for", KeyboardInterrupt, 130, "Interrupted"),  # Not shown as typed.
     ],
-    ids=["a-name", "a-provider", "the-input-ending"],
+    ids=["a-name", "a-model-once-installed", "a-credential", "a-secret"],
 )
 def test_ctrl_c_or_the_input_ending_at_a_question_enables_nothing_and_says_so(
     package: environment.Installation,
@@ -493,17 +475,14 @@ def test_ctrl_c_or_the_input_ending_at_a_question_enables_nothing_and_says_so(
     code: int,
     said: str,
 ) -> None:
-    person = Person((question.strip(), stop))  # Each other part as the reference has it.
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch("sys.stdin.isatty", return_value=True),
-        person.answering(),
-    ):
+    person = Person((question, stop))  # Each other part at its default.
+    with setting_up(package, terminal=True, environ={}), person.answering():
         assert main(["setup"]) == code
     output = capsys.readouterr()
     assert output.err == f"WARN  {said}; nothing was enabled\n\n"
     # The question's line ends, then a blank line: the outcome stands apart from the steps.
-    assert output.out.endswith(f"{question}\n\n") and person.rules == []
+    assert output.out.endswith(f"{person.prompts[-1]}\n\n") and person.rules == []
+    assert question in person.prompts[-1]
     assert home_files() == []
 
 
@@ -512,30 +491,18 @@ def test_asked_credentials_are_stored_on_a_yes_and_a_stored_one_replaced_only_on
 ) -> None:
     from alphaavatar.host.configs import application_paths
     from alphaavatar.host.configs.credentials import credentials_path
-    from alphaavatar.host.configs.template import create_bundle
 
     paths = application_paths()
     earlier = {"OPENAI_API_KEY": "sk-earlier"}
-    create_bundle(paths, "first", avatar_id="first", make_default=True, credentials=earlier)
-
-    def installed(installation, plan, sources, *, check, enable, **kwargs):
-        enable()
-        return installation.environment(plan)
-
+    create(package, "first", make_default=True, credentials=earlier)
     person = Person(
         ("Bundle name", "second"),
+        (NEW, "y"),
         *TYPED,
         ("Store ", "y"),
         ("OPENAI_API_KEY is stored already", "n"),
-        ("Install and enable?", "y"),
     )
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch.object(environment, "install", installed),
-        mock.patch("sys.stdin.isatty", return_value=True),
-        mock.patch.dict(os.environ),
-        person.answering(),
-    ):
+    with setting_up(package, terminal=True, environ={}), person.answering():
         assert main(["setup"]) == 0
     assert person.rules == []
     output = capsys.readouterr().out
@@ -547,41 +514,103 @@ def test_asked_credentials_are_stored_on_a_yes_and_a_stored_one_replaced_only_on
     assert "OPENAI_API_KEY stays as stored" in output and "sk-new" not in output
 
 
-def test_env_memory_switched_off_asks_no_google_key_and_keeps_its_settings_to_switch_on(
+def test_each_part_is_asked_its_provider_then_its_model_and_each_key_once(
     package: environment.Installation, capsys: pytest.CaptureFixture
 ) -> None:
-    # Each part as the reference has it but ENV memory; then the name, the credentials the
-    # environment holds (Enter keeps them), not stored, and yes to installing.
+    """Parts chosen, then, once installed, each model their settings choose, from the providers
+    each task's backend serves; then each credential the choice reads, once, with every part
+    reading it. Without a terminal to redraw, each list is numbered: answered by text."""
+    from alphaavatar.host.configs import load_application, select_configuration
+
+    speech = "https://speech.invalid/v1"
     person = Person(
-        ("ENV memory:", "n"),
-        ("Bundle name", "quiet"),
+        ("Bundle name", "mixed"),
+        ("Speech recognition", "realtime"),
+        ("Speech synthesis", "voiceai"),
+        (NEW, "y"),
+        ("Provider for memory.conversation_delta", "anthropic"),
+        ("Model for memory.conversation_delta", "claude-sonnet-4-5"),
+        ("Provider for memory.tool_delta", "as for memory"),
+        ("Provider for persona.profile_delta", "openrouter"),
+        ("Model for persona.profile_delta", "openai/gpt-4.1-mini"),
+        ("Provider for memory.vdb_config.embedding", "google"),
+        ("Model for memory.vdb_config.embedding", "text-embedding-004"),
+        ("Provider for persona.vdb_config.embedding", "as for"),
+        ("voice.stt.model", "gpt-realtime-whisper"),
+        # Speech in from a server of one's own: one on another machine needs https.
+        ("voice.stt.base_url", "y"),
+        ("Server URL for voice.stt.base_url", "http://speech.invalid/v1"),
+        ("Server URL for voice.stt.base_url", speech),
+        ("voice.tts.model", "voiceai-tts-v1"),
+        ("ANTHROPIC_API_KEY, for", "ant-fictional"),
+        ("OPENROUTER_API_KEY, for", "or-fictional"),
+        ("GOOGLE_API_KEY, for", "google-fictional"),
+        ("VOICEAI_API_KEY, for", "vai-fictional"),
+        (server_key(speech), "speech-fictional"),
         ("Store ", "n"),
-        ("Install and enable?", "y"),
     )
-
-    def installed(installation, plan, sources, *, check, enable, **kwargs):
-        enable()
-        return installation.environment(plan)
-
-    without = {name: value for name, value in CREDENTIALS.items() if name != "GOOGLE_API_KEY"}
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch.object(environment, "install", installed),
-        mock.patch("sys.stdin.isatty", return_value=True),
-        mock.patch.dict(os.environ, without | {"COLUMNS": "1000"}),
-        person.answering(),
-    ):
+    with setting_up(package, terminal=True), person.answering():
         assert main(["setup"]) == 0
-    # Off, it asks nothing of its own: no model, no Google key.
-    assert person.rules == [] and person.asked("GOOGLE_API_KEY") == []
-    assert person.asked("ENV memory") == [person.prompts[3]] and person.asked("Model for") != []
-    assert "ENV memory off" in capsys.readouterr().out
-    memory = Path.home() / ".local/share/alphaavatar/configs/profiles/quiet/plugins/perception"
-    text = (memory / "memory.yaml").read_text()
-    # Off, its settings and the comments on them kept: switched on, it runs as the reference.
-    assert "  environment:\n    enabled: false\n    include_audio: true\n" in text
-    assert "# Memories drawn from the session's audio and video by Google's Gemini" in text
-    assert "            provider: google\n            model: gemini-2.5-flash\n" in text
+    out = capsys.readouterr().out
+    assert person.rules == []
+    # The default's model is offered from its own provider only; from another, none is.
+    assert person.asked("Model for loop.init_config.model [gpt-5.6-luna]: ") != []
+    assert person.asked("Model for memory.conversation_delta: ") != []
+    assert person.asked("voice.tts.model: ") != []  # Voice.ai's own, OpenAI's not offered.
+    # Voice.ai does without a voice: Enter leaves it unset.
+    assert person.asked("voice.tts.speaker (Enter: none): ") != []
+    assert "An https:// URL for a speech server on another machine" in out
+    # Each key once, naming every part that reads it.
+    keys = [p.split(",")[0].strip() for p in person.prompts if "_KEY" in p and ", for" in p]
+    assert sorted(keys) == sorted(set(keys))
+    anthropic = person.asked("ANTHROPIC_API_KEY, for")[0]
+    assert "memory.conversation_delta" in anthropic and "memory.tool_delta" in anthropic
+    assert "fictional" not in out
+    # The bundle runs as answered.
+    avatar = load_application(select_configuration("mixed")).avatar
+    tasks = {
+        part: avatar.memory.init_config[part]["provider"]["gateway"]["tasks"]
+        for part in ("conversation", "tool")
+    }
+    assert tasks["conversation"]["memory.conversation_delta"]["provider"] == "anthropic"
+    assert tasks["tool"]["memory.tool_delta"]["model"] == "claude-sonnet-4-5"
+    profiler = avatar.persona.init_config["profiler"]["provider"]["gateway"]["tasks"]
+    assert profiler["persona.profile_delta"]["provider"] == "openrouter"
+    for section in (avatar.memory, avatar.persona):
+        assert section.vdb_config["embedding"]["provider"] == "google"
+    stt = avatar.voice.stt
+    assert (stt.plugin, stt.model, stt.base_url) == (
+        "openai_realtime",
+        "gpt-realtime-whisper",
+        speech,
+    )
+    assert stt.api_key_env == server_key(speech)
+    tts = avatar.voice.tts
+    assert (tts.plugin, tts.speaker, tts.speed, tts.instructions) == ("voiceai", None, 1.0, None)
+
+
+def test_a_capability_switched_off_asks_for_no_model_and_no_key_of_its_own(
+    package: environment.Installation, capsys: pytest.CaptureFixture
+) -> None:
+    """Listed as the installed packages' schemas have them, with the models and keys each uses;
+    switched off by name, ENV memory and tool memory ask for no model, and Google's key, read
+    only for ENV memory, is no longer listed. The bundle is written with both off."""
+    from alphaavatar.host.configs import load_application, select_configuration
+
+    person = Person(("Bundle name", "quiet"), (NEW, "y"), ("Switch which", "environment tool"))
+    with setting_up(package, terminal=True), person.answering():
+        assert main(["setup"]) == 0
+    out = capsys.readouterr().out
+    assert person.rules == []
+    listed = out[out.index("03  Capabilities") : out.index("03  Capabilities   ")]
+    assert "model memory.env_delta: google gemini-2.5-flash · key GOOGLE_API_KEY if set" in listed
+    assert "on   People recognized by their face" in listed  # As its schema has it.
+    assert "off  Memories drawn from the session's audio and video" in listed  # Switched.
+    assert "03  Capabilities   5 on · 2 off" in out
+    assert person.asked("memory.env_delta") == [] and person.asked("memory.tool_delta") == []
+    assert "GOOGLE_API_KEY" not in out[out.index("05  Credentials") :]
+    memory = load_application(select_configuration("quiet")).avatar.memory.init_config
+    assert (memory["environment"]["enabled"], memory["tool"]["enabled"]) == (False, False)
 
 
 def test_a_key_stored_for_one_server_of_ones_own_serves_no_other(
@@ -589,55 +618,51 @@ def test_a_key_stored_for_one_server_of_ones_own_serves_no_other(
 ) -> None:
     from alphaavatar.host.configs import application_paths, load_application, select_configuration
     from alphaavatar.host.configs.credentials import stored_credentials
-    from alphaavatar.host.tools.setup.choices import server_key
 
     a, b = "http://a.invalid:8000/v1", "http://b.invalid:8000/v1"
     prompts: list[str] = []
 
-    def installed(installation, plan, sources, *, check, enable, **kwargs):
-        enable()
-        return installation.environment(plan)
-
-    def setup(name: str, server: str, key: str, *, store: str | None, install: bool = True) -> int:
-        # No voice, no local models; each model from `server`, the conversation's taken for
-        # memory and persona; then the server's key, Google's and LiveKit's (Enter keeps them).
+    def setup(name: str, server: str, key: str, *, store: str | None) -> int:
+        # No voice; the loop's model from `server`, taken for memory and persona; the
+        # embeddings from it too; then the server's key (Enter keeps the others).
+        # RAG reads OpenAI's own key, whatever the tasks' servers: off, the servers' alone.
         person = Person(
-            ("Voice:", "n"),
-            ("Models on this machine", "n"),
+            ("Voice activity detection", "off"),
+            ("Speech recognition", "off"),
+            ("Speech synthesis", "off"),
+            ("RAG", "off"),
             ("Bundle name", name),
-            ("Provider for the conversation", "2"),
-            ("Server URL for the conversation", server),
-            ("Model for the conversation", "chat"),
-            ("Provider for memory", "1"),
-            ("Provider for tool memory", "1"),
-            ("Provider for persona profiles", "1"),
-            ("Provider for embeddings", "3"),
-            ("Model for embeddings", "embed"),
+            (NEW, "y"),
+            ("Provider for loop.init_config.model", "server"),
+            ("Server URL for loop.init_config.model", server),
+            ("Model for loop.init_config.model", "chat"),
+            ("Provider for memory.conversation_delta", "as for"),
+            ("Provider for memory.tool_delta", "as for"),
+            ("Provider for persona.profile_delta", "as for loop"),
+            ("Provider for memory.vdb_config.embedding", "server"),
+            ("Model for memory.vdb_config.embedding", "embed"),
+            ("Provider for persona.vdb_config.embedding", "as for"),
             (server_key(server), key),
             *((("Store ", store),) if store is not None else ()),
-            *((("Install and enable?", "y"),) if install else ()),
         )
-
-        livekit = {
-            "GOOGLE_API_KEY": "google-fictional-0042",
-            "LIVEKIT_URL": "wss://lk.invalid",
-            "LIVEKIT_API_KEY": "k",
-            "LIVEKIT_API_SECRET": "s",
-        }
+        others = {k: v for k, v in CREDENTIALS.items() if k != "OPENAI_API_KEY"}
         with (
-            mock.patch.object(environment.Installation, "running", return_value=package),
-            mock.patch.object(environment, "install", installed),
-            mock.patch("sys.stdin.isatty", return_value=True),
-            # Wide: each question is one prompt, as this test reads them, the parts a server's
-            # key serves included.
-            mock.patch.dict(os.environ, livekit | {"COLUMNS": "1000"}),
+            setting_up(package, terminal=True, environ=others),
+            mock.patch.dict(os.environ),
             person.answering(),
         ):
+            os.environ.pop("OPENAI_API_KEY", None)
             code = main(["setup"])
         prompts.extend(person.prompts)
         assert person.rules == []
-        # The embeddings' server question offered the server typed before.
-        assert person.asked(f"Server URL for embeddings [{server}]: ") != []
+        # The embeddings' server question offered the server typed before; no speech asked,
+        # and nothing goes to OpenAI, so its key is never asked.
+        assert person.asked(f"Server URL for memory.vdb_config.embedding [{server}]: ") != []
+        assert person.asked("voice.") == []
+        assert person.asked("OPENAI_API_KEY") == []
+        # ENV memory's Google key, read only if set (its models take other credentials too):
+        # listed, never asked.
+        assert person.asked("GOOGLE_API_KEY") == []
         return code
 
     def asked(server: str) -> str:
@@ -648,7 +673,7 @@ def test_a_key_stored_for_one_server_of_ones_own_serves_no_other(
     # Another server's key is not this one's, nor is a blank set for it: Enter keeps nothing,
     # and the key is missing.
     with mock.patch.dict(os.environ, {server_key(b): " \t"}):
-        assert setup("second", b, "", store=None, install=False) == 1
+        assert setup("second", b, "", store=None) == 1
     assert "Enter keeps" not in asked(b)
     assert f"Missing credentials: {server_key(b)}" in capsys.readouterr().err
     assert stored_credentials(paths)[server_key(a)] == "key-a"
@@ -673,27 +698,26 @@ def test_a_key_stored_for_one_server_of_ones_own_serves_no_other(
 def test_a_new_bundle_keeps_what_the_current_environment_holds(
     package: environment.Installation, capsys: pytest.CaptureFixture
 ) -> None:
-    current = package.prefix / "envs" / "installed"
-    (current / environment.PLAN_FILE).parent.mkdir(parents=True)
-    os.symlink("envs/installed", package.prefix / "current")
-    installed = {"base": "base-1", "requirements": list(requirements(Selection()))}
-    (current / environment.PLAN_FILE).write_text(json.dumps(installed))
-    from alphaavatar.host.configs import application_paths
-    from alphaavatar.host.configs.template import create_bundle
-
-    remote = Selection(local_models=False)
-    create_bundle(application_paths(), "remote", avatar_id="remote", sections=sections(remote))
-
-    def plan() -> list[str]:
-        assert main(["setup", "remote", "--plan"]) == 0
+    def plan(name: str) -> list[str]:
+        assert main(["setup", name, "--plan"]) == 0
         return json.loads(capsys.readouterr().out)["requirements"]
 
-    with mock.patch.object(environment.Installation, "running", return_value=package):
-        # A bundle with no local model alone would drop the reference's models; they stay.
-        assert plan() == installed["requirements"]
+    init(package, "full")
+    init(package, "remote")
+    edit(profile("remote", "persona"), "init_config", "face", "enabled", value=False)
+    capsys.readouterr()
+    with setting_up(package, terminal=False):
+        full = plan("full")
+        current = package.prefix / "envs" / "installed"
+        (current / environment.PLAN_FILE).parent.mkdir(parents=True)
+        os.symlink("envs/installed", package.prefix / "current")
+        installed_plan = {"base": "base-1", "requirements": full}
+        (current / environment.PLAN_FILE).write_text(json.dumps(installed_plan))
+        # A bundle with no face recognition alone would drop its model; it stays.
+        assert plan("remote") == full
         # An environment over another base is not this version's to keep.
-        (current / environment.PLAN_FILE).write_text(json.dumps(installed | {"base": "base-0"}))
-        assert plan() == list(requirements(remote))
+        (current / environment.PLAN_FILE).write_text(json.dumps(installed_plan | {"base": "b0"}))
+        assert plan("remote") == [r for r in full if r != "alpha-avatar-plugins-persona[face]"]
 
 
 @pytest.mark.parametrize(
@@ -707,7 +731,7 @@ def test_what_ends_enabling_leaves_current_the_bundle_and_credentials_agreeing(
     from alphaavatar.host.configs.credentials import credentials_path
 
     # The base holds everything the plan needs: a real, empty environment installs.
-    path = package.base / "share/alphaavatar/catalog.json"
+    path = package.base / CATALOG
     catalog = json.loads(path.read_text())
     path.write_text(json.dumps(catalog | {"base": sorted(catalog["distributions"])}))
     (package.base / "python/bin").mkdir(parents=True)
@@ -729,16 +753,11 @@ def test_what_ends_enabling_leaves_current_the_bundle_and_credentials_agreeing(
             os.kill(os.getpid(), signal.SIGTERM)
         return written
 
-    person = Person(
-        ("Bundle name", "second"), *TYPED, ("Store ", "y"), ("Install and enable?", "y")
-    )
+    person = Person(("Bundle name", "second"), (NEW, "y"), *TYPED, ("Store ", "y"))
     with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch.object(environment, "check_environment", lambda *args: None),
+        setting_up(package, terminal=True, environ={}, install=environment.install),
         mock.patch.object(os, "replace", replacing),
         mock.patch.object(stored, "write_credentials_locked", writing),
-        mock.patch("sys.stdin.isatty", return_value=True),
-        mock.patch.dict(os.environ),
         person.answering(),
     ):
         assert main(["setup"]) == (0 if then == "OSError" else 128 + signal.SIGTERM)
@@ -753,384 +772,15 @@ def test_what_ends_enabling_leaves_current_the_bundle_and_credentials_agreeing(
     assert 'LIVEKIT_API_SECRET="lk-secret"' in credentials_path(application_paths()).read_text()
 
 
-def enabled(installation, plan, sources, *, check, enable, **kwargs):
-    enable()
-    return installation.environment(plan)
-
-
-def test_each_part_is_asked_its_provider_then_its_model_and_each_key_once(
-    package: environment.Installation, capsys: pytest.CaptureFixture
-) -> None:
-    from alphaavatar.host.configs import load_application, select_configuration
-
-    # Without a terminal to redraw, each list is numbered: answered here by the text of one.
-    person = Person(
-        ("Bundle name", "mixed"),
-        ("Provider for memory", "anthropic"),
-        ("Model for memory", "claude-sonnet-4-5"),
-        ("Provider for tool memory", "as for memory"),
-        ("Provider for persona profiles", "openrouter"),
-        ("Model for persona profiles", "openai/gpt-4.1-mini"),
-        ("Provider for embeddings", "google"),
-        ("Model for embeddings", "text-embedding-004"),
-        ("Provider for speech recognition", "realtime"),
-        ("Model for speech recognition", "gpt-realtime-whisper"),
-        ("Provider for speech synthesis", "voice.ai"),
-        ("Model for speech synthesis", "voiceai-tts-v1"),
-        ("ANTHROPIC_API_KEY, for", "ant-fictional"),
-        ("OPENROUTER_API_KEY, for", "or-fictional"),
-        ("VOICEAI_API_KEY, for", "vai-fictional"),
-        ("Store ", "n"),
-        ("Install and enable?", "y"),
-    )
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch.object(environment, "install", enabled),
-        mock.patch("sys.stdin.isatty", return_value=True),
-        mock.patch.dict(os.environ, CREDENTIALS),
-        person.answering(),
-    ):
-        assert main(["setup"]) == 0
-    out = capsys.readouterr().out
-    assert person.rules == []
-    # The reference's model is offered from its own provider only; from another, none is.
-    assert person.asked("Model for the conversation [gpt-5.6-luna]: ") != []
-    for part in ("memory", "persona profiles", "embeddings", "speech recognition"):
-        assert person.asked(f"Model for {part}: ") != [], part
-    # Voice.ai takes no speed and needs no voice: neither is asked for.
-    assert person.asked("Speed") == [] and person.asked("  Voice [") == []
-    # Each key once, naming every part that reads it.
-    keys = [p.split(",")[0].strip() for p in person.prompts if "_API_KEY, for" in p]
-    assert sorted(keys) == sorted(set(keys)) and "ANTHROPIC_API_KEY" in keys
-    assert person.asked("ANTHROPIC_API_KEY, for memory, tool memory, from Anthropic") != []
-    assert person.asked("GOOGLE_API_KEY, for ENV memory, embeddings, from Google") != []
-    assert "02  Models         OpenAI · Anthropic · Google · OpenRouter · Voice.ai\n" in out
-    # The summary, after the questions and before anything is installed.
-    summary = "      Memory          Anthropic    claude-sonnet-4-5\n"
-    assert out.index("03  Credentials    Ready") < out.index(summary) < out.index("Install and")
-    assert "      Tool memory     Anthropic    claude-sonnet-4-5\n" in out
-    assert "      Persona         OpenRouter   openai/gpt-4.1-mini\n" in out
-    assert "      TTS             voiceai · voiceai-tts-v1 · no instructions\n" in out
-    assert "      Voice / Speed   the model's own · 1.0 (fixed)\n" in out
-    assert "fictional" not in out
-    # The bundle runs as answered.
-    avatar = load_application(select_configuration("mixed")).avatar
-    tasks = {
-        part: avatar.memory.init_config[part]["provider"]["gateway"]["tasks"]
-        for part in ("conversation", "tool")
-    }
-    assert tasks["conversation"]["memory.conversation_delta"]["provider"] == "anthropic"
-    assert tasks["tool"]["memory.tool_delta"]["model"] == "claude-sonnet-4-5"
-    profiler = avatar.persona.init_config["profiler"]["provider"]["gateway"]["tasks"]
-    assert profiler["persona.profile_delta"]["provider"] == "openrouter"
-    assert avatar.memory.vdb_config["embedding"]["provider"] == "google"
-    assert (avatar.voice.stt.plugin, avatar.voice.stt.model) == (
-        "openai_realtime",
-        "gpt-realtime-whisper",
-    )
-    tts = avatar.voice.tts
-    assert (tts.plugin, tts.speaker, tts.speed, tts.instructions) == ("voiceai", None, 1.0, None)
-
-
-def test_an_existing_bundle_s_summary_shows_its_own_settings_before_it_installs(
-    package: environment.Installation, capsys: pytest.CaptureFixture
-) -> None:
-    """An existing bundle, set up on a terminal: its tools on, its conversation on a server of
-    its own whose URL holds a credential, memory's vectors in Qdrant. The summary shows each as
-    set, the server's address without its credential, query or fragment, and the bundle as the
-    default it is already; then the question."""
-    assert main(["config", "init", "tooled", "--avatar-id", "tooled-id"]) == 0
-    capsys.readouterr()
-    # The tools a build's catalog installs, as a release's has them.
-    path = package.base / "share/alphaavatar/catalog.json"
-    catalog = json.loads(path.read_text())
-    for module, name in (("tools.deepresearch", "deepresearch"), ("tools.mcp", "mcp")):
-        need = f"alpha-avatar-plugins-{name}"
-        catalog["requirements"][need] = [need]
-        artifact = {"version": "1", "file": f"{need}.whl", "sha256": "0" * 64, "size": 1}
-        catalog["distributions"][need] = artifact | {"url": None}
-        catalog["plugins"][module] = {"default": need}
-    path.write_text(json.dumps(catalog))
-    tools = profile("tooled", "tools")
-    edit(tools, "deepresearch", "plugin", value="default")
-    edit(tools, "mcp", "enabled", value=True)
-    edit(tools, "mcp", "servers", value={"docs": {"url": "https://mcp.invalid/"}})
-    server = "https://person:hidden-pass@gpu.invalid:8000/v1?token=hidden-token#hidden-part"
-    extra = {"base_url": server, "api_key_env": "MY_GPU_KEY"}
-    edit(profile("tooled", "loop"), "init_config", "model", "extra", value=extra)
-    edit(profile("tooled", "memory"), "vdb_config", "url", value="https://qdrant.invalid:6333")
-    person = Person(("Install and enable?", "y"))
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch.object(environment, "install", enabled),
-        mock.patch("sys.stdin.isatty", return_value=True),
-        mock.patch.dict(os.environ, CREDENTIALS | {"MY_GPU_KEY": "gpu-fictional"}),
-        person.answering(),
-    ):
-        assert main(["setup", "tooled"]) == 0
-    out = capsys.readouterr().out
-    assert person.rules == []
-    summary = out[out.index("04  Install") : out.index("Install and enable?")]
-    for line in (
-        "\n    Configuration\n      Bundle          tooled · already the default\n",
-        "      Avatar ID       tooled-id\n",
-        "      Conversation    Your server  gpt-5.6-luna · https://gpu.invalid:8000/v1\n",
-        "      Vectors         Memory: Qdrant · https://qdrant.invalid:6333\n"
-        "                      Persona: LanceDB · Avatar workspace\n",
-        "      Tools           DeepResearch (default) · MCP (default, 1 server)\n",
-    ):
-        assert line in summary, line
-    assert "hidden" not in out and "None enabled" not in summary
-
-
-def _summary_of(
-    package,
-    capsys,
-    name: str,
-    *edits: tuple[str, tuple[str, ...], object],
-    environ: dict[str, str] | None = None,
-) -> str:
-    """The install summary of the bundle ``name``, config init's with ``edits`` (a section,
-    the keys to a setting, its value) made as a person makes them, set up on a terminal with
-    ``environ`` beside the credentials."""
-    assert main(["config", "init", name, "--avatar-id", name]) == 0
-    capsys.readouterr()
-    for section, keys, value in edits:
-        edit(profile(name, section), *keys, value=value)
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch.object(environment, "install", enabled),
-        mock.patch("sys.stdin.isatty", return_value=True),
-        mock.patch.dict(os.environ, CREDENTIALS | (environ or {})),
-        Person(("Install and enable?", "y")).answering(),
-    ):
-        assert main(["setup", name]) == 0
-    out = capsys.readouterr().out
-    return out[out.index("04  Install") : out.index("Install and enable?")]
-
-
-ANTHROPIC = {"provider": "anthropic", "model": "claude-sonnet-4-5"}
-CONVERSATION = ("init_config", "conversation", "provider")
-PROFILER = ("init_config", "profiler", "provider")
-
-
-@pytest.mark.parametrize("default", ["kept", "deleted"])
-def test_an_existing_bundle_s_summary_shows_the_task_each_processor_selects(
-    default: str, package: environment.Installation, capsys: pytest.CaptureFixture
-) -> None:
-    """Memory's conversation and persona's profiler naming tasks of their own, beside the
-    default ones or in their place: the summary shows the models those tasks name, as start
-    runs them, never the default tasks'."""
-    tasks = {"my.memory": ANTHROPIC}
-    profiles = {"my.profile": {"provider": "google", "model": "gemini-2.5-flash"}}
-    if default == "kept":
-        tasks |= {"memory.conversation_delta": {"provider": "openai", "model": "gpt-4o"}}
-        profiles |= {"persona.profile_delta": {"provider": "openai", "model": "gpt-4o"}}
-    summary = _summary_of(
-        package,
-        capsys,
-        "tasked",
-        ("memory", (*CONVERSATION, "task"), "my.memory"),
-        ("memory", (*CONVERSATION, "gateway", "tasks"), tasks),
-        ("persona", (*PROFILER, "profile_delta_task"), "my.profile"),
-        ("persona", (*PROFILER, "gateway", "tasks"), profiles),
-    )
-    assert "      Memory          Anthropic    claude-sonnet-4-5\n" in summary
-    assert "      Persona         Google       gemini-2.5-flash\n" in summary
-    assert "      Tool memory     OpenAI       gpt-4o\n" in summary  # As its own task names.
-
-
-@pytest.mark.parametrize(
-    ("section", "processor", "label"),
-    [
-        ("memory", "conversation", "Memory"),
-        ("memory", "tool", "Tool memory"),
-        ("persona", "profiler", "Persona"),
-    ],
-)
-def test_an_existing_bundle_s_summary_shows_a_processor_switched_off_as_off(
-    section: str,
-    processor: str,
-    label: str,
-    package: environment.Installation,
-    capsys: pytest.CaptureFixture,
-) -> None:
-    """A processor switched off runs no model: shown off, with the model its settings keep
-    for it; its settings as they were."""
-    summary = _summary_of(
-        package, capsys, "quiet", (section, ("init_config", processor, "enabled"), False)
-    )
-    assert f"      {label.ljust(16)}Off          configured: OpenAI gpt-4o\n" in summary
-    others = {"Memory", "Tool memory", "Persona"} - {label}
-    for other in others:
-        assert f"      {other.ljust(16)}OpenAI       gpt-4o\n" in summary, other
-    path = profile("quiet", section)
-    assert yaml.safe_load(path.read_text())["init_config"][processor]["enabled"] is False
-
-
-@pytest.mark.parametrize("value", ["true", "false"])
-def test_an_existing_bundle_s_switches_read_from_the_environment_are_read_as_start_reads_them(
-    value: str, package: environment.Installation, capsys: pytest.CaptureFixture
-) -> None:
-    """Memory's conversation and ENV memory switched by variables: the strings interpolation
-    leaves read as their plugin's schema reads them, the capability and its model's row
-    agreeing."""
-    on = value == "true"
-    summary = _summary_of(
-        package,
-        capsys,
-        "switched",
-        ("memory", ("init_config", "conversation", "enabled"), "${oc.env:MEMORY_EXTRACTION_ON}"),
-        ("memory", ("init_config", "environment", "enabled"), "${oc.env:ENV_MEMORY_ON}"),
-        environ={"MEMORY_EXTRACTION_ON": value, "ENV_MEMORY_ON": value},
-    )
-    memory = "OpenAI       gpt-4o" if on else "Off          configured: OpenAI gpt-4o"
-    assert f"      Memory          {memory}\n" in summary
-    assert f"      ENV memory      {'On' if on else 'Off'}\n" in summary
-    env = (
-        "Google       gemini-2.5-flash"
-        if on
-        else "Off          configured: Google gemini-2.5-flash"
-    )
-    assert f"      ENV memory      {env}\n" in summary
-
-
-@pytest.mark.parametrize(
-    ("value", "shown"),
-    [
-        (True, "OpenAI       gpt-4o"),
-        (False, "Off          configured: OpenAI gpt-4o"),
-        ("yes", "OpenAI       gpt-4o"),
-        ("off", "Off          configured: OpenAI gpt-4o"),
-        (1, "OpenAI       gpt-4o"),
-        (0, "Off          configured: OpenAI gpt-4o"),
-        ("maybe", "Not told: its switch 'maybe' is not true or false"),
-    ],
-    ids=["true", "false", "yes", "off", "one", "zero", "invalid"],
-)
-def test_an_existing_bundle_s_switch_is_read_in_each_form_its_schema_takes(
-    value: object, shown: str, package: environment.Installation, capsys: pytest.CaptureFixture
-) -> None:
-    """A switch written as a bool, a word or a number reads as the schema reads it; one the
-    schema refuses is said so, never shown off."""
-    summary = _summary_of(
-        package, capsys, "forms", ("memory", ("init_config", "tool", "enabled"), value)
-    )
-    assert f"      Tool memory     {shown}\n" in summary
-
-
-@pytest.mark.parametrize("same", [False, True], ids=["apart", "together"])
-def test_an_existing_bundle_s_summary_shows_each_store_s_embedding(
-    same: bool, package: environment.Installation, capsys: pytest.CaptureFixture
-) -> None:
-    """Memory, persona and MCP each with the embedding its settings name: one row where they
-    are one, else a line each, with the stores that use it."""
-    google = {"provider": "google", "model": "text-embedding-004"}
-    edits = [
-        ("tools", ("mcp", "enabled"), True),
-        ("tools", ("mcp", "servers"), {"docs": {"url": "https://mcp.invalid/"}}),
-    ]
-    if not same:
-        edits.append(("persona", ("vdb_config", "embedding"), google))
-    path = package.base / "share/alphaavatar/catalog.json"
-    catalog = json.loads(path.read_text())
-    need = "alpha-avatar-plugins-mcp"
-    catalog["requirements"][need] = [need]
-    artifact = {"version": "1", "file": f"{need}.whl", "sha256": "0" * 64, "size": 1}
-    catalog["distributions"][need] = artifact | {"url": None}
-    catalog["plugins"]["tools.mcp"] = {"default": need}
-    path.write_text(json.dumps(catalog))
-    summary = _summary_of(package, capsys, "stores", *edits)
-    if same:
-        assert "      Embedding       OpenAI       text-embedding-3-small\n" in summary
-    else:
-        assert (
-            "      Embedding       OpenAI       text-embedding-3-small · memory, MCP\n"
-            "                      Google       text-embedding-004 · persona\n"
-        ) in summary
-
-
-def test_voice_off_asks_nothing_of_speech_and_vectors_in_qdrant_read_its_url(
-    package: environment.Installation, capsys: pytest.CaptureFixture
-) -> None:
-    profiles = Path.home() / ".local/share/alphaavatar/configs/profiles"
-    url = "https://qdrant.invalid:6333"
-
-    def setup(name: str, *typed: tuple[str, str]) -> Person:
-        person = Person(
-            ("Voice:", "n"),
-            ("Vectors for memory and persona", "2"),
-            ("Bundle name", name),
-            *typed,
-            ("Store ", "n"),
-            ("Install and enable?", "y"),
-        )
-        with (
-            mock.patch.object(environment.Installation, "running", return_value=package),
-            mock.patch.object(environment, "install", enabled),
-            mock.patch("sys.stdin.isatty", return_value=True),
-            mock.patch.dict(os.environ, CREDENTIALS),
-            person.answering(),
-        ):
-            os.environ.pop("QDRANT_URL", None)
-            assert main(["setup"]) == 0
-        assert person.rules == []
-        return person
-
-    # Asked with the other credentials, before anything resolves the bundle that reads it.
-    person = setup("vectors", ("QDRANT_URL, for", url))
-    out = capsys.readouterr().out
-    # Step 01's note of the tools: none on, how to switch one on; no fault.
-    assert (
-        "    Tools  None enabled (default)\n"
-        "           Enable DeepResearch or MCP in the tools profile,\n"
-        "           then run: alphaavatar setup <bundle>\n"
-        "           RAG is not available through setup in this release.\n"
-    ) in out
-    # The summary: voice off, so no speech; the vectors in the server the URL names.
-    for line in (
-        "      Voice           Off\n",
-        "      STT             Off\n      TTS             Off\n",
-        "      Vectors         Qdrant · your server, from QDRANT_URL\n",
-        "      Tools           None enabled (default)\n",
-        "                      then run: alphaavatar setup vectors\n",
-    ):
-        assert line in out, line
-    assert "WARN" not in out
-    assert person.asked("for speech") == [] and person.asked("Voice ID") == []
-    assert "Enter keeps" not in person.asked("QDRANT_URL")[0]
-    memory = (profiles / "vectors/plugins/perception/memory.yaml").read_text()
-    assert "  url: ${oc.env:QDRANT_URL}  # Your Qdrant server.\n" in memory
-    assert not [p for p in profiles.rglob("*.yaml") if url in p.read_text()]  # Read, not written.
-    voice = yaml.safe_load((profiles / "vectors/plugins/foundation/voice.yaml").read_text())
-    assert [voice[part]["plugin"] for part in ("vad", "stt", "tts")] == [None, None, None]
-    # Held by the .env file start reads, it is set: Enter keeps it.
-    dotenv = Path("qdrant.env")
-    dotenv.write_text(f"QDRANT_URL={url}\n")
-    with mock.patch.dict(os.environ, {"ENV_FILE": str(dotenv.resolve())}):
-        person = setup("from-file")
-    assert "(set; Enter keeps it)" in person.asked("QDRANT_URL")[0]
-    capsys.readouterr()
-
-
 def test_a_name_a_bundle_has_is_asked_again_and_refused_as_given(
     package: environment.Installation, capsys: pytest.CaptureFixture
 ) -> None:
-    from alphaavatar.host.configs import application_paths
-    from alphaavatar.host.configs.template import create_bundle
-
-    create_bundle(application_paths(), "taken", avatar_id="taken")
+    create(package, "taken")
     before = home_files()
-    person = Person(
-        ("Bundle name", "taken"), ("Bundle name", "fresh"), ("Install and enable?", "n")
-    )
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch("sys.stdin.isatty", return_value=True),
-        mock.patch.dict(os.environ, CREDENTIALS),
-        person.answering(),
-    ):
-        assert main(["setup"]) == 1  # Declined at the end: nothing written.
+    person = Person(("Bundle name", "taken"), ("Bundle name", "fresh"), (NEW, "n"))
+    with setting_up(package, terminal=True):
+        with person.answering():
+            assert main(["setup"]) == 1  # Declined at the end: nothing written.
         assert "Bundle 'taken' exists" in capsys.readouterr().out
         assert person.rules == [] and len(person.asked("Bundle name")) == 2
         assert person.asked("Avatar ID [fresh]: ") != []
@@ -1139,7 +789,7 @@ def test_a_name_a_bundle_has_is_asked_again_and_refused_as_given(
         with given.answering():
             assert main(["setup", "--name", "taken"]) != 0
         assert "Bundle 'taken' exists" in capsys.readouterr().err
-        assert given.asked("Provider for") == []
+        assert given.prompts == []
     assert home_files() == before
 
 
@@ -1149,11 +799,9 @@ def test_a_name_whose_profiles_exist_is_never_written_over_even_shared(
     """Profiles named as a new bundle would name its own, there already and shared by another
     bundle: the name is asked again, or refused as given, before any question about it."""
     from alphaavatar.host.configs import application_paths
-    from alphaavatar.host.configs.template import create_bundle
 
-    paths = application_paths()
-    create_bundle(paths, "keeper", avatar_id="keeper")
-    configs = paths.configs.root
+    configs = application_paths().configs.root
+    create(package, "keeper")
     # The keeper's memory profile moved under "orphan" and named there by its bundle.
     shared = configs / "profiles/orphan/plugins/perception/memory.yaml"
     shared.parent.mkdir(parents=True)
@@ -1163,23 +811,17 @@ def test_a_name_whose_profiles_exist_is_never_written_over_even_shared(
     bundle.write_text(text.replace("memory: keeper/plugins/", "memory: orphan/plugins/"))
     before = {p: p.read_bytes() for p in configs.rglob("*") if p.is_file()}
 
-    person = Person(
-        ("Bundle name", "orphan"), ("Bundle name", "fresh"), ("Install and enable?", "n")
-    )
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch("sys.stdin.isatty", return_value=True),
-        mock.patch.dict(os.environ, CREDENTIALS),
-        person.answering(),
-    ):
-        assert main(["setup"]) == 1
+    person = Person(("Bundle name", "orphan"), ("Bundle name", "fresh"), (NEW, "n"))
+    with setting_up(package, terminal=True):
+        with person.answering():
+            assert main(["setup"]) == 1
         assert f"Profiles named 'orphan' exist: {shared.parents[2]}" in capsys.readouterr().out
         assert person.rules == [] and len(person.asked("Bundle name")) == 2
         given = Person()
         with given.answering():
             assert main(["setup", "--name", "orphan"]) != 0
         assert "Profiles named 'orphan' exist" in capsys.readouterr().err
-        assert given.prompts[-1:] != [] and given.asked("Provider for") == []
+        assert given.prompts == []
     assert {p: p.read_bytes() for p in configs.rglob("*") if p.is_file()} == before
 
 
@@ -1192,17 +834,12 @@ def test_an_existing_bundle_set_up_again_keeps_every_file_as_a_person_left_it(
     configuration stays to the byte, and so do the stored credentials."""
     from alphaavatar.host.configs import application_paths, load_application, select_configuration
     from alphaavatar.host.configs.credentials import credentials_path
-    from alphaavatar.host.configs.template import create_bundle
 
     paths = application_paths()
-    create_bundle(
-        paths,
-        "other",
-        avatar_id="other",
-        make_default=True,
-        credentials={"OPENAI_API_KEY": "sk-stored-for-other"},
+    create(
+        package, "other", make_default=True, credentials={"OPENAI_API_KEY": "sk-stored-for-other"}
     )
-    create_bundle(paths, "mine", avatar_id="mine")
+    create(package, "mine")
     configs = paths.configs.root
     # Edited in place, comments and layout of a person's own; memory is the other bundle's.
     edits = {
@@ -1215,8 +852,8 @@ def test_an_existing_bundle_set_up_again_keeps_every_file_as_a_person_left_it(
             "  speed: 1.3\n\n  # Slower, for me.",
         ),
         "profiles/other/plugins/perception/memory.yaml": (
-            "  environment:\n    enabled: true",
-            "  environment:\n    enabled: false  # Not mine.",
+            "audio and video by a model.\n    enabled: true",
+            "audio and video by a model.\n    enabled: false  # Not mine.",
         ),
         "bundles/mine.yaml": ("memory: mine/plugins/", "memory: other/plugins/"),
     }
@@ -1231,33 +868,25 @@ def test_an_existing_bundle_set_up_again_keeps_every_file_as_a_person_left_it(
     def failed(*args, check, enable, **kwargs):
         raise environment.SetupError("the environment fails its check")
 
-    def installed(installation, plan, sources, *, check, enable, **kwargs):
-        enable()
-        return installation.environment(plan)
-
     def setup(install, answer: str | None) -> int:
         person = Person(*((("Install and enable?", answer),) if answer else ()))
-        with (
-            mock.patch.object(environment.Installation, "running", return_value=package),
-            mock.patch.object(environment, "install", install),
-            mock.patch("sys.stdin.isatty", return_value=True),
-            mock.patch.dict(os.environ, CREDENTIALS),
-            person.answering(),
-        ):
+        with setting_up(package, terminal=True, install=install), person.answering():
             code = main(["setup", "mine"])
         # No questionnaire: only whether to install what the bundle's settings need.
         assert [p.strip() for p in person.prompts] == ["Install and enable? [Y/n]:"]
         return code
 
     assert setup(installed, "n") == 1  # Cancelled.
-    assert "ENV memory off" in capsys.readouterr().out  # Planned from its settings as edited.
     assert setup(failed, "y") == 1  # Failed.
     assert {p: p.read_bytes() for p in configs.rglob("*") if p.is_file()} == files
     assert (paths.settings_file.read_bytes(), credentials_path(paths).read_bytes()) == (
         settings,
         stored,
     )
-    assert setup(installed, "y") == 0  # Enabled.
+    assert setup(installed, "y") == 0  # Enabled, its capabilities and models shown as edited.
+    out = capsys.readouterr().out
+    assert "    loop.init_config.model: OpenAI gpt-4.1\n" in out
+    assert "off  Memories drawn from the session's audio and video by a model" in out
     assert {p: p.read_bytes() for p in configs.rglob("*") if p.is_file()} == files
     assert credentials_path(paths).read_bytes() == stored  # Another bundle's, untouched.
     # Enabled: the default now, everything else as it was; it runs with the edits.
@@ -1269,14 +898,17 @@ def test_an_existing_bundle_set_up_again_keeps_every_file_as_a_person_left_it(
     capsys.readouterr()
 
 
-def _recorded_default(paths, *, named: bool) -> tuple[Path, dict]:
+OPENAI_EMBEDDING = "    provider: openai\n    model: text-embedding-3-small"
+GOOGLE_EMBEDDING = "    provider: google\n    model: text-embedding-004"
+WITH_GOOGLE = CREDENTIALS | {"GOOGLE_API_KEY": "google-fictional-0042"}  # Its embeddings'.
+
+
+def _recorded_default(package, paths, *, named: bool) -> tuple[Path, dict]:
     """The bundle mine, its Avatar's memory table recorded for OpenAI's embedding at the default
     directory, as the version before wrote it, with the settings naming that directory as
     client_path or (``named`` false) naming none; the bundle now naming Google's, and no
     directory."""
-    from alphaavatar.host.configs.template import create_bundle
-
-    create_bundle(paths, "mine", avatar_id="mine")
+    create(package, "mine")
     default = paths.workspace("mine").data.indexes.namespace("memory").backend("lancedb").root
     default.mkdir(parents=True)
     record = {
@@ -1291,27 +923,13 @@ def _recorded_default(paths, *, named: bool) -> tuple[Path, dict]:
     }
     (default / "memory.embedding.json").write_text(json.dumps(record))
     memory = paths.configs.root / "profiles/mine/plugins/perception/memory.yaml"
-    google = "    provider: google\n    model: text-embedding-004"
-    memory.write_text(
-        memory.read_text().replace(
-            "    provider: openai\n    model: text-embedding-3-small", google
-        )
-    )
+    memory.write_text(memory.read_text().replace(OPENAI_EMBEDDING, GOOGLE_EMBEDDING))
     return default, record
 
 
 def _set_up(package: environment.Installation) -> tuple[int, mock.Mock]:
-    def installed(installation, plan, sources, *, check, enable, **kwargs):
-        enable()
-        return installation.environment(plan)
-
     install = mock.Mock(side_effect=installed)
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch.object(environment, "install", install),
-        mock.patch("sys.stdin.isatty", return_value=False),
-        mock.patch.dict(os.environ, CREDENTIALS),
-    ):
+    with setting_up(package, terminal=False, environ=WITH_GOOGLE, install=install):
         return main(["setup", "mine"]), install
 
 
@@ -1323,7 +941,7 @@ def test_setup_reads_the_record_where_start_opens_the_store(
     from alphaavatar.host.configs import application_paths
 
     paths = application_paths()
-    default, record = _recorded_default(paths, named=True)
+    default, record = _recorded_default(package, paths, named=True)
     kept = {p: p.read_bytes() for p in paths.root.rglob("*") if p.is_file()}
     code, install = _set_up(package)
     assert code == 1 and not install.called
@@ -1337,7 +955,7 @@ def test_setup_leaves_a_store_moved_aside_to_itself(package: environment.Install
     from alphaavatar.host.configs import application_paths
 
     paths = application_paths()
-    default, record = _recorded_default(paths, named=False)
+    default, record = _recorded_default(package, paths, named=False)
     backup = default.with_name("lancedb-backup")
     default.rename(backup)
     code, install = _set_up(package)
@@ -1350,13 +968,13 @@ def test_a_bundle_naming_another_embedding_for_the_vectors_its_avatar_keeps_is_r
 ) -> None:
     """The Avatar's memory vectors made with one embedding, its bundle now naming another for
     the same store: setup refuses before anything is installed or asked, and keeps everything;
-    a separate index, another collection name, installs. A new bundle for that Avatar too."""
+    a separate index, another collection name, installs. A new bundle for that Avatar, its
+    embedding chosen once installed, is refused before any credential is asked."""
     from alphaavatar.agents.utils.vdb.space import EmbeddingSpace
     from alphaavatar.host.configs import application_paths
-    from alphaavatar.host.configs.template import create_bundle
 
     paths = application_paths()
-    create_bundle(paths, "mine", avatar_id="mine")
+    create(package, "mine")
     store = paths.workspace("mine").data.indexes.namespace("memory").backend("lancedb").root
     store.mkdir(parents=True)
     small = {"provider": "openai", "model": "text-embedding-3-small"}
@@ -1365,24 +983,11 @@ def test_a_bundle_naming_another_embedding_for_the_vectors_its_avatar_keeps_is_r
     )
     (store / "memory.embedding.json").write_text(json.dumps(record))
     memory = paths.configs.root / "profiles/mine/plugins/perception/memory.yaml"
-    text = memory.read_text()
-    google = "    provider: google\n    model: text-embedding-004"
-    memory.write_text(
-        text.replace("    provider: openai\n    model: text-embedding-3-small", google)
-    )
+    memory.write_text(memory.read_text().replace(OPENAI_EMBEDDING, GOOGLE_EMBEDDING))
     kept = {p: p.read_bytes() for p in paths.root.rglob("*") if p.is_file()}
 
-    def installed(installation, plan, sources, *, check, enable, **kwargs):
-        enable()
-        return installation.environment(plan)
-
     install = mock.Mock(side_effect=installed)
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch.object(environment, "install", install),
-        mock.patch("sys.stdin.isatty", return_value=False),
-        mock.patch.dict(os.environ, CREDENTIALS),
-    ):
+    with setting_up(package, terminal=False, environ=WITH_GOOGLE, install=install):
         assert main(["setup", "mine"]) == 1
         said = capsys.readouterr().err
         assert (
@@ -1406,24 +1011,17 @@ def test_a_bundle_naming_another_embedding_for_the_vectors_its_avatar_keeps_is_r
             assert main(["setup", "mine"]) == 0
     assert json.loads((store / "memory.embedding.json").read_text()) == record
 
-    # A new bundle for the same Avatar, its embeddings from Google: refused before credentials.
     person = Person(
         ("Bundle name", "again"),
         ("Avatar ID", "mine"),
-        ("Provider for embeddings", "google"),
-        ("Model for embeddings", "text-embedding-004"),
+        (NEW, "y"),
+        ("Provider for memory.vdb_config.embedding", "google"),
+        ("Model for memory.vdb_config.embedding", "text-embedding-004"),
     )
-    install.reset_mock()
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch.object(environment, "install", install),
-        mock.patch("sys.stdin.isatty", return_value=True),
-        mock.patch.dict(os.environ, CREDENTIALS),
-        person.answering(),
-    ):
+    with setting_up(package, terminal=True), person.answering():
         assert main(["setup"]) == 1
     assert "holds vectors of openai text-embedding-3-small" in capsys.readouterr().err
-    assert person.rules == [] and person.asked("API_KEY") == [] and not install.called
+    assert person.rules == [] and person.asked("API_KEY") == []
     assert not (paths.configs.root / "bundles/again.yaml").exists()
 
 
@@ -1435,28 +1033,18 @@ def test_a_build_that_is_no_release_needs_its_wheels_named_before_anything_is_as
     with nothing to download, setup goes on. The plan alone needs no wheel."""
     manifest = package.base / "share/alphaavatar/manifest.json"
     manifest.write_text(json.dumps({"id": "base-1", "release": None}))
-    install = mock.Mock(
-        side_effect=lambda installation, plan, *a, enable, **k: (
-            enable(),
-            installation.environment(plan),
-        )[1]
-    )
+    install = mock.Mock(side_effect=installed)
     said = "AlphaAvatar base-1 is not a release, so its own wheels are published nowhere"
-    with (
-        mock.patch.object(environment.Installation, "running", return_value=package),
-        mock.patch.object(environment, "install", install),
-        mock.patch.dict(os.environ, CREDENTIALS),
-    ):
-        asked = Person()
-        with mock.patch("sys.stdin.isatty", return_value=True), asked.answering():
-            assert main(["setup"]) == 1
-        assert said in capsys.readouterr().err and asked.prompts == [] and not install.called
-        assert main(["config", "init", "mine", "--avatar-id", "mine"]) == 0
-        capsys.readouterr()
-        with mock.patch("sys.stdin.isatty", return_value=False):
-            assert main(["setup", "mine"]) == 1
-            assert "`alphaavatar setup --artifacts DIR`" in capsys.readouterr().err
-            assert main(["setup", "mine", "--plan"]) == 0
-            assert main(["setup", "mine", "--artifacts", "/srv/build"]) == 0
-            assert install.call_args.args[2] == environment.Sources("/srv/build", None)
+    asked = Person()
+    with setting_up(package, terminal=True, install=install), asked.answering():
+        assert main(["setup"]) == 1
+    assert said in capsys.readouterr().err and asked.prompts == [] and not install.called
+    init(package, "mine")
+    capsys.readouterr()
+    with setting_up(package, terminal=False, install=install):
+        assert main(["setup", "mine"]) == 1
+        assert "`alphaavatar setup --artifacts DIR`" in capsys.readouterr().err
+        assert main(["setup", "mine", "--plan"]) == 0
+        assert main(["setup", "mine", "--artifacts", "/srv/build"]) == 0
+        assert install.call_args.args[2] == environment.Sources("/srv/build", None)
     assert home_files()  # Enabled: given its wheels, nothing else was needed.

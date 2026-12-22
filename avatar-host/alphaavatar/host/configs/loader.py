@@ -313,16 +313,6 @@ def load_application(
     first from the .env file, then the stored ones, and hidden from logs.
     """
     data, paths = _composed(source, overrides, settings, files)
-
-    duration = os.getenv("ALPHAAVATAR_MAX_SESSION_SECONDS")
-    if duration is not None:
-        host = _mapping(data.get("host", {}))
-        execution = _mapping(host.get("execution", {}))
-        if "max_session_seconds" not in execution:
-            execution["max_session_seconds"] = int(duration)
-        host["execution"] = execution
-        data["host"] = host
-
     if not isinstance(source, ConfigSource):
         source = ConfigSource(Path(source).expanduser().absolute())
     config = validate_application(data, paths=paths, source=source)

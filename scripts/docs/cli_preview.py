@@ -171,7 +171,9 @@ def segments(text: str, palette: dict[str, str]) -> list[tuple[str, str | None, 
 
 
 def colored(text: str, palette: dict[str, str]) -> str:
-    return "".join(span(part, color, bold) for part, color, bold in segments(text, palette))
+    """As the terminal shows it, colors and all; a line's trailing blanks are not part of it."""
+    shown = "".join(span(part, color, bold) for part, color, bold in segments(text, palette))
+    return "\n".join(line.rstrip() for line in shown.split("\n"))
 
 
 def plain(text: str, palette: dict[str, str]) -> str:

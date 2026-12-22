@@ -45,7 +45,7 @@ class ConsolidationConfig(BaseModel):
         ),
     )
     item_ops: list[ItemOp] = Field(default_factory=lambda: [ItemOp.ADD])
-    candidate_source: CandidateSource = CandidateSource.CONSOLIDATED_LOOKUP
+    candidate_source: CandidateSource = CandidateSource.UNION
     similarity_threshold: float = Field(
         default=0.4,
         ge=0.0,

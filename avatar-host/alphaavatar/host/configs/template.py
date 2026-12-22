@@ -11,44 +11,36 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The default bundle and its layered profiles, which a person edits, then loads like any other.
+"""The bundle and its layered profiles, which a person edits, then loads like any other.
 
-The profiles are the reference configuration (``examples/agent_configs/roles/demo.yaml``) with
-every public setting written out, its schema's default where the reference names none, and
-no tool on; they ship in this package as files, one per profile, comments and all.
+Each profile is written out in full from the schemas its settings belong to: the Avatar's
+sections from Agents, the Host's from the Host, each selected implementation's own settings
+from its installed package. Every value is its schema's default unless given; every
+description is a comment. Setup writes its bundles the same way.
 """
 
 from __future__ import annotations
 
 import errno
-import json
 import os
-import re
-from pathlib import Path
-from typing import TYPE_CHECKING, Any
+import textwrap
+from typing import TYPE_CHECKING, Any, get_args
 
 from .bundles import LAYERS, bundle_path, check_bundle_name, check_inside, read_settings
 from .schemas import CreatedBundle
 from .settings import commit_default, create_directories
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Mapping
+    from pathlib import Path
+
+    from pydantic import BaseModel
 
     from alphaavatar.host.workspace import ApplicationPaths
 
-    from .schemas import Change
-
-# Credentials stay in the environment (or the .env file named by ENV_FILE), never in the files.
-REQUIRED_ENVIRONMENT = (
-    ("OPENAI_API_KEY", "model, speech, embedding and memory/persona providers"),
-    ("GOOGLE_API_KEY", "ENV memory (memory.init_config.environment), from Google's Gemini"),
-    ("LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET", "session transport (host.rtc)"),
-)
-
 _BUNDLE = """\
-# AlphaAvatar bundle {name}, created by `alphaavatar config init`.
-# Never write credentials here. Before `alphaavatar start`, set in the environment or .env:
-{environment}
+# AlphaAvatar bundle {name}. Never write credentials here: set them in the environment or
+# .env, or let `alphaavatar setup {name}` store those its parts read.
 #   start:                    alphaavatar dev {name}
 #   check without starting:   alphaavatar config check {name}
 # Each profiles entry is configs/profiles/<entry>.yaml in this application home and may be
@@ -57,189 +49,232 @@ _BUNDLE = """\
 # The application home (per platform, or ALPHAAVATAR_HOME) holds this file, so do not set
 # application.home here.
 
-avatar:
-  id: {avatar_id}
-  name: AlphaAvatar
-  timezone: null  # IANA zone the Avatar tells times in, such as Asia/Shanghai; null: none set
-
-  introduction: >
-    You are AlphaAvatar, a real-time multimodal personal assistant. You can listen,
-    see and speak with the people you help, remember what matters to each of them
-    across conversations, and recognize them when they return. Be genuinely useful
-    in everyday life: answer questions, help people think things through, and notice
-    what is happening around you when it is relevant. Be honest about what you know
-    and what you are unsure of, and keep what each person shares with you private to them.
+{avatar}
 
 profiles:
 {profiles}
 """
 
 _PROFILE = """\
-# AlphaAvatar {section} profile, created by `alphaavatar config init`. Bundles reference it as
-# {reference}. Every setting is written out; edit any, then `alphaavatar config check`.
-# Never write credentials here; the bundle lists the environment it needs.
+# AlphaAvatar {section} profile. Bundles reference it as {reference}.
+# Every setting is written out as its schema gives it; edit any, then `alphaavatar config check`.
+# Never write credentials here.
 
 {body}"""
 
-TEMPLATES = Path(__file__).with_name("templates")
+WIDTH = 100  # Comments wrap within it.
 
 
-def _template(section: str) -> Path:
-    """Where a section's default profile ships: the plugins' by their layer, the rest on top."""
-    layer = LAYERS[section]
-    return TEMPLATES / (layer if layer.startswith("plugins/") else "") / f"{section}.yaml"
+def _model(annotation: Any) -> type[BaseModel] | None:
+    """The settings model a field holds, alone or in a union with None."""
+    from pydantic import BaseModel
+
+    for candidate in (annotation, *get_args(annotation)):
+        if isinstance(candidate, type) and issubclass(candidate, BaseModel):
+            return candidate
+    return None
 
 
-# The default profiles, one section each, by layer; `alphaavatar setup` starts from them and
-# changes the settings its choices change, in place.
-SECTIONS = {section: _template(section).read_text("utf-8") for section in LAYERS}
+def _schema(model: type[BaseModel]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A schema's settings in full as its defaults give them, as JSON reads them, and each
+    one's description with its own settings' descriptions. A nested schema is read, never
+    made: making one may read the environment, whose values are no defaults to write."""
+    from pydantic import TypeAdapter
+    from pydantic_core import PydanticUndefined
 
-# A setting's line in a profile: its indentation, key, and what follows the colon.
-_SETTING = re.compile(r"^( *)([A-Za-z0-9_.\-]+):(?=\s|$)(.*)$")
+    values: dict[str, Any] = {}
+    notes: dict[str, Any] = {}
+    for name, field in model.model_fields.items():
+        nested, inner = _model(field.annotation), {}
+        if nested is not None and field.default_factory is nested:
+            value, inner = _schema(nested)
+        elif field.default_factory is not None:
+            value = field.default_factory()  # type: ignore[call-arg]
+        elif field.default is not PydanticUndefined:
+            value = field.default
+        else:
+            value = None  # Required: what is given takes its place.
 
-
-def _setting(line: str) -> tuple[int, str, str] | None:
-    found = _SETTING.match(line)
-    return (len(found[1]), found[2], found[3]) if found else None
-
-
-def _end(lines: list[str], index: int) -> int:
-    """Where the setting on ``index`` ends: after its last more indented line, blank lines and
-    comments that follow it not included."""
-    indent, end = _setting(lines[index])[0], index + 1
-    for at in range(index + 1, len(lines)):
-        line = lines[at]
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        if len(line) - len(line.lstrip(" ")) <= indent:
-            break
-
-        end = at + 1
-    return end
+        values[name] = TypeAdapter(Any).dump_python(value, mode="json")
+        notes[name] = (field.description, inner)
+    return values, notes
 
 
-def _find(lines: list[str], path: Sequence[str]) -> int | None:
-    start, stop, indent, found = 0, len(lines), 0, None
-    for key in path:
-        found, at = None, start
-        while at < stop:
-            setting = _setting(lines[at])
-            if setting is not None and setting[0] == indent:
-                if setting[1] == key:
-                    found = at
-                    break
+def _merged(values: Mapping[str, Any], given: Mapping[str, Any]) -> dict[str, Any]:
+    """``values`` with ``given`` in place: a mapping given where one is merged into it."""
+    from pydantic import TypeAdapter
 
-                at = _end(lines, at)
+    merged = dict(values)
+    for key, value in given.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict) and merged[key]:
+            merged[key] = _merged(merged[key], value)
+        else:
+            merged[key] = TypeAdapter(Any).dump_python(value, mode="json")
+    return merged
+
+
+def _implementation(location: str, name: Any) -> type[BaseModel] | None:
+    """The settings schema of the implementation a setting selects, if its package is installed
+    and it has one."""
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.runtime.plugin import PluginError, resolve_plugin
+
+    if not isinstance(name, str):
+        return None
+    try:
+        made = resolve_plugin(AvatarConfig.selections()[location], name).factory.settings({})
+    except (PluginError, ValueError):  # Not installed, or its settings need what is given.
+        return None
+    return type(made) if made is not None else None
+
+
+def section_settings(
+    section: str, given: Mapping[str, Any] | None = None
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A section's settings in full, and their descriptions: its schema's defaults with
+    ``given`` in place, and the settings of each implementation it selects (``init_config``)
+    as that implementation's own schema gives them, where its package is installed."""
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.host.service.application.host_config import HostConfig
+    from alphaavatar.host.service.sessions.factory import session_settings
+
+    model = (
+        HostConfig if section == "host" else _model(AvatarConfig.model_fields[section].annotation)
+    )
+    assert model is not None
+    values, notes = _schema(model)
+    values = _merged(values, given or {})
+
+    # Each implementation's own settings, where they sit beside the setting selecting it.
+    if section == "host":
+        places = {("rtc",): session_settings(values["rtc"]["backend"])}
+    else:
+        places = {}
+        for location in AvatarConfig.selections():
+            *where, _ = location.split(".")
+            if where[0] != section:
                 continue
+            owner: Any = values
+            for key in where[1:]:
+                owner = owner[key]
+            if "init_config" in owner:
+                if (found := _implementation(location, owner.get("plugin"))) is not None:
+                    places[tuple(where[1:])] = found
 
-            at += 1
-        if found is None:
-            return None
-
-        start, stop, indent = found + 1, _end(lines, found), indent + 2
-    return found
+    for where, found in places.items():
+        owner, described = values, notes
+        for key in where:
+            owner, described = owner[key], described[key][1]
+        written = owner.get("init_config") or {}
+        settings, explained = _schema(found)
+        owner["init_config"] = _merged(settings, written)
+        described["init_config"] = (described["init_config"][0], explained)
+    return values, notes
 
 
 def _scalar(value: Any) -> str:
     import yaml
 
-    return yaml.safe_dump(value, default_flow_style=True, width=1 << 20).split("\n...")[0].strip()
+    dumped = yaml.safe_dump(value, default_flow_style=True, width=1 << 20, allow_unicode=True)
+    return dumped.split("\n...")[0].strip()
 
 
-def _lines(key: str, value: Any, indent: int, comment: str) -> list[str]:
-    """A setting as the profiles write one: a mapping as a block, anything else on its line."""
-    if isinstance(value, dict) and value:
-        children = [line for k, v in value.items() for line in _lines(k, v, indent + 2, "")]
-        return [f"{' ' * indent}{key}:{comment}", *children]
-    return [f"{' ' * indent}{key}: {_scalar(value)}{comment}"]
-
-
-def change_profile(text: str, changes: Sequence[Change]) -> str:
-    """The profile with each change made where its setting is: every other line, comment and
-    blank line as it was. The result is checked against the same changes made to its data."""
+def _folded(key: str, value: str, indent: int) -> list[str] | None:
+    """A long text as a folded block, if it reads back the same."""
     import yaml
 
-    lines = text.splitlines()
-    for change in changes:
-        *parents, key = change.path
-        at = _find(lines, change.path)
-        if at is not None:
-            indent, _, rest = _setting(lines[at])
-            comment = re.search(r"\s+#.*$", rest)
-            kept = f"  # {change.note}" if change.note else (comment[0] if comment else "")
-            lines[at : _end(lines, at)] = _lines(key, change.value, indent, kept)
-            continue
+    if len(value) <= 60 or "\n" in value.rstrip("\n"):
+        return None
+    pad = " " * (indent + 2)
+    lines = textwrap.wrap(value.rstrip("\n"), WIDTH - indent - 2)
+    block = [f"{' ' * indent}{key}: {'>' if value.endswith(chr(10)) else '>-'}"]
+    block += [pad + line for line in lines]
+    return block if yaml.safe_load("\n".join(block) + "\n") == {key: value} else None
 
-        parent = _find(lines, parents)
-        if parent is None:
-            raise KeyError(f"No setting {'.'.join(parents)} to add {key} under")
 
-        sibling = _find(lines, (*parents, change.after)) if change.after else None
-        where = _end(lines, sibling if sibling is not None else parent)
-        note = f"  # {change.note}" if change.note else ""
-        lines[where:where] = _lines(key, change.value, len(parents) * 2, note)
-    result = "\n".join(lines) + "\n"
+def _written(values: Mapping[str, Any], notes: Mapping[str, Any], indent: int) -> list[str]:
+    """Settings as profiles write them: each description above its setting, a mapping as a
+    block, a long text folded, anything else on its line; top-level settings apart."""
+    lines: list[str] = []
+    for key, value in values.items():
+        description, inner = notes.get(key, (None, {}))
+        if indent == 0 and lines:
+            lines.append("")
 
-    expected = yaml.safe_load(text)
-    for change in changes:
-        *parents, key = change.path
-        target = expected
-        for part in parents:
-            target = target[part]
-        target[key] = change.value
+        pad = " " * indent
+        lines += [
+            pad + "# " + line for line in textwrap.wrap(description or "", WIDTH - indent - 2)
+        ]
+        name = _scalar(key)
+        if isinstance(value, dict) and value:
+            lines += [f"{pad}{name}:", *_written(value, inner, indent + 2)]
+        elif isinstance(value, str) and (folded := _folded(name, value, indent)) is not None:
+            lines += folded
+        else:
+            lines.append(f"{pad}{name}: {_scalar(value)}")
+    return lines
 
-    if yaml.safe_load(result) != expected:
-        raise ValueError(f"Changing {[c.path for c in changes]} would not keep the profile intact")
-    return result
+
+def written(values: Mapping[str, Any], notes: Mapping[str, Any]) -> str:
+    """Settings as a profile's YAML, checked to read back as they are."""
+    import yaml
+
+    text = "\n".join(_written(values, notes, 0)) + "\n"
+    if yaml.safe_load(text) != values:
+        raise ValueError("The settings would not read back from their profile unchanged")
+    return text
+
+
+def bundle_settings(
+    avatar_id: str, given: Mapping[str, Mapping[str, Any]] | None = None
+) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
+    """A new bundle's settings and their descriptions, by section, the Avatar's identity
+    (``avatar``) first: each section as ``section_settings`` writes it, ``given`` (by section)
+    in place of its defaults."""
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.configs.avatar_info_config import AvatarInfoConfig
+
+    given = dict(given or {})
+    if unknown := set(given) - {*LAYERS, "avatar"}:
+        raise ValueError(f"Unknown sections: {', '.join(sorted(unknown))}")
+
+    # Validate the identifier itself: YAML would fold line breaks such as U+0085 into spaces.
+    AvatarConfig.model_validate({"avatar": {"id": avatar_id}})
+    avatar, notes = _schema(AvatarInfoConfig)
+    avatar = _merged(avatar, {**given.get("avatar", {}), "id": avatar_id})
+    sections = {section: section_settings(section, given.get(section)) for section in LAYERS}
+    return {"avatar": (avatar, notes), **sections}
 
 
 def render_bundle(
-    name: str,
-    avatar_id: str,
-    *,
-    sections: Mapping[str, str] | None = None,
-    environment: Sequence[tuple[str, str]] = REQUIRED_ENVIRONMENT,
+    name: str, avatar_id: str, given: Mapping[str, Mapping[str, Any]] | None = None
 ) -> dict[str, str]:
-    """Bundle and profile texts by path under ``configs``, validated before any file exists.
-
-    ``sections`` replace the template's bodies of those sections; ``environment`` lists the
-    variables the bundle's header names.
-    """
-    import yaml
-
+    """Bundle and profile texts by path under ``configs``, validated before any file exists:
+    the settings ``bundle_settings`` gives."""
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.host.service.application.host_config import HostConfig
 
     check_bundle_name(name)
-    bodies = SECTIONS | dict(sections or {})
-    if set(bodies) != set(SECTIONS):
-        raise ValueError(f"Unknown sections: {', '.join(sorted(set(bodies) - set(SECTIONS)))}")
-
-    names = {section: f"{name}/{LAYERS[section]}/{section}" for section in bodies}
-
-    # Validate the identifier itself: YAML would fold line breaks such as U+0085 into spaces.
-    AvatarConfig.model_validate({"avatar": {"id": avatar_id}})
-
+    sections = bundle_settings(avatar_id, given)
+    avatar, notes = sections.pop("avatar")
+    names = {section: f"{name}/{LAYERS[section]}/{section}" for section in sections}
     texts = {
         f"bundles/{name}.yaml": _BUNDLE.format(
             name=name,
-            # A JSON string is a valid double-quoted YAML scalar for any accepted identifier.
-            avatar_id=json.dumps(avatar_id, ensure_ascii=False),
-            environment="\n".join(f"#   {key:<50} {use}" for key, use in environment),
+            avatar=written({"avatar": avatar}, {"avatar": (None, notes)}).rstrip("\n"),
             profiles="\n".join(f"  {section}: {reference}" for section, reference in names.items()),
         )
     }
     texts |= {
         f"profiles/{names[section]}.yaml": _PROFILE.format(
-            section=section, reference=names[section], body=body
+            section=section, reference=names[section], body=written(*found)
         )
-        for section, body in bodies.items()
+        for section, found in sections.items()
     }
 
-    bundle = yaml.safe_load(texts[f"bundles/{name}.yaml"])
-    bundle |= {section: yaml.safe_load(body) for section, body in bodies.items()}
-    HostConfig.model_validate(bundle.pop("host"))
-    rendered = AvatarConfig.model_validate({k: v for k, v in bundle.items() if k != "profiles"})
+    values = {section: found[0] for section, found in sections.items()}
+    HostConfig.model_validate(values.pop("host"))
+    rendered = AvatarConfig.model_validate({"avatar": avatar, **values})
     if rendered.avatar.id != avatar_id:
         raise ValueError("The Avatar ID would not survive the configuration file unchanged")
     return texts
@@ -259,12 +294,14 @@ def create_bundle(
     name: str,
     *,
     avatar_id: str,
-    sections: Mapping[str, str] | None = None,
-    environment: Sequence[tuple[str, str]] = REQUIRED_ENVIRONMENT,
+    given: Mapping[str, Mapping[str, Any]] | None = None,
+    texts: Mapping[str, str] | None = None,
     make_default: bool = False,
     credentials: Mapping[str, str] | None = None,
 ) -> CreatedBundle:
-    """Create the bundle and its profiles, then the default; never overwrite existing files.
+    """Create the bundle and its profiles as ``render_bundle`` writes them (``given`` in place of
+    their defaults), or ``texts`` it wrote elsewhere (setup's, where the plugins are installed),
+    then the default; never overwrite existing files.
 
     ``credentials`` are stored with the default it becomes (``make_default``): one settings
     replacement commits both.
@@ -278,7 +315,7 @@ def create_bundle(
     if credentials and not make_default:
         raise ValueError("Credentials are stored with the default they belong to")
 
-    texts = render_bundle(name, avatar_id, sections=sections, environment=environment)
+    texts = dict(texts) if texts is not None else render_bundle(name, avatar_id, given)
     read_settings(paths)  # Unreadable settings refuse before any file exists.
     targets = {paths.configs.root / relative: text for relative, text in texts.items()}
     bundle, *profiles = targets

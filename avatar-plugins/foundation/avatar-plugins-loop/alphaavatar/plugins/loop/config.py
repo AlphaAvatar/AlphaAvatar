@@ -40,8 +40,18 @@ class ReasoningConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     default_effort: ReasoningEffort | None = "none"
-    supported_efforts: tuple[ReasoningEffort, ...] = ("none",)
-    difficulty_efforts: dict[QueryDifficulty, ReasoningEffort] = Field(default_factory=dict)
+    supported_efforts: tuple[ReasoningEffort, ...] = (
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+    )
+    # Used only when a trusted caller supplies query_difficulty; no classifier is installed.
+    difficulty_efforts: dict[QueryDifficulty, ReasoningEffort] = Field(
+        default_factory=lambda: {"simple": "none", "moderate": "low", "complex": "medium"}
+    )
 
     @model_validator(mode="after")
     def validate_profile(self) -> ReasoningConfig:
@@ -72,7 +82,11 @@ class RealtimeLoopConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     # model configuration
-    model: ProviderTaskConfig
+    model: ProviderTaskConfig = Field(
+        default_factory=lambda: ProviderTaskConfig(
+            backend="openai", provider="openai", model="gpt-5.6-luna", temperature=None
+        )
+    )
     trace: ProviderTraceConfig = Field(default_factory=ProviderTraceConfig)
     reasoning: ReasoningConfig = Field(default_factory=ReasoningConfig)
 

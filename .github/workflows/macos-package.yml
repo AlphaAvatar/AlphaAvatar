@@ -68,7 +68,7 @@ jobs:
           pnpm build:web
       - name: uv
         run: |
-          python3 -m pip install --user --break-system-packages uv==0.10.0
+          python3 -m pip install --user --break-system-packages uv==0.14.0
           echo "$(python3 -m site --user-base)/bin" >> "$GITHUB_PATH"
       - name: HostCore's tests
         run: swift test --package-path packaging/macos/AlphaAvatar

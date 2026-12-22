@@ -40,7 +40,7 @@ external tool effects or replace a workspace backup.
 
 ### Repeatable checks without loading models
 
-Use the committed lock with uv 0.10.0 or newer. CI uses uv 0.10.0. Quality tools have their
+Use the committed lock with uv 0.14.0 or newer. CI uses uv 0.14.0. Quality tools have their
 own environment so checking code does not uninstall or replace runtime dependencies:
 
 ```bash

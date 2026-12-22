@@ -74,6 +74,34 @@ MCP owns native MCP client sessions in its isolated runner. One async task enter
 
 A configuration selects each implementation by capability type and name: `voice.stt.plugin: openai_segment` selects `voice.stt` `openai_segment`. An installed package declares it as an entry point in the group `alphaavatar.<type>` under that name, naming its `AvatarModulePlugin` class; built-in plugins are declared the same way in their `pyproject.toml`, and no package is imported to find them. The factory validates its `init_config` (`settings`) and names the inference runners it uses (`inference_runners`); `config check`, Doctor and start resolve the selections, then plan workers from those runners, all before a session starts. A missing, duplicated or unloadable implementation fails at the setting that selects it. Factories create configured instances and own no execution-specific state.
 
+A factory also says what its implementation reads, for setup and for the check before start: `credentials(section)` names the variables its settings make it read (the `api_key_env` they name, else its own default), and a provider backend's `providers(task)` lists the providers its tasks may name, each with the variable its key is read from, whether it works without one, the one read in its place and whether a server of one's own can stand in for it. Each backend lists its own. The Host gathers them; it keeps no list of its own.
+
+### Settings setup asks
+
+`alphaavatar setup` asks a person for a setting only where its field carries one of the marks in `alphaavatar.agents.configs.setup_marks` as its `json_schema_extra`; Setup keeps no list, so marking a field is all a plugin does, and an unmarked one keeps its schema's default without a question:
+
+| Mark | Asked | Example |
+| --- | --- | --- |
+| `SWITCH` | Whether the capability is on, at 03 Capabilities, its schema's value first. Off, the provider tasks under it ask no model and its credentials are not asked | `enabled` of Memory's `environment` |
+| `ASKED` | Its value, at 04 Models; its default offered for the default implementation alone; Enter leaves it unset where the schema takes it without one | speech's `model` and `speaker` |
+| `SERVER` | Whether a server of one's own serves it, at 04 Models, then its URL; the key is read from a variable named after that URL | speech's `base_url` |
+
+```python
+from pydantic import BaseModel, Field
+
+from alphaavatar.agents.configs.setup_marks import SWITCH
+
+
+class EnvironmentConfig(BaseModel):
+    enabled: bool = Field(
+        default=True,
+        description="Memories drawn from the session's audio and video by a model.",
+        json_schema_extra=SWITCH,
+    )
+```
+
+The field's `description` is what Setup and the App show for it, and what the profile writes above it. Mark a switch a person needs to choose, because the capability calls a model with a cost or a credential, runs a model on the machine, or sends what is seen or heard: never one that tunes behavior, one another capability cannot do without, or a diagnostic such as `trace.enabled`. A part a person decides by selecting it or not (`plugin: null`) needs no `enabled` of its own.
+
 `alphaavatar.core.lifecycle.LifecycleComponent` defines `on_start()` and `on_stop()`. `LifecycleGroup` owns ordered startup phases, parallel independent components within a phase, and reverse-phase cleanup. Cleanup also covers partial and unstarted initialization. Repeated close requests share owned work, and a closed instance is not restarted.
 
 Processor interfaces can retain their own `start()` / `stop()` methods and meaningful finalization arguments. Memory and Persona keep their business-specific record draining and persistence in their runtimes; those responsibilities do not belong in Core.

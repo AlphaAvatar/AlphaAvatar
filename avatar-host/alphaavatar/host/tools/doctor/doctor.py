@@ -51,24 +51,8 @@ if TYPE_CHECKING:
     from .schemas import Plan
 
 MIN_FREE_BYTES = 1 << 30  # Less leaves little room for models, caches and Avatar data.
-# The plugins and provider backends this release ships, whose reach Doctor knows. Any other
-# name is a custom plugin: what it reaches cannot be confirmed, so it needs authorization.
-_BUILT_IN = {
-    "loop": ("realtime",),
-    "context": ("default",),
-    "router": ("default",),
-    "status": ("default",),
-    "voice.vad": ("silero",),
-    "voice.stt": ("openai_realtime", "openai_segment"),
-    "voice.tts": ("openai", "voiceai"),
-    "memory": ("default",),
-    "persona": ("default",),
-    "character": ("airi",),
-    "tools.deepresearch": ("default",),
-    "tools.rag": ("default",),
-    "tools.mcp": ("default",),
-    "provider backend": ("langchain", "openai"),
-}
+# This release's distributions share the Host's prefix: their plugins' reach Doctor knows.
+_SHIPPED = HOST.rpartition("-")[0] + "-"
 
 
 ROUNDS = 5  # Each scenario's runs by default, each in a session of its own
@@ -591,13 +575,17 @@ def _external(config: ApplicationConfig) -> list[tuple[str, ServiceKind]]:
     Kinds tell the diagnostic session which stage shows a service answered: model, stt, tts,
     qdrant, tools, mcp, or custom for a plugin whose reach is unknown.
     """
+    from packaging.utils import canonicalize_name
+
     from alphaavatar.agents.runtime.plugin import AvatarModule, resolve_plugins
     from alphaavatar.agents.utils.vdb.backend import vdb_backend
+    from alphaavatar.host.configs.capabilities import offered
 
     avatar = config.avatar
     services = []
     providers = (AvatarModule.PROVIDER_LLM, AvatarModule.PROVIDER_EMBEDDING)
-    plugins = resolve_plugins(avatar).plugins.values()
+    selection = resolve_plugins(avatar)
+    plugins = selection.plugins.values()
     backends = sorted({plugin.name for plugin in plugins if plugin.module in providers})
     if backends:
         services.append((f"model providers ({', '.join(backends)})", ServiceKind.MODEL))
@@ -609,35 +597,25 @@ def _external(config: ApplicationConfig) -> list[tuple[str, ServiceKind]]:
         services.append((f"speech synthesis ({voice.tts.plugin})", ServiceKind.TTS))
 
     mcp = avatar.tools.mcp
-    stores = [avatar.memory, avatar.persona] + ([mcp] if mcp.enabled and mcp.plugin else [])
+    stores = [avatar.memory, avatar.persona] + ([mcp] if mcp.plugin else [])
     if any(s.plugin == "default" and vdb_backend(s.vdb_config) == "qdrant" for s in stores):
         services.append(("Qdrant", ServiceKind.QDRANT))
     if tools := [name for name in ("deepresearch", "rag") if getattr(avatar.tools, name).plugin]:
         services.append((f"tool services ({', '.join(tools)})", ServiceKind.TOOLS))
-    if mcp.enabled and mcp.plugin is not None:
+    if mcp.plugin is not None:
         count = len(mcp.servers)
         services.append((f"{count} MCP server{'' if count == 1 else 's'}", ServiceKind.MCP))
 
-    # A plugin or provider backend this release does not ship: what it reaches is unknown.
-    chosen = {
-        "loop": avatar.loop.plugin,
-        "context": avatar.context.plugin,
-        "router": avatar.router.plugin,
-        "status": avatar.status.plugin if avatar.status.enabled else None,
-        "voice.vad": voice.vad.plugin,
-        "voice.stt": voice.stt.plugin,
-        "voice.tts": voice.tts.plugin,
-        "memory": avatar.memory.plugin,
-        "persona": avatar.persona.plugin,
-        "character": avatar.character.plugin,
-        "tools.deepresearch": avatar.tools.deepresearch.plugin,
-        "tools.rag": avatar.tools.rag.plugin,
-        "tools.mcp": mcp.plugin if mcp.enabled else None,
-    }
-    custom = [(part, name) for part, name in chosen.items() if name is not None]
-    custom += [("provider backend", name) for name in backends]
-    for part, name in custom:
-        if name not in _BUILT_IN[part]:
+    # A plugin or provider backend this release does not ship, by the package declaring it
+    # (one not installed, by its catalog offering it): what it reaches is unknown.
+    catalog = offered() or {}
+    for location, (module, name) in selection.selected.items():
+        found = selection.plugins.get(location) or selection.problems.get(location)
+        distribution = getattr(found, "distribution", None)
+        if distribution is None and name in catalog.get(module.value, {}):
+            continue
+        if distribution is None or not canonicalize_name(distribution).startswith(_SHIPPED):
+            part = "provider backend" if module in providers else module.value
             services.append((f"custom {part} {name!r}", ServiceKind.CUSTOM))
     return services
 

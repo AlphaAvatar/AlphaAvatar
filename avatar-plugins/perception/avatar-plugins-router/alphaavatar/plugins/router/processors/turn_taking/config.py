@@ -57,7 +57,7 @@ class TurnTakingConfig(BaseModel):
     addressing_wait_sec: float = Field(default=0.5, gt=0.0, allow_inf_nan=False)
 
     # Report a pending transcript after the soft threshold; only the hard deadline retires it.
-    transcript_wait_sec: float = Field(default=0.75, ge=0.0, allow_inf_nan=False)
+    transcript_wait_sec: float = Field(default=3.0, ge=0.0, allow_inf_nan=False)
     transcript_timeout_sec: float = Field(default=3.0, gt=0.0, allow_inf_nan=False)
 
     unsegmented_alignment_sec: float = Field(default=0.75, gt=0.0)

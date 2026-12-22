@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from alphaavatar.agents.memory import MemoryBase
 from alphaavatar.agents.runtime import AvatarRuntime
 from alphaavatar.agents.runtime.plugin import AvatarModule, AvatarModulePlugin
-from alphaavatar.agents.utils.vdb.backend import snapshot_vdb_config
+from alphaavatar.agents.utils.vdb.backend import default_embedding, snapshot_vdb_config
 
 
 class MemoryConfig(BaseModel):
@@ -30,7 +30,7 @@ class MemoryConfig(BaseModel):
 
     # Memory Metadata
     maximum_memory_num: int = Field(
-        default=10, description="The maximum number of memory items to use"
+        default=28, description="The maximum number of memory items to use"
     )
 
     # Memory init config
@@ -40,7 +40,7 @@ class MemoryConfig(BaseModel):
 
     # Memory VDB Config
     vdb_config: dict = Field(
-        default_factory=dict,
+        default_factory=lambda: {"collection_name": "memory", "embedding": default_embedding()},
         repr=False,
         description="Custom initialization parameters for the memory vdb backend (e.g., host, port, url, api_key, prefer_grpc).",
     )

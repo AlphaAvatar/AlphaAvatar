@@ -13,18 +13,30 @@
 # limitations under the License.
 from pydantic import BaseModel, ConfigDict, Field
 
-from alphaavatar.agents.configs.plugins.foundation.provider_config import ProvidersConfig
+from alphaavatar.agents.configs.plugins.foundation.provider_config import (
+    ProvidersConfig,
+    ProviderTaskConfig,
+)
+from alphaavatar.agents.configs.setup_marks import SWITCH
 
 
 class ProfilerProviderConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     profile_delta_task: str = "persona.profile_delta"
-    gateway: ProvidersConfig = Field(default_factory=ProvidersConfig)
+    gateway: ProvidersConfig = Field(
+        default_factory=lambda: ProvidersConfig(
+            tasks={"persona.profile_delta": ProviderTaskConfig(model="gpt-4o")}
+        )
+    )
 
 
 class ProfilerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = True
+    enabled: bool = Field(
+        default=True,
+        description="User profiles extracted from the conversation by a model.",
+        json_schema_extra=SWITCH,
+    )
     provider: ProfilerProviderConfig = Field(default_factory=ProfilerProviderConfig)

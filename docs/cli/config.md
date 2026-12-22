@@ -86,10 +86,10 @@ neither empty nor only whitespace ([`cleanup`](cleanup.md) reads the first two s
 - The credentials are the variables the configuration names for them, under any name: each
   `api_key_env` as it is once interpolated, such as `${oc.env:TTS_KEY_NAME,MODEL_AUTH}` (a
   bundle's own, a server of your own's `ALPHAAVATAR_SERVER_KEY_<hash>`); in its MCP servers,
-  each `<NAME>` placeholder and each `${oc.env:NAME}` of an `Authorization` header; those
-  components read when it names none (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`,
-  `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `VOICEAI_API_KEY`, `TAVILY_API_KEY`, `QDRANT_URL`,
-  `QDRANT_API_KEY` and the three `LIVEKIT_*`); and those setup stored.
+  each `<NAME>` placeholder and each `${oc.env:NAME}` of an `Authorization` header; those its
+  parts read when it names none, as each installed implementation says (such as
+  `OPENAI_API_KEY` or `TAVILY_API_KEY`), with the three `LIVEKIT_*` of the session transport and
+  `QDRANT_URL`, `QDRANT_API_KEY` of a vector store; and those setup stored.
 - An empty or blank credential counts as unset: it gives way to the next source and never takes
   another's place, and a value is taken as it is set, spaces and all.
 - `.env` itself loads as python-dotenv loads it: a variable the environment sets stays, empty
@@ -107,12 +107,13 @@ neither empty nor only whitespace ([`cleanup`](cleanup.md) reads the first two s
   those values instead of a file: the ones they read are the ones `upgrade` read.
 - `ALPHAAVATAR_HOME`, which chooses the home that stores credentials, counts empty or blank as
   unset too: the file's value then chooses it.
-- A credential unset, empty or blank everywhere is missing: what reads it refuses to start and
-  names the variable, never its value. Logs hide the values of the credentials the
+- A credential unset, empty or blank everywhere is missing: `start` and `dev` refuse a
+  configuration whose parts need one, as their installed implementations say, before anything
+  runs (stage `check the credentials`), naming each and what reads it, never its value. Logs hide the values of the credentials the
   configuration names and of servers' keys, as they hide those whose names say they are one.
 - A variable the configuration itself reads that holds no value fails loading, in every
-  command, at the setting that reads it, by name: where MCP is created (`enabled` with a
-  `plugin`), a server's credential unset, empty or blank once filled, by `<NAME>` placeholder
+  command, at the setting that reads it, by name: where MCP is created (a `plugin`
+  selected), a server's credential unset, empty or blank once filled, by `<NAME>` placeholder
   or by `${oc.env:NAME}` in `Authorization` (never sent as `Bearer `); and any other
   `${oc.env:NAME}` without a default whose variable is unset (one set empty interpolates as
   empty; write an empty default as `${oc.env:NAME,''}`: `${oc.env:NAME,}` means the same, but
@@ -136,10 +137,10 @@ neither empty nor only whitespace ([`cleanup`](cleanup.md) reads the first two s
 
 ## `config init`
 
-Create the reference bundle, its profiles and, if none is set, the default bundle: the
-reference configuration (`examples/agent_configs/roles/demo.yaml`) with no tool on. Voice and
-vision are on, memory with ENV memory and persona, the models from OpenAI and ENV memory's from
-Google.
+Create a bundle, its profiles and, if none is set, the default bundle, every setting at its
+schema's default: the values the demo configuration runs with. Voice and vision are on, memory
+with ENV memory and persona, the models from OpenAI and ENV memory's from Google, and the tools:
+DeepResearch, RAG, and MCP with no server, which connects to nothing until one is added.
 
 ```bash
 alphaavatar config init <name> --avatar-id <id>
@@ -156,8 +157,13 @@ Configuration
 
 Required credentials
   OPENAI_API_KEY
+  TAVILY_API_KEY
+  LIVEKIT_URL
+  LIVEKIT_API_KEY
+  LIVEKIT_API_SECRET
+
+Read if set
   GOOGLE_API_KEY
-  LIVEKIT_URL · LIVEKIT_API_KEY · LIVEKIT_API_SECRET
 
 Next
   alphaavatar config check my-avatar
@@ -165,16 +171,20 @@ Next
 ```
 
 - `Default` names another bundle, `(unchanged)`, when one is set already. The credentials are
-  named only, never shown. In the Linux package before [`alphaavatar setup`](setup.md) has run,
-  `Next` is `alphaavatar setup my-avatar`, which installs what the bundle needs, checks it and
-  enables it.
+  those the installed parts say they read, named only, never shown; where the parts are not
+  installed, none is listed, and `config check` names what is missing. In the Linux package
+  before [`alphaavatar setup`](setup.md) has run, `Next` is `alphaavatar setup my-avatar`, which
+  installs what the bundle needs, asks for the credentials, checks it and enables it.
 
-- Writes the given Avatar ID with every public setting written out: the reference's value,
-  or its schema's default where the reference names none, with comments, to be edited. The
-  profiles ship in the package; the reference file is not needed. Tools are off. Switched on
-  in `tools.yaml`, DeepResearch and MCP are installed by `alphaavatar setup <bundle>`, as this
-  release's catalog offers them; it does not offer RAG, which `config check` and `setup` name
-  at `tools.rag.plugin`.
+- Writes the given Avatar ID with every public setting written out from the schemas it belongs
+  to: the Avatar's sections from Agents, the Host's from the Host, and each selected
+  implementation's own settings from its installed package, each value its schema's default and
+  each description a comment, to be edited. A setting left out of a file later takes its
+  schema's default too. In the Linux package before setup has installed the parts, an
+  implementation's own settings (`init_config`) are written empty, its schema's defaults
+  applying; a bundle `alphaavatar setup` makes has them written out. In the Linux package, a
+  part its catalog installs nothing for is written off, as setup offers it; switched on,
+  `config check` and `setup` name it at the setting that selects it.
 
 ```text
 configs/bundles/my-avatar.yaml                 avatar, plus the profiles below

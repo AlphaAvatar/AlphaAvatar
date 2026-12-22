@@ -440,6 +440,16 @@ class Report:
             self._emit("\n", flush=True)
             raise
 
+    def secret(self, question: str) -> str:
+        """The answer to a question, as ``ask`` asks it, never shown as it is typed."""
+        import getpass
+
+        try:
+            return getpass.getpass(self.prompt(question))
+        except (KeyboardInterrupt, EOFError):
+            self._emit("\n", flush=True)
+            raise
+
     """Choices"""
 
     def _fit(self, text: str, used: int) -> str:

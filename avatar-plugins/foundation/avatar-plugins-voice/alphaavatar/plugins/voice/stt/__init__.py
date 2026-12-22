@@ -12,8 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import inspect
+from typing import Any
 
-from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
+from alphaavatar.agents.runtime.plugin import AvatarModulePlugin, CredentialNeed
 
 from ..log import logger
 from ..version import __version__
@@ -28,6 +29,16 @@ class OpenAIRealtimeSTTPlugin(AvatarModulePlugin):
     def supports(self, option: str) -> bool:
         return option in inspect.signature(OpenAIRealtimeSTT).parameters
 
+    def credentials(self, section: Any) -> tuple[CredentialNeed, ...]:
+        """The variable its section names (``api_key_env``), else its own; OpenAI's, unless a
+        server of one's own (``base_url``) stands in for it."""
+        variable = (
+            section.api_key_env
+            or inspect.signature(OpenAIRealtimeSTT).parameters["api_key_env"].default
+        )
+        source = None if section.base_url else "OpenAI"
+        return (CredentialNeed(variable, "speech recognition", source=source),)
+
     def get_plugin(self, *args, **kwargs):
         return OpenAIRealtimeSTT(*args, **kwargs)
 
@@ -38,6 +49,16 @@ class OpenAISegmentSTTPlugin(AvatarModulePlugin):
 
     def supports(self, option: str) -> bool:
         return option in inspect.signature(OpenAISegmentSTT).parameters
+
+    def credentials(self, section: Any) -> tuple[CredentialNeed, ...]:
+        """The variable its section names (``api_key_env``), else its own; OpenAI's, unless a
+        server of one's own (``base_url``) stands in for it."""
+        variable = (
+            section.api_key_env
+            or inspect.signature(OpenAISegmentSTT).parameters["api_key_env"].default
+        )
+        source = None if section.base_url else "OpenAI"
+        return (CredentialNeed(variable, "speech recognition", source=source),)
 
     def get_plugin(self, *args, **kwargs):
         return OpenAISegmentSTT(*args, **kwargs)

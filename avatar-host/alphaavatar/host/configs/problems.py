@@ -51,6 +51,11 @@ class ConfigProblems(ConfigReferenceError):
         self.items = items
 
 
+class MissingCredentials(ConfigProblems):
+    """Credentials a configuration's parts read, as each says, that hold no value: each by its
+    variable and what reads it, never a value."""
+
+
 class MissingVariables(ConfigProblems):
     """Variables the configuration reads that hold no value, by the setting that reads each;
     with the other fields validation refused alongside them, by path alone."""

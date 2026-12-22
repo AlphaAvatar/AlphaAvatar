@@ -13,14 +13,16 @@
 # limitations under the License.
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from importlib.metadata import entry_points
 from typing import TYPE_CHECKING, Any
 
 from .module import AvatarModule, AvatarModulePlugin
-from .schemas import PluginSelection, ResolvedPlugin
+from .schemas import CredentialNeed, PluginSelection, ResolvedPlugin
 
 if TYPE_CHECKING:
     from alphaavatar.agents.configs.avatar_config import AvatarConfig
+    from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
     from alphaavatar.agents.runtime.inference import InferenceRunner
 
 
@@ -82,15 +84,53 @@ def resolve_plugin(module: AvatarModule, name: str) -> ResolvedPlugin:
     return _resolved[key]
 
 
+def _backend(task: ProviderTaskConfig) -> AvatarModule:
+    """The kind of provider backend serving ``task``."""
+    from alphaavatar.agents.avatar.provider.enums import ProviderKind
+
+    return (
+        AvatarModule.PROVIDER_LLM
+        if task.kind == ProviderKind.LLM
+        else AvatarModule.PROVIDER_EMBEDDING
+    )
+
+
+def settings_tasks(
+    selection: PluginSelection,
+) -> Iterator[tuple[tuple[str, ...], ProviderTaskConfig]]:
+    """Each provider task in the resolved plugins' settings, by the keys leading to it (a
+    task's name may hold dots); a part switched off has none, as nothing creates them."""
+    from pydantic import BaseModel
+
+    from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
+
+    def walk(
+        value: Any, path: tuple[str, ...]
+    ) -> Iterator[tuple[tuple[str, ...], ProviderTaskConfig]]:
+        if isinstance(value, ProviderTaskConfig):
+            yield path, value
+        elif isinstance(value, BaseModel):
+            if getattr(value, "enabled", True) is False:
+                return
+            for name in type(value).model_fields:
+                yield from walk(getattr(value, name), (*path, name))
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                yield from walk(item, (*path, str(key)))
+        elif isinstance(value, list | tuple):
+            for index, item in enumerate(value):
+                yield from walk(item, (*path, str(index)))
+
+    for section, settings in selection.settings.items():
+        yield from walk(settings, (*section.split("."), "init_config"))
+
+
 def _provider_tasks(
     config: AvatarConfig, selection: PluginSelection
 ) -> dict[tuple[AvatarModule, str], str]:
     """The provider backends the resolved plugins' settings select, each by its first setting."""
-    from pydantic import BaseModel, ValidationError
+    from pydantic import ValidationError
     from pydantic_core import PydanticCustomError
-
-    from alphaavatar.agents.avatar.provider.enums import ProviderKind
-    from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
 
     errors: list[Any] = []
     for location, plugin in selection.plugins.items():
@@ -130,29 +170,8 @@ def _provider_tasks(
         raise ValidationError.from_exception_data("PluginSettings", errors)
 
     tasks: dict[tuple[AvatarModule, str], str] = {}
-
-    def collect(value: Any, location: str) -> None:
-        if isinstance(value, ProviderTaskConfig):
-            module = (
-                AvatarModule.PROVIDER_LLM
-                if value.kind == ProviderKind.LLM
-                else AvatarModule.PROVIDER_EMBEDDING
-            )
-            tasks.setdefault((module, value.backend), f"{location}.backend")
-        elif isinstance(value, BaseModel):
-            if getattr(value, "enabled", True) is False:
-                return  # Switched off: nothing creates its tasks.
-            for name in type(value).model_fields:
-                collect(getattr(value, name), f"{location}.{name}")
-        elif isinstance(value, dict):
-            for key, item in value.items():
-                collect(item, f"{location}.{key}")
-        elif isinstance(value, list | tuple):
-            for index, item in enumerate(value):
-                collect(item, f"{location}.{index}")
-
-    for section, settings in selection.settings.items():
-        collect(settings, f"{section}.init_config")
+    for path, task in settings_tasks(selection):
+        tasks.setdefault((_backend(task), task.backend), ".".join((*path, "backend")))
     return tasks
 
 
@@ -213,3 +232,73 @@ def resolve_plugins(config: AvatarConfig) -> PluginSelection:
         for (module, name), location in new:
             resolve(location, module, name)
         plan({at: selection.plugins[at] for _, at in new if at in selection.plugins})
+
+
+def merged_needs(needs: Iterable[CredentialNeed]) -> tuple[CredentialNeed, ...]:
+    """Each variable once, in the order first needed: every purpose that reads it, those for
+    one service together (``memory, persona, from OpenAI``), secret and required where any
+    need says so."""
+    found: dict[str, CredentialNeed] = {}
+    purposes: dict[str, dict[str | None, list[str]]] = {}
+    for need in needs:
+        uses = purposes.setdefault(need.name, {}).setdefault(need.source, [])
+        if need.purpose not in uses:
+            uses.append(need.purpose)
+
+        known = found.get(need.name)
+        secret = need.secret or (known is not None and known.secret)
+        required = need.required or (known is not None and known.required)
+        found[need.name] = CredentialNeed(need.name, "", secret, required)
+
+    def purpose(by_source: dict[str | None, list[str]]) -> str:
+        said = [
+            ", ".join(uses) + (f", from {source}" if source else "")
+            for source, uses in by_source.items()
+        ]
+        return "; ".join(said)
+
+    return tuple(
+        CredentialNeed(name, purpose(purposes[name]), need.secret, need.required)
+        for name, need in found.items()
+    )
+
+
+def credential_needs(config: AvatarConfig) -> tuple[CredentialNeed, ...]:
+    """The credentials the parts ``config`` selects read, as each installed implementation
+    says (``credentials``, and each provider backend of the tasks in their settings,
+    ``task_credentials``), with each vector store's: each variable once (``merged_needs``).
+    A selection not installed reads nothing known."""
+    from alphaavatar.agents.avatar.provider.enums import ProviderKind
+    from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
+    from alphaavatar.agents.utils.vdb.backend import QDRANT_API_KEY, vdb_backend, vdb_embeddings
+
+    selection = resolve_plugins(config)
+    selected = config.plugin_factories()  # The parts; their tasks' backends are apart.
+    needs: list[CredentialNeed] = []
+    for location in (found for found in selected if found in selection.plugins):
+        needs += selection.plugins[location].factory.credentials(config.section(location))
+
+    def task(found: ProviderTaskConfig, part: str) -> None:
+        try:
+            backend = resolve_plugin(_backend(found), found.backend).factory
+        except PluginError:
+            return  # Not installed: what it reads is not known.
+        needs.extend(backend.task_credentials(found, part))
+
+    for path, found in settings_tasks(selection):
+        # For the part it serves: its gateway task's name where it has one, else its section.
+        task(found, path[path.index("tasks") + 1] if "tasks" in path else path[0])
+
+    # Each vector store a selected part keeps: its embeddings, and a Qdrant server's key.
+    for location in selected:
+        vdb = getattr(config.section(location), "vdb_config", None)
+        if not isinstance(vdb, dict):
+            continue
+        section = location.rsplit(".", 1)[0]
+        if isinstance(embedding := vdb.get("embedding"), dict):
+            (_, backend), *_ = vdb_embeddings()
+            made = {"backend": backend, **embedding, "kind": ProviderKind.EMBEDDING}
+            task(ProviderTaskConfig.model_validate(made), f"{section} embeddings")
+        if vdb_backend(vdb) == "qdrant":
+            needs.append(CredentialNeed(QDRANT_API_KEY, f"{section} vectors", required=False))
+    return merged_needs(needs)

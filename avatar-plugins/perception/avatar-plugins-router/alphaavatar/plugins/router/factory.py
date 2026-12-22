@@ -73,7 +73,7 @@ class RouterPlugin(AvatarModulePlugin):
         voice = runtime.foundation.voice
         processors: list[RouterProcessorBase] = []
 
-        if voice.vad is not None and config.audio_activity.enabled:
+        if voice.vad is not None:  # Selected, its speech segments are published.
             processors.append(
                 AudioActivityProcessor(runtime=runtime, vad=voice.vad, config=config.audio_activity)
             )

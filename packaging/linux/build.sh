@@ -22,17 +22,17 @@
 #       `alphaavatar upgrade` reads of a release to tell its build before downloading it
 #   install.sh  the installer, as packaging/linux holds it
 #   SHA256SUMS  every file above
-# Other artifacts are uv.lock's wheels (torch and torchaudio: torch-cpu.txt's CPU builds), which
-# setup downloads from where the lock records them.
+# Other artifacts are uv.lock's wheels (torch, torchaudio and torchvision: torch-cpu.txt's CPU
+# builds), which setup downloads from where the lock records them.
 #
-# CI runs it in manylinux_2_28 (.github/workflows/linux-package.yml). It needs uv 0.10.0, git,
+# CI runs it in manylinux_2_28 (.github/workflows/linux-package.yml). It needs uv 0.14.0, git,
 # curl, unzip, setsid (util-linux), a C/C++ compiler and binutils. Every input is pinned: uv.lock, torch-cpu.txt,
 # and a CPython build uv verifies. A wheel built here needs glibc as new as the newest symbol
 # version its native code references, at most --max-glibc; llama-cpp-python also needs x86-64-v3.
 set -euo pipefail
 
 PYTHON_VERSION="3.13.12"
-UV_VERSION="0.10.0"
+UV_VERSION="0.14.0"
 # llama-cpp-python, for semantic addressing on the CPU: portable x86-64-v3 code, ggml's own
 # threads rather than the system's libgomp, and no multimodal library the router never loads.
 LLAMA_CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON \
@@ -288,23 +288,35 @@ report="$(run "$tree/bin/alphaavatar" config check 2>&1)" && die "config check p
 grep -q "voice.vad.plugin: no installed package provides voice.vad 'silero'" <<< "$report" \
   || { echo "$report" >&2; die "config check does not name what is missing"; }
 # The catalog plans offline (the base is not installed into a prefix here) what setup installs:
-# the reference bundle config init wrote above, from its settings in this bare base as
-# `alphaavatar setup <bundle>` plans it, and the same with no model on this machine.
-run "$py" -I - "$tree" <<'PY' || die "The catalog cannot plan the reference bundle"
+# a bundle as config init and setup write it in the package, each part at its default where the
+# catalog installs it and off where not, from its settings in this bare base as
+# `alphaavatar setup <bundle>` plans it; and the same with no model on this machine.
+run "$py" -I - "$tree" <<'PY' || die "The catalog cannot plan the default bundle"
 import json, sys
 from pathlib import Path
-from alphaavatar.host.configs import load_selections, select_configuration
-from alphaavatar.host.tools.setup.choices import Selection, bundle_requirements, requirements
+from alphaavatar.host.configs import application_paths, load_selections, select_configuration
+from alphaavatar.host.configs.template import create_bundle
+from alphaavatar.host.tools.setup.choices import bundle_requirements, choices, given
 from alphaavatar.host.tools.setup.plan import plan_install
 catalog = json.loads((Path(sys.argv[1]) / "share/alphaavatar/catalog.json").read_text())
-host, avatar = load_selections(select_configuration("reference"))
-needs, unserved = bundle_requirements(host, avatar, catalog["plugins"])
-assert not unserved and sorted(needs) == list(requirements(Selection())), (sorted(needs), unserved)
-for label, needed in (
-    ("reference bundle", sorted(needs)),
-    ("no model on this machine", requirements(Selection(local_models=False))),
+plugins = catalog["plugins"]
+chosen = {choice.location: choice.default for choice in choices(plugins)}
+remote = {
+    ("router", "init_config", "turn_taking", "enabled"): False,
+    ("router", "init_config", "addressing", "semantic", "enabled"): False,
+    ("persona", "init_config", "speaker", "enabled"): False,
+    ("persona", "init_config", "face", "enabled"): False,
+    ("tools", "rag", "plugin"): None,  # Its document parsing runs layout models here.
+}
+for name, label, answered in (
+    ("planned", "default bundle", {}),
+    ("remote", "no model on this machine", remote),
 ):
-    plan = plan_install(catalog, needed, base="build")
+    create_bundle(application_paths(), name, avatar_id=name, given=given(chosen, answered))
+    host, avatar = load_selections(select_configuration(name))
+    needs, unserved = bundle_requirements(host, avatar, plugins)
+    assert not unserved, unserved
+    plan = plan_install(catalog, sorted(needs), base="build")
     print(f"    {label}: {len(plan.artifacts)} packages, {plan.download_bytes / 1e6:,.0f} MB")
 # With no model on this machine, no local model library nor its accelerators is planned.
 local = {"torch", "torchaudio", "llama-cpp-python", "insightface", "transformers", "onnx", "scipy"}

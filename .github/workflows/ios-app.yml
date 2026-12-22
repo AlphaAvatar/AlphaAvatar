@@ -168,7 +168,7 @@ jobs:
       - name: A real Host, from this source
         run: |
           set -euo pipefail
-          python -m pip install uv==0.10.0
+          python -m pip install uv==0.14.0
           uv sync --locked --package alpha-avatar-host
           export ALPHAAVATAR_HOME="$RUNNER_TEMP/host-home"
           echo "ALPHAAVATAR_HOME=$ALPHAAVATAR_HOME" >> "$GITHUB_ENV"

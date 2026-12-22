@@ -15,6 +15,6 @@ from .capabilities import Capabilities, Need
 from .problem import Problem
 from .settings import Settings
 from .source import ConfigSource
-from .template import Change, CreatedBundle
+from .template import CreatedBundle
 
-__all__ = ["Capabilities", "Change", "ConfigSource", "CreatedBundle", "Need", "Problem", "Settings"]
+__all__ = ["Capabilities", "ConfigSource", "CreatedBundle", "Need", "Problem", "Settings"]

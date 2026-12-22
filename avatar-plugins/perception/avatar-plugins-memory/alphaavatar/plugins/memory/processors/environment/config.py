@@ -13,14 +13,27 @@
 # limitations under the License.
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from alphaavatar.agents.configs.plugins.foundation.provider_config import ProvidersConfig
+from alphaavatar.agents.configs.plugins.foundation.provider_config import (
+    ProvidersConfig,
+    ProviderTaskConfig,
+)
+from alphaavatar.agents.configs.setup_marks import SWITCH
 
 
 class EnvironmentProviderConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    task: str | None = None
-    gateway: ProvidersConfig = Field(default_factory=ProvidersConfig)
+    task: str | None = "memory.env_delta"
+    # It reads the session's audio and video through Gemini's input adapter.
+    gateway: ProvidersConfig = Field(
+        default_factory=lambda: ProvidersConfig(
+            tasks={
+                "memory.env_delta": ProviderTaskConfig(
+                    provider="google", model="gemini-2.5-flash", input_adapter="langchain_gemini"
+                )
+            }
+        )
+    )
 
 
 class EnvironmentSchedulerConfig(BaseModel):
@@ -40,7 +53,11 @@ class EnvironmentSchedulerConfig(BaseModel):
 class EnvironmentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = False
+    enabled: bool = Field(
+        default=True,
+        description="Memories drawn from the session's audio and video by a model.",
+        json_schema_extra=SWITCH,
+    )
     include_audio: bool = True
     provider: EnvironmentProviderConfig = Field(default_factory=EnvironmentProviderConfig)
     scheduler: EnvironmentSchedulerConfig = Field(default_factory=EnvironmentSchedulerConfig)

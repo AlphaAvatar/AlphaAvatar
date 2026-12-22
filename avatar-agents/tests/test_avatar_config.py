@@ -50,7 +50,6 @@ SECTIONS = {
         "deepresearch": {"plugin": None},
         "rag": {"plugin": None},
         "mcp": {
-            "enabled": True,
             "vdb_config": {"collection_name": "mcp", "embedding": EMBEDDING},
             "servers": {
                 "docs": {
@@ -163,9 +162,9 @@ SECRET = "sk-fictional-mcp-secret-0042"
 @pytest.mark.parametrize(
     ("mcp", "location"),
     [
-        ({"enabled": True, "token": SECRET, "servers": {}}, ("token",)),
-        ({"enabled": True, "servers": {"docs": SECRET}}, ("servers", "docs")),
-        ({"enabled": True, "vdb_config": SECRET, "servers": {}}, ("vdb_config",)),
+        ({"token": SECRET, "servers": {}}, ("token",)),
+        ({"servers": {"docs": SECRET}}, ("servers", "docs")),
+        ({"vdb_config": SECRET, "servers": {}}, ("vdb_config",)),
     ],
     ids=["unknown-field", "server-not-mapping", "vdb-not-mapping"],
 )
@@ -250,24 +249,51 @@ def test_a_forwarding_stt_factory_gets_only_the_settings_set_that_it_supports(
 @pytest.mark.parametrize(
     ("stt", "refused"),
     [
-        ({}, False),
-        ({"plugin": "openai_segment"}, True),
+        ({"plugin": None}, False),
+        ({"plugin": "openai_segment", "model": None}, True),
         ({"plugin": "openai_segment", "model": ""}, True),
         ({"plugin": "openai_segment", "model": " \t"}, True),
         ({"plugin": "openai_segment", "model": "gpt-4o-transcribe"}, False),
     ],
-    ids=["off", "missing", "empty", "blank", "set"],
+    ids=["off", "null", "empty", "blank", "set"],
 )
 def test_an_enabled_stt_needs_a_model_and_validation_names_its_field(
     stt: dict[str, str], refused: bool, ambient: dict[str, str]
 ) -> None:
-    """As TTS: validation refuses an STT plugin without a model, missing, empty or blank, at
+    """As TTS: validation refuses an STT plugin without a model, null, empty or blank, at
     voice.stt.model, where config check, Doctor, setup and start each validate; off, none is
     needed. Before, the session refused it as it was assembled."""
     value = {**SECTIONS, "avatar": {"id": "assistant"}, "voice": {"stt": stt}}
     if not refused:
-        assert AvatarConfig.model_validate(value).voice.stt.model == stt.get("model")
+        AvatarConfig.model_validate(value)  # Off, its model is kept to switch it on again.
         return
     with pytest.raises(ValidationError) as rejected:
         AvatarConfig.model_validate(value)
     assert [row["loc"] for row in rejected.value.errors()] == [("voice", "stt", "model")]
+
+
+@pytest.mark.parametrize(
+    ("tts", "taken"),
+    [
+        ({"plugin": "voiceai", "model": "voiceai-tts-v1", "speaker": None}, (1.0, None)),
+        ({"plugin": "openai", "model": "tts-1", "speaker": "alloy"}, (1.15, None)),
+        ({"plugin": "openai", "model": "gpt-4o-mini-tts", "speaker": "ash"}, (1.15, "set")),
+        ({"plugin": "voiceai", "model": "voiceai-tts-v1", "speed": 1.2}, None),
+    ],
+    ids=["voiceai", "tts-1", "instructions-read", "voiceai-speed-given"],
+)
+def test_speech_out_left_out_takes_what_its_implementation_and_model_take(
+    tts: dict[str, object], taken: tuple[float, str | None] | None, ambient: dict[str, str]
+) -> None:
+    """Speed and instructions left out take their defaults where the implementation and model
+    read them, else 1.0 and null: a Voice.ai or tts-1 configuration written without them loads.
+    Given, one they do not take is refused as before."""
+    value = {**SECTIONS, "avatar": {"id": "assistant"}, "voice": {"tts": tts}}
+    if taken is None:
+        with pytest.raises(ValidationError):
+            AvatarConfig.model_validate(value)
+        return
+    speech = AvatarConfig.model_validate(value).voice.tts
+    speed, instructions = taken
+    assert speech.speed == speed
+    assert (speech.instructions is not None) == (instructions == "set")

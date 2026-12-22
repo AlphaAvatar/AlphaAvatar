@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from alphaavatar.agents.runtime.plugin import AvatarModule, AvatarModulePlugin
 from alphaavatar.agents.tools import ToolBase
 from alphaavatar.agents.utils import resolve_env_placeholders
+from alphaavatar.agents.utils.vdb.backend import default_embedding
 
 if TYPE_CHECKING:
     from alphaavatar.agents.runtime import AvatarRuntime
@@ -44,7 +45,6 @@ class MCPConfig(BaseModel):
     # Server headers and VDB settings carry credentials; errors report locations only.
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    enabled: bool = Field(default=False, description="Whether to enable the MCP plugin.")
     plugin: str | None = Field(
         default="default",
         description="MCP tool plugin name. Set to null to disable MCP tool creation.",
@@ -53,7 +53,7 @@ class MCPConfig(BaseModel):
         default_factory=dict, description="Custom initialization parameters for the MCP plugin."
     )
     vdb_config: dict[str, Any] = Field(
-        default_factory=dict,
+        default_factory=lambda: {"collection_name": "mcp", "embedding": default_embedding()},
         repr=False,
         description=(
             "Custom initialization parameters for the MCP VDB backend "
@@ -69,7 +69,7 @@ class MCPConfig(BaseModel):
     @property
     def creates(self) -> bool:
         """Whether MCP is created: only then are its servers' credentials read and sent."""
-        return self.enabled and self.plugin is not None
+        return self.plugin is not None
 
     def model_post_init(self, __context: Any) -> None:
         if self.creates:
@@ -85,9 +85,9 @@ class ToolsConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    deepresearch: ToolPluginConfig = Field(default_factory=ToolPluginConfig)
-    rag: ToolPluginConfig = Field(default_factory=ToolPluginConfig)
-    mcp: MCPConfig = Field(default_factory=MCPConfig)
+    deepresearch: ToolPluginConfig = Field(default_factory=ToolPluginConfig, title="DeepResearch")
+    rag: ToolPluginConfig = Field(default_factory=ToolPluginConfig, title="RAG")
+    mcp: MCPConfig = Field(default_factory=MCPConfig, title="MCP")
 
     def get_tools(self, runtime: AvatarRuntime) -> tuple[ToolBase, ...]:
         tools = []
@@ -108,10 +108,8 @@ class ToolsConfig(BaseModel):
 
             tools.append(tool)
 
-        if self.mcp.creates:
-            if not self.mcp.servers:
-                raise ValueError("Enabled MCP requires at least one configured server")
-
+        # On with no server, MCP connects to nothing: it is created once one is configured.
+        if self.mcp.creates and self.mcp.servers:
             tool = AvatarModulePlugin.create(
                 AvatarModule.MCP,
                 self.mcp.plugin,

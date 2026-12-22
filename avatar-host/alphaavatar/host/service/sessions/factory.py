@@ -18,17 +18,34 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from pydantic import BaseModel
+
+    from alphaavatar.agents.runtime.plugin import CredentialNeed
+
     from .base import SessionBackend
     from .session_config import SessionConfig
 
 
-def validate_session_config(config: SessionConfig) -> None:
-    if config.backend != "livekit":
-        raise ValueError(f"Unsupported RTC backend: {config.backend!r}")
+def session_settings(backend: str) -> type[BaseModel]:
+    """The schema of the settings (``init_config``) of the session backend ``backend`` names."""
+    if backend != "livekit":
+        raise ValueError(f"Unsupported RTC backend: {backend!r}")
 
     from .livekit.livekit_config import LiveKitConfig
 
-    LiveKitConfig.model_validate(config.init_config)
+    return LiveKitConfig
+
+
+def session_credentials(backend: str) -> tuple[CredentialNeed, ...]:
+    """What the session backend ``backend`` names reads, whatever its settings."""
+    session_settings(backend)
+    from .livekit.livekit_config import livekit_credentials
+
+    return livekit_credentials()
+
+
+def validate_session_config(config: SessionConfig) -> None:
+    session_settings(config.backend).model_validate(config.init_config)
 
 
 def check_session_credentials(config: SessionConfig, env: Mapping[str, str]) -> None:

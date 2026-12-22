@@ -33,7 +33,7 @@ from .loader import (
 )
 from .problems import ConfigProblems, MissingVariables, describe_error, next_step
 from .schemas import Capabilities, ConfigSource, CreatedBundle, Need, Problem, Settings
-from .template import REQUIRED_ENVIRONMENT, create_bundle, render_bundle
+from .template import create_bundle, render_bundle
 from .view import describe_application, describe_summary, output_scrubber
 
 __all__ = [
@@ -47,7 +47,6 @@ __all__ = [
     "CreatedBundle",
     "MissingVariables",
     "Problem",
-    "REQUIRED_ENVIRONMENT",
     "Settings",
     "application_paths",
     "check_application_paths",

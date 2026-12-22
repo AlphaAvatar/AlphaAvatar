@@ -4,10 +4,10 @@
 
 | 命令 | 作用 |
 | --- | --- |
-| [`alphaavatar setup`](setup.md) | 安装 bundle 所需的内容、检查它，然后启用它：可以是现有 bundle，也可以是根据参考配置逐项询问得到的新 bundle；属于 Linux 包 |
+| [`alphaavatar setup`](setup.md) | 安装 bundle 所需的内容、检查它，然后启用它：可以是现有 bundle，也可以是逐项询问（每项从其默认值开始）得到的新 bundle；属于 Linux 包 |
 | [`alphaavatar upgrade`](upgrade.md) | 将安装升级到另一个构建，默认为最新 release：在当前构建旁准备并检查，然后一次性切换过去；属于 Linux 包 |
 | [`alphaavatar cleanup`](cleanup.md) | 在 Host 停止时，删除升级留下的、`current` 未使用的环境和构建；`--dry-run` 列出它们；属于 Linux 包 |
-| [`alphaavatar config init`](config.md#config-init) | 创建参考 bundle 及其 profile |
+| [`alphaavatar config init`](config.md#config-init) | 创建一个 bundle 及其 profile，每个设置取其 schema 的默认值 |
 | [`alphaavatar config check`](config.md#config-check) | 校验配置，不启动任何东西 |
 | [`alphaavatar doctor`](doctor.md) | 诊断安装和配置：先进行静态检查，再进行运行时诊断，其语音场景分轮进行 |
 | [`alphaavatar start`](start.md) | 在正在运行的 Host 上启动 Avatar，或在一个随它结束的自有 Host 上启动 |

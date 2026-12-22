@@ -86,8 +86,8 @@ def test_check_reports_valid_and_invalid_configurations_with_effective_overrides
         "plugins/foundation",
         "  context        default",
         "  loop           realtime",
-        "  voice          vad=none  stt=none  tts=none",
-        "  vision         off",
+        "  voice          vad=silero  stt=openai_segment  tts=openai",
+        "  vision         on  (input: vlm)",
         "",
         "plugins/perception",
         "  status         default",
@@ -95,7 +95,7 @@ def test_check_reports_valid_and_invalid_configurations_with_effective_overrides
         "visual addressing on, turn taking on, interruption on)",
         "  character      none",
         "  memory         default  "
-        "(vdb: qdrant; retrieval on, conversation on, tool on, environment off)",
+        "(vdb: qdrant; retrieval on, conversation on, tool on, environment on)",
         "  persona        default  (vdb: lancedb; profiler on, speaker on, face on)",
         "",
         "plugins/tools",
@@ -125,7 +125,7 @@ def test_check_reports_valid_and_invalid_configurations_with_effective_overrides
         "retrieval": True,
         "conversation": True,
         "tool": True,
-        "environment": False,
+        "environment": True,
     }
     assert report["plugins"]["tools"]["mcp"] == {"plugin": "default", "servers": 1}
     assert report["health"] == {"bind": "127.0.0.1", "port": None}
@@ -167,7 +167,7 @@ def test_check_reports_valid_and_invalid_configurations_with_effective_overrides
 @pytest.mark.parametrize(
     "broken",
     [
-        {"tools": {"mcp": {"enabled": True, "token": SECRETS["vdb"], "servers": {}}}},
+        {"tools": {"mcp": {"token": SECRETS["vdb"], "servers": {}}}},
         # The outer Host section: LiveKit settings reject a credential typed into init_config.
         {"host": {"rtc": {"init_config": {"api_secret": SECRETS["vdb"]}}}},
     ],
@@ -367,9 +367,10 @@ sys.exit(main(sys.argv[1:]))
 """
 
 
-@pytest.mark.parametrize("model", [None, "", " \t"], ids=["missing", "empty", "blank"])
+# Left out, the model is the schema's default; written empty or blank, it is refused.
+@pytest.mark.parametrize("model", ["", " \t"], ids=["empty", "blank"])
 def test_an_enabled_stt_without_a_model_fails_validation_at_its_field_in_each_command(
-    model: str | None, home: Path, sandbox: list[str], capsys: pytest.CaptureFixture
+    model: str, home: Path, sandbox: list[str], capsys: pytest.CaptureFixture
 ) -> None:
     """config check, in text and JSON, Doctor's config.load and start: each refuses an STT
     plugin without a model as it validates, at voice.stt.model (O-10); before, config check
@@ -379,9 +380,7 @@ def test_an_enabled_stt_without_a_model_fails_validation_at_its_field_in_each_co
     voice = home / "configs/profiles/alpha/plugins/foundation/voice.yaml"
     settings = yaml.safe_load(voice.read_text())
     assert settings["stt"]["plugin"] is not None
-    settings["stt"].pop("model")
-    if model is not None:
-        settings["stt"]["model"] = model
+    settings["stt"]["model"] = model
     voice.write_text(yaml.safe_dump(settings))
     with mock.patch.dict(os.environ, {"COLUMNS": "1000"}):
         assert main(["config", "check"]) == 2
@@ -396,6 +395,37 @@ def test_an_enabled_stt_without_a_model_fails_validation_at_its_field_in_each_co
     )
     assert started.returncode == 2 and "fields: voice.stt.model" in started.stderr, started.stderr
     assert sandbox == []
+
+
+TASKS = ("init_config", "conversation", "provider", "gateway", "tasks")
+
+
+@pytest.mark.parametrize(
+    ("section", "body", "field"),
+    [
+        (
+            "loop",
+            {"plugin": "realtime", "init_config": {"model": {"model": " \t"}}},
+            "loop.init_config.model.model",
+        ),
+        (
+            "memory",
+            {
+                "init_config": {
+                    "conversation": {"provider": {"gateway": {"tasks": {"t": {"model": ""}}}}}
+                }
+            },
+            "memory." + ".".join(TASKS) + ".t.model",
+        ),
+    ],
+    ids=["loop-blank", "memory-task-empty"],
+)
+def test_a_provider_task_naming_no_model_is_refused_at_its_field(
+    section: str, body: dict, field: str, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    config = write(tmp_path / "avatar.json", {"avatar": {"id": "assistant"}, section: body})
+    assert main(["config", "check", str(config), "--json"]) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["fields"] == [field]
 
 
 def test_check_summary_passes_the_same_output_boundary(
@@ -440,7 +470,7 @@ def test_a_narrow_terminal_keeps_every_switch_going_on_under_its_value(
         f"{hang}taking on, interruption on)",
         "  character      none",
         "  memory         default  (vdb: qdrant; retrieval on,",
-        f"{hang}conversation on, tool on, environment off)",
+        f"{hang}conversation on, tool on, environment on)",
         "  persona        default  (vdb: lancedb; profiler on,",
         f"{hang}speaker on, face on)",
     ]
@@ -457,7 +487,10 @@ def test_a_narrow_terminal_keeps_every_switch_going_on_under_its_value(
 def test_only_an_enabled_terminal_gets_styles_and_json_stays_plain(
     terminal: bool, environment: dict[str, str], tmp_path: Path, color_capable: object
 ) -> None:
-    config = write(tmp_path / "avatar.json", {"avatar": {"id": "assistant"}, "loop": LOOP})
+    rag_off = {"rag": {"plugin": None}}
+    config = write(
+        tmp_path / "avatar.json", {"avatar": {"id": "assistant"}, "loop": LOOP, "tools": rag_off}
+    )
     stream = Terminal if terminal else io.StringIO
     styled = terminal and not environment
     with mock.patch.dict(os.environ, environment):
@@ -478,7 +511,7 @@ def test_only_an_enabled_terminal_gets_styles_and_json_stays_plain(
     # Group headings in their own look, a tool not on marked; labels and values not styled.
     assert (f"{GROUP}plugins/tools{RESET}" if styled else "plugins/tools") in lines
     none = f"{ATTENTION}none{RESET}" if styled else "none"
-    assert f"  {'mcp'.ljust(len('deepresearch') + 3)}{none}" in lines
+    assert f"  {'rag'.ljust(len('deepresearch') + 3)}{none}" in lines
     assert f"  {'avatar_id'.ljust(len('deepresearch') + 3)}assistant" in lines
     assert ("\x1b" in checked.getvalue()) == styled
     # JSON never carries terminal styling, even on a terminal.
@@ -500,11 +533,24 @@ def test_init_reports_the_bundle_its_credentials_by_name_and_what_to_run_next(
         assert main(argv) == 0
     output = capsys.readouterr()
     profiles = Path.home() / ".local/share/alphaavatar/configs/profiles/my-avatar"
-    # What the installation can run next: in a bare package, setting this bundle up; else
-    # checking, then diagnosing it, before anything starts. Each command on its own line.
-    upcoming = ["alphaavatar setup my-avatar"]
+    # What the installation can run next: in a bare package, setting this bundle up, which asks
+    # for the credentials its parts read once installed; else the credentials the installed
+    # parts read, by name, then checking and diagnosing it, before anything starts.
+    upcoming, credentials = ["alphaavatar setup my-avatar"], []
     if not bare:
         upcoming = ["alphaavatar config check my-avatar", "alphaavatar doctor my-avatar"]
+        credentials = [
+            "Required credentials",
+            "  OPENAI_API_KEY",
+            "  TAVILY_API_KEY",  # DeepResearch's, on as the defaults have it.
+            "  LIVEKIT_URL",
+            "  LIVEKIT_API_KEY",
+            "  LIVEKIT_API_SECRET",
+            "",
+            "Read if set",
+            "  GOOGLE_API_KEY",  # ENV memory's: its models take other credentials too.
+            "",
+        ]
     assert output.out.splitlines() == [
         "",
         "AlphaAvatar / Config init",
@@ -515,11 +561,7 @@ def test_init_reports_the_bundle_its_credentials_by_name_and_what_to_run_next(
         f"  Profiles     {home_relative(profiles)}",
         "  Default      my-avatar",
         "",
-        "Required credentials",
-        "  OPENAI_API_KEY",
-        "  GOOGLE_API_KEY",  # ENV memory, on as the reference has it.
-        "  LIVEKIT_URL · LIVEKIT_API_KEY · LIVEKIT_API_SECRET",
-        "",
+        *credentials,
         "Next",
         *(f"  {command}" for command in upcoming),
         "",

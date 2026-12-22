@@ -15,18 +15,47 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
+from alphaavatar.agents.runtime.plugin import AvatarModulePlugin, ServedProvider
 
 from ..version import __version__
 
 if TYPE_CHECKING:
     from alphaavatar.agents.avatar.provider.base import LLMBase, WorkerEmbeddingBase
     from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
+    from alphaavatar.agents.runtime.plugin import CredentialNeed
+
+# A server of one's own with its API can stand in for it.
+OPENAI = ServedProvider("openai", "OpenAI", "OPENAI_API_KEY", server=True)
+OPENROUTER = ServedProvider("openrouter", "OpenRouter", "OPENROUTER_API_KEY")
+ANTHROPIC = ServedProvider("anthropic", "Anthropic", "ANTHROPIC_API_KEY", aliases=("claude",))
+# Without a key, Google's chat models take application default credentials.
+GOOGLE_CHAT = ServedProvider(
+    "google", "Google", "GOOGLE_API_KEY", required=False, aliases=("gemini", "google_genai")
+)
+# Its embeddings read GEMINI_API_KEY where GOOGLE_API_KEY holds none, as Google's SDK does.
+GOOGLE_EMBEDDINGS = ServedProvider(
+    "google",
+    "Google",
+    "GOOGLE_API_KEY",
+    fallback="GEMINI_API_KEY",
+    aliases=("gemini", "google_genai"),
+)
+
+
+# The providers each kind of task takes, by name or another name each is given.
+CHAT = (OPENAI, ANTHROPIC, GOOGLE_CHAT, OPENROUTER)
+EMBEDDINGS = (OPENAI, GOOGLE_EMBEDDINGS)
 
 
 class LangChainLLMPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__("LangChain LLM", __version__, __name__)
+
+    def providers(self, task: ProviderTaskConfig | None = None) -> tuple[ServedProvider, ...]:
+        # Gemini's input adapter, for audio and video, takes a Google model alone.
+        if task is not None and task.input_adapter == "langchain_gemini":
+            return (GOOGLE_CHAT,)
+        return CHAT
 
     def get_plugin(self, *, config: ProviderTaskConfig) -> LLMBase:
         from .llms import LangChainLLM
@@ -37,6 +66,21 @@ class LangChainLLMPlugin(AvatarModulePlugin):
 class LangChainEmbeddingPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__("LangChain embedding", __version__, __name__)
+
+    def providers(self, task: ProviderTaskConfig | None = None) -> tuple[ServedProvider, ...]:
+        return EMBEDDINGS
+
+    def task_credentials(
+        self, task: ProviderTaskConfig, purpose: str
+    ) -> tuple[CredentialNeed, ...]:
+        """As every backend's, except that Google through Vertex AI, or given its key
+        (``google_api_key``), authenticates as its SDK does."""
+        from .embeddings.models import _vertex
+
+        google = ServedProvider.find((GOOGLE_EMBEDDINGS,), task.provider) is not None
+        if google and (task.extra.get("google_api_key") or _vertex(dict(task.extra))):
+            return ()
+        return super().task_credentials(task, purpose)
 
     def get_plugin(self, *, config: ProviderTaskConfig) -> WorkerEmbeddingBase:
         from .embeddings import LangChainEmbedding

@@ -79,13 +79,12 @@ def application(root: Path, health: dict[str, object] | None = None):
             "memory": {"vdb_config": {"url": "https://vectors.invalid", "api_key": SECRETS["vdb"]}},
             "tools": {
                 "mcp": {
-                    "enabled": True,
                     "servers": {
                         "docs": {
                             "url": "https://mcp.invalid/mcp",
                             "headers": {"Authorization": f"Bearer {SECRETS['mcp']}"},
                         }
-                    },
+                    }
                 }
             },
             "host": {"health": health or {}},

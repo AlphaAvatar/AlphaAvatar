@@ -132,7 +132,7 @@ def _add_setup(commands: argparse._SubParsersAction) -> None:
     setup = commands.add_parser(
         "setup",
         help="Install what a bundle needs, check it, then enable it: an existing bundle, or "
-        "one asked for part by part from the reference configuration",
+        "one asked for part by part, each part at its default",
     )
     setup.add_argument(
         "bundle",

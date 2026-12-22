@@ -163,7 +163,7 @@ def test_selections_resolve_by_type_and_name_and_plan_the_runners_they_use(run) 
         "[alphaavatar.loop]\nprobe = MODULE:LoopProbe\n[alphaavatar.memory]\nprobe = MODULE:Probe\n",
     )
     workers = 'runtime.inference.methods={"probe.loop.echo": {"workers": 2}}'
-    off = ("tools.mcp.enabled=false", "tools.mcp.plugin=absent", "character.plugin=null")
+    off = ("tools.mcp.plugin=absent", "character.plugin=null")
     checked = run("config", "check", "loop.plugin=probe", "memory.plugin=probe", workers, *off)
     assert checked.returncode == 0, checked.stderr
     checked = run(

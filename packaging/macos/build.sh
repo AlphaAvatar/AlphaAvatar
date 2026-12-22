@@ -23,12 +23,12 @@
 # Into DIR: AlphaAvatar-<id>-macos-arm64.zip (the application, as ditto archives it), its
 # manifest (alphaavatar-macos-arm64.manifest.json) and SHA256SUMS.
 #
-# CI runs it on a macOS arm64 runner (.github/workflows/macos-package.yml). It needs uv 0.10.0,
+# CI runs it on a macOS arm64 runner (.github/workflows/macos-package.yml). It needs uv 0.14.0,
 # git, Xcode's command line tools (swift, codesign, ditto).
 set -euo pipefail
 
 PYTHON_VERSION="3.13.12"
-UV_VERSION="0.10.0"
+UV_VERSION="0.14.0"
 DEV_BUNDLE_ID="ai.alphaavatar.app.dev"
 
 die() { echo "Error: $*" >&2; exit 1; }

@@ -15,9 +15,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
+from alphaavatar.agents.runtime.plugin import AvatarModulePlugin, CredentialNeed
 
 from .version import __version__
+
+OPENAI_API_KEY = "OPENAI_API_KEY"
 
 if TYPE_CHECKING:
     from alphaavatar.agents.runtime import AvatarRuntime
@@ -27,6 +29,13 @@ if TYPE_CHECKING:
 class RAGToolPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__("RAG", __version__, __name__)
+
+    def credentials(self, section: Any) -> tuple[CredentialNeed, ...]:
+        """OpenAI's key, which its libraries embed and answer with, unless its settings give it
+        (``openai_api_key``)."""
+        if section.init_config.get("openai_api_key"):
+            return ()
+        return (CredentialNeed(OPENAI_API_KEY, "RAG", source="OpenAI"),)
 
     def get_plugin(self, *, runtime: AvatarRuntime, init_config: dict[str, Any]) -> ToolBase:
         from .service import RAGService

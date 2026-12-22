@@ -145,7 +145,7 @@ def known_secrets(paths: ApplicationPaths, environ: Mapping[str, str]) -> list[s
     """Every credential value this Host knows of, the longest first: the stored ones, and those
     the environment and the .env file hold under a credential's name."""
     from alphaavatar.host.configs.credentials import (
-        DEFAULT_CREDENTIALS,
+        default_credentials,
         env_file_values,
         read_stored,
     )
@@ -155,7 +155,7 @@ def known_secrets(paths: ApplicationPaths, environ: Mapping[str, str]) -> list[s
         file = env_file_values(environ)
     except (OSError, ValueError):
         file = {}
-    names = {*DEFAULT_CREDENTIALS, *stored}
+    names = {*default_credentials(), *stored}
     values = {
         value
         for source in (environ, file, stored)
@@ -382,8 +382,8 @@ def credentials(paths: ApplicationPaths, environ: Mapping[str, str]) -> dict[str
     whether it is stored, and when the stored ones changed."""
     from alphaavatar.agents.utils import credential
     from alphaavatar.host.configs.credentials import (
-        DEFAULT_CREDENTIALS,
         credentials_path,
+        default_credentials,
         env_file_values,
         read_stored,
     )
@@ -401,7 +401,7 @@ def credentials(paths: ApplicationPaths, environ: Mapping[str, str]) -> dict[str
         changed = None
 
     items = []
-    for name in sorted({*DEFAULT_CREDENTIALS, *stored}):
+    for name in sorted({*default_credentials(), *stored}):
         source = next(
             (
                 label

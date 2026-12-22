@@ -13,7 +13,7 @@
 # limitations under the License.
 from typing import Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from alphaavatar.agents.avatar.provider.enums import ProviderKind
 from alphaavatar.agents.utils.env_utils import check_server_key
@@ -34,6 +34,14 @@ class ProviderTaskConfig(BaseModel):
     input_adapter: str | None = None
     input_options: dict[str, Any] = Field(default_factory=dict)
     extra: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("model")
+    @classmethod
+    def check_model(cls, model: str) -> str:
+        # Named at the field: an empty or blank name is no model, whichever task holds it.
+        if not model.strip():
+            raise ValueError("A provider task needs a model name")
+        return model
 
     @model_validator(mode="after")
     def check_key_server(self) -> "ProviderTaskConfig":

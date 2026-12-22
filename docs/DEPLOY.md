@@ -121,13 +121,14 @@ bash install.sh --url <url>             # from a mirror, its .sha256 beside it
 `--sha256 <hex>` gives the package's SHA-256 in place of its `.sha256` file; piped, the
 installer takes its arguments after `bash -s --`.
 
-Asked, setup starts from `config init`'s reference configuration: voice, vision, memory and
-persona, with turn taking, addressing, face and speaker models on this machine (about 515 MB
-to download; the semantic addressing model needs an x86-64-v3 CPU). Each part can be switched
-off; with no model on the machine but the voice activity detection speech input needs, about
-210 MB. The vectors go to LanceDB in the Avatar workspace or to your Qdrant, and models and
-speech come from OpenAI or from servers of your own with OpenAI's API (Responses for the
-conversation model). For CI and unattended installs, create or edit a bundle, then set up
+Asked, setup starts from each part's default, the values the demo configuration runs with:
+voice, vision, memory, persona and the tools, with turn taking, addressing, face and speaker
+models and RAG's document parsing on this machine (about 815 MB to download; the semantic
+addressing model needs an x86-64-v3 CPU). A part can be switched off or given another
+implementation; with no model on the machine but the voice activity detection speech input
+needs, RAG off too, about 220 MB. The vectors go to LanceDB in the
+Avatar workspace, or to your Qdrant set in the bundle's settings, and each model comes from a
+provider its backend serves or from a server of your own with that provider's API. For CI and unattended installs, create or edit a bundle, then set up
 that bundle, credentials from the environment, with no question asked, stopping at the first
 step that fails:
 

@@ -13,18 +13,30 @@
 # limitations under the License.
 from pydantic import BaseModel, ConfigDict, Field
 
-from alphaavatar.agents.configs.plugins.foundation.provider_config import ProvidersConfig
+from alphaavatar.agents.configs.plugins.foundation.provider_config import (
+    ProvidersConfig,
+    ProviderTaskConfig,
+)
+from alphaavatar.agents.configs.setup_marks import SWITCH
 
 
 class ToolProviderConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     task: str = "memory.tool_delta"
-    gateway: ProvidersConfig = Field(default_factory=ProvidersConfig)
+    gateway: ProvidersConfig = Field(
+        default_factory=lambda: ProvidersConfig(
+            tasks={"memory.tool_delta": ProviderTaskConfig(model="gpt-4o")}
+        )
+    )
 
 
 class ToolConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = True
+    enabled: bool = Field(
+        default=True,
+        description="Memories of the tools used, extracted by a model.",
+        json_schema_extra=SWITCH,
+    )
     provider: ToolProviderConfig = Field(default_factory=ToolProviderConfig)

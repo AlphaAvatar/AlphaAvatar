@@ -25,6 +25,15 @@ if TYPE_CHECKING:
     from alphaavatar.agents.workspace import WorkspacePaths
 
 
+# What a store's settings read from the environment where they give no server or key.
+QDRANT_URL, QDRANT_API_KEY = "QDRANT_URL", "QDRANT_API_KEY"
+
+
+def default_embedding() -> dict[str, Any]:
+    """The embeddings a vector store indexes with unless its settings name others."""
+    return {"provider": "openai", "model": "text-embedding-3-small"}
+
+
 def snapshot_vdb_config(value: dict[str, Any]) -> dict[str, Any]:
     """Capture environment defaults without opening clients or changing process state; the
     embeddings' key variable checked against their URL, as their provider task checks it."""
@@ -39,8 +48,8 @@ def snapshot_vdb_config(value: dict[str, Any]) -> dict[str, Any]:
     if not config.get("client_path"):
         # Explicit nulls preserve an absent default when a launch payload is restored later.
         if not config.get("host"):
-            config.setdefault("url", credential("QDRANT_URL"))
-        config.setdefault("api_key", credential("QDRANT_API_KEY"))
+            config.setdefault("url", credential(QDRANT_URL))
+        config.setdefault("api_key", credential(QDRANT_API_KEY))
     return config
 
 

@@ -235,8 +235,7 @@ class RetrievalProcessor(MemoryProcessor):
     """Runtime operations"""
 
     async def _start(self) -> None:
-        if self._config.enabled:
-            await self._passive.start()
+        await self._passive.start()
 
     async def _stop(self, *, finalize: bool) -> None:
         await self._passive.stop()

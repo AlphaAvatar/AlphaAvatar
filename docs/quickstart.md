@@ -10,13 +10,14 @@ see [the macOS desktop application](cli/host.md#the-macos-desktop-application).
 
 - Linux x86_64 with glibc 2.28 or newer, and `tar`, `gzip`, coreutils and `curl`. The package
   brings its own Python: no Python, Node or compiler is needed.
-- About 515 MB to download for the reference bundle (about 210 MB with only voice activity
-  detection on this machine), and about four times that free; semantic addressing needs an
-  x86-64-v3 CPU.
+- About 815 MB to download for the default bundle (about 220 MB with no model on this machine
+  but voice activity detection, RAG off too), and about four times that free; semantic
+  addressing needs an x86-64-v3 CPU.
 - A LiveKit server, the implemented session transport: `LIVEKIT_URL` (`wss://` unless the
   server is on this machine), `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`.
-- Keys for the model providers you choose: the reference uses OpenAI (`OPENAI_API_KEY`), and
-  Google (`GOOGLE_API_KEY`) for ENV memory; setup also offers others and servers of your own.
+- Keys for the providers you choose: the defaults use OpenAI (`OPENAI_API_KEY`) and, for
+  DeepResearch, Tavily (`TAVILY_API_KEY`); ENV memory reads Google's (`GOOGLE_API_KEY`) if set.
+  Setup also offers other providers and servers of your own.
 - A client that joins the LiveKit room; this repository supplies none (`avatar-app/` is reserved).
 
 ## Install the latest release
@@ -36,13 +37,13 @@ or cancelled, the installation stays.
 alphaavatar setup
 ```
 
-Setup starts from the reference configuration and asks step by step: capabilities, each part's
-provider and model, the credentials the choice reads, then the install plan; Enter keeps the
-reference's answer. Typed credentials are stored only on a yes, in
+Setup asks step by step: the bundle's name and each part's implementation, then the install
+plan; once installed, each model the parts choose and the credentials they read, as their
+installed packages say. Enter keeps each default. Typed credentials are stored only on a yes, in
 `<home>/settings/credentials-<id>.env`, readable only by you, never in bundle or profile files.
-Setup installs and checks the plan, and only then makes the bundle the default; a failure
-leaves everything as it was. No tool is on: switch on DeepResearch or MCP in the bundle's tools
-profile, then run `alphaavatar setup <bundle>`.
+Setup checks the bundle, and only then writes it and makes it the default; a failure leaves
+everything as it was. The tools are on as their defaults have them: DeepResearch, RAG, and MCP
+with no server until you add one in the bundle's tools profile.
 
 To edit the bundle first, or without a terminal (as in CI), create it, then set it up by name,
 its credentials from the environment, `.env` or those stored:
@@ -96,7 +97,7 @@ itself join a room: test a real dispatch, room join, text interaction and audio 
 
 ## From source, for development
 
-The default branch holds changes not yet released. It targets CPython 3.13 with uv 0.10.0 or
+The default branch holds changes not yet released. It targets CPython 3.13 with uv 0.14.0 or
 newer; `uv sync` installs every package, so the Linux package's `setup`, `upgrade` and
 `cleanup` are not needed:
 

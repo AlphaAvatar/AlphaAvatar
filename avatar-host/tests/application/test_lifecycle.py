@@ -211,12 +211,20 @@ def journal(root: Path) -> list[str]:
     )
 
 
+# The Avatar these tests start: speech off, as nothing here speaks.
+BOOTSTRAP = {
+    "avatar": {"id": "bootstrap"},
+    "voice": {part: {"plugin": None} for part in ("vad", "stt", "tts")},
+}
+
+
 def host(tmp_path: Path) -> AvatarHost:
     config = validate_application(
         {
             "application": {"home": str(tmp_path / "application")},
             "avatar": {"id": "host-lifecycle"},
             "loop": LOOP,
+            "voice": BOOTSTRAP["voice"],
             "host": {
                 "processes": {"capacity": 1, "shutdown_timeout": 30.0, "ipc_timeout": 10.0},
                 "health": {"bind": "127.0.0.1"},
@@ -257,7 +265,7 @@ async def test_bootstrap_rollback_releases_every_resource_after_loop_initializat
         with pytest.raises(RuntimeError, match="loop initialization failed") as failed:
             async with asyncio.timeout(HANG_GUARD):
                 await create_avatar_runtime(
-                    avatar_config=AvatarConfig.model_validate({"avatar": {"id": "bootstrap"}}),
+                    avatar_config=AvatarConfig.model_validate(BOOTSTRAP),
                     workspace=workspace,
                     session=session,
                     session_path=workspace.data.sessions.get("bootstrap", date(2026, 11, 2)),
@@ -290,7 +298,7 @@ async def test_cancelled_bootstrap_rolls_back_before_cancellation_propagates(
     async with shared_inference(tmp_path, owned_addresses) as service:
         bootstrap = asyncio.create_task(
             create_avatar_runtime(
-                avatar_config=AvatarConfig.model_validate({"avatar": {"id": "bootstrap"}}),
+                avatar_config=AvatarConfig.model_validate(BOOTSTRAP),
                 workspace=workspace,
                 session=session,
                 session_path=workspace.data.sessions.get("bootstrap", date(2026, 11, 2)),

@@ -38,26 +38,26 @@ h2 { font-size: 16px; line-height: 1.35; margin: 0 0 4px; }
 <body>
 <main>
 <h1>AlphaAvatar CLI 输出</h1>
-<p class="lead">各宽度的终端在命令结束时显示的内容，由其录制渲染而成，转义码保留为颜色（scripts/docs/cli_preview.py）。安装程序和 Setup
+<p class="lead">各宽度的终端在命令结束时显示的内容，由其录制渲染而成，转义码保留为颜色（scripts/docs/cli_preview.py）。安装程序
 于 2026-11-23 在 Alibaba Cloud Linux 3（glibc 2.32）上的一个空 home 目录中运行，使用 CI 为 3e5b8e2d
-构建的 Linux 包（0.6.8-3e5b8e2d9b2a）、通过 --artifacts 提供的该构建自己的 wheel 以及虚构的凭据；install.sh
-是本次改动带来的版本，Setup 真实地完成了安装和验证。本次改动（Setup 的分组安装摘要和 config check
-的彩色分组）所影响的面板于 2026-11-24 重新录制，所用的包由该改动的源码构建（0.6.8-a6e75ba8fb56-dirty.20261124093551），经过真实的安装和 setup：Setup
-的面板（setup-first、setup-bundle、setup-cancel、setup-interrupt、setup-nocolor）按同样方式录制，setup
-之后的 config check（check）在干净的 Ubuntu 24.04 root 中录制。Config，以及拒绝诊断或使用 --no-metrics 的 Doctor，此前在干净的 Ubuntu 24.04
-root 上用其所属构建的 Linux 包运行。Doctor 的测量运行使用其测试中的离线测试替身，标为「离线测试替身」：其服务和模型文件都是替身，计时也是替身的计时，来自它们各自单独的轮次。doctor-rounds 于 2026-11-27 由 51e81aeb 的源码（0.6.9）录制，显示 Doctor 当前的布局，录制目录显示为 $WORK；其余测量运行的 Doctor 面板（包括 doctor-partial）属于历史录制：由更早的构建录制，布局早于当前布局。本页没有任何面板含有真实服务的数据：那些数据另行记录在验收日志中。每个数值都止于 Host
+构建的 Linux 包（0.6.8-3e5b8e2d9b2a）。Setup 和 config 的面板（init-bare、check-bare、setup-unserved、
+setup-first、setup-bundle、check、setup-cancel、setup-interrupt、setup-nocolor）于 2026-12-22 重新录制，
+此时 Setup 先问各部分，再问已安装部分的模型和凭据：在同一台机器上，所用的包由该改动的源码构建
+（0.6.9-30e9b0829e9c-dirty.20261222090759，uv 0.14.0），由包自带的 install.sh 安装到一个显示为 /home/tester 的空 home 目录中，
+通过 --artifacts 提供该构建自己的 wheel，凭据均为虚构；Setup 真实地完成了安装和验证。拒绝诊断或使用
+--no-metrics 的 Doctor，此前在干净的 Ubuntu 24.04 root 上用其所属构建的 Linux 包运行。Doctor 的测量运行使用其测试中的离线测试替身，标为「离线测试替身」：其服务和模型文件都是替身，计时也是替身的计时，来自它们各自单独的轮次。doctor-rounds 于 2026-11-27 由 51e81aeb 的源码（0.6.9）录制，显示 Doctor 当前的布局，录制目录显示为 $WORK；其余测量运行的 Doctor 面板（包括 doctor-partial）属于历史录制：由更早的构建录制，布局早于当前布局。本页没有任何面板含有真实服务的数据：那些数据另行记录在验收日志中。每个数值都止于 Host
 的输出；LiveKit 的传输、客户端的播放和设备另行测量。宽于面板的行是诊断信息和命令，它们会完整打印。</p>
 <nav><ol>
 <li><a href="#install-first">bash install.sh --file alphaavatar-0.6.8-3e5b8e2d9b2a-linux-x86_64.tar.gz — 首次安装，拒绝运行 setup</a></li>
 <li><a href="#install-again">NO_COLOR=1 bash install.sh --file alphaavatar-0.6.8-3e5b8e2d9b2a-linux-x86_64.tar.gz — 已经安装过，无颜色</a></li>
-<li><a href="#setup-first">alphaavatar setup --artifacts DIR — 新 bundle，逐部分提问，本机不运行模型</a></li>
+<li><a href="#setup-first">alphaavatar setup --artifacts DIR — 新 bundle，各部分保持默认值</a></li>
 <li><a href="#init-bare">alphaavatar config init reference --avatar-id reference — 在基础包中</a></li>
 <li><a href="#check-bare">alphaavatar config check reference — setup 之前</a></li>
 <li><a href="#setup-bundle">alphaavatar setup reference --artifacts DIR — config init 创建的 bundle</a></li>
 <li><a href="#check">alphaavatar config check reference — setup 之后</a></li>
-<li><a href="#setup-unserved">alphaavatar setup ragged — 本版本不安装的选择</a></li>
+<li><a href="#setup-unserved">alphaavatar setup unserved — 本版本不安装的选择</a></li>
 <li><a href="#setup-cancel">alphaavatar setup reference — 拒绝安装计划</a></li>
-<li><a href="#setup-interrupt">alphaavatar setup — 在 Provider 列表处按 Ctrl+C</a></li>
+<li><a href="#setup-interrupt">alphaavatar setup --artifacts DIR — 在某个部分的实现列表处按 Ctrl+C</a></li>
 <li><a href="#setup-nocolor">NO_COLOR=1 alphaavatar setup reference — 无颜色，每部分一行</a></li>
 <li><a href="#doctor-declined">alphaavatar doctor first — 拒绝诊断</a></li>
 <li><a href="#doctor-nometrics">alphaavatar doctor first --no-metrics</a></li>
@@ -108,102 +108,118 @@ SKIP  Setup not run
 Next
   source ~/.bashrc   # this terminal; new ones find alphaavatar
   alphaavatar setup  # choose capabilities; it installs them</pre></div></section>
-<section id="setup-first"><h2>alphaavatar setup --artifacts DIR — 新 bundle，逐部分提问，本机不运行模型</h2><p class="meta"><span>100 列</span><span>退出码 0</span></p><div class="term"><pre style="width:100ch"><span style="color:rgb(96,165,250)">AlphaAvatar / Setup</span>
+<section id="setup-first"><h2>alphaavatar setup --artifacts DIR — 新 bundle，各部分保持默认值</h2><p class="meta"><span>100 列</span><span>退出码 0</span></p><div class="term"><pre style="width:100ch"><span style="color:rgb(96,165,250)">AlphaAvatar / Setup</span>
 
-<span style="color:rgb(34,211,238)">01  Capabilities</span>
-    Each question starts from the reference configuration: Enter keeps its answer.
-    <span style="color:rgb(34,211,238)">Voice: speech in and out, voice activity detected on this machine? [Y/n]: </span>
-    <span style="color:rgb(34,211,238)">Vision: camera frames reach the model? [Y/n]: </span>
-    <span style="color:rgb(34,211,238)">Models on this machine: turn taking, addressing, face and speaker recognition? [Y/n]: </span>n
-    <span style="color:rgb(34,211,238)">ENV memory: memories drawn from the session&#x27;s audio and video by Google&#x27;s Gemini, an external</span>
-    <span style="color:rgb(34,211,238)">model? [Y/n]: </span>
-    <span style="color:rgb(34,211,238)">Vectors for memory and persona:</span> LanceDB in the Avatar workspace
-    Tools  <span style="color:#FDE047">None enabled (default)</span>
-           Enable DeepResearch or MCP in the tools profile,
-           then run: <span style="color:rgb(34,211,238)">alphaavatar setup &lt;bundle&gt;</span>
-           RAG is not available through setup in this release.
+<span style="color:rgb(34,211,238)">01  Parts</span>
+    Each part starts from its default: Enter keeps it.
     <span style="color:rgb(34,211,238)">Bundle name [avatar]: </span>first
     <span style="color:rgb(34,211,238)">Avatar ID [first]: </span>
-01  Capabilities   Bundle first · Voice on · Vision on · Local models off · ENV memory on
-<span style="color:rgb(34,211,238)">02  Models</span>
-    <span style="color:rgb(34,211,238)">Provider for the conversation:</span> OpenAI
-    <span style="color:rgb(34,211,238)">  Model for the conversation [gpt-5.6-luna]: </span>
-    <span style="color:rgb(34,211,238)">Provider for memory:</span> OpenAI
-    <span style="color:rgb(34,211,238)">  Model for memory [gpt-4o]: </span>
-    <span style="color:rgb(34,211,238)">Provider for tool memory:</span> OpenAI
-    <span style="color:rgb(34,211,238)">  Model for tool memory [gpt-4o]: </span>
-    <span style="color:rgb(34,211,238)">Provider for persona profiles:</span> OpenAI
-    <span style="color:rgb(34,211,238)">  Model for persona profiles [gpt-4o]: </span>
-    ENV memory: from Google, the only one
-    <span style="color:rgb(34,211,238)">  Model for ENV memory [gemini-2.5-flash]: </span>
-    <span style="color:rgb(34,211,238)">Provider for embeddings:</span> OpenAI
-    <span style="color:rgb(34,211,238)">  Model for embeddings [text-embedding-3-small]: </span>
-    <span style="color:rgb(34,211,238)">Provider for speech recognition:</span> OpenAI, segment by segment (openai_segment)
-    <span style="color:rgb(34,211,238)">  Model for speech recognition [gpt-4o-transcribe]: </span>
-    <span style="color:rgb(34,211,238)">Provider for speech synthesis:</span> OpenAI (openai)
-    <span style="color:rgb(34,211,238)">  Model for speech synthesis [gpt-4o-mini-tts]: </span>
-    <span style="color:rgb(34,211,238)">  Voice [ash]: </span>
-    <span style="color:rgb(34,211,238)">  Speed, 0.25 to 4.0 [1.15]: </span>
-02  Models         OpenAI · Google
-<span style="color:rgb(34,211,238)">03  Credentials</span>
-    <span style="color:rgb(34,211,238)">OPENAI_API_KEY, for the conversation model, memory, tool memory, persona profiles, embeddings,</span>
-    <span style="color:rgb(34,211,238)">speech recognition, speech synthesis, from OpenAI: </span>
-    <span style="color:rgb(34,211,238)">GOOGLE_API_KEY, for ENV memory, from Google: </span>
-    <span style="color:rgb(34,211,238)">LIVEKIT_URL, for the LiveKit server sessions use: </span>wss://livekit.example.com
-    <span style="color:rgb(34,211,238)">LIVEKIT_API_KEY, for LiveKit: </span>
-    <span style="color:rgb(34,211,238)">LIVEKIT_API_SECRET, for LiveKit: </span>
-    <span style="color:rgb(34,211,238)">Store OPENAI_API_KEY, GOOGLE_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET in</span>
-    <span style="color:rgb(34,211,238)">/home/tester/.local/share/alphaavatar/settings, readable</span>
-    <span style="color:rgb(34,211,238)">only by you? [y/N]: </span>n
-    Not stored: start reads them from the environment or .env
-03  Credentials    Ready
-<span style="color:rgb(34,211,238)">04  Install</span>
+    Conversation loop: realtime, the only one
+    Context: default, the only one
+    <span style="color:rgb(34,211,238)">Voice activity detection:</span> silero
+    <span style="color:rgb(34,211,238)">Speech recognition:</span> openai_segment
+    <span style="color:rgb(34,211,238)">Speech synthesis:</span> openai
+    <span style="color:rgb(34,211,238)">Status events:</span> default
+    Interaction router: default, the only one
+    Virtual character: Off, the only one
+    Memory: default, the only one
+    Persona: default, the only one
+    <span style="color:rgb(34,211,238)">DeepResearch:</span> default
+    <span style="color:rgb(34,211,238)">RAG:</span> default
+    <span style="color:rgb(34,211,238)">MCP:</span> default
+01  Parts          Bundle first · 11 parts
+<span style="color:rgb(34,211,238)">02  Install</span>
 
     <span style="color:rgb(34,211,238);font-weight:700">Configuration</span>
-      Bundle          first · will become the default
-      Avatar ID       first
-      Version         0.6.8 · linux-x86_64
+      Bundle                     first · will become the default
+      Avatar ID                  first
+      Version                    0.6.9 · linux-x86_64
 
-    <span style="color:rgb(34,211,238);font-weight:700">Capabilities</span>
-      Voice           On
-      Vision          On
-      Local models    Off
-      ENV memory      On
-
-    <span style="color:rgb(34,211,238);font-weight:700">Models</span>
-      Conversation    OpenAI       gpt-5.6-luna
-      Memory          OpenAI       gpt-4o
-      Tool memory     OpenAI       gpt-4o
-      ENV memory      Google       gemini-2.5-flash
-      Persona         OpenAI       gpt-4o
-      Embedding       OpenAI       text-embedding-3-small
-
-    <span style="color:rgb(34,211,238);font-weight:700">Speech</span>
-      STT             openai_segment · gpt-4o-transcribe
-      TTS             openai · gpt-4o-mini-tts
-      Voice / Speed   ash · 1.15
-
-    <span style="color:rgb(34,211,238);font-weight:700">Storage &amp; Tools</span>
-      Vectors         LanceDB · Avatar workspace
-      Tools           <span style="color:#FDE047">None enabled (default)</span>
-                      Enable DeepResearch or MCP in the tools profile,
-                      then run: <span style="color:rgb(34,211,238)">alphaavatar setup first</span>
-                      RAG is not available through setup in this release.
+    <span style="color:rgb(34,211,238);font-weight:700">Parts</span>
+      Conversation loop          realtime
+      Context                    default
+      Voice activity detection   silero
+      Speech recognition         openai_segment
+      Speech synthesis           openai
+      Status events              default
+      Interaction router         default
+      Virtual character          Off
+      Memory                     default
+      Persona                    default
+      DeepResearch               default
+      RAG                        default
+      MCP                        default · no server yet: add one in its settings
 
     <span style="color:rgb(34,211,238);font-weight:700">Installation</span>
-      Packages        85
-      Download        212 MB
-      Plan            993ef4cfdb9932b4
-      Environment     ~/.local/lib/alphaavatar/envs/993ef4cfdb9932b4
+      Packages                   219
+      Download                   815 MB
+      Plan                       17aa1ac700b63c42
+      Environment                ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42
 
-    <span style="color:rgb(34,211,238)">Install and enable? [Y/n]: </span>y
-04  Install        85 packages · 212 MB
-05  Validate       PASS · 3 runners
+    <span style="color:rgb(34,211,238)">Install, then choose the models and enable? [Y/n]: </span>
+02  Install        219 packages
+<span style="color:rgb(34,211,238)">03  Capabilities</span>
+    Each as its schema has it; switch any by its number or name, or press Enter to take them as
+    listed.
+      1  on   Camera frames reach the model (vision.enabled)
+      2  on   Memories extracted from the conversation by a model
+              (memory.init_config.conversation.enabled)
+              model memory.conversation_delta: openai gpt-4o · key OPENAI_API_KEY
+      3  on   Memories of the tools used, extracted by a model (memory.init_config.tool.enabled)
+              model memory.tool_delta: openai gpt-4o · key OPENAI_API_KEY
+      4  on   Memories drawn from the session&#x27;s audio and video by a model
+              (memory.init_config.environment.enabled)
+              model memory.env_delta: google gemini-2.5-flash · key GOOGLE_API_KEY if set
+      5  on   User profiles extracted from the conversation by a model
+              (persona.init_config.profiler.enabled)
+              model persona.profile_delta: openai gpt-4o · key OPENAI_API_KEY
+      6  on   Speakers recognized by their voice, on this machine
+              (persona.init_config.speaker.enabled)
+              runs on this machine: alphaavatar.persona.speaker.attribute,
+              alphaavatar.persona.speaker.vector
+      7  on   People recognized by their face, on this machine (persona.init_config.face.enabled)
+              runs on this machine: alphaavatar.persona.face.analysis
+    <span style="color:rgb(34,211,238)">Switch which (Enter takes them as listed): </span>
+03  Capabilities   7 on · 0 off
+<span style="color:rgb(34,211,238)">04  Models</span>
+    <span style="color:rgb(34,211,238)">Provider for loop.init_config.model:</span> OpenAI
+    <span style="color:rgb(34,211,238)">  Model for loop.init_config.model [gpt-5.6-luna]: </span>
+    <span style="color:rgb(34,211,238)">Provider for memory.conversation_delta:</span> OpenAI
+    <span style="color:rgb(34,211,238)">  Model for memory.conversation_delta [gpt-4o]: </span>
+    <span style="color:rgb(34,211,238)">Provider for memory.tool_delta:</span> OpenAI
+    <span style="color:rgb(34,211,238)">  Model for memory.tool_delta [gpt-4o]: </span>
+    <span style="color:rgb(34,211,238)">Provider for memory.env_delta:</span> Google
+    <span style="color:rgb(34,211,238)">  Model for memory.env_delta [gemini-2.5-flash]: </span>
+    <span style="color:rgb(34,211,238)">Provider for persona.profile_delta:</span> OpenAI
+    <span style="color:rgb(34,211,238)">  Model for persona.profile_delta [gpt-4o]: </span>
+    <span style="color:rgb(34,211,238)">voice.stt.model [gpt-4o-transcribe]: </span>
+    <span style="color:rgb(34,211,238)">voice.stt.base_url: a server of your own with openai_segment&#x27;s API? [y/N]: </span>
+    <span style="color:rgb(34,211,238)">voice.tts.model [gpt-4o-mini-tts]: </span>
+    <span style="color:rgb(34,211,238)">voice.tts.speaker [ash]: </span>
+    <span style="color:rgb(34,211,238)">voice.tts.base_url: a server of your own with openai&#x27;s API? [y/N]: </span>
+    <span style="color:rgb(34,211,238)">Provider for memory.vdb_config.embedding:</span> OpenAI
+    <span style="color:rgb(34,211,238)">  Model for memory.vdb_config.embedding [text-embedding-3-small]: </span>
+    <span style="color:rgb(34,211,238)">Provider for persona.vdb_config.embedding:</span> OpenAI
+    <span style="color:rgb(34,211,238)">  Model for persona.vdb_config.embedding [text-embedding-3-small]: </span>
+04  Models         10 chosen
+<span style="color:rgb(34,211,238)">05  Credentials</span>
+    Read if set: GOOGLE_API_KEY, for memory.env_delta, from Google
+    <span style="color:rgb(34,211,238)">OPENAI_API_KEY, for speech recognition, speech synthesis, RAG, loop, memory.conversation_delta,</span>
+    <span style="color:rgb(34,211,238)">memory.tool_delta, persona.profile_delta, memory embeddings, persona embeddings, from OpenAI: </span>
+    <span style="color:rgb(34,211,238)">TAVILY_API_KEY, for web search, from Tavily: </span>
+    <span style="color:rgb(34,211,238)">LIVEKIT_URL, for the LiveKit server sessions use: </span>wss://livekit.example.com
+    <span style="color:rgb(34,211,238)">LIVEKIT_API_KEY, for sessions, from LiveKit: </span>
+    <span style="color:rgb(34,211,238)">LIVEKIT_API_SECRET, for sessions, from LiveKit: </span>
+    <span style="color:rgb(34,211,238)">Store OPENAI_API_KEY, TAVILY_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET in</span>
+    <span style="color:rgb(34,211,238)">~/.local/share/alphaavatar/settings, readable only by you? [y/N]: </span>
+    Not stored: start reads them from the environment or .env
+05  Credentials    Ready
+06  Validate       PASS · 8 runners
 
 <span style="color:#86EFAC">OK</span>    Bundle enabled
       Default       first
-      Environment   ~/.local/lib/alphaavatar/envs/993ef4cfdb9932b4
-      <span style="color:#A1A1AA">Start reads OPENAI_API_KEY, GOOGLE_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET</span>
+      Environment   ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42
+      <span style="color:#A1A1AA">Start reads OPENAI_API_KEY, TAVILY_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET</span>
       <span style="color:#A1A1AA">from the environment or .env.</span>
 
 <span style="font-weight:700">Next</span>
@@ -216,10 +232,6 @@ Next
   Profiles     ~/.local/share/alphaavatar/configs/profiles/reference
   Default      reference
 
-<span style="font-weight:700">Required credentials</span>
-  OPENAI_API_KEY
-  LIVEKIT_URL · LIVEKIT_API_KEY · LIVEKIT_API_SECRET
-
 <span style="font-weight:700">Next</span>
   <span style="color:rgb(34,211,238)">alphaavatar setup reference</span></pre></div></section>
 <section id="check-bare"><h2>alphaavatar config check reference — setup 之前</h2><p class="meta"><span>72 列</span><span>退出码 2</span></p><div class="term"><pre style="width:72ch"><span style="color:rgb(96,165,250)">AlphaAvatar / Config check</span>
@@ -231,90 +243,117 @@ Next
       loop.plugin
         no installed package provides loop &#x27;realtime&#x27;
         alpha-avatar-plugins-loop
-        `alphaavatar setup` installs it
+        `alphaavatar setup reference` installs it
       context.plugin
         no installed package provides context &#x27;default&#x27;
         alpha-avatar-plugins-context
-        `alphaavatar setup` installs it
+        `alphaavatar setup reference` installs it
       voice.vad.plugin
         no installed package provides voice.vad &#x27;silero&#x27;
         alpha-avatar-plugins-voice[silero]
-        `alphaavatar setup` installs it
+        `alphaavatar setup reference` installs it
       voice.stt.plugin
         no installed package provides voice.stt &#x27;openai_segment&#x27;
         alpha-avatar-plugins-voice
-        `alphaavatar setup` installs it
+        `alphaavatar setup reference` installs it
       voice.tts.plugin
         no installed package provides voice.tts &#x27;openai&#x27;
         alpha-avatar-plugins-voice
-        `alphaavatar setup` installs it
+        `alphaavatar setup reference` installs it
       status.plugin
         no installed package provides status &#x27;default&#x27;
         alpha-avatar-plugins-status
-        `alphaavatar setup` installs it
+        `alphaavatar setup reference` installs it
       router.plugin
         no installed package provides router &#x27;default&#x27;
         alpha-avatar-plugins-router
-        `alphaavatar setup` installs it
+        `alphaavatar setup reference` installs it
       memory.plugin
         no installed package provides memory &#x27;default&#x27;
         alpha-avatar-plugins-memory
-        `alphaavatar setup` installs it
+        `alphaavatar setup reference` installs it
       persona.plugin
         no installed package provides persona &#x27;default&#x27;
         alpha-avatar-plugins-persona
-        `alphaavatar setup` installs it</pre></div></section>
+        `alphaavatar setup reference` installs it
+      tools.deepresearch.plugin
+        no installed package provides tools.deepresearch &#x27;default&#x27;
+        alpha-avatar-plugins-deepresearch
+        `alphaavatar setup reference` installs it
+      tools.rag.plugin
+        no installed package provides tools.rag &#x27;default&#x27;
+        alpha-avatar-plugins-rag
+        `alphaavatar setup reference` installs it</pre></div></section>
 <section id="setup-bundle"><h2>alphaavatar setup reference --artifacts DIR — config init 创建的 bundle</h2><p class="meta"><span>100 列</span><span>退出码 0</span></p><div class="term"><pre style="width:100ch"><span style="color:rgb(96,165,250)">AlphaAvatar / Setup</span>
 
-01  Capabilities   Bundle reference · Voice on · Vision on · Local models on · ENV memory on
-02  Models         As the bundle&#x27;s settings choose them
-03  Credentials    From the environment, .env or those stored
-<span style="color:rgb(34,211,238)">04  Install</span>
+01  Parts          Bundle reference · as its settings choose them
+<span style="color:rgb(34,211,238)">02  Install</span>
 
     <span style="color:rgb(34,211,238);font-weight:700">Configuration</span>
-      Bundle          reference · will become the default
-      Avatar ID       reference
-      Version         0.6.8 · linux-x86_64
+      Bundle                     reference · will become the default
+      Avatar ID                  reference
+      Version                    0.6.9 · linux-x86_64
 
-    <span style="color:rgb(34,211,238);font-weight:700">Capabilities</span>
-      Voice           On
-      Vision          On
-      Local models    On
-      ENV memory      On
-
-    <span style="color:rgb(34,211,238);font-weight:700">Models</span>
-      Conversation    OpenAI       gpt-5.6-luna
-      Memory          OpenAI       gpt-4o
-      Tool memory     OpenAI       gpt-4o
-      ENV memory      Google       gemini-2.5-flash
-      Persona         OpenAI       gpt-4o
-      Embedding       OpenAI       text-embedding-3-small
-
-    <span style="color:rgb(34,211,238);font-weight:700">Speech</span>
-      STT             openai_segment · gpt-4o-transcribe
-      TTS             openai · gpt-4o-mini-tts
-      Voice / Speed   ash · 1.15
-
-    <span style="color:rgb(34,211,238);font-weight:700">Storage &amp; Tools</span>
-      Vectors         LanceDB · Avatar workspace
-      Tools           <span style="color:#FDE047">None enabled</span>
-                      Enable DeepResearch or MCP in the tools profile,
-                      then run: <span style="color:rgb(34,211,238)">alphaavatar setup reference</span>
-                      RAG is not available through setup in this release.
+    <span style="color:rgb(34,211,238);font-weight:700">Parts</span>
+      Conversation loop          realtime
+      Context                    default
+      Voice activity detection   silero
+      Speech recognition         openai_segment
+      Speech synthesis           openai
+      Status events              default
+      Interaction router         default
+      Virtual character          Off
+      Memory                     default
+      Persona                    default
+      DeepResearch               default
+      RAG                        default
+      MCP                        default · no server yet: add one in its settings
 
     <span style="color:rgb(34,211,238);font-weight:700">Installation</span>
-      Packages        105
-      Download        514 MB
-      Plan            35d6e65d4c99785a
-      Environment     ~/.local/lib/alphaavatar/envs/35d6e65d4c99785a
+      Packages                   219
+      Download                   None · installed already
+      Plan                       17aa1ac700b63c42
+      Environment                ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42 · reused
 
-    <span style="color:rgb(34,211,238)">Install and enable? [Y/n]: </span>y
-04  Install        105 packages · 514 MB
-05  Validate       PASS · 8 runners
+    <span style="color:rgb(34,211,238)">Install and enable? [Y/n]: </span>
+02  Install        219 packages
+<span style="color:rgb(34,211,238)">03  Capabilities</span>
+    on   Camera frames reach the model (vision.enabled)
+    on   Memories extracted from the conversation by a model
+         (memory.init_config.conversation.enabled)
+         model memory.conversation_delta: openai gpt-4o · key OPENAI_API_KEY
+    on   Memories of the tools used, extracted by a model (memory.init_config.tool.enabled)
+         model memory.tool_delta: openai gpt-4o · key OPENAI_API_KEY
+    on   Memories drawn from the session&#x27;s audio and video by a model
+         (memory.init_config.environment.enabled)
+         model memory.env_delta: google gemini-2.5-flash · key GOOGLE_API_KEY if set
+    on   User profiles extracted from the conversation by a model
+         (persona.init_config.profiler.enabled)
+         model persona.profile_delta: openai gpt-4o · key OPENAI_API_KEY
+    on   Speakers recognized by their voice, on this machine (persona.init_config.speaker.enabled)
+         runs on this machine: alphaavatar.persona.speaker.attribute,
+         alphaavatar.persona.speaker.vector
+    on   People recognized by their face, on this machine (persona.init_config.face.enabled)
+         runs on this machine: alphaavatar.persona.face.analysis
+03  Capabilities   As the bundle&#x27;s settings choose them
+<span style="color:rgb(34,211,238)">04  Models</span>
+    loop.init_config.model: OpenAI gpt-5.6-luna
+    memory.conversation_delta: OpenAI gpt-4o
+    memory.tool_delta: OpenAI gpt-4o
+    memory.env_delta: Google gemini-2.5-flash
+    persona.profile_delta: OpenAI gpt-4o
+    voice.stt.model: gpt-4o-transcribe
+    voice.tts.model: gpt-4o-mini-tts
+    voice.tts.speaker: ash
+    memory.vdb_config.embedding: OpenAI text-embedding-3-small
+    persona.vdb_config.embedding: OpenAI text-embedding-3-small
+04  Models         As the bundle&#x27;s settings choose them
+05  Credentials    From the environment, .env or those stored
+06  Validate       PASS · 8 runners
 
 <span style="color:#86EFAC">OK</span>    Bundle enabled
       Default       reference
-      Environment   ~/.local/lib/alphaavatar/envs/35d6e65d4c99785a
+      Environment   ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42
 
 <span style="font-weight:700">Next</span>
   <span style="color:rgb(34,211,238)">alphaavatar doctor reference</span></pre></div></section>
@@ -342,153 +381,145 @@ Next
 
 <span style="color:rgb(34,211,238);font-weight:700">plugins/perception</span>
   status         default
-  router         default  (audio activity on, semantic addressing on,
-                 visual addressing on, turn taking on, interruption on)
+  router         default  (semantic addressing on, visual addressing on,
+                 turn taking on, interruption on)
   character      none
-  memory         default  (vdb: lancedb; retrieval on, conversation on,
-                 tool on, environment on)
+  memory         default  (vdb: lancedb; conversation on, tool on,
+                 environment on)
   persona        default  (vdb: lancedb; profiler on, speaker on, face
                  on)
 
 <span style="color:rgb(34,211,238);font-weight:700">plugins/tools</span>
-  deepresearch   <span style="color:#FDE047">none</span>
-  rag            <span style="color:#FDE047">none</span>
-  mcp            <span style="color:#FDE047">none</span></pre></div></section>
-<section id="setup-unserved"><h2>alphaavatar setup ragged — 本版本不安装的选择</h2><p class="meta"><span>72 列</span><span>退出码 1</span></p><div class="term"><pre style="width:72ch"><span style="color:rgb(96,165,250)">AlphaAvatar / Setup</span>
+  deepresearch   default
+  rag            default
+  mcp            default  (0 servers)</pre></div></section>
+<section id="setup-unserved"><h2>alphaavatar setup unserved — 本版本不安装的选择</h2><p class="meta"><span>72 列</span><span>退出码 1</span></p><div class="term"><pre style="width:72ch"><span style="color:rgb(96,165,250)">AlphaAvatar / Setup</span>
+
+01  Parts          Bundle unserved · as its settings choose them
 
 <span style="color:#FCA5A5">FAIL</span>  Setup failed; nothing was enabled
-      This release&#x27;s setup installs nothing for: tools.rag.plugin: tools.rag &#x27;default&#x27;</pre></div></section>
+      This release&#x27;s setup installs nothing for: character.plugin: character &#x27;airi&#x27;</pre></div></section>
 <section id="setup-cancel"><h2>alphaavatar setup reference — 拒绝安装计划</h2><p class="meta"><span>72 列</span><span>退出码 1</span></p><div class="term"><pre style="width:72ch"><span style="color:rgb(96,165,250)">AlphaAvatar / Setup</span>
 
-01  Capabilities   Bundle reference · Voice on · Vision on
-                   Local models on · ENV memory on
-02  Models         As the bundle&#x27;s settings choose them
-03  Credentials    From the environment, .env or those stored
-<span style="color:rgb(34,211,238)">04  Install</span>
+01  Parts          Bundle reference · as its settings choose them
+<span style="color:rgb(34,211,238)">02  Install</span>
 
     <span style="color:rgb(34,211,238);font-weight:700">Configuration</span>
-      Bundle          reference · will become the default
-      Avatar ID       reference
-      Version         0.6.8 · linux-x86_64
+      Bundle                     reference · already the default
+      Avatar ID                  reference
+      Version                    0.6.9 · linux-x86_64
 
-    <span style="color:rgb(34,211,238);font-weight:700">Capabilities</span>
-      Voice           On
-      Vision          On
-      Local models    On
-      ENV memory      On
-
-    <span style="color:rgb(34,211,238);font-weight:700">Models</span>
-      Conversation    OpenAI       gpt-5.6-luna
-      Memory          OpenAI       gpt-4o
-      Tool memory     OpenAI       gpt-4o
-      ENV memory      Google       gemini-2.5-flash
-      Persona         OpenAI       gpt-4o
-      Embedding       OpenAI       text-embedding-3-small
-
-    <span style="color:rgb(34,211,238);font-weight:700">Speech</span>
-      STT             openai_segment · gpt-4o-transcribe
-      TTS             openai · gpt-4o-mini-tts
-      Voice / Speed   ash · 1.15
-
-    <span style="color:rgb(34,211,238);font-weight:700">Storage &amp; Tools</span>
-      Vectors         LanceDB · Avatar workspace
-      Tools           <span style="color:#FDE047">None enabled</span>
-                      Enable DeepResearch or MCP in the tools profile,
-                      then run: <span style="color:rgb(34,211,238)">alphaavatar setup reference</span>
-                      RAG is not available through setup in this
-                      release.
+    <span style="color:rgb(34,211,238);font-weight:700">Parts</span>
+      Conversation loop          realtime
+      Context                    default
+      Voice activity detection   silero
+      Speech recognition         openai_segment
+      Speech synthesis           openai
+      Status events              default
+      Interaction router         default
+      Virtual character          Off
+      Memory                     default
+      Persona                    default
+      DeepResearch               default
+      RAG                        default
+      MCP                        default · no server yet: add one in its
+                                 settings
 
     <span style="color:rgb(34,211,238);font-weight:700">Installation</span>
-      Packages        105
-      Download        514 MB
-      Plan            35d6e65d4c99785a
-      Environment     ~/.local/lib/alphaavatar/envs/35d6e65d4c99785a
+      Packages                   219
+      Download                   None · installed already
+      Plan                       17aa1ac700b63c42
+      Environment
+        ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42 · reused
 
     <span style="color:rgb(34,211,238)">Install and enable? [Y/n]: </span>n
 
 <span style="color:#FDE047">WARN</span>  Cancelled; nothing was enabled</pre></div></section>
-<section id="setup-interrupt"><h2>alphaavatar setup — 在 Provider 列表处按 Ctrl+C</h2><p class="meta"><span>72 列</span><span>退出码 130</span></p><div class="term"><pre style="width:72ch"><span style="color:rgb(96,165,250)">AlphaAvatar / Setup</span>
+<section id="setup-interrupt"><h2>alphaavatar setup --artifacts DIR — 在某个部分的实现列表处按 Ctrl+C</h2><p class="meta"><span>72 列</span><span>退出码 130</span></p><div class="term"><pre style="width:72ch"><span style="color:rgb(96,165,250)">AlphaAvatar / Setup</span>
 
-<span style="color:rgb(34,211,238)">01  Capabilities</span>
-    Each question starts from the reference configuration: Enter keeps
-    its answer.
-    <span style="color:rgb(34,211,238)">Voice: speech in and out, voice activity detected on this machine?</span>
-    <span style="color:rgb(34,211,238)">[Y/n]: </span>
-    <span style="color:rgb(34,211,238)">Vision: camera frames reach the model? [Y/n]: </span>
-    <span style="color:rgb(34,211,238)">Models on this machine: turn taking, addressing, face and speaker</span>
-    <span style="color:rgb(34,211,238)">recognition? [Y/n]: </span>
-    <span style="color:rgb(34,211,238)">ENV memory: memories drawn from the session&#x27;s audio and video by</span>
-    <span style="color:rgb(34,211,238)">Google&#x27;s Gemini, an external model? [Y/n]: </span>
-    <span style="color:rgb(34,211,238)">Vectors for memory and persona:</span> LanceDB in the Avatar workspace
-    Tools  <span style="color:#FDE047">None enabled (default)</span>
-           Enable DeepResearch or MCP in the tools profile,
-           then run: <span style="color:rgb(34,211,238)">alphaavatar setup &lt;bundle&gt;</span>
-           RAG is not available through setup in this release.
+<span style="color:rgb(34,211,238)">01  Parts</span>
+    Each part starts from its default: Enter keeps it.
     <span style="color:rgb(34,211,238)">Bundle name [avatar]: </span>second
     <span style="color:rgb(34,211,238)">Avatar ID [second]: </span>
-01  Capabilities   Bundle second · Voice on · Vision on
-                   Local models on · ENV memory on
-<span style="color:rgb(34,211,238)">02  Models</span>
-    <span style="color:rgb(34,211,238)">Provider for the conversation:</span> OpenAI
-    <span style="color:rgb(34,211,238)">  Model for the conversation [gpt-5.6-luna]: </span>
-    <span style="color:rgb(34,211,238)">Provider for memory:</span>
+    Conversation loop: realtime, the only one
+    Context: default, the only one
+    <span style="color:rgb(34,211,238)">Voice activity detection:</span> silero
+    <span style="color:rgb(34,211,238)">Speech recognition:</span>
 
 <span style="color:#FDE047">WARN</span>  Interrupted; nothing was enabled</pre></div></section>
 <section id="setup-nocolor"><h2>NO_COLOR=1 alphaavatar setup reference — 无颜色，每部分一行</h2><p class="meta"><span>100 列</span><span>退出码 0</span></p><div class="term"><pre style="width:100ch">AlphaAvatar / Setup
 
-01  Capabilities   Bundle reference · Voice on · Vision on · Local models on · ENV memory on
-02  Models         As the bundle&#x27;s settings choose them
-03  Credentials    From the environment, .env or those stored
-04  Install
+01  Parts          Bundle reference · as its settings choose them
+02  Install
 
     Configuration
-      Bundle          reference · already the default
-      Avatar ID       reference
-      Version         0.6.8 · linux-x86_64
+      Bundle                     reference · already the default
+      Avatar ID                  reference
+      Version                    0.6.9 · linux-x86_64
 
-    Capabilities
-      Voice           On
-      Vision          On
-      Local models    On
-      ENV memory      On
-
-    Models
-      Conversation    OpenAI       gpt-5.6-luna
-      Memory          OpenAI       gpt-4o
-      Tool memory     OpenAI       gpt-4o
-      ENV memory      Google       gemini-2.5-flash
-      Persona         OpenAI       gpt-4o
-      Embedding       OpenAI       text-embedding-3-small
-
-    Speech
-      STT             openai_segment · gpt-4o-transcribe
-      TTS             openai · gpt-4o-mini-tts
-      Voice / Speed   ash · 1.15
-
-    Storage &amp; Tools
-      Vectors         LanceDB · Avatar workspace
-      Tools           None enabled
-                      Enable DeepResearch or MCP in the tools profile,
-                      then run: alphaavatar setup reference
-                      RAG is not available through setup in this release.
+    Parts
+      Conversation loop          realtime
+      Context                    default
+      Voice activity detection   silero
+      Speech recognition         openai_segment
+      Speech synthesis           openai
+      Status events              default
+      Interaction router         default
+      Virtual character          Off
+      Memory                     default
+      Persona                    default
+      DeepResearch               default
+      RAG                        default
+      MCP                        default · no server yet: add one in its settings
 
     Installation
-      Packages        105
-      Download        None · installed already
-      Plan            35d6e65d4c99785a
-      Environment     ~/.local/lib/alphaavatar/envs/35d6e65d4c99785a · reused
+      Packages                   219
+      Download                   None · installed already
+      Plan                       17aa1ac700b63c42
+      Environment                ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42 · reused
 
-    Install and enable? [Y/n]: y
-04  Install
-    Environment
-    /home/tester/.local/lib/alphaavatar/envs/35d6e65d4c99785a
-    is already installed; checking it
-04  Install        105 packages · installed already
-05  Validate       PASS · 8 runners
+    Install and enable? [Y/n]:
+02  Install
+    Environment /home/tester/.local/lib/alphaavatar/envs/17aa1ac700b63c42 is already installed;
+    checking it
+02  Install        219 packages
+03  Capabilities
+    on   Camera frames reach the model (vision.enabled)
+    on   Memories extracted from the conversation by a model
+         (memory.init_config.conversation.enabled)
+         model memory.conversation_delta: openai gpt-4o · key OPENAI_API_KEY
+    on   Memories of the tools used, extracted by a model (memory.init_config.tool.enabled)
+         model memory.tool_delta: openai gpt-4o · key OPENAI_API_KEY
+    on   Memories drawn from the session&#x27;s audio and video by a model
+         (memory.init_config.environment.enabled)
+         model memory.env_delta: google gemini-2.5-flash · key GOOGLE_API_KEY if set
+    on   User profiles extracted from the conversation by a model
+         (persona.init_config.profiler.enabled)
+         model persona.profile_delta: openai gpt-4o · key OPENAI_API_KEY
+    on   Speakers recognized by their voice, on this machine (persona.init_config.speaker.enabled)
+         runs on this machine: alphaavatar.persona.speaker.attribute,
+         alphaavatar.persona.speaker.vector
+    on   People recognized by their face, on this machine (persona.init_config.face.enabled)
+         runs on this machine: alphaavatar.persona.face.analysis
+03  Capabilities   As the bundle&#x27;s settings choose them
+04  Models
+    loop.init_config.model: OpenAI gpt-5.6-luna
+    memory.conversation_delta: OpenAI gpt-4o
+    memory.tool_delta: OpenAI gpt-4o
+    memory.env_delta: Google gemini-2.5-flash
+    persona.profile_delta: OpenAI gpt-4o
+    voice.stt.model: gpt-4o-transcribe
+    voice.tts.model: gpt-4o-mini-tts
+    voice.tts.speaker: ash
+    memory.vdb_config.embedding: OpenAI text-embedding-3-small
+    persona.vdb_config.embedding: OpenAI text-embedding-3-small
+04  Models         As the bundle&#x27;s settings choose them
+05  Credentials    From the environment, .env or those stored
+06  Validate       PASS · 8 runners
 
 OK    Bundle enabled
       Default       reference
-      Environment   ~/.local/lib/alphaavatar/envs/35d6e65d4c99785a
+      Environment   ~/.local/lib/alphaavatar/envs/17aa1ac700b63c42
 
 Next
   alphaavatar doctor reference</pre></div></section>

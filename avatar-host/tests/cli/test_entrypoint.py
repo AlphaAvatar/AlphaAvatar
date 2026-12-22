@@ -121,7 +121,7 @@ def test_rejected_configuration_secret_never_reaches_cli_output(tmp_path: Path) 
             {
                 "application": {"home": str(tmp_path / "application")},
                 "avatar": {"id": "assistant"},
-                "tools": {"mcp": {"enabled": True, "token": secret, "servers": {}}},
+                "tools": {"mcp": {"token": secret, "servers": {}}},
             }
         )
     )
@@ -144,12 +144,20 @@ def test_rejected_configuration_secret_never_reaches_cli_output(tmp_path: Path) 
 def test_dev_runs_its_runtime_on_the_configuration_it_loaded(tmp_path: Path, home: Path) -> None:
     config = tmp_path / "avatar.json"
     config.write_text(json.dumps({"avatar": {"id": "assistant"}, "loop": LOOP}))
+    # What its parts read, as start checks before anything runs.
+    credentials = {
+        "OPENAI_API_KEY": "sk-fictional-0042",
+        "TAVILY_API_KEY": "tvly-fictional-0042",
+        "LIVEKIT_URL": "wss://livekit.invalid",
+        "LIVEKIT_API_KEY": "lk-fictional",
+        "LIVEKIT_API_SECRET": "lk-fictional-secret",
+    }
     completed = subprocess.run(
         [sys.executable, "-c", DEV_RUNTIME, str(config)],
         capture_output=True,
         text=True,
         timeout=120,
-        env=os.environ,
+        env=os.environ | credentials,
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -188,6 +196,8 @@ def test_init_needs_no_plugin_and_check_names_each_missing_one_where_it_is_selec
         "router.plugin: no installed package provides router 'default'",
         "memory.plugin: no installed package provides memory 'default'",
         "persona.plugin: no installed package provides persona 'default'",
+        "tools.deepresearch.plugin: no installed package provides tools.deepresearch 'default'",
+        "tools.rag.plugin: no installed package provides tools.rag 'default'",
     ]
     # One package left out: only what selects it is named; switched off, it is not needed.
     router = "alphaavatar.plugins.router"
@@ -196,9 +206,9 @@ def test_init_needs_no_plugin_and_check_names_each_missing_one_where_it_is_selec
     ]
     checked = run(["config", "check", "character.plugin=airi"], "alphaavatar.plugins.character")
     assert missing(checked) == ["character.plugin: no installed package provides character 'airi'"]
-    # Status is selected even while its events are off.
-    checked = run(["config", "check", "status.enabled=false"], "alphaavatar.plugins.status")
-    assert missing(checked) == ["status.plugin: no installed package provides status 'default'"]
+    # Status selected off needs no package of its own.
+    checked = run(["config", "check", "status.plugin=null"], "alphaavatar.plugins.status")
+    assert checked.returncode == 0, checked.stderr
     voiceless = [f"voice.{part}.plugin=null" for part in ("vad", "stt", "tts")]
     checked = run(["config", "check", *voiceless], "alphaavatar.plugins.voice")
     assert checked.returncode == 0, checked.stderr
@@ -239,7 +249,8 @@ def test_console_commands_run_without_the_host_log_socket(tmp_path: Path) -> Non
     assert "Bundle 'absent' does not exist" in started.stdout + started.stderr
     # The preflight validates built-in plugins' settings as config check does.
     no_model = tmp_path / "no-model.json"
-    no_model.write_text(json.dumps({"avatar": {"id": "console"}, "loop": {"plugin": "realtime"}}))
+    loop = {"plugin": "realtime", "init_config": {"model": None}}  # Left out: the default.
+    no_model.write_text(json.dumps({"avatar": {"id": "console"}, "loop": loop}))
     started = run("start", str(no_model))
     assert started.returncode == 2
     assert "fields: loop.init_config.model" in started.stdout + started.stderr

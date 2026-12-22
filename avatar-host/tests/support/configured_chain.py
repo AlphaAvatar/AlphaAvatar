@@ -314,14 +314,19 @@ async def configured_chain(
                 "vision": {"enabled": False},
                 "router": {
                     "init_config": {
-                        "addressing": {"semantic": {"enabled": False}, "visual": {"enabled": False}}
+                        "addressing": {
+                            "semantic": {"enabled": False},
+                            "visual": {"enabled": False},
+                        },
+                        # Observed before the deadline, so a transcript still due is seen pending.
+                        "turn_taking": {"transcript_wait_sec": 0.75},
                     }
                 },
-                "status": {"enabled": False},
+                "status": {"plugin": None},
                 "tools": {
                     "deepresearch": {"plugin": None},
                     "rag": {"plugin": None},
-                    "mcp": {"enabled": False},
+                    "mcp": {"plugin": None},
                 },
                 "memory": {"plugin": "doctor"},
                 "persona": {"plugin": "doctor"},

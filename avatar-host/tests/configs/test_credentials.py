@@ -201,7 +201,6 @@ def test_a_variable_a_bundle_names_takes_the_first_value_neither_empty_nor_blank
     overrides = [  # Its speech's key, and two MCP servers': names of its own choosing.
         "voice.tts.api_key_env=MODEL_AUTH",
         "tools.mcp.plugin=default",
-        "tools.mcp.enabled=true",
         "tools.mcp.servers.docs.url=https://mcp.invalid/",
         "tools.mcp.servers.docs.headers.Authorization=Bearer <MCP_PAT>",
         "tools.mcp.servers.code.url=https://code.invalid/",
@@ -244,7 +243,7 @@ def test_in_an_mcp_server_only_authorization_interpolates_a_credential(tmp_path:
     kept = {"GITHUB_PAT": "gh-stored", "CODE_PAT": "code-stored"}  # The file's comes first.
     create_bundle(paths, "alpha", avatar_id="alpha", make_default=True, credentials=kept)
     (paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml").write_text(
-        "mcp:\n  plugin: default\n  enabled: true\n  servers:\n"
+        "mcp:\n  plugin: default\n  servers:\n"
         "    docs:\n      url: https://mcp.invalid/\n"
         "      headers:\n        Authorization: Bearer ${oc.env:GITHUB_PAT}\n"
         "        X-Region: ${oc.env:REGION}\n"
@@ -279,31 +278,26 @@ def test_in_an_mcp_server_only_authorization_interpolates_a_credential(tmp_path:
         assert shown == "refused [redacted] and [redacted] at https://mcp.invalid/ in us-east-1"
 
 
-# An MCP that is not created: disabled, or without a plugin.
+# An MCP that is not created: without a plugin.
 NOT_CREATED = (
-    "mcp:\n  plugin: {plugin}\n  enabled: {enabled}\n  servers:\n"
+    "mcp:\n  plugin: null\n  servers:\n"
     "    docs:\n      url: https://mcp.invalid/\n"
-    "      headers:\n        Authorization: Bearer ${{oc.env:GITHUB_PAT}}\n"
+    "      headers:\n        Authorization: Bearer ${oc.env:GITHUB_PAT}\n"
     "    code:\n      url: https://code.invalid/\n"
     "      headers:\n        Authorization: Bearer <MCP_PAT>\n"
 )
 
 
-@pytest.mark.parametrize(
-    ("plugin", "enabled"), [("default", "false"), ("null", "true")], ids=["disabled", "no-plugin"]
-)
-def test_an_mcp_not_created_requires_no_credential_of_its_servers(
-    tmp_path: Path, plugin: str, enabled: str
-) -> None:
-    """An MCP disabled, or without a plugin, is not created and sends nothing: its servers'
-    credentials load empty or unset, as ``<NAME>`` placeholders always did there. Its settings
-    still interpolate as OmegaConf reads them: one unset without a default fails."""
+def test_an_mcp_not_created_requires_no_credential_of_its_servers(tmp_path: Path) -> None:
+    """An MCP without a plugin is not created and sends nothing: its servers' credentials
+    load empty or unset, as ``<NAME>`` placeholders always did there. Its settings still
+    interpolate as OmegaConf reads them: one unset without a default fails."""
     from alphaavatar.host.configs import MissingVariables, load_application, select_configuration
 
     paths = ApplicationPaths.from_root(tmp_path / "home")
     create_bundle(paths, "alpha", avatar_id="alpha", make_default=True)
     tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml"
-    tools.write_text(NOT_CREATED.format(plugin=plugin, enabled=enabled))
+    tools.write_text(NOT_CREATED)
     with mock.patch.dict(os.environ, {"ALPHAAVATAR_HOME": str(paths.root), "GITHUB_PAT": ""}):
         os.environ.pop("MCP_PAT", None)
         servers = load_application(select_configuration("alpha", ())).avatar.tools.mcp.servers
@@ -321,7 +315,7 @@ def test_an_mcp_not_created_requires_no_credential_of_its_servers(
 
 
 WITH_DEFAULT = (
-    "mcp:\n  plugin: default\n  enabled: true\n  servers:\n"
+    "mcp:\n  plugin: default\n  servers:\n"
     "    docs:\n      url: https://mcp.invalid/\n"
     "      headers:\n        Authorization: Bearer ${{oc.env:AUTH_TOKEN,{default}}}\n"
     "        X-Region: ${{oc.env:REGION,eu-west}}\n"
@@ -402,7 +396,7 @@ def test_an_authorization_default_stands_in_only_for_an_unset_credential(
 
 
 NESTED = (
-    "mcp:\n  plugin: default\n  enabled: true\n  servers:\n"
+    "mcp:\n  plugin: default\n  servers:\n"
     "    docs:\n      url: https://mcp.invalid/\n"
     "      headers:\n        Authorization: Bearer ${oc.env:PRIMARY_PAT,${oc.env:SHARED_PAT}}\n"
 )
@@ -584,7 +578,7 @@ def test_what_each_reader_reads_when_none_is_named_is_a_default_credential(tmp_p
 
     from alphaavatar.agents.avatar.provider.factory import create_embedding_model, create_llm_model
     from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
-    from alphaavatar.host.configs.credentials import DEFAULT_CREDENTIALS
+    from alphaavatar.host.configs.credentials import default_credentials
     from alphaavatar.plugins.deepresearch.tavily import TavilyDeepResearchTool
     from alphaavatar.plugins.provider.openai.llms.client import ResponsesClient
     from alphaavatar.plugins.provider.openai.llms.config import OpenAIClientConfig
@@ -621,9 +615,10 @@ def test_what_each_reader_reads_when_none_is_named_is_a_default_credential(tmp_p
         "TAVILY_API_KEY": [lambda: TavilyDeepResearchTool(session_path=None)],
         "LIVEKIT_URL": [LiveKitCredentials.from_env],
     }
-    with mock.patch.dict(os.environ, dict.fromkeys(DEFAULT_CREDENTIALS, "")):
+    defaults = default_credentials()  # As each reader's own package says.
+    with mock.patch.dict(os.environ, dict.fromkeys(defaults, "")):
         for name, made in readers.items():
-            assert name in DEFAULT_CREDENTIALS
+            assert name in defaults
             for make in made:
                 with pytest.raises(Exception, match=name):
                     make()
@@ -811,7 +806,7 @@ def committing(overrides=()):
     read = load(overrides)  # Then a setup commits another default, with its credentials.
     create_bundle(
         application_paths(), "beta", avatar_id="beta", make_default=True,
-        sections={"router": "plugin: absent\\n"}, credentials={"A": "2"},
+        given={"router": {"plugin": "absent"}}, credentials={"A": "2"},
     )
     return read
 
@@ -828,8 +823,8 @@ def test_each_command_takes_the_default_from_the_read_its_credentials_came_from(
     from alphaavatar.host.configs import application_paths
 
     paths = application_paths()
-    old = {"persona": "plugin: absent\n"}  # Each default fails where it is told apart.
-    create_bundle(paths, "alpha", avatar_id="alpha", make_default=True, sections=old)
+    old = {"persona": {"plugin": "absent"}}  # Each default fails where it is told apart.
+    create_bundle(paths, "alpha", avatar_id="alpha", make_default=True, given=old)
     ran = subprocess.run(
         [sys.executable, "-c", COMMITTING, *command],
         capture_output=True,

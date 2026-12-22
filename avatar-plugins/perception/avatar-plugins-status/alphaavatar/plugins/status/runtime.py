@@ -30,20 +30,14 @@ if TYPE_CHECKING:
 
 
 class StatusRuntime(StatusBase):
-    def __init__(
-        self, *, runtime: AvatarRuntime, config: StatusRuntimeConfig, enabled: bool = True
-    ) -> None:
+    def __init__(self, *, runtime: AvatarRuntime, config: StatusRuntimeConfig) -> None:
         state = StatusState(
             max_pending=config.activity.max_pending, max_runs=config.activity.max_runs
         )
         self._processors: tuple[StatusProcessorBase, ...] = (
-            (
-                NarrationProcessor(runtime, state, config.narration),
-                PresentationProcessor(runtime, state, config.presentation),
-                ActivityProcessor(runtime, state, config.activity),
-            )
-            if enabled
-            else ()
+            NarrationProcessor(runtime, state, config.narration),
+            PresentationProcessor(runtime, state, config.presentation),
+            ActivityProcessor(runtime, state, config.activity),
         )
 
         self._started: list[StatusProcessorBase] = []

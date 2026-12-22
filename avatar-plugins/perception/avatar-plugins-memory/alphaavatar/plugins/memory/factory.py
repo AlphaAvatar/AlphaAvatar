@@ -84,18 +84,18 @@ class MemoryPlugin(AvatarModulePlugin):
                 EnvironmentProcessor(runtime=runtime, memory=memory, config=config.environment)
             )
 
-        if config.retrieval.enabled:
-            processors.insert(
-                0,
-                RetrievalProcessor(
-                    runtime=runtime,
-                    memory=memory,
-                    config=config.retrieval,
-                    recall_observers=(
-                        (conversation.record_recall,) if conversation is not None else ()
-                    ),
+        # Retrieval is Memory's own: selected, its memories are read back.
+        processors.insert(
+            0,
+            RetrievalProcessor(
+                runtime=runtime,
+                memory=memory,
+                config=config.retrieval,
+                recall_observers=(
+                    (conversation.record_recall,) if conversation is not None else ()
                 ),
-            )
+            ),
+        )
 
         memory.bind_processors(processors)
         return memory

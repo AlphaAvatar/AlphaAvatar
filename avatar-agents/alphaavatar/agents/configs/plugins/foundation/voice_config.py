@@ -12,14 +12,27 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 from contextlib import AsyncExitStack
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from alphaavatar.agents.avatar.voice import STTBase, TTSBase, VADBase, VoiceBundle
+from alphaavatar.agents.configs.setup_marks import ASKED, SERVER
 from alphaavatar.agents.runtime.inference import InferenceExecutor
 from alphaavatar.agents.runtime.plugin import AvatarModule, AvatarModulePlugin, resolve_plugin
 from alphaavatar.agents.utils.env_utils import check_server_key
+
+# How speech is synthesized where its model reads instructions.
+TTS_INSTRUCTIONS = (
+    "Speak naturally, as if having a relaxed, attentive conversation with one person. Use a "
+    "warm voice, a steady conversational rhythm, and clear articulation. Keep pauses brief and "
+    "meaningful. Connect phrases smoothly without stretching vowels or lingering at sentence "
+    "endings. Use subtle, natural intonation; avoid a formal announcer style or exaggerated "
+    "emotion. Follow the language of the supplied text. Use natural Mandarin for Chinese and "
+    "clear pronunciation for names, numbers, and English words. Read only the supplied text. Do"
+    " not add greetings, fillers, reactions, translations, or explanations, and do not rewrite "
+    "or omit words.\n"
+)
 
 
 class STTConfig(BaseModel):
@@ -28,12 +41,15 @@ class STTConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plugin: str | None = Field(
-        default=None, min_length=1, description="STT implementation used by Interaction Router."
+        default="openai_segment",
+        min_length=1,
+        description="STT implementation used by Interaction Router.",
     )
     model: str | None = Field(
-        default=None,
+        default="gpt-4o-transcribe",
         validate_default=True,
         description="Model used by the AlphaAvatar STT provider; required for an enabled plugin.",
+        json_schema_extra=ASKED,
     )
     delay: Literal["minimal", "low", "medium", "high", "xhigh"] = Field(
         default="low", description="Realtime transcription latency/quality preference."
@@ -59,7 +75,9 @@ class STTConfig(BaseModel):
         strict=True,
         description="Concurrent transcription requests per source; the plugin's limit when unset.",
     )
-    base_url: str | None = Field(default=None, description="Optional provider API base URL.")
+    base_url: str | None = Field(
+        default=None, description="Optional provider API base URL.", json_schema_extra=SERVER
+    )
     api_key_env: str | None = Field(
         default=None,
         pattern=r"^[A-Z][A-Z0-9_]*$",
@@ -128,16 +146,26 @@ class TTSConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plugin: str | None = Field(
-        default=None, min_length=1, description="TTS implementation to use for text-to-speech."
+        default="openai", min_length=1, description="TTS implementation to use for text-to-speech."
     )
-    model: str | None = Field(default=None, description="Model to use for text-to-speech.")
+    model: str | None = Field(
+        default="gpt-4o-mini-tts",
+        description="Model to use for text-to-speech.",
+        json_schema_extra=ASKED,
+    )
     speaker: str | None = Field(
-        default=None, description="Speaker to use for text-to-speech; voice.ai uses voice_id."
+        default="ash",
+        description="Speaker to use for text-to-speech; voice.ai uses voice_id.",
+        json_schema_extra=ASKED,
     )
-    instructions: str | None = Field(default=None, description="Instructions for the TTS model.")
-    speed: float = Field(default=1.0, ge=0.25, le=4.0, allow_inf_nan=False, strict=True)
+    instructions: str | None = Field(
+        default=TTS_INSTRUCTIONS, description="Instructions for the TTS model."
+    )
+    speed: float = Field(default=1.15, ge=0.25, le=4.0, allow_inf_nan=False, strict=True)
 
-    base_url: str | None = None
+    base_url: str | None = Field(
+        default=None, description="Optional provider API base URL.", json_schema_extra=SERVER
+    )
     api_key_env: str | None = Field(
         default=None,
         pattern=r"^[A-Z][A-Z0-9_]*$",
@@ -174,6 +202,25 @@ class TTSConfig(BaseModel):
     def takes_speed(plugin: str) -> bool:
         """Whether an implementation speaks at another speed than 1.0: Voice.ai does not."""
         return plugin != "voiceai"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _taken_defaults(cls, value: Any) -> Any:
+        """Speed and instructions left out take their defaults where the implementation and
+        model take them, else the values that mean none: 1.0, null. Given, each is checked."""
+        if not isinstance(value, dict):
+            return value
+        plugin = value.get("plugin", cls.model_fields["plugin"].default)
+        if plugin is None:
+            return value
+
+        model = value.get("model", cls.model_fields["model"].default)
+        given = dict(value)
+        if "speed" not in given and not cls.takes_speed(plugin):
+            given["speed"] = 1.0
+        if "instructions" not in given and not cls.takes_instructions(plugin, model):
+            given["instructions"] = None
+        return given
 
     @model_validator(mode="after")
     def validate_provider(self) -> "TTSConfig":
@@ -235,7 +282,7 @@ class VADConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plugin: str | None = Field(
-        default=None, min_length=1, description="VAD implementation used by Interaction Router."
+        default="silero", min_length=1, description="VAD implementation used by Interaction Router."
     )
     min_speech_duration: float = Field(default=0.05, ge=0.0)
     # Silence after speech before a segment closes; the next segment continues the same input.
@@ -269,9 +316,9 @@ class VoiceConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    stt: STTConfig = Field(default_factory=STTConfig)
-    tts: TTSConfig = Field(default_factory=TTSConfig)
-    vad: VADConfig = Field(default_factory=VADConfig)
+    stt: STTConfig = Field(default_factory=STTConfig, title="Speech recognition")
+    tts: TTSConfig = Field(default_factory=TTSConfig, title="Speech synthesis")
+    vad: VADConfig = Field(default_factory=VADConfig, title="Voice activity detection")
 
     async def get_plugin(self, *, inference_executor: InferenceExecutor) -> VoiceBundle:
         async with AsyncExitStack() as resources:

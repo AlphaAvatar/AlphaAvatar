@@ -31,7 +31,6 @@ Terminal presentation permission is distinct from model-generation permission. A
 ```yaml
 status:
   plugin: default
-  enabled: true
   action_topic: agent.status.action
   init_config:
     activity:
@@ -50,7 +49,7 @@ status:
       publish_timeout: 1.0
 ```
 
-`init_config: {}` remains valid. Use `language: zh` for Chinese rule narration. `text_topic` is removed; text and synchronized transcripts use the shared Output/RTC path. Limits count published narration decisions, not proof of heard speech.
+`plugin: null` creates no Status, so no status events: it is the one way to turn them off. `init_config: {}` remains valid. Use `language: zh` for Chinese rule narration. `text_topic` is removed; text and synchronized transcripts use the shared Output/RTC path. Limits count published narration decisions, not proof of heard speech.
 
 Status is bounded, best-effort observation/presentation. Its failure cannot change a real tool outcome or imply canonical record persistence.
 

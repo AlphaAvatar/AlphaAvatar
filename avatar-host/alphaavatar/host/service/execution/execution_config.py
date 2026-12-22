@@ -13,9 +13,14 @@
 # limitations under the License.
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+import os
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .enums import ExecutionAction
+
+MAX_SESSION_SECONDS = "ALPHAAVATAR_MAX_SESSION_SECONDS"
 
 
 class ExecutionPolicy(BaseModel):
@@ -26,6 +31,15 @@ class ExecutionPolicy(BaseModel):
     max_session_seconds: int = Field(default=1800, strict=True, ge=0)
     reservation_timeout: float = Field(default=15.0, strict=True, gt=0)
     ledger_capacity: int = Field(default=10000, strict=True, ge=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _session_seconds(cls, value: Any) -> Any:
+        """A session's length unless the settings give it: the environment's, if it holds one."""
+        duration = os.getenv(MAX_SESSION_SECONDS)
+        if isinstance(value, dict) and "max_session_seconds" not in value and duration is not None:
+            return {**value, "max_session_seconds": int(duration)}
+        return value
 
     def ends_execution(self) -> bool:
         return self.on_session_end == ExecutionAction.FINISH_EXECUTION

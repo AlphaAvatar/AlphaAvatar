@@ -36,6 +36,8 @@ from pathlib import Path
 import pytest
 from upgrade_samples import VERSION, build, installed, listing, stopped_rmtree
 
+# Imported at collection: the persona plugin's OpenCV adjusts process variables (O-2).
+import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.host.configs import application_paths
 from alphaavatar.host.configs.bundles import read_settings
 from alphaavatar.host.configs.template import create_bundle
@@ -252,7 +254,7 @@ def test_the_target_reads_a_default_credential_as_start_does(
 
     installation, first, second, run, log = builds
     previous = os.readlink(installation.prefix / "current")
-    monkeypatch.setattr(credentials, "DEFAULT_CREDENTIALS", ("UPGRADE_SECRET",))
+    monkeypatch.setattr(credentials, "default_credentials", lambda: ("UPGRADE_SECRET",))
     create_bundle(application_paths(), "avatar", avatar_id="avatar", make_default=True)
     run(package_file(second.package), {"UPGRADE_SECRET": "from-file"}, UPGRADE_SECRET="")
     assert commands(log) == [

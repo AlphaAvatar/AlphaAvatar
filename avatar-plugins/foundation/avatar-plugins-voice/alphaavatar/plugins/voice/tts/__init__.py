@@ -13,9 +13,10 @@
 # limitations under the License.
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import inspect
+from typing import TYPE_CHECKING, Any
 
-from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
+from alphaavatar.agents.runtime.plugin import AvatarModulePlugin, CredentialNeed
 
 from ..log import logger
 from ..version import __version__
@@ -27,6 +28,13 @@ if TYPE_CHECKING:
 class OpenAITTSPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__(__name__, __version__, __package__, logger)
+
+    def credentials(self, section: Any) -> tuple[CredentialNeed, ...]:
+        """The variable its section names (``api_key_env``), else its own; OpenAI's, unless a
+        server of one's own (``base_url``) stands in for it."""
+        default = inspect.signature(self.get_plugin).parameters["api_key_env"].default
+        source = None if section.base_url else "OpenAI"
+        return (CredentialNeed(section.api_key_env or default, "speech synthesis", source=source),)
 
     def get_plugin(
         self,
@@ -83,6 +91,13 @@ class OpenAITTSPlugin(AvatarModulePlugin):
 class VoiceAITTSPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__(__name__, __version__, __package__, logger)
+
+    def credentials(self, section: Any) -> tuple[CredentialNeed, ...]:
+        """The variable its section names (``api_key_env``), else its own; Voice.ai's, unless a
+        server of one's own (``base_url``) stands in for it."""
+        default = inspect.signature(self.get_plugin).parameters["api_key_env"].default
+        source = None if section.base_url else "Voice.ai"
+        return (CredentialNeed(section.api_key_env or default, "speech synthesis", source=source),)
 
     def get_plugin(
         self,

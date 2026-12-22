@@ -35,7 +35,7 @@ from alphaavatar.core.cleanup import wait_for_cleanup
 from ...errors import ManagementError
 from ...security.access import permit
 from ...security.enums import Action
-from ..configuration.files import current_files
+from ..configuration.files import ENVIRONMENT, current_files
 from .enums import AvatarState
 from .loading import AvatarLoadError, load_avatar
 from .schemas import AvatarRun
@@ -138,8 +138,13 @@ class AvatarService:
             task.exception()
 
     def _avatar_host(self, config: ApplicationConfig) -> Runtime:
+        """Start's runtime, once the credentials its parts read hold values, in the environment
+        loading filled (``MissingCredentials`` names each that does not)."""
+        from alphaavatar.host.configs.credentials import check_credentials
         from alphaavatar.host.service.application.application import AvatarHost
 
+        with ENVIRONMENT:
+            check_credentials(config)
         return AvatarHost(config, devmode=self._devmode)
 
     def _end(
@@ -217,12 +222,20 @@ class AvatarService:
             self._end(run, AvatarState.FAILED, failure | {"message": message})
             raise ManagementError("avatar_configuration", message)
 
-        # Its runtime: built, then run until ready or ended.
+        # Its runtime: built, then run until ready or ended. Building it checks the credentials
+        # its parts read first, after what was reviewed: a missing one is the configuration's.
+        from alphaavatar.host.configs.problems import MissingCredentials
+
         self._phase(run, progress, "starting")
         try:
             if self._logs is not None:
                 self._logs.activate(config.host.log, workspace=str(config.workspace.root))
             runtime = self._launch(config)
+        except MissingCredentials as error:
+            stage = "check the credentials"
+            failure = _failure(stage, error, source, loading=True, details=self._devmode)
+            self._end(run, AvatarState.FAILED, failure)
+            raise ManagementError("avatar_configuration", f"Cannot {stage}") from None
         except Exception as error:
             failure = _failure("construct Host", error, None, loading=False, details=self._devmode)
             self._end(run, AvatarState.FAILED, failure)

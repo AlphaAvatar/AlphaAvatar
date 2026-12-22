@@ -46,7 +46,7 @@ def test_safe_projection_keeps_useful_settings_without_credentials(
         "loop": {
             "init_config": {"model": LOOP["init_config"]["model"] | {"extra": {"key\x1b[2J": 1}}}
         },
-        "tools": {"mcp": {"enabled": True, "servers": servers}},
+        "tools": {"mcp": {"servers": servers}},
     }
     config = load_application(
         write(tmp_path / "avatar.json", value), ["voice.tts.speed=1.3", "loop.plugin=realtime"]
@@ -95,7 +95,7 @@ def test_runner_parallelism_is_checked_against_the_selected_plan_and_survives_re
 
     # Rejected at load, located at the override: unselected, misspelled, or not replicable.
     for method, location in (
-        ("alphaavatar.voice.vad.silero", "alphaavatar.voice.vad.silero"),
+        ("alphaavatar.persona.vdb.qdrant", "alphaavatar.persona.vdb.qdrant"),
         (f"{turn}_v4", f"{turn}_v4"),
         ("alphaavatar.memory.vdb.qdrant", "alphaavatar.memory.vdb.qdrant.workers"),
     ):

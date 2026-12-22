@@ -22,8 +22,10 @@ from alphaavatar.agents.avatar.provider.base import LLMBase
 from alphaavatar.agents.avatar.provider.schemas import ModelInput, ProviderModelResult
 from alphaavatar.agents.avatar.provider.trace import to_jsonable
 from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
+from alphaavatar.agents.runtime.plugin import ServedProvider
 from alphaavatar.core.cleanup import wait_for_cleanup
 
+from .. import CHAT, GOOGLE_CHAT
 from ..adapters import LangChainInputAdapterRegistry
 from ..resources import ModelResources
 from ..usage import normalize_usage
@@ -53,24 +55,13 @@ class LangChainLLM(LLMBase):
     def validate_input(self, *, require_input_adapter: bool = False) -> None:
         self._ensure_open()
         config = self._config
-        if config.provider not in {
-            "openai",
-            "openrouter",
-            "google",
-            "gemini",
-            "google_genai",
-            "anthropic",
-            "claude",
-        }:
+        served = ServedProvider.find(CHAT, config.provider)
+        if served is None:
             raise ValueError(f"Unsupported LLM provider: {config.provider!r}")
         if require_input_adapter and config.input_adapter is None:
             raise ValueError("A multimodal task requires an explicit input_adapter")
         name = config.input_adapter or "langchain_text"
-        if name == "langchain_gemini" and config.provider not in {
-            "google",
-            "gemini",
-            "google_genai",
-        }:
+        if name == "langchain_gemini" and served is not GOOGLE_CHAT:
             raise ValueError("langchain_gemini requires a Google provider")
         self._adapters.resolve(name)
 

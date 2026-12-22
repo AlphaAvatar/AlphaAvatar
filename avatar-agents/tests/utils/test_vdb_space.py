@@ -242,7 +242,6 @@ def test_recorded_stores_are_told_from_their_records_alone(tmp_path: Path) -> No
             "tools": {
                 "mcp": {
                     "plugin": "default",
-                    "enabled": True,
                     "vdb_config": {
                         "collection_name": "mcp",
                         "client_path": str(elsewhere),
@@ -469,7 +468,6 @@ def test_setup_tells_each_table_once_and_for_the_section_naming_it(tmp_path: Pat
         "tools": {
             "mcp": {
                 "plugin": "default",
-                "enabled": True,
                 # Memory's table, named by a setting of the same name: memory's still.
                 "vdb_config": {
                     "collection_name": "memories",

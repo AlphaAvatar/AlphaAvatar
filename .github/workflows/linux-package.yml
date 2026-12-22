@@ -92,7 +92,7 @@ jobs:
           persist-credentials: false
       - name: Install uv, unzip and setsid
         run: |
-          /opt/python/cp313-cp313/bin/python -m pip install uv==0.10.0
+          /opt/python/cp313-cp313/bin/python -m pip install uv==0.14.0
           echo "/opt/python/cp313-cp313/bin" >> "$GITHUB_PATH"
           command -v unzip || dnf -y install unzip
           command -v setsid || dnf -y install util-linux

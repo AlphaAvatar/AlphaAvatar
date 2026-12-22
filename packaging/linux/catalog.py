@@ -17,12 +17,12 @@ Every requirement setup may ask for, an AlphaAvatar distribution alone or with o
 to the distributions it needs, followed through uv.lock with markers evaluated for CPython 3.13
 on Linux x86_64. Each distribution has exactly one artifact: the best wheel uv.lock records for
 manylinux_2_28 or older, else a wheel this build made (AlphaAvatar's own, and sources without
-a wheel), with its SHA-256 and size. torch and torchaudio come from torch-cpu.txt instead; the
-GUI OpenCV and the CUDA libraries are left out (see build.sh). The roots are pyproject.toml's
-setup-catalog group; the base is what base.txt and the Host's wheels install. The plugins are
-the implementations these wheels declare, by capability type and name, with the requirement
-that installs each: what config check and Doctor tell a person setup can install; and the
-module each one's entry point names, by which setup finds the data it keeps before it is
+a wheel), with its SHA-256 and size. torch, torchaudio and torchvision come from torch-cpu.txt
+instead; the GUI OpenCV and the CUDA libraries are left out (see build.sh). The roots are
+pyproject.toml's setup-catalog group; the base is what base.txt and the Host's wheels install. The
+plugins are the implementations these wheels declare, by capability type and name, with the
+requirement that installs each: what config check and Doctor tell a person setup can install; and
+the module each one's entry point names, by which setup finds the data it keeps before it is
 installed.
 
     python catalog.py base ROOT       base.txt pinned to uv.lock with its hashes; needs only the

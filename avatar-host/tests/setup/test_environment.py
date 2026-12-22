@@ -121,14 +121,20 @@ def test_only_a_directory_is_searched_for_every_artifact() -> None:
         Sources().candidates(plugin)
 
 
-def wheel(directory: Path, name: str) -> Path:
+def wheel(
+    directory: Path, name: str, extra: dict[str, bytes] | None = None, scripts: str = ""
+) -> Path:
+    """A wheel of ``name``, with ``extra`` files and console ``scripts`` (entry_points lines)."""
     path = directory / f"{name}-1.0-py3-none-any.whl"
     info = f"{name}-1.0.dist-info"
     files = {
         f"{name}/__init__.py": b"VALUE = 1\n",
         f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n".encode(),
         f"{info}/WHEEL": b"Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        **(extra or {}),
     }
+    if scripts:
+        files[f"{info}/entry_points.txt"] = f"[console_scripts]\n{scripts}\n".encode()
     with zipfile.ZipFile(path, "w") as archive:
         for member, data in files.items():
             archive.writestr(member, data)
@@ -160,6 +166,39 @@ def setup_layout(tmp_path: Path):
 def leftovers(prefix: Path) -> list[str]:
     envs = prefix / "envs"  # Removed too when a first setup made it and failed.
     return sorted(path.name for path in envs.iterdir()) if envs.exists() else []
+
+
+def test_a_file_two_wheels_hold_is_the_later_ones_and_no_other_file_is_written_over(
+    setup_layout,
+) -> None:
+    """RAG's dependencies hold such files: a fork keeping its module's name (thop and
+    ultralytics-thop) and two scripts of one name (yolo). Installed in the plan's order as pip
+    and uv install them, the later wheel's is kept; a file the environment held otherwise, the
+    venv's Python, is never written over, and nothing is enabled."""
+    installation, _, sources, wheels = setup_layout
+
+    def planned(*made: Path) -> Plan:
+        names = tuple(path.name.split("-")[0] for path in made)
+        return Plan("1.0", "linux-x86_64", "base", names, tuple(map(artifact, made)))
+
+    alpha = wheel(wheels, "alpha", {"shared/__init__.py": b"WHO = 'alpha'\n"}, "tool = alpha:run")
+    beta = wheel(wheels, "beta", {"shared/__init__.py": b"WHO = 'beta'\n"}, "tool = beta:run")
+    target = install(installation, planned(alpha, beta), sources, check=print, enable=print)
+    site = next(target.glob("lib/python3.*/site-packages"))
+    assert (site / "shared" / "__init__.py").read_text() == "WHO = 'beta'\n"
+    assert "from beta import run" in (target / "bin" / "tool").read_text()
+
+    gamma = wheel(wheels, "gamma", scripts="python = gamma:run")
+    enabled = []
+    with pytest.raises(FileExistsError):
+        install(
+            installation,
+            planned(alpha, beta, gamma),  # The current environment's kept, as setup plans it.
+            sources,
+            check=print,
+            enable=lambda: enabled.append(1),
+        )
+    assert enabled == []
 
 
 def test_the_environment_is_checked_before_current_switches_and_enabled_after(setup_layout) -> None:

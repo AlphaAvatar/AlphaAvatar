@@ -17,8 +17,9 @@ They live in a private file in the application home's settings, the one the sett
 (``credentials``), read into the environment by the commands that load a configuration,
 after the .env file and never over a value already set: an empty or blank one counts as
 unset there, as it does anywhere a credential is read. Which variables are credentials the
-configuration says (``configured_credentials``), with the ones components read when it names
-none (``DEFAULT_CREDENTIALS``) and those stored. Storing writes a new file beside
+configuration says (``configured_credentials``), with the ones its parts read when it names
+none, as each installed implementation says (``default_credentials``), and those stored.
+Storing writes a new file beside
 it, which the settings replacement that makes the bundle the default then names: the
 default and the credentials it reads commit together, and a run killed before that leaves
 the settings, and so every bundle, reading what they read. Values are never printed, logged
@@ -40,8 +41,10 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from alphaavatar.agents.runtime.plugin import CredentialNeed
     from alphaavatar.host.workspace import ApplicationPaths
 
+    from .application_config import ApplicationConfig
     from .schemas import Settings
 
 NAME = re.compile(r"[A-Z][A-Z0-9_]*")
@@ -51,21 +54,74 @@ FILE = re.compile(r"credentials-[0-9a-f]{16}\.env")
 FILE_VALUES = "ALPHAAVATAR_ENV_FILE_VALUES"
 _VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")  # What ``oc.env`` reads a variable by.
 _DISABLED = {"1", "true", "t", "yes", "y"}  # PYTHON_DOTENV_DISABLED, as python-dotenv reads it.
-# What components read a credential from when the configuration names no variable of its own
-# for it, as .env.template lists them.
-DEFAULT_CREDENTIALS = (
-    "OPENAI_API_KEY",
-    "OPENROUTER_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "GOOGLE_API_KEY",
-    "VOICEAI_API_KEY",
-    "TAVILY_API_KEY",
-    "QDRANT_URL",
-    "QDRANT_API_KEY",
-    "LIVEKIT_URL",
-    "LIVEKIT_API_KEY",
-    "LIVEKIT_API_SECRET",
-)
+
+
+def default_credentials() -> tuple[str, ...]:
+    """Every variable a part reads where its settings name none of their own: as each installed
+    implementation says under its kind's default settings, each provider a provider backend
+    serves (and the one read in its place), the session backend's and a vector store's."""
+    from importlib.metadata import entry_points
+
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.runtime.plugin import AvatarModule, PluginError, resolve_plugin
+    from alphaavatar.agents.utils.vdb.backend import QDRANT_API_KEY, QDRANT_URL
+    from alphaavatar.host.service.sessions.livekit.livekit_config import livekit_credentials
+
+    def installed(module: AvatarModule) -> Iterator[Any]:
+        for entry in entry_points(group=module.group):
+            with contextlib.suppress(PluginError):
+                yield resolve_plugin(module, entry.name).factory
+
+    defaults = AvatarConfig.model_validate({"avatar": {"id": "defaults"}})
+    names: dict[str, None] = {}
+    for location, module in AvatarConfig.selections().items():
+        for factory in installed(module):
+            names |= dict.fromkeys(
+                need.name for need in factory.credentials(defaults.section(location))
+            )
+    for module in (AvatarModule.PROVIDER_LLM, AvatarModule.PROVIDER_EMBEDDING):
+        for factory in installed(module):
+            for served in factory.providers():
+                names |= dict.fromkeys(filter(None, (served.credential, served.fallback)))
+
+    names |= dict.fromkeys(need.name for need in livekit_credentials())
+    return (*names, QDRANT_URL, QDRANT_API_KEY)
+
+
+def configuration_needs(config: ApplicationConfig) -> tuple[CredentialNeed, ...]:
+    """The credentials a configuration's parts read, as each installed implementation says
+    (``credential_needs``), and its session backend's: each variable once."""
+    from alphaavatar.agents.runtime.plugin import credential_needs, merged_needs
+    from alphaavatar.host.service.sessions.factory import session_credentials
+
+    return merged_needs(
+        [*credential_needs(config.avatar), *session_credentials(config.host.rtc.backend)]
+    )
+
+
+def check_credentials(config: ApplicationConfig) -> None:
+    """Each credential a loaded configuration needs (``configuration_needs``) holding a value,
+    as start reads them; else one error naming each missing one and what reads it, never a
+    value. Holding one is not its being accepted: only its service can say that."""
+    from alphaavatar.agents.utils import credential
+
+    from .problems import MissingCredentials
+    from .schemas import Problem
+
+    needs = configuration_needs(config)
+    if missing := [need for need in needs if need.required and credential(need.name) is None]:
+        # "NAME, for …", as setup asks: "NAME: …" reads to the log redactor as a secret's value.
+        problems = tuple(
+            Problem(
+                f"{need.name}, for {need.purpose}", need.name, "holds no value", variable=need.name
+            )
+            for need in missing
+        )
+        raise MissingCredentials(
+            "Credentials hold no value; set them in the environment or .env, or store them "
+            "with `alphaavatar setup`",
+            problems,
+        )
 
 
 def _quoted(value: str) -> str:
@@ -180,7 +236,7 @@ def load_credentials(paths: ApplicationPaths, file: Mapping[str, str] | None = N
     them.
     """
     settings = replace(read_stored(paths), file=dict(file or {}))
-    names = (*DEFAULT_CREDENTIALS, *settings.credentials)
+    names = (*default_credentials(), *settings.credentials)
     fill_credentials(os.environ, names, settings.file, settings.credentials)
     _hide(())
     return settings

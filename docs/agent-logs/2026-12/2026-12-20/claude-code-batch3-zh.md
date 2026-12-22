@@ -713,6 +713,301 @@ Avatar 启停单元到此结束。
   - Google 对话模型缺 key 时改用应用默认凭据（`required=False`），但模板注释和 `config init` 把 `GOOGLE_API_KEY` 列为必需；
   - 向量库未写地址时，`QDRANT_URL` 有值就连接该服务器，没有就用本地 LanceDB。
 
-### 18.3 新方案（待用户确认）
+### 18.3 新方案：用户的决定（2026-12-22）
 
-见本轮回复："选择 → 安装 → 由 factory 得到配置、runner、模型和 key → 凭据 → 校验并启用"。用户确认后再细化到文件，并开始实现。
+用户已在 30e9b082 提交回退后的状态，并确认按以下决定实现：
+
+- **流程**：avatar-agents 随 Host 安装，配置结构直接读它。先选部分和实现（`<section>.plugin`），再安装；之后由 `.plugin` 找到 factory，从实例配置得出 runner、模型和 key。
+- **Setup 包含 config init**，不另写一套生成代码。
+- **不手写模板**：profile 由 schema 生成，取值为默认值，注释来自 `Field(description)`。
+- **schema 默认值改用 demo.yaml 的取值**，demo.yaml 本身不动（面向开发者的演示配置）。工具默认开启：DeepResearch、RAG、MCP，但 MCP 不带默认服务器。
+- **规则**：配置中没写的设置取 schema 默认值；是否读环境变量，由对应 schema 自己的初始化决定，不写死在 Host。
+- **服务商选择**：CLI 用选项，App 用下拉列表；所需 key 按实际选择的服务商统计。
+- **代码位置**：每个后端在自己的模块里列出服务商，不放在 provider 包顶层的 `__init__`；顶层 `__init__.py` 不放通用函数；不为此新抽象出 helper。
+- **测试**：只保留为实际代码服务的必要测试；删除固定配置、表格、长度之类的测试。
+
+### 18.4 实现
+
+- **schema 默认值**（Agents 与插件）：
+  - Avatar 名称和介绍；语音：STT `openai_segment`/`gpt-4o-transcribe`，TTS `openai`/`gpt-4o-mini-tts`/`ash`，语速 1.15，并附 instructions；VAD `silero`；视觉开启。
+  - memory/persona 的 `vdb_config` 默认值（collection 名称与 `default_embedding()`，即 OpenAI `text-embedding-3-small`）；MCP `enabled` 为真，但没有服务器时既不创建也不选中（`AvatarConfig.plugin_factories()` 与 `get_tools`）。
+  - 各插件自身设置：loop 模型任务与推理强度；router 的 `avatar_identities` 与 `transcript_wait_sec` 3.0；memory 的检索、合并与三个任务（ENV 记忆开启，Gemini）；persona 画像任务；RAG `docling`；status 的 factory 新增 `settings()`。
+  - `ExecutionPolicy.max_session_seconds` 默认 1800，由其 before validator 在设置缺省时读 `ALPHAAVATAR_MAX_SESSION_SECONDS`；删掉 Host loader 里的特例。
+- **profile 生成**（`host/configs/template.py` 重写，删除 `configs/templates/` 下 12 个 YAML）：
+  - 每段从其所属 schema 写出：Avatar 各段来自 Agents，Host 的来自 Host，所选实现的 `init_config` 来自该实现已安装的包（factory 的 `settings({})`）。
+  - 只读 schema 的声明默认值，不构造嵌套模型，避免把环境变量的值写进文件；长文本写为折叠块，并检查能原样读回。
+  - `create_bundle(..., given=..., texts=...)`：`given` 为替换默认值的设置；`texts` 为 Setup 已生成的文本。删除 `SECTIONS`、`REQUIRED_ENVIRONMENT`、`change_profile` 与 `Change`。
+- **凭据需求**（Agents 契约 + 各所属模块）：
+  - `AvatarModulePlugin` 新增 `credentials(section)`、`providers(task)`、`task_credentials(task, purpose)`；新类型 `CredentialNeed`、`ServedProvider`。
+  - `credential_needs(config)` 只汇总已选部分的 factory、其任务所在后端、向量库 embedding，以及使用 Qdrant 时可选的 key；`merged_needs` 把同一变量的用途合并。
+  - 各后端在自己的模块列出服务商（`openai/__init__.py`、`langchain/__init__.py`）；语音 STT/TTS factory、DeepResearch、RAG、LiveKit 各自给出变量。
+  - Host：`configuration_needs`/`check_credentials`；`start`/`dev` 加载后检查，Avatar 服务在阶段 `check the credentials` 失败。只说明变量名和用途，不显示值；可选的（例如 ENV 记忆的 Google key，缺少时用应用默认凭据）不当作必需。
+- **Setup**（`tools/setup/choices.py` 重写，新增 `tools/setup/describe.py`，`cli/commands/setup.py` 重写）：
+  - 新 bundle：01 部分（名称、Avatar ID、每个选择实现的设置，只提供 catalog 能安装的实现，默认为 schema 的，能关的可选 Off）→ 02 安装 → 03 模型 → 04 凭据 → 05 校验并按已安装的包写出 bundle。
+  - 03/04 的内容由新环境的解释器回答（`python -I -m alphaavatar.host.tools.setup.describe`，JSON 进出）：每个服务商任务的可选服务商、向量库 embedding，以及 schema 标记为 `json_schema_extra={"setup": "asked"}`（语音模型、音色）或 `{"setup": "server"}`（语音 `base_url`）的设置。标记的默认值只对默认实现提供；schema 不需要的（Voice.ai 的音色）可按 Enter 留空。
+  - 同类任务先提供已选的模型（`As for …`）；能由自有服务器代替的服务商可选自有服务器，其 key 变量按 URL 命名，语音的服务器除本机外须 `https://`。
+  - 模型选定后，按所选 embedding 再查一次 Avatar 已有的向量库，冲突在询问凭据之前拒绝。
+  - 现有 bundle：先规划（`--plan` 不需要凭据，upgrade 读它）；安装前离线检查会话传输凭据；安装后按已安装的包检查所需凭据，缺少即失败并指出名称。
+  - Linux 包中的 `config init` 按 Setup 的提供方式写各部分：catalog 不能安装的（本版本的 RAG）写为关闭，这样 `config init` 之后可直接 `setup <bundle>`。源码检出中仍是各 schema 的默认值。
+  - `config init` 列出已安装部分读取的凭据（必需与「Read if set」分开）；尚未 setup 的 Linux 包、或各部分未安装时不列，交给 setup 和 `config check`。
+  - Doctor 判断「自定义插件」改按声明它的发行包是否属于本版本，不再维护 `_BUILT_IN` 清单。
+- **文档**（中英同步）：`docs/cli/setup.md`（新 bundle 的五步、凭据一节、现有 bundle 安装后的检查、示意输出；旧录制标注为之前的提问顺序）、`docs/cli/config.md`（凭据来源、缺凭据时 start/dev 拒绝、`config init` 的生成方式与输出）、`avatar-plugins/README.md`（factory 的 `credentials`/`providers` 与 setup 标记）、`docs/quickstart.md`、`docs/DEPLOY.md` 与 `docs/cli/README.md`（不再称「参考配置」，改述新的提问顺序和默认开启的工具）；`setup --help` 同步。
+
+### 18.5 测试的取舍
+
+- **删除**（对应代码已删除，或只是固定内容）：
+  - 选择组合表与其需求表；`PROCESSORS`/`bundle_shown`；runner 数量；各部分的服务商与模型表；
+  - 模板逐字、逐行布局与「等于参考配置」的测试；
+  - 现有 bundle 摘要中模型、向量库和工具各行的测试（摘要现在只列各部分的实现）。
+- **保留并改写**：
+  - 自有服务器 key 变量按 URL 区分；key 变量与 `base_url` 不一致时在校验处拒绝；URL 规则与后端一致；
+  - 真实请求测试：每个自有服务器只收到自己的 key，从不收到 OpenAI 的；
+  - catalog 记录的模块给出存储命名空间；远程推理不规划本地模型与 CUDA；编辑过的 bundle 的规划覆盖 start 解析的需求（另外最多多出已提供的服务商后端）；裸基础包规划时不导入任何插件；
+  - CLI：会话凭据离线检查且不显示值；安装成功才启用；Ctrl+C/输入结束不启用；凭据存储与替换；结束启用时 current、bundle、凭据一致；名称冲突；手改过的 bundle 逐字节不变；向量库 embedding 冲突；非 release 构建需 `--artifacts`。
+- **新增**：
+  - 生成的 bundle 中每个值读回都等于其 schema 默认值（含各实现自身设置）；`given` 只替换给定的设置；环境变量中的值（含凭据）不会写进任何文件；
+  - describe 在独立解释器中按名称回答、不含值，拒绝时指出设置；
+  - Avatar 服务在 `check the credentials` 阶段失败且不构建任何东西；
+  - CLI：每个部分先问服务商再问模型，每个 key 只问一次；Voice.ai 不提供 OpenAI 的默认值、音色可留空；语音自有服务器；可选的 Google key 不询问；现有 bundle 安装后缺凭据失败；按所选 embedding 在凭据之前拒绝。
+- **因新默认值和启动检查而调整的已有测试**：`config check` 的显示（语音、视觉、ENV 记忆开启）；样例里 loop 的模型改为显式 `null`（缺省时取默认任务，不再无效）；STT 缺 `model` 不再报错（取默认值），只保留空值与空白两例；`start` 遇到缺凭据时以退出码 2 失败于 `check the credentials`；dev 子进程带虚构凭据；不可用插件清单加上默认开启的 DeepResearch 与 RAG。
+- 关键新逻辑都用变异验证过测试确实会失败：安装后不再查向量库、`--plan` 前检查会话凭据、去掉安装后的凭据检查、`config init` 忽略 catalog、对任何实现都提供默认值、Avatar 服务不检查凭据。
+
+### 18.6 验证
+
+基于 30e9b082 的工作区（未提交），全部离线（`PYTHONDONTWRITEBYTECODE=1 ALPHAAVATAR_MODEL_OFFLINE=1`），按组运行，最终代码上一次跑完：
+
+| 组 | 结果 |
+| --- | --- |
+| avatar-core / avatar-rtc / avatar-agents | 62 / 2 / 132 通过 |
+| avatar-plugins | 383 通过 |
+| Host management / application / execution | 500 / 17 / 32 通过 |
+| Host cli / configs / setup | 117 / 119 / 160 通过 |
+| Host doctor / log / packaging / upgrade / cleanup / version | 92 / 4 / 21 / 26 / 14 / 44 通过 |
+
+- 合计 1725 个，全部通过；未留下字节码文件。警告为已有的 OmegaConf 语法用例与依赖的弃用提示。
+- `ruff check`、`ruff format --check`、`git diff --check`、`uv lock --check`、`check_workspace.py`、`scripts/protocol/export.py --check`（契约不变，App 的 `generated.ts` 无需更新）、`check_docs.py`（108 篇，0 个问题）均通过；`examples/agent_configs/roles/demo.yaml` 未改动。
+- 文档站：本地克隆提交工作区改动后在 alphaavatar-docs 构建，站点测试 76 个通过，check-export 858 个地址全部可达。
+- 未做：真实安装包上的 setup、真实服务商与 LiveKit、App 测试（App 未改）。
+
+### 18.7 留给审查的问题
+
+1. **RAG 默认开启，但本版本 catalog 不提供 RAG**：Linux 包中的 `config init` 因此写为关闭（与 Setup 一致）。另一种做法是把 RAG 加进 `setup-catalog`，由用户决定。
+2. **现有 bundle 的安装摘要只列各部分的实现**，不再在安装前显示每个任务的模型、向量库和工具：这些需要已安装的包才能读出，原先靠 Host 侧的表格。
+3. **规划时包含所有已提供的服务商后端**（`provider[openai]` 与 `provider[langchain]`）：插件自身设置写为空时，安装前读不出其任务，最多多装一个后端。
+4. **问题以设置路径命名**（如 `Provider for memory.conversation_delta`）：所属模块没有显示名（`AvatarModulePlugin.title` 存的是模块名），这一版不在 Host 另建名称表。
+5. **在隐藏输入（getpass）处按 Ctrl+C 时，该行不换行**：此前就是这样，本轮未改。
+6. `docs/cli/cli.html` 中的 setup 录制仍是旧的提问顺序，需要重新录制（已在 18.8 重录）。
+7. 已有、未改：loop 模型名写成空白（`" "`）时校验通过（已在 18.8 修正）。
+
+### 18.8 第七点的修改与 uv 0.14.0（2026-12-22）
+
+用户：先改第七点（getpass 处 Ctrl+C 不换行、loop 模型名空白通过校验、cli.html 的 setup 录制），再讨论 18.7 的 1–5；其间又说：uv 有最新版本的话可以更新。
+
+- **getpass 处 Ctrl+C**：`Report` 新增 `secret()`，与 `ask()` 一样在 Ctrl+C 或输入结束时结束该行；Setup 的隐藏输入改用它。CLI 测试加上隐藏输入处中断的用例（变异验证：去掉换行即失败）。
+- **空白模型名**：`ProviderTaskConfig` 的 `model` 加字段校验，空串和空白都在字段处拒绝（例如 `loop.init_config.model.model`），所有服务商任务共用。`test_check.py` 加 loop 与 Memory 任务两例（变异验证：去掉校验即失败）。另发现、未改：`vdb_config.embedding` 里的空白模型名在 `config check` 时仍通过，因为 `vdb_config` 是自由字典，检查时不按任务 schema 校验。
+- **uv 0.10.0 → 0.14.0**（PyPI 最新）：
+  - 修改：两个构建脚本的 `UV_VERSION`，quality、linux-package、macos-package、ios-app 四个工作流中的六处 `pip install uv==`，`[tool.uv] required-version`，CONTRIBUTING 与 quickstart（中英）。
+  - 本机 `~/.local/bin/uv` 用 `uv self update 0.14.0` 从 0.11.11 升级，否则 `required-version` 会拒绝它。
+  - 核对了 0.11–0.14 的不兼容改动：锁文件中没有非 `.tar.gz` 源码包；Python 都已固定（`.python-version` 3.13，构建脚本 3.13.12）。
+  - 0.14.0 下 `uv lock` 不改变锁文件，`uv sync --all-packages --locked` 与 `uv pip check` 通过，Linux 构建通过（manifest 记录 uv 0.14.0）。macOS 与 iOS 工作流无法在本机验证。
+- **构建时发现的遗漏**：`packaging/linux/build.sh` 末尾内嵌的检查仍从 `choices` 导入已删除的 `Selection`/`requirements`，构建因此失败。已改写：按包中 `config init` 和 setup 的方式写 bundle（catalog 能装的取默认，不能装的关闭），在裸基础包里像 `setup <bundle>` 那样规划，断言没有装不了的选择；本机不运行模型时不规划本地模型库。结果：默认 bundle 105 个包 516 MB，本机不运行模型 86 个包 221 MB。文档中的「约 210 MB」随之改为约 220 MB。
+- **重录 cli.html**：
+  - 包：用工作区源码构建，`packaging/linux/build.sh --app <App Web 导出> --allow-dirty --max-glibc 2.32`，uv 0.14.0，Build ID `0.6.9-30e9b0829e9c-dirty.20261222061304`。包内 Host 与 Agents 的相关源码与工作区逐字节相同；构建期间只改了 `docs/`，构建不读它。
+  - 环境：bubblewrap 0.4.0，系统只读，网络共享，录制用的空 home 挂为 `/home/tester`；用包自带的 `install.sh --file … --non-interactive` 安装。录制辅助脚本放在 scratchpad，不进仓库，在 PTY 中按规则作答。
+  - Ctrl+C：让 bwrap 忽略 SIGINT，沙箱内再恢复为默认后 exec setup（本机 coreutils 8.30 没有 `env --default-signal`），使退出码 130 来自 setup 本身。
+  - 重录面板：init-bare、check-bare、setup-unserved、setup-first（真实下载并安装 105 个包，`PASS · 8 runners`）、setup-bundle、check、setup-cancel、setup-interrupt、setup-nocolor。setup-first 与 setup-interrupt 的标题、中英页面说明中的录制条件已更新；setup 指南中的录制块由 `cli_preview.py blocks` 生成，示意块改为只显示列表在询问时的样子，现有 bundle 的步骤按录制改为四步。
+  - 录制中发现并修正：存储凭据的提问显示设置目录的绝对路径（录制里是本机路径），改为与 Environment 一样按 home 相对路径显示；`cli_preview.py` 生成的页面保留了行尾空白（以 Enter 作答的提示），按 `plain()` 已有的规则去掉。
+  - 页面中没有本机路径、凭据值；无颜色面板中没有转义字符。
+- **验证**：最终代码上离线全量测试 1728 个全部通过（cli 120、configs 119、setup 160、management 500、doctor 92，其余各组同 18.6），未留下字节码；ruff、格式、`git diff --check`、`uv lock --check`、工作区检查、协议契约（不变）、文档检查（108 篇，0 个问题）、四个工作流的 YAML 解析与 `build.sh`/`install.sh` 语法检查都通过；文档站本地构建通过，站点测试 76 个，check-export 858 个地址。
+
+### 18.9 18.7 中已定的两项（2026-12-22）
+
+- **第 1 项，RAG 进入安装 catalog**（用户：选「先精简依赖再加入」；RAG 要默认开启，让用户知道有这个能力，再自行开关；0.7.1 会优化工具插件，现在能保持现状就保持；Character 保持不纳入）。
+  - 不纳入的原因见 2026-11-05 的安装记录：「rag 和 character 依赖太重（docling、playwright 浏览器）」，当时没有计量。
+  - 计量（按 `catalog.py` 的闭包与 wheel 选择）：在默认 bundle 之上，RAG 多 109 个包、约 305 MB 的 wheel。`raganything[all]` 的 `[all]` 不带来任何 catalog 中没有的包，体积来自其必需依赖 mineru（约 90 MB）、docling（约 72 MB）、lightrag 及其传递依赖；不改插件就精简不了，因此保持插件与依赖不变。
+  - 改动：`setup-catalog` 组加入 `alpha-avatar-plugins-rag`。RAG 的依赖含 torchvision，PyPI 的 Linux 版按 CUDA 版 torch 构建，因此在 `torch-cpu.txt` 加入 CPU 版 torchvision 0.24.0（与锁文件同版本，SHA-256 已下载核对，要求 `torch==2.9.0`，不含 CUDA 库）。`uv.lock` 随之更新（uv 0.14.0 同时把格式升为 revision 5）。
+  - 「本机不运行模型」的计划中 RAG 也关闭（其文档解析在本机运行版面模型）：构建检查与测试同步。
+  - 测试：「安装不了的选择」改用 `character.plugin: airi`；规划测试断言 RAG 在计划中；两个关于 OpenAI key 的测试显式关闭 RAG（RAG 直接读 `OPENAI_API_KEY`，不走服务商任务）。
+  - 文档：删去「本版本 setup 不安装 RAG」；`catalog 没有的部分`的例子改为 Character。
+- **第 5 项，规划包含所有已提供的服务商后端**：保留。实测只在所有任务只用一个后端时才多装：多装 openai 后端只多 opencv-python-headless（54 MB，人脸识别开启时本来就要），多装 langchain 后端约 23 个包、12 MB。
+
+### 18.10 18.7 第 2–4 项按建议执行；交给设计 agent 补齐的 App Setup 设计（2026-12-22）
+
+用户：第 2、3、4 项按建议；提交和推送由用户自己做。
+
+- **第 2 项**：保留（缺省的 STT `model` 取默认值；`start` 缺凭据以退出码 2 失败于 `check the credentials`）。
+- **第 3 项**：describe 对现有 bundle 也返回模型；Setup 在安装后以第 03 步「Models」逐行列出，只显示、不提问：任务为「名称: 服务商 模型」，自有服务器只写「a server of your own」，不显示其地址。两条路径都是五步（Parts、Install、Models、Credentials、Validate）。测试断言列出的是 bundle 设置（含手改）中的模型；变异验证：去掉列出即失败。
+- **第 4 项**：各部分的名称写在 Agents 的容器字段上（`Field(title=...)`：`AvatarConfig.loop` 为 Conversation loop，`VoiceConfig.stt` 为 Speech recognition，`ToolsConfig.rag` 为 RAG 等；`deepresearch` 与 `rag` 共用 `ToolConfig`，所以不放在 `plugin` 字段上）。`choices.title(location)` 读取它；Setup 的部分提问和安装摘要都用名称；任务仍用任务名，设置仍用路径，错误信息仍指出设置路径。
+
+#### 设计补齐要求（App 的 Setup）
+
+背景：App 的 Setup 页现在只读（已保存的 bundle、默认 bundle、Running configuration）。Batch 3 要让 App 也能完成 Setup，流程与 Host 的 `alphaavatar setup` 相同；CLI 的真实画面见 `docs/cli/cli.html` 的 setup-* 面板，可作逐项参照。选项、默认值、名称、凭据都由 Host 按其 catalog 和已安装的包给出，App 不写死任何清单；凭据的值任何时候都不显示。中英文、四种布局都要。现有组件优先复用（FactCard、RowGroup/InfoRow、Primary/Secondary/DangerQuiet/Danger 按钮及忙碌态）。
+
+1. **入口**（Setup 页）：「新建 bundle」；每个已保存的 bundle 一个「安装并启用」。操作期间页面其余内容照常只读显示。
+2. **新 bundle，五步，带步骤指示**：
+   - **01 部分**：
+     - bundle 名称、Avatar ID（默认与名称相同）。名称已被占用分两种：已有同名 bundle（提示可直接对它运行 Setup）；同名 profile 目录已存在、可能被其他 bundle 共用（只能换名）。
+     - 然后每个部分一行：部分名称（如 Speech recognition、RAG）加下拉列表。选项为该 Host catalog 能安装的实现，可关闭的另加 Off，默认项标出。
+     - 只有一个选项的部分显示为固定值（「唯一选项」）。
+     - MCP 显示「尚无服务器：在其设置中添加」。
+   - **02 安装**：
+     - 确认前显示摘要：配置（bundle，是否将成为默认；Avatar ID；版本与平台）、各部分的实现、安装信息（包数、下载量或「已安装，复用」、计划编号、环境位置；保留自当前环境的包）。
+     - 主按钮「安装，然后选择模型」，另有取消。
+     - 安装中：总进度和当前下载项。取消后说明「未启用任何内容」。默认 bundle 约 219 个包、815 MB，需要约四倍的空闲空间。
+   - **03 模型**（安装后才出现，内容由新环境的包给出）：
+     - **服务商任务**：一行一个，以任务名为标签，如 `memory.conversation_delta`；对话模型为 `loop.init_config.model`。
+       - 服务商下拉：该任务后端支持的服务商，当前的标为默认。
+       - 同类任务已选过的模型排在最前（「As for 某任务: 模型」）。
+       - 能代替的服务商另有「使用自有服务器（该服务商的 API）」。
+       - 模型文本框：只有沿用默认服务商时才预填默认模型。
+       - 选自有服务器时出现 URL 输入框，预填上一次填写的服务器。错误就地显示：须为 http(s) API 根地址；不能含凭据、query、fragment；端口须为 1–65535。
+       - 只有一个服务商的任务显示为固定值，例如 ENV 记忆只能用 Google。
+     - **向量库 embedding**：Memory、Persona 各一行，规则同上。
+     - **语音**：
+       - 模型文本框（必填；只有默认实现时才预填）；
+       - 音色（OpenAI 必填；Voice.ai 可留空，显示为「无」）；
+       - 「使用自有服务器」开关（默认关），打开后填 URL。除本机外须 https，否则就地提示。
+   - **04 凭据**：
+     - 「设置了才读取」的变量单列说明，不要求填写，例如 ENV 记忆的 Google key。
+     - 必填变量每个一项，列出读取它的所有部分。输入框遮盖（LiveKit URL 除外）。
+     - 已在 Host 的环境、.env 或已存储凭据中有值的，标为「已设置，留空即保留」，不显示其值。
+     - 「存储到 Host（仅你可读）」默认不选。已存储的值被替换时单独确认，并说明其他 bundle 可能也在读取它。
+     - 错误：缺少的逐个指出；LiveKit URL 不合法或不是 TLS，只指出问题，不回显所填值。
+   - **05 校验**：
+     - 进行中状态；通过时显示 runner 数。
+     - 结果页：bundle 已启用并成为默认、环境位置；未存储的凭据说明「启动时从环境或 .env 读取」；下一步为 Doctor。
+3. **现有 bundle**：
+   - 确认摘要（各部分实现、安装信息）→ 安装进度。
+   - 03 模型：只读列表，按 bundle 设置显示；自有服务器只写「自有服务器」。
+   - 04 凭据：只说明来自 Host 的环境、.env 或已存储凭据，不提问；缺少即失败并逐个指出。
+   - 05 校验 → 已启用。
+   - 整个过程中 bundle 的文件不改动；这一点要在页面上说明。
+4. **拒绝与失败**（每种都说明「未启用任何内容」，并给出原因和下一步）：
+   - 选择了本版本 catalog 不提供的实现：指出设置，例如 `character.plugin: character 'airi'`；
+   - Avatar 已有的向量库是用另一个 embedding 建的：指出表、原 embedding，建议换集合名或改回原模型。现有 bundle 在安装前发现；新 bundle 在选完模型后、问凭据前发现；
+   - 会话传输设置或凭据不合法：只指出字段或变量名；
+   - 安装失败；
+   - 新环境拒绝该 bundle（附诊断）；
+   - 校验失败（附 `config check` 的诊断）。
+5. **中断与连接**：
+   - 在任何一步取消或关闭：说明未启用、什么也没写入。
+   - App 断开时，长操作在 Host 上的状态沿用 Batch 3 第一阶段的「结果未知、可恢复」页面模式。这需要设计确认 Setup 各步怎样接上这套模式。
+6. **文字**：
+   - 部分用 schema 给出的名称：Conversation loop、Context、Voice activity detection、Speech recognition、Speech synthesis、Status events、Interaction router、Virtual character、Memory、Persona、DeepResearch、RAG、MCP。中文译名由设计给出，App 自己的界面文字放在 i18n。
+   - 任务用任务名，设置用路径。
+
+工程侧对应的缺口（不属于设计，后续单元补）：管理 API 尚无 Setup 的接口，需要的有：
+- catalog 提供的部分与实现；
+- 安装计划；
+- 安装长操作及其进度与取消；
+- describe 的模型与凭据清单；
+- 提交模型答案与凭据；
+- 校验与启用。
+
+### 18.11 用户提问与 KD-65（2026-12-22）
+
+- 用户要求先停下，答完问题再继续。所答内容：bundle 只是配置，与「是否已安装」无关；`config init` 写出各部分的选择（Agents 配置），`setup <bundle>` 按这些选择安装对应的包；插件自己的设置（`init_config`）要装上插件才能完整写出；各 profile 文件的位置与结构；01 Parts 只有 schema 允许为空的部分能选 Off。
+- 发现并按用户决定登记 **KD-65**（`docs/bugs-zh.md`、`docs/bugs.md`）：新流程的 01 Parts 不问插件设置里的本机模型开关（人脸、说话人、轮次判断、语义寻址、ENV 记忆），默认全装；旧流程用 Host 里写死的知识一问全关。暂不处理。
+- 停下时的状态：带 RAG 的安装在新环境中以 `FileExistsError` 失败（`thop` 与 `ultralytics-thop` 都提供 `thop` 模块；`doclayout_yolo` 与 `ultralytics` 都装 `bin/yolo` 脚本），修复方案等用户同意；cli.html 尚未用新录制更新。
+
+### 18.12 对齐「先选包、再按包的配置选能力」（2026-12-22）
+
+用户指出：实现没有对齐要求，应当先选择安装哪些包，再根据包的配置，选择是否使用每个可开关的能力（以 `enabled` 表示），例如关闭 ENV 记忆、工具记忆；否则在 Setup 和 App 里关不掉 ENV 记忆，就绕不开它的模型和 key。用户随后确定：
+
+- **要问的开关**（7 个）：`vision.enabled`；Memory 的 `conversation`、`tool`、`environment`；Persona 的 `profiler`、`speaker`、`face`。轮次判断和语义寻址不问，以后需要再加（并入 KD-65）。
+- **删除的开关**（与「选不选实现」重复，用户批准，`examples/` 中对应的行一并删除，含 demo.yaml 的 4 行）：
+  - `tools.mcp.enabled`：与 `tools.mcp.plugin` 重复。
+  - `router.init_config.audio_activity.enabled`：Router 工厂原本要求选了 VAD 且开关开着，现在选了 VAD 就运行。
+  - `status.enabled`：`status.plugin` 改为可以为空，选 Off 时 Engine 不创建 Status。更正：此前我说它「运行时没有代码读」是错的，它作为参数传给 Status 插件，关掉时 `StatusRuntime` 不建任何处理器；删除的理由是它与选择重复。
+  - `memory.init_config.retrieval.enabled`：检索随 Memory 一起运行。
+- **标记集中到一个文件**：`avatar-agents/alphaavatar/agents/configs/setup_marks.py` 定义 `ASKED`、`SERVER`、`SWITCH`。语音配置、Memory 和 Persona 插件、Host 的 describe 都从这里取；开发者说明写在 `avatar-plugins/README.md` 及中文版的「setup 会询问的设置」一节。
+- **App 与 CLI 的交互**（用户）：每个能力一行开关，可展开看 schema 说明、是否需要模型、是否需要 key；初始按 schema 默认值；可以直接全部接受，或改完再全部接受。CLI 照此引导。
+
+实现：
+
+- **Setup 改为六步**：01 Parts、02 Install、03 Capabilities、04 Models、05 Credentials、06 Validate。
+  - 03 先列出全部能力（编号、开或关、说明与设置路径，下一行是它用到的模型与默认供应商、key（`if set` 表示缺少也能工作）、本机运行的 runner），然后只问「Switch which (Enter takes them as listed)」：回车即接受；输入编号或名称切换并重列，直到回车。
+  - 已有 bundle 的 03 只列出，不提问。
+  - 关掉的能力，其下的任务不再出现在 04，读取的凭据不再出现在 05（`settings_tasks` 与凭据统计本来就跳过 `enabled: false` 的配置块）。
+- **describe 报告每个开关**：遍历 Agents 各段与已安装插件的配置，找带 `SWITCH` 的字段，附上：
+  - 它下面的服务商任务及其后端 `task_credentials` 给出的凭据；
+  - 「开着与关着」两次 `plan_inference_runners` 的差，即它在本机运行的 runner。
+
+  全由已安装的包算出，Host 没有清单。
+- **安装冲突**：带上 RAG 后，`thop` 与 `ultralytics-thop`、`doclayout_yolo` 与 `ultralytics` 写同名文件，Setup 的安装以 `FileExistsError` 失败。修复：同一次安装中，前面的 wheel 写过的文件可被后面的覆盖（按计划的字母顺序，与开发环境 uv 的结果一致：留下 `ultralytics-thop` 与 `ultralytics` 的），环境原有的文件仍拒绝。回归测试与变异验证已做。
+- **TTS 省略的语速与 instructions**：默认值改为 demo 的 1.15 与说明文字后，未写这两项的 Voice.ai（以及 `tts-1` 的 instructions）配置会被拒绝；示例 `pipeline_voiceai_airi.yaml` 由此暴露。修复在 `TTSConfig`：省略时按 `takes_speed`/`takes_instructions` 取 1.0 与 null，写了的照常校验。回归测试与变异验证已做。
+- **测试**：
+  - 新增：关掉 ENV 记忆与工具记忆后不问其模型、不列 Google 的 key、写出为关闭；describe 报告能力的模型、key 与本机 runner；同名文件安装；TTS 省略值。
+  - 改动：已有 bundle 改为六步；Status 选 Off 不需要它的包；MCP 只以「没选插件」为不创建；Memory 与 Persona 的测试不再关闭检索；Memory 的「Context 不等 Memory 记录对话的消费者」改为只允许检索在等（被动检索本就是 Context 要读的）。
+
+#### 设计补齐要求（App 的 Setup，完整版，取代 18.10 中的那一版）
+
+背景：App 的 Setup 页现在只读（已保存的 bundle、默认 bundle、Running configuration）。Batch 3 要让 App 完成与 `alphaavatar setup` 相同的流程，CLI 的真实画面见 `docs/cli/cli.html` 的 setup-* 面板。选项、默认值、名称、说明、所需模型与凭据都由 Host 按其 catalog 和已安装的包给出，App 不写死任何清单；凭据的值任何时候都不显示。中英文、四种布局都要，现有组件优先复用（FactCard、RowGroup/InfoRow、Primary/Secondary/DangerQuiet/Danger 按钮及忙碌态）。
+
+1. **入口**（Setup 页）：「新建 bundle」；每个已保存的 bundle 一个「安装并启用」。
+2. **新 bundle，六步，带步骤指示**：
+   - **01 部分**：
+     - bundle 名称、Avatar ID（默认同名）。名称冲突分两种：已有同名 bundle（提示可直接对它运行 Setup）；同名 profile 目录已存在（只能换名）。
+     - 每个部分一行，左为部分名称（Conversation loop、Context、Voice activity detection、Speech recognition、Speech synthesis、Status events、Interaction router、Virtual character、Memory、Persona、DeepResearch、RAG、MCP），右为下拉列表：本 Host catalog 能装的实现，可关闭的另有 Off，默认项标出。
+     - 只有一个选项的部分显示为固定值。
+     - MCP 标注「尚无服务器，添加后才连接」。
+   - **02 安装**：
+     - 摘要：配置（bundle 是否将成为默认、Avatar ID、版本与平台）、各部分实现、安装信息（包数、下载量或「已安装，复用」、计划编号、环境位置、保留自当前环境的包）。
+     - 主按钮「安装，然后选择能力与模型」，另有取消。
+     - 安装中显示总进度与当前下载项。默认 bundle 约 219 个包、815 MB，需约四倍空闲空间。
+   - **03 能力**（安装后出现，由新环境的包给出）：
+     - 每个能力一行开关，初始为 schema 的默认值，左侧是 schema 的说明。
+     - 展开后显示：
+       - 设置路径（如 `memory.init_config.environment.enabled`）；
+       - 开启时要用的模型（任务名、默认服务商与模型）；
+       - 需要的 key（变量名，标明必填或「设置了才读取」）；
+       - 是否在本机运行模型（runner 名称）。
+     - 底部一个「全部接受」：未改动时即接受默认，改动后接受当前状态。
+     - 关掉的能力，后面两步不再出现它的模型和 key。设计需体现这种联动，例如在关闭时说明「其模型与 key 将不再需要」。
+     - 当前会列出：视觉、对话记忆、工具记忆、ENV 记忆、用户画像、说话人识别、人脸识别。
+   - **04 模型**（只针对开启的能力）：
+     - **服务商任务**：一行一个，以任务名为标签（对话模型为 `loop.init_config.model`）。
+       - 服务商下拉：该任务后端支持的服务商，当前的标为默认；同类任务已选的模型排在最前（「As for 某任务: 模型」）；可代替的服务商另有「自有服务器（该服务商的 API）」。
+       - 模型文本框只在沿用默认服务商时预填。
+       - 选自有服务器时出现 URL 输入框（预填上次的地址；须为 http(s) API 根地址，不能含凭据、query、fragment，端口 1–65535，就地报错）。
+       - 只有一个服务商的任务显示为固定值（ENV 记忆只能用 Google）。
+     - **向量库 embedding**：Memory、Persona 各一行，规则同上。
+     - **语音**：
+       - 模型（必填；只有默认实现时预填）；
+       - 音色（OpenAI 必填；Voice.ai 可留空，显示为「无」）；
+       - 「使用自有服务器」开关，默认关；打开后填 URL，本机以外须 https。
+   - **05 凭据**：
+     - 「设置了才读取」的单列说明，不要求填写。
+     - 必填变量每个一项，列出读取它的部分。遮盖输入（LiveKit URL 除外）。
+     - Host 已有值的标为「已设置，留空即保留」，不显示其值。
+     - 「存储到 Host（仅你可读）」默认不选；替换已存储的值须单独确认，并说明其他 bundle 可能也在读取它。
+     - 错误逐个指出：缺少；LiveKit URL 不合法或不是 TLS。不回显所填值。
+   - **06 校验**：
+     - 进行中状态；通过时显示 runner 数。
+     - 结果页：已启用并成为默认、环境位置；未存储的凭据说明「启动时从环境或 .env 读取」；下一步 Doctor。
+3. **现有 bundle**：
+   - 确认摘要（各部分实现、安装信息）→ 安装进度；
+   - 03 能力：只读列表（开或关，可展开看同样的详情）；
+   - 04 模型：只读列表（自有服务器只写「自有服务器」，不显示地址）；
+   - 05 凭据：只说明来自 Host 的环境、.env 或已存储凭据，缺少即失败并逐个指出；
+   - 06 校验 → 已启用。
+   - 过程中不改动 bundle 的文件，页面需说明。
+4. **拒绝与失败**（每种都说明「未启用任何内容」，并给出原因和下一步）：
+   - 选了本版本 catalog 不提供的实现（指出设置，如 `character.plugin: character 'airi'`）；
+   - 已有向量库由另一个 embedding 建成：现有 bundle 在安装前发现，新 bundle 在选完模型后、凭据前发现；
+   - 会话传输设置或凭据不合法：只指出字段或变量名；
+   - 安装失败；
+   - 新环境拒绝该 bundle（附诊断）；
+   - 校验失败（附 `config check` 的诊断）。
+5. **中断与连接**：
+   - 任何一步取消或关闭：说明未启用、未写入。
+   - App 断开时，长操作沿用 Batch 3 第一阶段「结果未知、可恢复」的页面模式；Setup 各步如何接上需由设计确认。
+6. **文字**：部分用 schema 名称（中文译名由设计给出，App 自己的界面文字在 i18n）；能力用 schema 的说明，并附设置路径；任务用任务名；设置用路径。
+
+工程侧对应的缺口（不属于设计，后续单元补）：管理 API 尚无 Setup 的接口，需要的有：
+- catalog 的部分与实现；
+- 安装计划；
+- 安装长操作（进度、取消）；
+- describe 的能力、模型与凭据清单；
+- 提交开关、模型答案与凭据；
+- 校验与启用。
