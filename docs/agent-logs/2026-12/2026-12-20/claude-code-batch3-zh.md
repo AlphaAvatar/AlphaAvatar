@@ -1307,3 +1307,117 @@ Avatar 启停单元到此结束。
 - **未验证**：对应提交的 GitHub CI，尤其是 manylinux_2_28 构建下的 glibc 下限一步，以及 macOS、iOS 两个作业；真实服务上的 Doctor 和 LiveKit；真实机器上的跨版本升级（替身构建之外）。
 
 **下一步。** 等这一轮的复审和对应提交的 CI 通过，再进入下一单元。
+
+### 18.16 4f2b993c 的验证与 CI 收尾（2026-12-23）
+
+18.15 的改动已由用户提交为 4f2b993c 并推送。它的独立代码复审没有发现新的 P1/P2。本轮只做验证，代码没有改动；仍属 Setup 单元 1。
+
+**4f2b993c 的 CI。** 下面是 headSha 为 4f2b993c97b3… 的全部运行；Release 只由标签触发，不在其列。
+
+| 工作流 | 运行 | 结果 |
+| --- | --- | --- |
+| Quality | 51255296581 | 通过（app、build、lint、install） |
+| Linux package | 51255296613 | 通过（app、build、verify） |
+| macOS package | 51255296692 | 通过 |
+| Docs site | 51255297390 | 通过 |
+| iOS App | 51255296655 | 未运行：三次尝试（05:20、08:18、08:51 UTC 排队）都是「The job was not acquired by Runner」，macos-26 runner 容量不足，0 个步骤 |
+
+- Linux verify 的关键输出：
+  - 第一段 `local_inference_up_to_bytes` 为 49,991,235；
+  - 03 的行为「local inference: 6 packages, 43 MB」；校验为 `PASS · 8 runners`；
+  - Host 本地入口能提供 App；
+  - base 和环境的 glibc 下限都是 2.28。18.15 中本地 2.32 的失败确是本地构建环境造成的。
+- iOS 是环境问题，但没有运行就不算通过。iOS 上一次成功的是 466c6888；之后 c912772f、4f2b993c 的作业都没有分到 runner。
+
+**真实安装包与环境。**
+
+| 包 | Build ID | 来源 | glibc 下限 |
+| --- | --- | --- | --- |
+| v0.6.9 正式版 | `0.6.9-4bfdb221c6eb` | GitHub Release v0.6.9 的全部文件 | 2.17 |
+| c912772f 的 CI 构建 | `0.6.9-c912772fddb1` | Linux package 运行 51137892826 的 `alphaavatar-linux-x86_64-<commit>` 工件 | 2.28 |
+| 4f2b993c 的 CI 构建 | `0.6.9-4f2b993c97b3` | 运行 51255296613 的同名工件 | 2.28 |
+
+- 三个目录的 `SHA256SUMS` 都校验通过。
+- 每个场景在独立的 bwrap 沙箱中运行：
+  - 空的 HOME；安装包只读挂在 `/srv`；凭据只有 Linux 作业的占位值；可以联网；
+  - 本机是 glibc 2.32 的 x86_64，有 AVX2。
+- 运行中，每 0.1 秒记录一次：current 的指向、`envs/` 和 `versions/` 的全部条目（含 stage），以及安装目录内各进程的命令行（从中能看出进程在哪个环境运行）。
+- 每次运行前后，对以下内容取快照比对：current、命令链接、前缀下的条目、current 的计划，以及应用目录全部文件（配置、设置、存储的凭据、模型缓存）的 SHA-256 摘要。
+- 测试脚本放在会话的临时目录，不进仓库。
+
+每个场景执行的命令：
+
+```bash
+bash /srv/<包>/install.sh --file /srv/<包>/alphaavatar-<id>-linux-x86_64.tar.gz --non-interactive
+alphaavatar config init reference --avatar-id reference
+# persona 的 profile：init_config.face.enabled: false
+alphaavatar setup reference --artifacts /srv/<包>
+# 保存配置：face.enabled: true
+alphaavatar upgrade --check --file /srv/<目标>/alphaavatar-<id>-linux-x86_64.tar.gz
+alphaavatar upgrade --file /srv/<目标>/alphaavatar-<id>-linux-x86_64.tar.gz
+```
+
+**A. 新机制：源 `0.6.9-4f2b993c97b3` → 目标 `0.6.9-c912772fddb1`。**
+- **为什么目标是较早的提交**：不推送就没有比 4f2b993c 更新的构建。升级指南规定，同一版本的两个构建可以互相升级。这里执行升级逻辑的是源（4f2b993c），`setup --plan`、describe、probe 和 config check 都是目标（c912772f）自己的代码。
+- **源的 setup（人脸关闭）**：213 个包，再加本机推理依赖 3 个包、20 MB；`PASS · 7 runners`；计划里没有 `persona[face]` 和 insightface。
+- **开启人脸后**：源的 `config check` 拒绝：`persona[face]: insightface is not installed`。`upgrade --check` 显示 Upgradable。
+- **成功升级**：在 r1、r3 两个沙箱各跑一次（S1、S2）。以 S2 为例：
+  - 01：c912772f 解包到 `versions/` 并通过检查。
+  - 02：运行的是目标自己的 `versions/0.6.9-c912772fddb1/…/python3 … setup reference --plan`；从当前环境保留了 `persona[speaker]`、`router[semantic]`、`router[turn-taking]`；输出「Bundle reference · 216 packages · 793 MB, then up to 30 MB for local inference」。
+  - 03：先把第一段装进 `envs/.setup-*/parts`；目标的 describe 以 `envs/.setup-*/parts/bin/python -I -m alphaavatar.host.tools.setup.describe` 运行；随后「Installing 219 packages into envs/ece1b224e178d8db」，「219 packages · 816 MB」。
+  - 04：probe 和 `config check reference --json` 都在新环境里运行。16:41:32.211 输出「04 Validate PASS · 8 runners」，16:41:32.236 的采样里 current 才指向新环境；stage 随后移除。全程约 1 分 45 秒。
+  - 升级后：
+    - current 指向 c912772fddb1 上的 `envs/ece1b224e178d8db`；
+    - 计划含 `persona[face]` 和 insightface，共 219 个包；insightface 1.0.1、onnxruntime 1.23.1 可以导入；
+    - 人脸开启时 `config check` 通过；
+    - 旧版本和旧环境都保留；应用目录的摘要不变。
+- **失败场景**：每个场景前后，current、命令链接和应用目录摘要（配置、设置、凭据）都不变；`versions/<目标>` 和全部 stage 都被移除。
+
+  | 场景 | 做法 | 停在 | 退出码 |
+  | --- | --- | --- | --- |
+  | F1 目标在规划时拒绝 | `character.plugin: airi` | 02：「does not plan bundle reference: This release's setup installs nothing for: character.plugin: character 'airi'」 | 1 |
+  | F2 目标的 describe 拒绝 | `face.max_faces: 999`：`--plan` 不校验插件设置，能通过 | 03 第一段之后：「The new environment refuses the bundle … fields: face.max_faces」 | 1 |
+  | F3 第二段安装失败 | 经 HTTPS 代理下载；describe 运行后，代理拒绝新的连接 | 03 [70/219]：「Cannot get insightface-1.0.1-py3-none-any.whl」，本地目录没有该文件，PyPI 为 URLError | 1 |
+  | F4 第二段中取消 | 下载 onnx（`.part`）时向升级进程发送 SIGINT | 「WARN Interrupted; AlphaAvatar 0.6.9-4f2b993c97b3 stays current」 | 130 |
+
+- **校验失败（04）**：这套机制下，找不到能让完整安装后的校验单独失败的真实配置。清空 `OPENAI_API_KEY`、把 workspace_root 放到普通文件之下，config check 都能通过；而 describe 与 config check 用的是同一份 runner 声明。这个场景在 B 的 R2e 里由旧升级程序真实出现。
+
+**B. 跨版本：从正式版 `0.6.9-4bfdb221c6eb` 升到 `0.6.9-4f2b993c97b3`，执行的是 v0.6.9 自己的升级代码**（沙箱 r2）。
+- **v0.6.9 的 setup（人脸关闭）**：「04 Install 96 packages · 435 MB」「05 Validate PASS · 7 runners」，没有 `persona[face]`。之后开启人脸。
+
+  | 运行 | bundle | 结果 |
+  | --- | --- | --- |
+  | R2a | v0.6.9 `config init` 的默认值 | 02：目标拒绝，字段为 `voice.stt.model` … `voice.tts.*`（语音设置已移到各实现的 `init_config`） |
+  | R2b | voice.yaml 换成 4f2b993c 的默认值 | 02：仍拒绝，字段为 `status.enabled`、`tools.mcp.enabled` |
+  | R2c、R2d | bundle 和全部 profile 换成 4f2b993c 的默认值（RAG 开、人脸开） | 03：「error: FileExistsError at installer.destinations:167 in write_to_fs」，退出码 2。v0.6.9 的安装不允许后一个 wheel 覆盖前一个写过的文件，而 RAG 的依赖会这样写（`thop` 与 `ultralytics-thop`，`doclayout_yolo` 与 `ultralytics` 的 `bin/yolo`）。这个处理是 18.14 才加入的（466c6888） |
+  | R2e | 同 R2c，但关闭 RAG | 03 完整装了 97 个包，即第一段加保留的依赖；v0.6.9 不知道有第二段，没有运行 describe。04：目标的 config check 以 `MissingCapabilities` 拒绝（`persona[face]: insightface is not installed`），新环境被移除，退出码 1 |
+  | R2f | 同 R2e，但关闭人脸 | 成功：97 个包、444 MB，`PASS · 7 runners`；current 指向 4f2b993c 上的 `envs/c13a2e82bf41d1cd` |
+
+- **R2f 之后的恢复**：开启人脸，再执行 4f2b993c 的 `setup reference --artifacts /srv/pk-4f2b`：本机推理依赖 8 个包、73 MB，`PASS · 8 runners`，装上了 `persona[face]` 和 insightface。不带 `--artifacts` 时按设计拒绝：CI 构建自带的 wheel 没有发布到别处。
+- **其余事实**：
+  - 所有失败的运行都没有改动 current、命令链接和应用目录，本次产生的目录都已移除。
+  - v0.6.9 自己的命令也拒绝迁移后的 bundle（`voice.stt.model`、`voice.*.init_config`）。所以 v0.6.9 是 current 时，R2e 提示的「`alphaavatar setup reference` installs it」对这个 bundle 用不上。
+- **结论（待用户决定，未修改）**：
+  - 用 v0.6.9 正式版自带的 `alphaavatar upgrade` 升到当前开发线，默认 bundle 走不通。
+  - 一是没有配置迁移：v0.6.9 的 bundle 被新结构拒绝，新结构又被 v0.6.9 拒绝。
+  - 二是 RAG 开启时，v0.6.9 的安装代码装不了新计划。
+  - 三是 v0.6.9 的升级程序不运行 describe：setup 之后才开启的能力不会补装，只能由目标的校验拦下。
+  - 以上失败都安全：current 和配置不变，目录已清理。但从正式版升级到 v0.7.0 的路径，需要另行决定并在发布说明里写明。
+
+**依赖包与模型权重分开记录**（r1，S1 之后）。
+- **升级和 setup**：应用的模型缓存（`~/.local/share/alphaavatar/cache/models`）是 0 个文件。所有升级前后，应用目录摘要都不变：没有下载任何权重。
+- **face runner 自己启动时**：在升级后的环境里，用应用的 `models_dir` 调用 `FaceAnalysisRunner.initialize()`。它从 insightface 的 GitHub Release 下载并解压 buffalo_l，用时 25.6 秒；缓存变为 8 个文件、481,252,259 字节（含 det_10g、genderage、w600k_r50）；FaceAnalysis 随后在 CPU 上就绪。
+- **附带观察**：各环境的校验导入 huggingface_hub 时，会在 `~/.cache/huggingface/xet/logs` 写一份约 0.4–1.2 KB 的日志，不是权重。
+
+**我的疏漏。**
+- F4 第一次尝试时，测试脚本以 `&` 启动升级。非交互 bash 不启用作业控制，后台作业继承了对 SIGINT 的忽略，所以升级没有中断而是正常完成。这次运行如实记为成功运行 S1。取消测试换到新沙箱 r3，改用先把 SIGINT 恢复为默认、再执行升级的包装重做。
+- 关闭 RAG 的编辑断言失败了（`rag:` 与 `plugin:` 之间有注释行），但串联的命令继续执行，所以 R2d 实际是 R2c 的重复，结果相同。改正编辑后另跑了 R2e。
+
+**未验证。**
+- 4f2b993c 的 iOS 作业：runner 未分配。
+- 真实服务上的 Doctor 和 LiveKit。
+- 权重在 Doctor 运行中的准备：本轮由 runner 的 `initialize()` 单独触发，不在 Doctor 内。
+- 新机制下目标晚于源（按提交顺序）的升级：不推送就没有这样的构建。
+- 从 v0.6.9 经 `install.sh` 重装、再 setup 的路径。
+
+**下一步。** B 的结论等用户决定。CFG-04 在 4f2b993c 的 iOS 作业实际运行前保持 `in-progress`。
