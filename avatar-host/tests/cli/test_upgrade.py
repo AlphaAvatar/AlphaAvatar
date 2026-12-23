@@ -75,18 +75,20 @@ def test_check_names_the_current_and_target_builds_and_changes_nothing(
 
 
 def test_an_upgrade_reports_its_steps_and_a_failure_what_stays_current(
-    builds, capsys: pytest.CaptureFixture
+    builds, capfd: pytest.CaptureFixture
 ) -> None:
+    """Step 1 is this command's, the rest the target's executor's, on the same output; then
+    this command says what current runs."""
     installation, first, second, home = builds
     settings = contents(home)
     failed = main(["upgrade", "--file", str(second.package), "--sha256", "0" * 64])
     assert failed == 1
-    refused = capsys.readouterr().err
+    refused = capfd.readouterr().err
     assert f"FAIL  Upgrade failed; AlphaAvatar {first.id} stays current\n" in refused
     assert "does not match its SHA-256: an incomplete download or another file" in refused
 
     assert main(["upgrade", "--file", str(second.package)]) == 0
-    shown = capsys.readouterr().out
+    shown = capfd.readouterr().out
     for line in (
         f"01  Package        AlphaAvatar {second.id} · SHA-256 checked",
         "02  Plan           Bundle avatar · 3 packages · 0 MB, then up to 0 MB for local inference",
@@ -105,8 +107,29 @@ def test_an_upgrade_reports_its_steps_and_a_failure_what_stays_current(
     )
     with mock.patch.object(environment.Installation, "running", return_value=now):
         assert main(["upgrade", "--file", str(second.package)]) == 0
-    assert f"AlphaAvatar {second.id} is current already; nothing to do" in capsys.readouterr().out
+    assert f"AlphaAvatar {second.id} is current already; nothing to do" in capfd.readouterr().out
     assert contents(home) == settings
+
+
+def test_check_says_a_target_taking_no_handover_does_not_upgrade_from_this_build(
+    builds, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    installation, first, second, home = builds
+    older = build(tmp_path / "older", "cccc", handover=None)
+    assert main(["upgrade", "--check", "--file", str(older.package)]) == 0
+    shown = capsys.readouterr().out
+    assert f"WARN  Not upgradable from this build: AlphaAvatar {older.id}\n" in shown
+    assert "it declares no handover" in shown and "Next" not in shown
+
+
+def test_a_failure_the_executor_reports_is_said_once(builds, capfd: pytest.CaptureFixture) -> None:
+    installation, first, second, home = builds
+    with mock.patch.dict(os.environ, {"UPGRADE_CHECK": "refuse"}):
+        assert main(["upgrade", "--file", str(second.package)]) == 1
+    said = capfd.readouterr().err
+    assert said.count("FAIL  Upgrade failed") == 1
+    assert f"FAIL  Upgrade failed; AlphaAvatar {first.id} stays current\n" in said
+    assert "fails check avatar" in said
 
 
 def test_the_target_takes_a_credential_from_the_env_file_before_the_stored_one(

@@ -313,10 +313,13 @@ def fetch(artifact: Artifact, sources: Sources, stage: Path) -> Path:
 
 
 @contextmanager
-def locked(prefix: Path) -> Iterator[None]:
+def locked(prefix: Path) -> Iterator[int]:
     """The lock install.sh takes too: a regular file of the prefix, opened through no link,
     waiting on no pipe put in its place, never truncated, and never removed, so every run locks
-    the same file."""
+    the same file. Its descriptor is given, for an upgrade to hand over. Once it is held, an
+    upgrade an executor left unfinished is recovered by its target's own code first."""
+    from alphaavatar.host.tools.upgrade.handover import recover_unfinished
+
     prefix.mkdir(parents=True, exist_ok=True)
     path = prefix / ".install.lock"
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
@@ -338,7 +341,9 @@ def locked(prefix: Path) -> Iterator[None]:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise SetupError(f"Another installation into {prefix} is running") from None
-        yield
+
+        recover_unfinished(prefix, lock.fileno(), os.environ)
+        yield lock.fileno()
 
 
 def switch_current(prefix: Path, target: Path, stage: Path) -> None:
@@ -582,10 +587,12 @@ def install_locked(
     describe: Callable[[Path, Plan], Plan] | None = None,
     replan: Callable[[tuple[str, ...]], Plan] | None = None,
     replacing: str | None = None,
+    making: Callable[[Path], None] | None = None,
     progress: Callable[[str], None] = lambda line: None,
 ) -> Path:
     """``install``, under the lock the caller holds. ``replacing`` is the base an upgrade
-    switches from: current may run it rather than the plan's own."""
+    switches from: current may run it rather than the plan's own. ``making`` hears of the
+    environment this run makes before it appears, while signals wait."""
     prefix = installation.prefix
     previous = installation.current()
     if (base := installation.current_base()) not in (None, plan.base, replacing):
@@ -649,6 +656,8 @@ def install_locked(
             (stage / "env").mkdir()
             (stage / "env" / OWNER).touch()
             with signals_deferred():  # It appears with setup's mark, and as this run's.
+                if making is not None:
+                    making(environment)
                 os.rename(stage / "env", environment)
                 created = True
             _create(installation, environment, files)

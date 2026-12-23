@@ -199,15 +199,17 @@ done
 echo "==> Catalog and manifest"
 "$py" -I "$here/catalog.py" write "$root" "$wheels" "$tree/share/alphaavatar/catalog.json" \
   --version "$version" --glibc "${built_floor:-$base_floor}" --cpu "llama-cpp-python=$LLAMA_CPU"
+# The revision of the upgrade handover this build's executor takes, as its own code has it.
+handover="$("$tree/python/bin/python3" -I -c \
+  'from alphaavatar.host.tools.upgrade.handover import HANDOVER; print(HANDOVER)')"
 "$py" -I - "$tree" "$id" "$version" "$commit" "$release" "$base_floor" "$IMPORTS" \
   "$PYTHON_VERSION" "$UV_VERSION" "$(sha256sum < uv.lock | cut -d' ' -f1)" "$name.tar.gz" \
-  "$wheels" "${#members[@]}" <<'PY'
+  "$wheels" "${#members[@]}" "$handover" <<'PY'
 import json, sys
 from importlib import metadata
 from pathlib import Path
-tree, id, version, commit, release, glibc, imports, python, uv, lock, archive, wheels, count = (
-    sys.argv[1:]
-)
+(tree, id, version, commit, release, glibc, imports, python, uv, lock, archive, wheels, count,
+ handover) = sys.argv[1:]
 site = sorted((Path(tree) / "python" / "lib").glob("python3.*/site-packages"))
 packages = {d.metadata["Name"]: d.version for d in metadata.distributions(path=[str(site[0])])}
 # Each AlphaAvatar package this build made, and each the base holds, is VERSION's.
@@ -218,7 +220,7 @@ assert len(made) == int(count) and held and not other, (version, made, held)
 manifest = {
     "id": id, "version": version, "commit": commit, "release": release or None, "archive": archive,
     "platform": "linux-x86_64", "glibc": glibc, "cpu": [], "imports": imports.split(),
-    "python": python, "uv": uv, "uv_lock_sha256": lock,
+    "python": python, "uv": uv, "uv_lock_sha256": lock, "handover": int(handover),
     "packages": dict(sorted(packages.items(), key=lambda item: item[0].lower())),
 }
 path = Path(tree) / "share" / "alphaavatar" / "manifest.json"

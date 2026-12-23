@@ -26,6 +26,14 @@ The environment's setup describe answers what the runners of the bundle require,
 the target's own reads the bundle's settings. ``UPGRADE_PLAN=refuse``,
 ``UPGRADE_DESCRIBE=refuse`` and ``UPGRADE_CHECK=refuse`` make the plan, the description and the
 check refuse; ``UPGRADE_REFUSE=<bundle>`` makes the check refuse that bundle alone.
+
+The base's ``upgrade --continue`` and ``--recover``, the handover to the build's executor, run
+AlphaAvatar's own CLI (``main``) as that build, its installation its own base, recording
+``continue`` or ``recover`` first. ``UPGRADE_FAULT`` names a fault the executor meets
+(``FAULTS``); ``UPGRADE_RELEASES`` is where it finds releases. Given ``UPGRADE_PAUSE``, the description writes ``<path>.ready`` with the
+executor's process ID and waits until ``<path>.go`` exists: a point to signal the executor or
+its installer at, while the executor's transaction is under way; ``UPGRADE_PAUSE_AT=check``
+moves that point to the new environment's config check, once the environment is made.
 """
 
 from __future__ import annotations
@@ -35,14 +43,24 @@ import io
 import json
 import os
 import shutil
+import signal
 import sys
 import tarfile
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from alphaavatar.host.tools.setup.environment import Installation, Sources, install
+from alphaavatar.host.tools.setup.environment import (
+    INSTALL_MARK,
+    OWNER,
+    Installation,
+    SetupError,
+    Sources,
+    install,
+)
 from alphaavatar.host.tools.setup.plan import plan_install
+from alphaavatar.host.tools.upgrade.handover import HANDOVER
 
 VERSION = "9.9.9"
 BASE = """\
@@ -59,16 +77,47 @@ case "$1" in
       exit 2
     fi
     printf '%s\\n' '{{"requirements": {needs}}}' ;;
+  upgrade) exec "{python}" -c '{executor}' "$(dirname -- "$0")/.." "$@" ;;
   *) exit 2 ;;
 esac
 """
+# The build's executor: AlphaAvatar's own CLI, run as this build, its installation the base it
+# was started from. Single quotes stay out of it: the base's command quotes it with them.
+EXECUTOR = """\
+import os, sys
+from pathlib import Path
+from unittest import mock
+
+base, argv = Path(sys.argv[1]).resolve(), sys.argv[2:]
+if os.environ.get("UPGRADE_LOG"):
+    current = os.readlink(os.environ["UPGRADE_PREFIX"] + "/current")
+    with open(os.environ["UPGRADE_LOG"], "a") as log:
+        log.write(f"{{argv[1][2:]}} {id} {{current}}\\n")
+
+sys.path.insert(0, "{support}")
+from upgrade_samples import FAULTS
+from alphaavatar.host.cli.app import main
+from alphaavatar.host.tools.setup import environment
+
+FAULTS[os.environ.get("UPGRADE_FAULT", "")](base.parent.parent)
+if releases := os.environ.get("UPGRADE_RELEASES"):
+    environment.RELEASES = releases
+installation = environment.Installation(base.parent.parent, base)
+with mock.patch.object(environment.Installation, "running", return_value=installation):
+    sys.exit(main(argv))
+"""
 MAIN = """\
-import json, os, sys
+import json, os, sys, time
 
 def main():
     args = sys.argv[1:]
     if args == ["--version"]:
         return print("AlphaAvatar {version}")
+    if (pause := os.environ.get("UPGRADE_PAUSE")) and os.environ.get("UPGRADE_PAUSE_AT") == "check":
+        with open(pause + ".ready", "w") as ready:
+            ready.write(str(os.getppid()))
+        while not os.path.exists(pause + ".go"):
+            time.sleep(0.02)
     current = os.readlink(os.environ["UPGRADE_PREFIX"] + "/current")
     secret = os.environ.get("UPGRADE_SECRET")
     if os.environ.get("UPGRADE_LOAD"):
@@ -84,12 +133,17 @@ def main():
     print(json.dumps({{"valid": True, "inference": {{"a": 1, "b": 2}}}}))
 """
 DESCRIBE = """\
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 
 request = json.load(sys.stdin)
 current = os.readlink(os.environ["UPGRADE_PREFIX"] + "/current")
 with open(os.environ["UPGRADE_LOG"], "a") as log:
     log.write(f"describe:{{request['bundle']}} {id} {{current}}\\n")
+if (pause := os.environ.get("UPGRADE_PAUSE")) and os.environ.get("UPGRADE_PAUSE_AT") != "check":
+    with open(pause + ".ready", "w") as ready:
+        ready.write(str(os.getppid()))
+    while not os.path.exists(pause + ".go"):
+        time.sleep(0.02)
 if os.environ.get("UPGRADE_DESCRIBE") == "refuse":
     why = "  error: ValidationError\\n    persona.init_config.face: Extra inputs are not permitted"
     print(json.dumps({{"error": {{"diagnostic": why}}}}))
@@ -146,11 +200,12 @@ def build(
     local: tuple[str, ...] = (),
     release: bool = False,
     runs: bool = True,
+    handover: int | None = HANDOVER,
 ) -> Build:
     """A build of ``commit``: a release's (named by its version) or a CI build's. The bundle it
     plans needs ``needs``; its catalog has each of ``local``, an extra a runner may require
     (``name[extra]``), in a wheel of its own; ``runs=False`` makes its command report another
-    version."""
+    version; its manifest declares the handover revision ``handover``, if any."""
     id = f"{version}-{commit}"
     name = f"alphaavatar-{version if release else id}-linux-x86_64"
     directory = root / id
@@ -203,7 +258,7 @@ def build(
         "glibc": "2.17",
         "cpu": [],
         "imports": ["json"],
-    }
+    } | ({} if handover is None else {"handover": handover})
     package = directory / f"{name}.tar.gz"
     shown = version if runs else "0.0.0"
     with tarfile.open(package, "w:gz") as archive:
@@ -212,7 +267,14 @@ def build(
         # The package's own Python, as relocatable as the real one: no link out of it.
         python = f'#!/bin/sh\nexec "{sys._base_executable}" "$@"\n'
         _add(archive, f"{name}/python/bin/python3", python, 0o755)
-        command = BASE.format(id=id, shown=shown, needs=json.dumps(list(needs)))
+        executor = EXECUTOR.format(id=id, support=Path(__file__).parent)
+        command = BASE.format(
+            id=id,
+            shown=shown,
+            needs=json.dumps(list(needs)),
+            python=sys.executable,
+            executor=executor,
+        )
         _add(archive, f"{name}/bin/alphaavatar", command, 0o755)
     digest = hashlib.sha256(package.read_bytes()).hexdigest()
     Path(f"{package}.sha256").write_text(f"{digest}  {package.name}\n")
@@ -260,3 +322,74 @@ def stopped_rmtree(*marks: str):
         raise KeyboardInterrupt
 
     return stopped
+
+
+class Interrupted(BaseException):
+    """Nothing catches it: an error the executor meets after its check."""
+
+
+def _current_does_not_run(prefix: Path) -> None:
+    from alphaavatar.host.tools.upgrade import executor
+
+    reports = executor.reports
+
+    def through_current(command: Path, *args) -> None:
+        if "current" in Path(command).parts:
+            raise SetupError(f"{command} does not run AlphaAvatar {VERSION}")
+        reports(command, *args)
+
+    executor.reports = through_current
+
+
+def _interrupted(prefix: Path) -> None:
+    from alphaavatar.host.tools.upgrade import executor
+
+    checked = executor.check_environment
+
+    def interrupted(*args):
+        checked(*args)
+        raise Interrupted
+
+    executor.check_environment = interrupted
+
+
+def _default_credential(prefix: Path) -> None:
+    from alphaavatar.host.configs import credentials
+
+    credentials.default_credentials = lambda: ("UPGRADE_SECRET",)
+
+
+def _signalled(call: str, directory: str):
+    """SIGTERM to the executor the moment its ``call`` makes something appear in
+    ``directory``: a stage made, or an environment renamed into place."""
+
+    def fault(prefix: Path) -> None:
+        module = os if call == "rename" else tempfile
+        made = getattr(module, call)
+
+        def signalled(*args, **kwargs):
+            found = made(*args, **kwargs)
+            appeared = args[1] if call == "rename" else found
+            if Path(appeared).parent == prefix / directory:
+                signal.raise_signal(signal.SIGTERM)
+            return found
+
+        setattr(module, call, signalled)
+
+    return fault
+
+
+def _stopped_removal(prefix: Path) -> None:
+    shutil.rmtree = stopped_rmtree(INSTALL_MARK, OWNER)
+
+
+# Faults the executor meets, by the name UPGRADE_FAULT gives, each applied before it runs.
+FAULTS = {
+    "": lambda prefix: None,
+    "current does not run it": _current_does_not_run,
+    "interrupted": _interrupted,
+    "a default credential": _default_credential,
+    "rename in envs": _signalled("rename", "envs"),
+    "mkdtemp in envs": _signalled("mkdtemp", "envs"),
+    "stopped removal": _stopped_removal,
+}

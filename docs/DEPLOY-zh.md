@@ -95,7 +95,7 @@ alphaavatar config check my-avatar
 程序文件安装到 `~/.local/lib/alphaavatar`，命令安装到 `~/.local/bin`（`--prefix`、`--bin-dir`）；应用主目录、工作区和模型缓存保留在 `ALPHAAVATAR_HOME` 指定的位置。新的基础版本或 setup 的环境，会安装在当前版本旁边并完成检查，配置只在切换之后才启用；任何一步失败，当前的版本、命令、配置和数据都保持原样；安装器无法确认由自己创建的内容，一律不删除。再次运行 setup 会保留当前环境已有的内容，因此之前的 bundle 继续可用，即使是在本次 setup 等待确认期间完成的那个。
 在 `avatar-app` 中运行 `pnpm build:web` 生成安装包所带的 App Web 导出之后，`packaging/linux/build.sh --app avatar-app/dist` 从源码检出构建同样的文件。
 
-升级时，先停止服务，再运行 [`alphaavatar upgrade`](cli/upgrade.md)，先用 `--check` 查看当前构建和目标构建；`--file <package>` 接受 CI 构建。它在当前版本旁边准备目标的基础包和默认 bundle 的环境（由目标版本根据 bundle 的设置规划），检查它们，然后只切换一次 `current`；失败时安装保持原样。改为再次运行 `install.sh` 只会切换到新的基础包，bundle 的能力留给新一次 `alphaavatar setup <bundle>`。之前的版本和环境会保留；在服务仍处于停止状态时，[`alphaavatar cleanup`](cli/cleanup.md) 会删除它们，先用 `--dry-run` 查看哪些会删除、哪些会保留。
+升级时，先停止服务，再运行 [`alphaavatar upgrade`](cli/upgrade.md)，先用 `--check` 查看当前构建和目标构建；`--file <package>` 接受 CI 构建。它在当前版本旁边准备目标的基础包和默认 bundle 的环境（由目标版本根据 bundle 的设置规划），检查它们，然后只切换一次 `current`；失败时安装保持原样。目标包校验通过后，升级由目标构建自己的代码执行（[交接](cli/upgrade-zh.md#交接)）；在 setup 环境之上运行目标构建的 `install.sh`，也以同样的方式交接，不会把 bundle 的能力留给新一次 setup。之前的版本和环境会保留；在服务仍处于停止状态时，[`alphaavatar cleanup`](cli/cleanup.md) 会删除它们，先用 `--dry-run` 查看哪些会删除、哪些会保留。
 
 ## 在前台检查配置
 

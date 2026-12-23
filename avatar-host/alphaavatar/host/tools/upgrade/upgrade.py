@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Upgrading a Linux installation to another build, with one switch of current.
+"""Upgrading a Linux installation to another build, carried out by the target build's own code.
 
     <prefix>/versions/<target id>/   the target's base package, unpacked and checked as
                                      install.sh checks one, current left as it is
@@ -26,23 +26,18 @@ beside it, as for install.sh; each artifact's comes from the target's catalog.
 
 Everything happens under the lock install.sh and setup take. A package file is checked where
 it is first, its SHA-256 and the build it holds: the build current runs already ends the run
-there, copying nothing and making no stage. Otherwise this run's own copy, checked again, is
-what unpacks.
+there, copying nothing and making no stage. A target whose manifest declares no handover of
+this build's revision is refused before anything is unpacked. Otherwise this run's own copy,
+checked again, is what unpacks, and its base is checked as install.sh checks one.
 
-The target plans its environment as its setup installs one, in two stages, for the default
-bundle: its own ``setup <bundle> --plan``, with its configuration parser and catalog, gives
-the parts, kept with what the current environment holds so earlier bundles keep working; once
-those are installed in this run's stage, its own code there reads the bundle's settings for
-what the runners of the capabilities on require for local inference, which completes the
-plan. Its own commands check it: its command runs the target, its native code loads, its
-``config check`` accepts the bundle. The default bundle and the stored
-credentials those commands read come from one read of the settings under the lock, so a setup
-that ran just before is planned and checked as it left them; the .env file's values from this
-command's own read of it, as they run from / and read no file again. Only then does current
-switch, once. Until then a failure or signal leaves current, the command, configurations,
-credentials, workspaces and model caches as they were, and removes what this run made: a
-directory is moved in and recorded as this run's while signals wait. The previous version and
-environment stay; ``alphaavatar cleanup`` removes them.
+Then the upgrade is the target's (``handover``): its executor, started with the lock and the
+handover, plans the default bundle's environment as its setup installs one, installs and checks
+it with its own commands, and switches current once (``executor``). This run waits, passes on a
+signal it alone receives, and ends as the executor ends: a failure it reported, the exit status
+it gave; ended by a signal, its transaction recovered by its own code first. Until the switch a
+failure or signal leaves current, the command, configurations, credentials, workspaces and model
+caches as they were. The previous version and environment stay; ``alphaavatar cleanup`` removes
+them.
 """
 
 from __future__ import annotations
@@ -55,6 +50,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import uuid
 import zlib
 from contextlib import suppress
 from pathlib import Path
@@ -66,42 +62,41 @@ from alphaavatar.host.tools.setup.environment import (
     RELEASES,
     Installation,
     SetupError,
-    check_environment,
-    check_machine,
-    check_room,
-    describe_bundle,
     discard,
     download,
-    install_locked,
     locked,
     machine_problems,
-    megabytes,
-    plan_whole,
     remove_marked,
     remove_stages,
     sha256,
     signals_deferred,
-    switch_current,
 )
-from alphaavatar.host.tools.setup.plan import PlanError, plan_install, plan_upper
 
 from .enums import Verdict
-from .schemas import Source, Upgraded
+from .handover import HANDOVER, TRANSACTIONS, recover_unfinished, run_executor
+from .schemas import Handover, Source, Upgraded
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from alphaavatar.host.tools.setup.schemas import Plan
     from alphaavatar.host.workspace import ApplicationPaths
 
 LATEST = "https://github.com/AlphaAvatar/AlphaAvatar/releases/latest/download"
 MANIFEST = "alphaavatar-linux-x86_64.manifest.json"  # Beside a release's package (build.sh).
 PLATFORM = "linux-x86_64"
-FIX = "Fix what it names, then run `alphaavatar upgrade` again"
 _ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]*")
 _INSIDE = re.compile(r"[^/]+/share/alphaavatar/manifest\.json")
 _IMPORTS = "import importlib, sys\nfor name in sys.argv[1:]:\n    importlib.import_module(name)"
 _UNREADABLE = (tarfile.TarError, OSError, EOFError, zlib.error)
+
+
+class ExecutorEnded(RuntimeError):
+    """The target's executor ended the upgrade having said why, on this run's output: its exit
+    status, for the command to end with."""
+
+    def __init__(self, code: int) -> None:
+        super().__init__(f"The target's executor ended with exit status {code}")
+        self.code = code
 
 
 def _checked(text: bytes, version: str | None = None) -> dict[str, Any]:
@@ -229,6 +224,25 @@ def compare(current: Mapping[str, Any], target: Mapping[str, Any]) -> Verdict:
     return Verdict.OLDER if older else Verdict.UPGRADE
 
 
+def accepted(manifest: Mapping[str, Any]) -> None:
+    """The target takes the upgrade over by this build's revision of the handover. One that
+    declares another has an install.sh of its own speaking it, which upgrades this installation
+    itself; one that declares none carries out no upgrade it is handed."""
+    declared = manifest.get("handover")
+    if declared == HANDOVER and not isinstance(declared, bool):
+        return
+    if isinstance(declared, int) and not isinstance(declared, bool):
+        raise SetupError(
+            f"AlphaAvatar {manifest['id']} takes an upgrade over by revision {declared} of the "
+            f"handover, and this build hands it over by revision {HANDOVER}: install it with its "
+            "own install.sh, which carries out the upgrade itself"
+        )
+    raise SetupError(
+        f"AlphaAvatar {manifest['id']} does not take an upgrade over: it declares no handover, "
+        "and this build carries out none itself"
+    )
+
+
 def current_manifest(installation: Installation) -> dict[str, Any]:
     """The manifest of the build current runs, which must be the one running this command."""
     if (base := installation.current_base()) != installation.base.name:
@@ -278,7 +292,7 @@ def _unpack(package: Path, stage: Path, top: str) -> Path:
     return found[0]
 
 
-def _reports(command: Path, version: str, environ: Mapping[str, str]) -> None:
+def reports(command: Path, version: str, environ: Mapping[str, str]) -> None:
     """``command`` runs from /, as AlphaAvatar ``version``."""
     run = subprocess.run(
         [command, "--version"], cwd="/", env=environ, capture_output=True, text=True
@@ -291,7 +305,7 @@ def _reports(command: Path, version: str, environ: Mapping[str, str]) -> None:
 def _check_base(base: Path, manifest: Mapping[str, Any], environ: Mapping[str, str]) -> None:
     """As install.sh checks a base, from /: its command, its help, and each native library it
     loads before anything switches to it."""
-    _reports(base / "bin" / "alphaavatar", manifest["version"], environ)
+    reports(base / "bin" / "alphaavatar", manifest["version"], environ)
     python = [base / "python" / "bin" / "python3", "-I", "-c", _IMPORTS, *manifest["imports"]]
     for name, command in (
         ("--help", [base / "bin" / "alphaavatar", "--help"]),
@@ -305,34 +319,6 @@ def _check_base(base: Path, manifest: Mapping[str, Any], environ: Mapping[str, s
             )
 
 
-def _requirements(
-    base: Path, target: str, bundle: str, environ: Mapping[str, str]
-) -> tuple[str, ...]:
-    """What the bundle's parts need, the first stage, as the target's own setup plans it from
-    the bundle's settings."""
-    run = subprocess.run(
-        [base / "bin" / "alphaavatar", "setup", bundle, "--plan"],
-        cwd="/",
-        env={**environ, "NO_COLOR": "1"},
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-    )
-    try:
-        document = json.loads(run.stdout)
-    except ValueError:
-        document = None
-    needed = document.get("requirements") if isinstance(document, dict) else None
-    if run.returncode == 0 and isinstance(needed, list) and all(isinstance(r, str) for r in needed):
-        return tuple(needed)
-
-    try:
-        said = document["error"]["diagnostic"]  # As its report shows it.
-    except (KeyError, TypeError):
-        said = (run.stdout + run.stderr).strip()[-2000:]
-    raise SetupError(f"AlphaAvatar {target} does not plan bundle {bundle}:\n{said}\n{FIX}")
-
-
 def upgrade(
     installation: Installation,
     source: Source,
@@ -343,40 +329,21 @@ def upgrade(
     step: Callable[[int, str, str | None], None] = lambda number, name, summary: None,
     progress: Callable[[str], None] = lambda line: None,
 ) -> Upgraded:
-    """Upgrade current to the target build, checked whole before current switches to it.
-
-    Under the lock, one read of the settings of ``paths`` gives the default bundle, whose
-    environment the target plans when current is a setup environment, and the credentials
-    stored for it; the target's commands run with ``environ`` filled as start fills it, the
-    default credentials and the stored ones: a value ``environ`` holds wins, an empty or blank
-    one gives way to the .env file's (``file``, as ``load_env_file`` loaded it), then to the
-    stored one. Those its bundle names the target fills as it loads it, from the same ``file``,
-    given to its commands to read in place of one. ``step`` hears each step begin (summary
-    None) and end; ``progress`` what goes on within one.
-    """
-    from alphaavatar.host.configs.credentials import (
-        FILE_VALUES,
-        default_credentials,
-        fill_credentials,
-        read_stored,
-    )
+    """Upgrade current to the target build, carried out by the target's own executor. Under the
+    lock, its package is checked and its base unpacked and checked here, step 1; then the
+    upgrade is handed over with the lock, and the executor numbers its steps from 2. It is
+    given ``environ``, with the .env file's values ``file`` to read in place of one, and reads
+    the default bundle and its credentials of the home of ``paths`` itself. Ended by a failure
+    it reported, ``ExecutorEnded`` gives its exit status; ended by a signal, its transaction is
+    recovered by its own code, then the run fails. ``step`` hears step 1 begin (summary None)
+    and end; ``progress`` what goes on within it."""
+    from alphaavatar.host.configs.credentials import FILE_VALUES
 
     prefix = installation.prefix
-    with locked(prefix):
-        previous, current = installation.current(), current_manifest(installation)
-        # Read once the lock is ours: a setup that ran meanwhile has enabled what it enables,
-        # and the plan and the check take the same bundle and credentials.
-        settings = read_stored(paths)
-        environ, stored = dict(environ), settings.credentials
-        fill_credentials(environ, (*default_credentials(), *stored), file or {}, stored)
-        environ[FILE_VALUES] = json.dumps(dict(file or {}))  # In the environment, not argv.
-
-        bundle = None
-        if previous is not None and previous.parent.name == "envs":
-            bundle = settings.checked().get("default_bundle")
-
+    with locked(prefix) as lock:
+        current = current_manifest(installation)
         if source.manifest is not None and compare(current, source.manifest) == Verdict.CURRENT:
-            return Upgraded(current["id"], current["id"], bundle=bundle)
+            return Upgraded(current["id"], current["id"])
 
         step(1, "Package", None)
         expected = _expected(source)
@@ -385,12 +352,13 @@ def upgrade(
         verdict = compare(current, found)
         if verdict == Verdict.CURRENT:
             step(1, "Package", f"AlphaAvatar {found['id']} · current already")
-            return Upgraded(current["id"], current["id"], bundle=bundle)
+            return Upgraded(current["id"], current["id"])
         if verdict == Verdict.OLDER:
             raise SetupError(
                 f"AlphaAvatar {found['id']} is older than the current {current['version']}"
                 "; upgrade does not go back"
             )
+        accepted(found)
         if problems := machine_problems(found["glibc"], found["cpu"]):
             raise SetupError(f"AlphaAvatar {found['id']} needs " + "; ".join(problems))
 
@@ -413,6 +381,7 @@ def upgrade(
                     f"{found['id']} {named}"
                 )
 
+            accepted(manifest)
             base = versions / manifest["id"]
             if base.exists() or base.is_symlink():
                 # Unpacked by install.sh or a run that is gone: the same manifest, or not ours.
@@ -429,95 +398,44 @@ def upgrade(
                 tree = _unpack(package, stage, top)
                 with signals_deferred():  # In place and this run's at once, whatever arrives.
                     os.rename(tree, base)
-                    fresh = base  # Removed at the end unless current runs it.
+                    fresh = base  # Removed at the end unless the upgrade is handed over.
 
             package.unlink()
             progress(f"Checking AlphaAvatar {manifest['id']}")
             _check_base(base, manifest, environ)
             step(1, "Package", f"AlphaAvatar {manifest['id']} · SHA-256 checked")
 
-            target = Installation(prefix, base)
-            entry = prefix / "current" / "bin" / "alphaavatar"
-            if previous is not None and previous.parent.name == "versions":
-                step(2, "Plan", "No setup environment: the base alone")
-                with signals_deferred():
-                    switch_current(prefix, base, stage)
-                    try:
-                        _reports(entry, manifest["version"], environ)
-                    except BaseException:
-                        switch_current(prefix, previous, stage)
-                        raise
-                return Upgraded(current["id"], manifest["id"], base, bundle=bundle)
-
-            if bundle is None:
-                raise SetupError(
-                    "No default bundle: the environment current runs is for none; "
-                    "`alphaavatar setup <bundle>` enables one"
-                )
-
-            step(2, "Plan", None)
-            needed = _requirements(base, manifest["id"], bundle, environ)
-            kept = installation.installed_requirements()
-            try:
-                plan = plan_install(target.catalog, {*needed, *kept}, base=manifest["id"])
-            except PlanError as error:
-                raise SetupError(
-                    f"AlphaAvatar {manifest['id']} cannot keep what the current environment "
-                    f"holds: {error}"
-                ) from None
-
-            if extra := sorted(set(kept) - set(needed)):
-                progress(f"Kept from the current environment: {', '.join(extra)}")
-            # As setup's: this machine runs what installs, the room bounded by the most.
-            upper = plan_upper(target.catalog, plan)
-            check_machine(plan)
-            check_room(target, upper)
-            later = megabytes(upper.download_bytes - plan.download_bytes)
-            planned = f"{len(plan.artifacts)} packages · {megabytes(plan.download_bytes)}"
-            step(2, "Plan", f"Bundle {bundle} · {planned}, then up to {later} for local inference")
-
-            runners: list[int] = []
-            installs: list[str] = []
-
-            def capabilities(parts: Path, installed: Plan) -> Plan:
-                """The whole plan: the target's code, installed with the parts, reads the
-                bundle's settings as they are now for what the runners of the capabilities on
-                require, as its setup's 03 does."""
-                request = {"home": str(paths.root), "bundle": bundle}
-                try:
-                    requires = describe_bundle(parts, request, environ)["requires"]
-                    whole = plan_whole(target.catalog, installed, requires)
-                except (SetupError, PlanError) as error:
-                    raise SetupError(f"{error}\n{FIX}") from None
-
-                done = target.reusable(whole)
-                size = "installed already" if done else megabytes(whole.download_bytes)
-                installs.append(f"{len(whole.artifacts)} packages · {size}")
-                return whole
-
-            def check(environment: Path) -> None:
-                step(3, "Install", installs[-1])
-                step(4, "Validate", None)
-                try:
-                    _reports(environment / "bin" / "alphaavatar", manifest["version"], environ)
-                    runners.append(check_environment(environment, bundle, dict(environ)))
-                except SetupError as error:
-                    raise SetupError(f"{error}\n{FIX}") from None
-                step(4, "Validate", f"PASS · {runners[0]} runners")
-
-            step(3, "Install", None)
-            environment = install_locked(
-                target,
-                plan,
-                source.sources(manifest),
-                check=check,
-                # Through current itself: what it points to runs the target.
-                enable=lambda: _reports(entry, manifest["version"], environ),
-                describe=capabilities,
-                replacing=current["id"],
-                progress=progress,
+            sources = source.sources(manifest)
+            link = prefix / "current"
+            handover = Handover(
+                revision=HANDOVER,
+                transaction=uuid.uuid4().hex,
+                prefix=prefix,
+                lock=lock,
+                source=current["id"],
+                target=manifest["id"],
+                unpacked=fresh is not None,
+                home=paths.root,
+                current=os.readlink(link) if link.is_symlink() else None,
+                artifacts=sources.location,
+                release=sources.release,
+                step=2,
+                result=stage / "result.json",
             )
-            return Upgraded(current["id"], manifest["id"], environment, runners[0], bundle)
+            handed = dict(environ) | {FILE_VALUES: json.dumps(dict(file or {}))}
+            fresh = None  # The transaction's from here on: its executor removes it on a failure.
+            code = run_executor(base, "continue", handover.document(), lock, handed)
+            if (prefix / TRANSACTIONS / f"{handover.transaction}.json").exists():
+                # Ended where it could not finish: its own code recovers what it left.
+                recover_unfinished(prefix, lock, environ)
+            if code < 0:
+                raise SetupError(
+                    f"AlphaAvatar {manifest['id']}'s executor was ended by signal {-code}; "
+                    "what it left is recovered"
+                )
+            if code != 0:
+                raise ExecutorEnded(code)
+            return Upgraded.read(json.loads(handover.result.read_text(encoding="utf-8")))
         finally:
             with signals_deferred():
                 if fresh is not None and installation.current_base() != fresh.name:

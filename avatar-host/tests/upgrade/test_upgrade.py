@@ -11,10 +11,12 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Upgrading between two builds of one version: the target prepared whole beside the current
-installation, by its own plan and commands, with the default bundle and credentials read under
-the lock, then current switched once; anything failing or stopping it before that leaves the
-installation as it was."""
+"""Upgrading between two builds of one version: the current build checks and unpacks the
+target, then hands the upgrade over to the target's own executor, which prepares it whole beside
+the current installation by its own plan and commands, with the default bundle and credentials
+read under the lock the handover keeps held, then switches current once; anything failing or
+stopping either process before that leaves the installation as it was, and an executor ended
+partway is recovered by its own code."""
 
 from __future__ import annotations
 
@@ -32,7 +34,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
+from unittest import mock
 
 import pytest
 import yaml
@@ -46,9 +50,9 @@ from alphaavatar.host.configs.template import create_bundle
 from alphaavatar.host.tools.setup import environment
 from alphaavatar.host.tools.setup.environment import SetupError, Sources
 from alphaavatar.host.tools.setup.plan import plan_install
-from alphaavatar.host.tools.upgrade import upgrade
-from alphaavatar.host.tools.upgrade.schemas import Source, Upgraded
-from alphaavatar.host.tools.upgrade.upgrade import package_file
+from alphaavatar.host.tools.upgrade import executor, handover, upgrade
+from alphaavatar.host.tools.upgrade.schemas import Handover, Source, Upgraded
+from alphaavatar.host.tools.upgrade.upgrade import ExecutorEnded, package_file
 
 pytestmark = pytest.mark.skipif(
     (platform.system(), platform.machine()) != ("Linux", "x86_64"),
@@ -63,12 +67,12 @@ def builds(tmp_path: Path):
     prefix, log = tmp_path / "prefix", tmp_path / "commands.log"
     first, second = build(tmp_path / "out", "aaaa"), build(tmp_path / "out", "bbbb")
     installation = installed(prefix, first, ("alpha", "host"))
-    environ = dict(os.environ, UPGRADE_LOG=str(log), UPGRADE_PREFIX=str(prefix))
     paths = application_paths()  # The test's own home: the default bundle is avatar.
     paths.settings_dir.mkdir(parents=True)
     paths.settings_file.write_text("default_bundle: avatar\n")
 
     def run(source: Source, file: dict[str, str] | None = None, **extra: str) -> Upgraded:
+        environ = dict(os.environ, UPGRADE_LOG=str(log), UPGRADE_PREFIX=str(prefix))
         return upgrade.upgrade(
             installation, source, paths=paths, environ=environ | extra, file=file
         )
@@ -80,7 +84,26 @@ def commands(log: Path) -> list[list[str]]:
     return [line.split() for line in log.read_text().splitlines()] if log.exists() else []
 
 
-def test_the_target_is_prepared_beside_by_its_own_plan_then_current_switches_once(builds) -> None:
+def unindented(said: str) -> str:
+    """A report's lines with the status's indentation taken off its details."""
+    return "\n".join(line.removeprefix("      ") for line in said.splitlines())
+
+
+def by_target(target: str, previous: str, bundle: str = "avatar") -> list[list[str]]:
+    """What the target's code ran, all while current ran the previous build: its executor,
+    handed the upgrade, then its own setup's plan of the bundle's parts, its code installed with
+    them telling what the capabilities on require, and its environment's config check."""
+    return [
+        ["continue", target, previous],
+        [f"plan:{bundle}", target, previous],
+        [f"describe:{bundle}", target, previous],
+        [f"check:{bundle}", target, previous],
+    ]
+
+
+def test_the_target_is_prepared_beside_by_its_own_plan_then_current_switches_once(
+    builds, capfd: pytest.CaptureFixture
+) -> None:
     installation, first, second, run, log = builds
     prefix = installation.prefix
     previous = os.readlink(prefix / "current")
@@ -96,14 +119,7 @@ def test_the_target_is_prepared_beside_by_its_own_plan_then_current_switches_onc
     assert upgraded.bundle == "avatar"
     now = os.readlink(prefix / "current")
     assert now.startswith("envs/") and now != previous and upgraded.path == prefix / now
-    # The target's own setup planned the bundle's parts; its code installed with them told what
-    # the capabilities on require; its environment's config check accepted it: all while
-    # current still ran A's.
-    assert commands(log) == [
-        ["plan:avatar", second.id, previous],
-        ["describe:avatar", second.id, previous],
-        ["check:avatar", second.id, previous],
-    ]
+    assert commands(log) == by_target(second.id, previous)
     # Its plan keeps what the current environment holds: the earlier bundle's alpha.
     plan = json.loads((prefix / now / environment.PLAN_FILE).read_text())
     assert (plan["base"], plan["requirements"]) == (second.id, ["alpha", "beta", "host"])
@@ -111,13 +127,22 @@ def test_the_target_is_prepared_beside_by_its_own_plan_then_current_switches_onc
         [prefix / now / "bin" / "python", "-I", "-c", "import alpha, beta"], capture_output=True
     )
     assert imported.returncode == 0, imported.stderr
-    assert [number for number, summary in steps if summary is not None] == [1, 2, 3, 4]
-    # A stays whole beside B; no stage is left.
+    # This run checked the package, step 1; the target's executor said its own steps.
+    assert [number for number, summary in steps if summary is not None] == [1]
+    said = capfd.readouterr().out
+    for line in (
+        "02  Plan           Bundle avatar",
+        "03  Install        3 packages",
+        "04  Validate",
+    ):
+        assert line in said, said
+    # A stays whole beside B; no stage is left, nor the transaction's record.
     assert sorted(path.name for path in (prefix / "versions").iterdir()) == [first.id, second.id]
     assert sorted(path.name for path in (prefix / "envs").iterdir()) == sorted(
         [previous.removeprefix("envs/"), now.removeprefix("envs/")]
     )
     assert os.readlink(prefix / "current") == now
+    assert not (prefix / handover.TRANSACTIONS).exists()
 
 
 def test_a_capability_switched_on_after_setup_has_its_packages_installed_by_the_upgrade(
@@ -162,11 +187,7 @@ def test_a_capability_switched_on_after_setup_has_its_packages_installed_by_the_
         installation, package_file(second.package), paths=paths, environ=environ
     )
 
-    assert commands(log) == [
-        ["plan:avatar", second.id, previous],
-        ["describe:avatar", second.id, previous],
-        ["check:avatar", second.id, previous],
-    ]
+    assert commands(log) == by_target(second.id, previous)
     plan = json.loads((upgraded.path / environment.PLAN_FILE).read_text())
     assert plan["base"] == second.id
     assert set(plan["requirements"]) == {"alpha", "beta", "host", *on} and face in on
@@ -199,7 +220,7 @@ def test_the_same_build_ends_at_once_and_an_older_version_is_refused(
 
     monkeypatch.setattr(tempfile, "mkdtemp", spied("mkdtemp", tempfile.mkdtemp))
     monkeypatch.setattr(shutil, "copyfile", spied("copyfile", shutil.copyfile))
-    same = Upgraded(first.id, first.id, bundle="avatar")
+    same = Upgraded(first.id, first.id)
     assert run(package_file(first.package)) == same
     # Told by the file once it matches its SHA-256 only, here as for --check.
     for told in (run, upgrade.inspect):
@@ -229,7 +250,7 @@ def test_what_unpacks_is_this_runs_copy_checked_again(
 
 
 def test_a_setup_just_before_the_lock_is_what_the_target_plans_and_checks(
-    builds, monkeypatch: pytest.MonkeyPatch
+    builds, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture
 ) -> None:
     """A setup of the build current runs makes bundle new the default, storing a credential
     with it, as the upgrade is about to take the lock: the target plans and checks new, with
@@ -259,14 +280,16 @@ def test_a_setup_just_before_the_lock_is_what_the_target_plans_and_checks(
                 credentials={"UPGRADE_SECRET": "after"},
             ),
         )
-        with locked(where):
-            yield
+        with locked(where) as lock:
+            yield lock
 
     monkeypatch.setattr(upgrade, "locked", after_a_setup)
-    with pytest.raises(SetupError, match="fails check new"):
+    with pytest.raises(ExecutorEnded) as ended:
         run(package_file(second.package), UPGRADE_REFUSE="new")
+    assert ended.value.code == 1 and "fails check new" in capfd.readouterr().err
     assert read_settings(paths)["default_bundle"] == "new"
     assert commands(log) == [
+        ["continue", second.id, previous],
         ["plan:new:after", second.id, previous],
         ["describe:new", second.id, previous],
         ["check:new:after", second.id, previous],
@@ -303,32 +326,31 @@ def test_the_target_reads_a_stored_credential_where_the_environment_holds_none(
     values = {} if file is None else {"UPGRADE_SECRET": file}
     run(package_file(second.package), values, UPGRADE_SECRET=given)
     assert commands(log) == [
+        ["continue", second.id, previous],
         [f"plan:avatar:{read}", second.id, previous],
         ["describe:avatar", second.id, previous],
         [f"check:avatar:{read}", second.id, previous],
     ]
 
 
-def test_the_target_reads_a_default_credential_as_start_does(
-    builds, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """One no bundle names and none stored, empty in the environment: the .env file's."""
-    from alphaavatar.host.configs import credentials
-
+def test_the_target_reads_a_default_credential_as_start_does(builds) -> None:
+    """One no bundle names and none stored, empty in the environment: the .env file's, as the
+    target's code takes its default credentials."""
     installation, first, second, run, log = builds
     previous = os.readlink(installation.prefix / "current")
-    monkeypatch.setattr(credentials, "default_credentials", lambda: ("UPGRADE_SECRET",))
     create_bundle(application_paths(), "avatar", avatar_id="avatar", make_default=True)
-    run(package_file(second.package), {"UPGRADE_SECRET": "from-file"}, UPGRADE_SECRET="")
+    run(
+        package_file(second.package),
+        {"UPGRADE_SECRET": "from-file"},
+        UPGRADE_SECRET="",
+        UPGRADE_FAULT="a default credential",
+    )
     assert commands(log) == [
+        ["continue", second.id, previous],
         ["plan:avatar:from-file", second.id, previous],
         ["describe:avatar", second.id, previous],
         ["check:avatar:from-file", second.id, previous],
     ]
-
-
-class Interrupted(BaseException):
-    pass
 
 
 @pytest.mark.parametrize(
@@ -347,8 +369,10 @@ class Interrupted(BaseException):
     ],
 )
 def test_a_failure_leaves_current_and_removes_only_what_the_run_made(
-    builds, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+    builds, tmp_path: Path, capfd: pytest.CaptureFixture, failure: str
 ) -> None:
+    """A failure of the package's, said by this run, or of the target's, said by its executor:
+    A stays current and whole, and what the run and the transaction made is gone."""
     installation, first, second, run, log = builds
     prefix = installation.prefix
     previous, before = os.readlink(prefix / "current"), listing(prefix)
@@ -384,29 +408,21 @@ def test_a_failure_leaves_current_and_removes_only_what_the_run_made(
         source = package_file(second.package, artifacts=str(first.directory))
     elif failure == "configuration refused":
         extra = {"UPGRADE_CHECK": "refuse"}
-    elif failure == "current does not run it":
-        reports = upgrade._reports
-
-        def through_current(command: Path, *args) -> None:
-            if "current" in command.parts:
-                raise SetupError(f"{command} does not run AlphaAvatar {VERSION}")
-
-            reports(command, *args)
-
-        monkeypatch.setattr(upgrade, "_reports", through_current)
     else:
-        checked = upgrade.check_environment
-
-        def interrupted(*args):
-            checked(*args)
-            raise Interrupted
-
-        monkeypatch.setattr(upgrade, "check_environment", interrupted)
-    with pytest.raises((SetupError, Interrupted)) as failed:
+        extra = {"UPGRADE_FAULT": failure}  # Met by the target's executor.
+    with pytest.raises((SetupError, ExecutorEnded)) as failed:
         run(source, **extra)
-    assert why in str(failed.value)
+    said = capfd.readouterr().err
+    if failure == "interrupted":
+        assert "Interrupted" in said  # Nothing caught it: its traceback, then the removal.
+    elif isinstance(failed.value, ExecutorEnded):
+        assert failed.value.code == 1
+        assert f"FAIL  Upgrade failed; AlphaAvatar {first.id} stays current\n" in said, said
+        assert why in unindented(said), said
+    else:
+        assert why in str(failed.value)
     if failure in ("plan refused", "description refused", "configuration refused"):
-        assert str(failed.value).endswith(upgrade.FIX)
+        assert said.rstrip().endswith(executor.FIX)
     # A is current and whole; what the run made is gone, the lock it took aside.
     assert os.readlink(prefix / "current") == previous
     assert listing(prefix) == before
@@ -417,12 +433,20 @@ def test_a_failure_leaves_current_and_removes_only_what_the_run_made(
 def test_a_signal_as_a_directory_appears_finds_it_this_runs(
     builds, monkeypatch: pytest.MonkeyPatch, moved: str, call: str
 ) -> None:
-    """SIGTERM the moment a directory of the run appears in versions/ or envs/, its stage made
-    or the target's base or environment renamed into place: the run stops before the switch
-    and removes it; A stays current and runs."""
+    """SIGTERM the moment a directory of the run appears in versions/ or envs/: this run's
+    stage made or the target's base renamed into place, or the executor's stage or environment.
+    The process stops before the switch and removes it, the executor's last step too; A stays
+    current and runs."""
     installation, first, second, run, log = builds
     prefix = installation.prefix
     previous, before = os.readlink(prefix / "current"), listing(prefix)
+    if moved == "envs":  # The executor's: its process takes the signal.
+        with pytest.raises(ExecutorEnded) as ended:
+            run(package_file(second.package), UPGRADE_FAULT=f"{call} in envs")
+        assert ended.value.code == 128 + signal.SIGTERM
+        assert os.readlink(prefix / "current") == previous and listing(prefix) == before
+        return
+
     module = os if call == "rename" else tempfile
     made = getattr(module, call)
 
@@ -452,10 +476,10 @@ def test_a_signal_as_a_directory_appears_finds_it_this_runs(
 def test_a_stopped_removal_leaves_marked_stages_the_next_upgrade_removes(
     builds, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Ctrl-C while an upgrade removes the stage a stopped run left in versions/, or the base
-    and environment it made once the target failed its check: what is left is stages still
-    marked, none of B in place; A stays current and runs, the settings as they were, and the
-    next upgrade removes the stages and switches."""
+    """Ctrl-C while an upgrade removes the stage a stopped run left in versions/, or, in the
+    target's executor, the environment and base the transaction made once its check failed:
+    what is left is stages still marked, none of B in place, no record; A stays current and
+    runs, the settings as they were, and the next upgrade removes the stages and switches."""
     installation, first, second, run, log = builds
     prefix = installation.prefix
     previous, settings = os.readlink(prefix / "current"), application_paths().settings_file
@@ -473,7 +497,12 @@ def test_a_stopped_removal_leaves_marked_stages_the_next_upgrade_removes(
         assert environment.marked(left, environment.INSTALL_MARK)
         aside = left.rename(prefix.parent / "aside")  # Out of the next run's way.
         with pytest.raises(KeyboardInterrupt):
-            run(package_file(second.package), UPGRADE_CHECK="refuse")
+            run(
+                package_file(second.package),
+                UPGRADE_CHECK="refuse",
+                UPGRADE_FAULT="stopped removal",
+            )
+        assert not (prefix / handover.TRANSACTIONS).exists()
     assert os.readlink(prefix / "current") == previous and settings.read_text() == held
     command = prefix / "current" / "bin" / "alphaavatar"
     ran = subprocess.run([command, "--version"], cwd="/", capture_output=True, text=True)
@@ -527,7 +556,8 @@ def test_a_bare_base_upgrades_to_the_target_base(tmp_path: Path) -> None:
 
 @pytest.fixture
 def releases(tmp_path: Path, owned_addresses: set[object], monkeypatch: pytest.MonkeyPatch):
-    """A release channel on loopback, as GitHub lays one out, and the paths it was asked for."""
+    """A release channel on loopback, as GitHub lays one out, the paths it was asked for, and its
+    URL, which an executor, in a process of its own, is told as UPGRADE_RELEASES."""
     root, asked = tmp_path / "github", []
 
     class Handler(http.server.SimpleHTTPRequestHandler):
@@ -568,7 +598,7 @@ def releases(tmp_path: Path, owned_addresses: set[object], monkeypatch: pytest.M
             )
             (directory / upgrade.MANIFEST).write_text(json.dumps(manifest))
 
-    yield publish, asked
+    yield publish, asked, url
     server.shutdown()
     server.server_close()
 
@@ -577,13 +607,13 @@ def test_a_release_is_told_by_its_manifest_before_its_package_downloads(
     builds, releases, tmp_path: Path
 ) -> None:
     installation, first, second, run, log = builds
-    publish, asked = releases
+    publish, asked, url = releases
     target = build(tmp_path / "release", "dddd", release=True)
     publish(target)
     assert upgrade.inspect(upgrade.release())["id"] == target.id
     assert asked == [f"/latest/download/{upgrade.MANIFEST}"]
     asked.clear()
-    assert run(upgrade.release()).current == target.id
+    assert run(upgrade.release(), UPGRADE_RELEASES=f"{url}/download").current == target.id
     package = f"/download/v{VERSION}/alphaavatar-{VERSION}-linux-x86_64.tar.gz"
     assert asked[:3] == [f"/latest/download/{upgrade.MANIFEST}", f"{package}.sha256", package]
     # The build's own wheels come from its release.
@@ -594,10 +624,313 @@ def test_a_release_is_told_by_its_manifest_before_its_package_downloads(
         installation.prefix, installation.prefix / "versions" / target.id
     )
     again = upgrade.upgrade(now, upgrade.release(VERSION), paths=application_paths(), environ={})
-    assert again == Upgraded(target.id, target.id, bundle="avatar")
+    assert again == Upgraded(target.id, target.id)
     assert asked == [f"/download/v{VERSION}/{upgrade.MANIFEST}"]
     # The build that ran before refuses to: current is not what runs it.
     with pytest.raises(SetupError, match=f"runs AlphaAvatar {target.id}, not AlphaAvatar"):
         run(upgrade.release())
     with pytest.raises(SetupError, match=r"Release v9\.9\.8 publishes no linux-x86_64 package"):
         upgrade.release("9.9.8")
+
+
+@pytest.mark.parametrize("declared", [None, handover.HANDOVER + 1], ids=["none", "another"])
+def test_a_target_taking_no_handover_of_this_revision_is_refused_before_it_unpacks(
+    builds, tmp_path: Path, declared: int | None
+) -> None:
+    """No fallback: a target that declares no handover runs nothing of the upgrade, and its
+    own installer is suggested only when it declares one, of another revision."""
+    installation, first, second, run, log = builds
+    target = build(tmp_path / "other", "cccc", handover=declared)
+    before = listing(installation.prefix)
+    with pytest.raises(SetupError) as refused:
+        run(package_file(target.package))
+    said = str(refused.value)
+    if declared is None:
+        assert "does not take an upgrade over: it declares no handover" in said
+        assert "install.sh" not in said
+    else:
+        assert f"by revision {declared} of the handover" in said
+        assert "install it with its own install.sh" in said
+    assert listing(installation.prefix) == before and commands(log) == []
+
+
+def test_the_lock_stays_held_through_the_handover(builds, tmp_path: Path) -> None:
+    """While the target's executor works, its installer's lock stays held: another
+    installation into the prefix is refused, then the upgrade switches."""
+    installation, first, second, run, log = builds
+    prefix, pause, found = installation.prefix, tmp_path / "pause", []
+
+    def another() -> None:
+        while not Path(f"{pause}.ready").exists():
+            time.sleep(0.02)
+        try:
+            with environment.locked(prefix):
+                found.append("taken")
+        except SetupError as error:
+            found.append(str(error))
+        Path(f"{pause}.go").touch()
+
+    thread = threading.Thread(target=another)
+    thread.start()
+    try:
+        upgraded = run(package_file(second.package), UPGRADE_PAUSE=str(pause))
+    finally:
+        Path(f"{pause}.go").touch()
+        thread.join()
+    assert found == [f"Another installation into {prefix} is running"]
+    assert upgraded.current == second.id
+
+
+def unpacked(installation, build) -> Path:
+    """``build``'s base unpacked into versions/, as an installer leaves it before handing over."""
+    import tarfile
+
+    versions = installation.prefix / "versions"
+    with tarfile.open(build.package) as archive:
+        archive.extractall(versions / ".unpacking", filter="data")
+        top = archive.getnames()[0].split("/")[0]
+    (versions / ".unpacking" / top).rename(versions / build.id)
+    (versions / ".unpacking").rmdir()
+    return versions / build.id
+
+
+@pytest.mark.parametrize(
+    "handed", ["another file", "another run's lock", "another prefix", "current moved", "home"]
+)
+def test_the_executor_takes_the_upgrade_only_as_it_was_handed_over(
+    builds, tmp_path: Path, handed: str
+) -> None:
+    """Never a way past the lock: the executor refuses a descriptor of another file, the
+    lock held by another run, a handover for another prefix or home, and current moved since;
+    what was unpacked for it goes, and nothing else changes."""
+    installation, first, second, run, log = builds
+    prefix = installation.prefix
+    before = listing(prefix)
+    base = unpacked(installation, second)
+    target = environment.Installation(prefix, base)
+    paths = application_paths()
+    with contextlib.ExitStack() as held:
+        lock = held.enter_context((prefix / ".install.lock").open("a"))
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        descriptor = lock.fileno()
+        if handed == "another file":
+            descriptor = held.enter_context((tmp_path / "other").open("a")).fileno()
+        elif handed == "another run's lock":
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            other = held.enter_context((prefix / ".install.lock").open("a"))
+            fcntl.flock(other, fcntl.LOCK_EX)  # Another open file of the lock: another run.
+        given = Handover(
+            revision=handover.HANDOVER,
+            transaction="0" * 32,
+            prefix=tmp_path / "elsewhere" if handed == "another prefix" else prefix,
+            lock=descriptor,
+            source=first.id,
+            target=second.id,
+            unpacked=True,
+            home=tmp_path / "another-home" if handed == "home" else paths.root,
+            current="envs/moved" if handed == "current moved" else os.readlink(prefix / "current"),
+            artifacts=str(second.directory),
+            release=None,
+            step=2,
+            result=tmp_path / "result.json",
+        )
+        with pytest.raises(SetupError) as refused:
+            try:
+                executor.carry_out(target, given, paths=paths, environ=dict(os.environ))
+            finally:
+                executor.finish(target, given.transaction)
+    said = str(refused.value)
+    expected = {
+        "another file": "The descriptor handed over is not",
+        "another run's lock": "Another installation holds",
+        "another prefix": "The upgrade was handed over for",
+        "current moved": "current points to",
+        "home": "for the application home",
+    }[handed]
+    assert expected in said, said
+    if handed in ("current moved", "home"):  # Recorded, then refused: what it owned goes.
+        assert listing(prefix) == before
+    else:  # Refused before it records anything: the installer's base is not its to remove.
+        assert listing(prefix) == sorted([*before, *listing_of(prefix, base)])
+    assert commands(log) == []
+
+
+def listing_of(prefix: Path, path: Path) -> list[str]:
+    return [str(path.relative_to(prefix))] + [
+        str(found.relative_to(prefix)) for found in path.rglob("*")
+    ]
+
+
+def test_continue_without_a_lock_handed_over_runs_nothing(builds, tmp_path: Path) -> None:
+    """The target's own command, started with a handover but no lock among its descriptors,
+    refuses it: nothing is recorded, planned or installed."""
+    installation, first, second, run, log = builds
+    prefix = installation.prefix
+    base = unpacked(installation, second)
+    before = listing(prefix)
+    given = Handover(
+        revision=handover.HANDOVER,
+        transaction="1" * 32,
+        prefix=prefix,
+        lock=200,  # Not open in the command it starts.
+        source=first.id,
+        target=second.id,
+        unpacked=False,
+        home=application_paths().root,
+        current=os.readlink(prefix / "current"),
+        artifacts=str(second.directory),
+        release=None,
+        step=2,
+        result=tmp_path / "result.json",
+    )
+    reading, writing = os.pipe()
+    with os.fdopen(writing, "w") as stream:
+        json.dump(given.document(), stream)
+    environ = dict(os.environ, UPGRADE_LOG=str(log), UPGRADE_PREFIX=str(prefix))
+    ran = subprocess.run(
+        [base / "bin" / "alphaavatar", "upgrade", "--continue", str(reading)],
+        pass_fds=(reading,),
+        env=environ,
+        capture_output=True,
+        text=True,
+    )
+    os.close(reading)
+    assert ran.returncode == 1 and "The descriptor handed over is not" in ran.stderr, ran.stderr
+    assert commands(log) == [["continue", second.id, os.readlink(prefix / "current")]]
+    assert listing(prefix) == before
+
+
+SOURCE = """\
+import sys
+from pathlib import Path
+from unittest import mock
+
+from alphaavatar.host.cli.app import main
+from alphaavatar.host.tools.setup import environment
+
+prefix, base, package = map(Path, sys.argv[1:4])
+installation = environment.Installation(prefix, base)
+with mock.patch.object(environment.Installation, "running", return_value=installation):
+    sys.exit(main(["upgrade", "--file", str(package)]))
+"""
+
+
+@pytest.mark.parametrize(
+    ("whom", "signum", "at"),
+    [
+        ("group", signal.SIGINT, "describe"),
+        ("installer", signal.SIGTERM, "describe"),
+        ("executor", signal.SIGTERM, "describe"),
+        ("executor", signal.SIGKILL, "describe"),
+        ("executor", signal.SIGKILL, "check"),
+        ("installer", signal.SIGKILL, "describe"),
+        ("both", signal.SIGKILL, "describe"),
+        ("both", signal.SIGKILL, "check"),
+    ],
+    ids=[
+        "ctrl-c",
+        "installer-term",
+        "executor-term",
+        "executor-kill",
+        "executor-kill-made",
+        "installer-kill",
+        "both",
+        "both-made",
+    ],
+)
+def test_a_stop_of_either_process_ends_as_the_executor_or_its_own_recovery_leaves_it(
+    builds, tmp_path: Path, whom: str, signum: int, at: str
+) -> None:
+    """`alphaavatar upgrade` in a process of its own, as a terminal runs it, stopped while the
+    target's executor describes the bundle. A Ctrl-C reaches both: the executor takes it once
+    and rolls back. A signal to the installer alone it passes on; one to the executor alone it
+    sees end the executor, which rolls back, or, killed, its transaction is recovered by the
+    target's own code. The installer killed alone, the executor finishes and switches, the lock
+    its own. Both killed, the next to take the lock recovers it. Stopped while the environment
+    is checked, the environment the transaction made goes too."""
+    installation, first, second, run, log = builds
+    prefix, pause = installation.prefix, tmp_path / "pause"
+    previous, before = os.readlink(prefix / "current"), listing(prefix)
+    environ = dict(
+        os.environ,
+        UPGRADE_LOG=str(log),
+        UPGRADE_PREFIX=str(prefix),
+        UPGRADE_PAUSE=str(pause),
+        UPGRADE_PAUSE_AT=at,
+    )
+    command = [sys.executable, "-c", SOURCE, prefix, installation.base, second.package]
+    upgrading = subprocess.Popen(
+        command,
+        env=environ,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,  # Its own process group, as a terminal's job is.
+    )
+    ready = Path(f"{pause}.ready")
+    while not ready.is_file() or not ready.read_text():
+        assert upgrading.poll() is None, upgrading.communicate()
+        time.sleep(0.02)
+    executing = int(ready.read_text())
+
+    if whom == "group":
+        os.killpg(upgrading.pid, signum)
+    elif whom == "installer":
+        os.kill(upgrading.pid, signum)
+    elif whom == "executor":
+        os.kill(executing, signum)
+    else:
+        os.kill(upgrading.pid, signum)
+        os.kill(executing, signum)
+    if whom != "group":
+        Path(f"{pause}.go").touch()  # The description goes on where its executor still runs.
+    out, err = upgrading.communicate(timeout=60)
+    while Path(f"/proc/{executing}").exists() and "zombie" not in _state(executing):
+        time.sleep(0.02)
+    Path(f"{pause}.go").touch()
+
+    record = list((prefix / handover.TRANSACTIONS).glob("*.json"))
+    if whom == "installer" and signum == signal.SIGKILL:
+        # The executor finished alone: B switched to, its base kept, the record gone.
+        now = os.readlink(prefix / "current")
+        assert now.startswith("envs/") and now != previous
+        assert (prefix / "versions" / second.id).is_dir() and not record
+        with environment.locked(prefix):
+            pass  # Free again.
+        return
+
+    if whom == "both":
+        assert record and (prefix / "versions" / second.id).is_dir()
+        told = {"UPGRADE_LOG": str(log), "UPGRADE_PREFIX": str(prefix)}
+        with mock.patch.dict(os.environ, told), environment.locked(prefix):
+            pass  # Whoever takes it next recovers it, by B's code.
+        assert commands(log)[-1] == ["recover", second.id, previous]
+    elif signum == signal.SIGKILL:
+        assert upgrading.returncode == 1
+        assert f"executor was ended by signal {signal.SIGKILL}" in err, err
+        assert commands(log)[-1] == ["recover", second.id, previous]
+    else:
+        assert upgrading.returncode == 128 + signum, err
+        stopped = "Interrupted" if signum == signal.SIGINT else "Stopped"
+        assert f"WARN  {stopped}; AlphaAvatar {first.id} stays current" in err, err
+    # A stays current; B's base and the record are gone; what a killed run left is a marked
+    # stage at most, the recovery having removed the executor's.
+    assert os.readlink(prefix / "current") == previous
+    assert not (prefix / handover.TRANSACTIONS).exists()
+    marks = {"versions": environment.INSTALL_MARK, "envs": environment.OWNER}
+    for directory, mark in marks.items():
+        for path in (prefix / directory).iterdir():
+            if path.name.startswith("."):
+                assert environment.marked(path, mark), path
+    assert [name for name in os.listdir(prefix / "versions") if name[0] != "."] == [first.id]
+    left = sorted(set(listing(prefix)) - set(before))
+    assert all(path.split("/")[1].startswith(".") for path in left), left
+    if whom in ("executor", "both") and signum == signal.SIGKILL:
+        assert not [path for path in left if path.startswith("envs/")], left
+
+
+def _state(pid: int) -> str:
+    try:
+        return Path(f"/proc/{pid}/status").read_text().split("State:")[1].split("\n")[0]
+    except (OSError, IndexError):
+        return "zombie"

@@ -176,6 +176,11 @@ def _add_upgrade(commands: argparse._SubParsersAction) -> None:
         metavar="DIR|URL",
         help="Where the target build's own wheels are, if neither beside --file nor its release",
     )
+    # The handover (tools/upgrade/handover.py): an installer starts the target build's command
+    # with the document on FD; never typed by a person.
+    handed = upgrade.add_mutually_exclusive_group()
+    handed.add_argument("--continue", dest="handover", type=int, help=argparse.SUPPRESS)
+    handed.add_argument("--recover", dest="recovery", type=int, help=argparse.SUPPRESS)
 
 
 def _add_cleanup(commands: argparse._SubParsersAction) -> None:
@@ -255,6 +260,10 @@ def _checked(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
         parser.error("--version takes a release's X.Y.Z")
     if command == "upgrade" and args.sha256 is not None and not SHA256.fullmatch(args.sha256):
         parser.error("--sha256 takes 64 hex digits")
+    if command == "upgrade" and (args.handover, args.recovery) != (None, None):
+        given = (args.check, args.version, args.file, args.sha256, args.artifacts)
+        if any(value not in (None, False) for value in given):
+            parser.error("--continue and --recover take the handover document alone")
     if command == "doctor" and not 1 <= args.rounds <= 50:
         parser.error("--rounds takes 1 to 50")
     if command == "doctor" and args.list and (args.config is not None or args.overrides):

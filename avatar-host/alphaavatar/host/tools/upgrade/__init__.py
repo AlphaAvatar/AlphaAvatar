@@ -14,6 +14,7 @@
 """`alphaavatar upgrade`: a Linux installation to another build, switched to once.
 
 ``upgrade`` tells builds apart by their IDs, verifies and unpacks the target's package beside
-the current version, prepares the default bundle's environment beside the current one with
+the current version, then hands the upgrade over (``handover``): the target's own executor
+(``executor``) prepares the default bundle's environment beside the current one with its
 setup's planning and installation (``alphaavatar.host.tools.setup``), then switches current.
 """

@@ -26,8 +26,14 @@
 # the rest of the file left as it is. In a terminal, a first installation then offers to run
 # `alphaavatar setup` there, on the terminal's own input; --non-interactive never asks, and
 # neither Doctor nor the Host is ever started.
-# Installing the version current already runs keeps its setup environment. A failed or
-# interrupted run removes only what it created, judged by where current points when it ends;
+# Installing the version current already runs keeps its setup environment. Over a setup
+# environment of another build, the package's own executor carries out the upgrade, as
+# `alphaavatar upgrade` hands it over (avatar-host/alphaavatar/host/tools/upgrade/handover.py):
+# this script holds the lock, hands it over with the facts below, waits, and passes on a signal
+# it alone receives; the environment is never left for a bare base. A target that declares no
+# handover of this script's revision is refused there. An upgrade an executor left unfinished
+# is recovered first, by its target's own code. A failed or interrupted run removes only what it
+# created, judged by where current points when it ends and what an unfinished upgrade names;
 # the current version, the command and existing data stay as they were, and a path this script
 # cannot tell it made is never removed. A signal acts between steps, never while one makes a
 # directory or link and records it; what a stopped or failed removal leaves is a stage still
@@ -41,6 +47,7 @@ RELEASES="https://github.com/AlphaAvatar/AlphaAvatar/releases/download"
 LATEST="https://github.com/AlphaAvatar/AlphaAvatar/releases/latest/download"
 MANIFEST="alphaavatar-linux-x86_64.manifest.json"  # Beside a release's package (build.sh).
 VERSION='^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
+HANDOVER=1  # The revision of the upgrade handover this script hands over by (handover.py's).
 
 # Reported as the Python CLI reports (host/cli/render.py): a title, numbered steps, a status
 # with the facts below it, then what to do next. Colors decorate a terminal only, as there:
@@ -229,12 +236,26 @@ exec 9<> "$lock"
 flock -n 9 || die "Another installation into $prefix is running"
 # What this run makes, each recorded as it appears; the cleanup undoes it from here on.
 made_versions="" stage="" fresh="" made_bin="" made_entry=""
+used() {
+  # current runs the base $1 names, or the environment current points to is over it, or an
+  # upgrade left unfinished names it.
+  local now plan record pattern='"(base|target)": *"([^"]*)"'
+  now="$(readlink "$prefix/current" || true)"
+  [[ "$now" != "versions/$1" ]] || return 0
+  plan="$prefix/$now/share/alphaavatar/plan.json"
+  if [[ "$now" == envs/* && -f "$plan" && "$(< "$plan")" =~ $pattern ]]; then
+    [[ "${BASH_REMATCH[2]}" != "$1" ]] || return 0
+  fi
+  for record in "$prefix/.upgrades"/*.json; do
+    [[ -f "$record" && "$(< "$record")" =~ $pattern && "${BASH_REMATCH[2]}" == "$1" ]] && return 0
+  done
+  return 1
+}
 cleanup() {
   trap '' INT TERM HUP  # Finish cleaning up whatever else arrives.
-  # Removed unless current points to it: a signal may land just after the switch. Moved into
-  # the stage whole, then removed with it: a stop leaves no half of it in place.
-  if [[ -n "$fresh" && "$(readlink -f "$prefix/current" || true)" != "$(readlink -f "$fresh")" ]]
-  then
+  # Removed unless in use: a signal may land just after the switch. Moved into the stage whole,
+  # then removed with it: a stop leaves no half of it in place.
+  if [[ -n "$fresh" ]] && ! used "${fresh##*/}"; then
     mv -T -- "$fresh" "$stage/fresh" || true
   fi
   [[ -z "$stage" ]] || remove_stage "$stage" || true
@@ -275,6 +296,35 @@ ended() {
     "$stands" >&3; } 3>&2 2>/dev/null || :
 }
 trap ended EXIT  # Also on SIGINT, SIGTERM and SIGHUP: bash exits through the EXIT trap.
+recover() {
+  # The upgrade record $1 names, left unfinished: its target's own code recovers it, given
+  # this run's lock; a record whose target's base is gone left nothing to finish.
+  local pending="" revision="" transaction="${1##*/}" pattern document
+  transaction="${transaction%.json}"
+  pattern='"target": *"([0-9A-Za-z][0-9A-Za-z.+-]*)"'
+  [[ "$(< "$1")" =~ $pattern ]] && pending="${BASH_REMATCH[1]}"
+  pattern='"revision": *([0-9]+)'
+  [[ "$(< "$1")" =~ $pattern ]] && revision="${BASH_REMATCH[1]}"
+  [[ -n "$pending" && -n "$revision" && "$transaction" =~ ^[0-9a-f]{32}$ ]] \
+    || die "$1 is not an upgrade's record; it is left as it is"
+  if [[ ! -f "$prefix/versions/$pending/bin/alphaavatar" ]]; then
+    rm -f -- "$1"
+    return
+  fi
+  [[ "$revision" == "$HANDOVER" ]] || die "An upgrade to AlphaAvatar $pending was left" \
+    "unfinished by handover revision $revision; install it again with its own install.sh"
+  document="$("$prefix/versions/$pending/python/bin/python3" -I -c 'import json, sys
+print(json.dumps({"revision": int(sys.argv[1]), "transaction": sys.argv[2],
+                  "prefix": sys.argv[3], "lock": 9}))' "$revision" "$transaction" "$prefix")" \
+    || die "AlphaAvatar $pending, which left an upgrade unfinished, does not run"
+  "$prefix/versions/$pending/bin/alphaavatar" upgrade --recover 8 8<<< "$document" \
+    || die "An upgrade to AlphaAvatar $pending was left unfinished and its recovery failed;" \
+      "$1 stays"
+}
+# Before anything is read: what an unfinished upgrade leaves is its own code's to settle.
+for record in "$prefix/.upgrades"/*.json; do
+  [[ ! -f "$record" || -L "$record" ]] || recover "$record"
+done
 previous="$(readlink "$prefix/current" || true)"
 # What this script or setup made: versions/<name> or a marked envs/<name> of this prefix,
 # reached through no other link.
@@ -362,9 +412,12 @@ fields="$("${installed:-$candidate}/python/bin/python3" -I -c 'import json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 print(m["id"], m["version"], m["glibc"], *m["cpu"])
 print(*m["imports"])
+handover = m.get("handover")
+print(handover if type(handover) is int else "")
 print(m.get("release") or "")' "$manifest")" || die "Not an AlphaAvatar package: no readable manifest"
 # The release last: none, its empty line is gone with the output's trailing newlines.
-{ read -r id package_version glibc cpu; read -r imports; read -r release || :; } <<< "$fields"
+{ read -r id package_version glibc cpu; read -r imports; read -r takes || :; read -r release || :
+} <<< "$fields"
 [[ "$id" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]] || die "Invalid package id"
 [[ -z "$version" || "$package_version" == "$version" ]] || die "The package holds $package_version"
 step 1 Package "AlphaAvatar $package_version $dot build $id $dot SHA-256 verified"
@@ -376,6 +429,26 @@ printf '%s\n%s\n' "$glibc" "$found" | sort -V -C || die "Needs glibc $glibc or n
 for flag in $cpu; do
   grep -qw "$flag" /proc/cpuinfo || die "Needs an x86-64 CPU with $cpu; $flag is missing"
 done
+
+# The build current's setup environment is over: over this one, it stays current; over
+# another, this package's executor upgrades it, as `alphaavatar upgrade` hands it over.
+source="" handover=""
+if [[ "$previous" == envs/* ]]; then
+  source="$("${installed:-$candidate}/python/bin/python3" -I -c 'import json, sys
+print(json.load(open(sys.argv[1], encoding="utf-8"))["base"])' \
+    "$prefix/$previous/share/alphaavatar/plan.json" 2>/dev/null)" \
+    || die "$prefix/$previous names no build it is over; it is left as it is"
+fi
+if [[ -n "$source" && "$source" != "$id" ]]; then
+  if [[ -z "$takes" ]]; then
+    die "AlphaAvatar $id takes no upgrade over: the setup environment current runs, over" \
+      "AlphaAvatar $source, stays as it is"
+  fi
+  [[ "$takes" == "$HANDOVER" ]] || die "AlphaAvatar $id takes an upgrade over by handover" \
+    "revision $takes, and this install.sh hands it over by revision $HANDOVER: run" \
+    "AlphaAvatar $id's own install.sh"
+  handover=1
+fi
 
 check() {
   # From /, isolated from the caller's Python: the command, its help, and each native library
@@ -396,13 +469,13 @@ if [[ -n "$installed" ]]; then
   [[ "$installed" == "$target" ]] || die "$installed holds AlphaAvatar $id under another name"
   check "$target" || die "$target does not run; remove it and install again"
   step 2 Check "AlphaAvatar $id is already installed $dot glibc $found $dot runs on this machine"
-  begin 3 Install
+  [[ -n "$handover" ]] || begin 3 Install
 elif [[ -e "$target" || -L "$target" ]]; then
   die "$target exists and holds something else; it is left as it is"
 else
   check "$candidate" || die "The package does not run on this machine"
   step 2 Check "glibc $found $dot runs on this machine"
-  begin 3 Install
+  [[ -n "$handover" ]] || begin 3 Install
   hold
   calm mv -T -- "$candidate" "$target"
   fresh="$target"  # This run's: removed at exit unless current points to it.
@@ -421,33 +494,81 @@ if [[ "$(readlink "$entry" || true)" != "$link" ]]; then
   [[ -n "$made_entry" ]] \
     || die "$entry appeared meanwhile and runs $(readlink "$entry" || echo something else); choose another --bin-dir"
 fi
-switch="versions/$id"
-# A setup environment over this very version stays current: its capabilities remain.
-if [[ "$previous" == envs/* ]] && "$target/python/bin/python3" -I -c 'import json, sys
-sys.exit(json.load(open(sys.argv[1], encoding="utf-8"))["base"] != sys.argv[2])' \
-    "$prefix/$previous/share/alphaavatar/plan.json" "$id" 2>/dev/null; then
-  switch="$previous"
-fi
-hold  # The switch is whole before a signal acts: the cleanup tells by current what stays.
-calm ln -s -- "$switch" "$stage/current"
-calm mv -Tf -- "$stage/current" "$prefix/current"
-release
-if ! (cd / && [[ "$("$entry" --version)" == "AlphaAvatar $package_version" ]]); then
-  hold
-  if [[ -n "$previous" ]]; then
-    calm ln -s -- "$previous" "$stage/previous" \
-      && calm mv -Tf -- "$stage/previous" "$prefix/current"
-  else
-    calm rm -f -- "$prefix/current"
+switch="versions/$id" path_step=4 bundle=""
+if [[ -n "$handover" ]]; then
+  # The upgrade is this package's executor's from here on: it switches current, or leaves it
+  # as it is, and its transaction owns the base this run unpacked. Its steps follow on.
+  unpacked=false
+  [[ -z "$fresh" ]] || unpacked=true
+  fresh=""
+  artifacts=""
+  if [[ -z "$release" && -n "$file" ]]; then
+    artifacts="$(cd -- "$(dirname -- "$file")" && pwd -P)"
+  elif [[ -z "$release" ]]; then
+    artifacts="${url%/*}"  # A build's own wheels are published beside its package.
   fi
-  release
-  die "$entry does not run AlphaAvatar $package_version; the previous version stays current"
-fi
-
-if [[ "$switch" == "$previous" && "$switch" == envs/* ]]; then
-  step 3 Install "$(shown_path "$target") $dot current: $switch, set up over this build"
+  transaction="$("$target/python/bin/python3" -I -c 'import uuid; print(uuid.uuid4().hex)')"
+  document="$("$target/python/bin/python3" -I -c 'import json, sys
+prefix, transaction, source, target, unpacked, home, current, artifacts, release, result = (
+    sys.argv[2:]
+)
+print(json.dumps({
+    "revision": int(sys.argv[1]), "transaction": transaction, "prefix": prefix, "lock": 9,
+    "source": source, "target": target, "unpacked": unpacked == "true", "home": home,
+    "current": current, "artifacts": artifacts or None, "release": release or None,
+    "step": 3, "result": result,
+}))' "$HANDOVER" "$prefix" "$transaction" "$source" "$id" "$unpacked" "$home" "$previous" \
+    "$artifacts" "$release" "$stage/result.json")"
+  settle
+  # In the background, waited for: a signal this script alone receives goes on to it, and a
+  # Ctrl-C, which reaches both, it takes once.
+  "$target/bin/alphaavatar" upgrade --continue 8 8<<< "$document" &
+  executor=$!
+  trap 'kill -s INT "$executor" 2>/dev/null || :' INT
+  trap 'kill -s TERM "$executor" 2>/dev/null || :' TERM
+  trap 'kill -s HUP "$executor" 2>/dev/null || :' HUP
+  while :; do
+    code=0
+    wait "$executor" || code=$?
+    kill -0 "$executor" 2>/dev/null || break
+  done
+  trap - INT TERM HUP
+  if [[ -f "$prefix/.upgrades/$transaction.json" ]]; then
+    # Ended where it could not finish: its own code recovers what it left.
+    recover "$prefix/.upgrades/$transaction.json"
+    die "AlphaAvatar $id's executor ended (exit $code); what it left is recovered"
+  fi
+  if [[ "$code" -ne 0 ]]; then
+    reported=1  # The executor said why.
+    exit "$code"
+  fi
+  switch="$(readlink "$prefix/current")" path_step=6
+  pattern='"bundle": *"([^"]*)"'
+  [[ "$(< "$stage/result.json")" =~ $pattern ]] && bundle="${BASH_REMATCH[1]}"
 else
-  step 3 Install "$(shown_path "$target") $dot current"
+  # A setup environment over this very version stays current: its capabilities remain.
+  [[ "$source" != "$id" ]] || switch="$previous"
+  hold  # The switch is whole before a signal acts: the cleanup tells by current what stays.
+  calm ln -s -- "$switch" "$stage/current"
+  calm mv -Tf -- "$stage/current" "$prefix/current"
+  release
+  if ! (cd / && [[ "$("$entry" --version)" == "AlphaAvatar $package_version" ]]); then
+    hold
+    if [[ -n "$previous" ]]; then
+      calm ln -s -- "$previous" "$stage/previous" \
+        && calm mv -Tf -- "$stage/previous" "$prefix/current"
+    else
+      calm rm -f -- "$prefix/current"
+    fi
+    release
+    die "$entry does not run AlphaAvatar $package_version; the previous version stays current"
+  fi
+
+  if [[ "$switch" == "$previous" && "$switch" == envs/* ]]; then
+    step 3 Install "$(shown_path "$target") $dot current: $switch, set up over this build"
+  else
+    step 3 Install "$(shown_path "$target") $dot current"
+  fi
 fi
 
 # The installation is whole: this run's stage goes, and the lock with its descriptor, before
@@ -540,7 +661,7 @@ case "${SHELL##*/}" in
 esac
 on_path="" path_failed="" path_source="" shown_bin="$(shown_path "$bin_dir")" told=()
 case ":$PATH:" in *":$bin_dir:"*) on_path=1 ;; esac
-begin 4 PATH
+begin "$path_step" PATH
 if [[ -n "$on_path" ]]; then
   told=("$shown_bin is on PATH already")
 elif [[ "$bin_dir" == *$'\n'* ]]; then
@@ -557,17 +678,14 @@ else
     told+=("$path_result")
   done
 fi
-step 4 PATH "${told[@]}"
+step "$path_step" PATH "${told[@]}"
 
 echo
 status OK "AlphaAvatar $package_version installed"
 row Build "$id"
 row Command "$(shown_path "$entry")"
 row Current "$(shown_path "$prefix/current") -> $switch"
-if [[ "$previous" == envs/* && "$switch" != "$previous" ]]; then
-  status WARN "The capabilities \`alphaavatar setup\` installed belong to the previous version:"
-  printf '      %s\n' "run \`alphaavatar setup <bundle>\` for the bundle you use."
-fi
+[[ -z "$bundle" ]] || row Bundle "$bundle"
 [[ -z "$path_failed" ]] || status WARN "PATH: a startup file is not configured; add it yourself"
 
 # A first setup, offered in a terminal and run on that terminal, its input included: piped to

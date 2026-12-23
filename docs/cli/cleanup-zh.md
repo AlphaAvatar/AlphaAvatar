@@ -15,6 +15,7 @@ alphaavatar cleanup              # remove it
 **先停止 Host。** cleanup 会获取 `<prefix>/.install.lock`，即 `install.sh`、`alphaavatar setup` 和 `alphaavatar upgrade` 获取的同一把锁，因此它不会与安装同时运行；但这把锁只约束安装，不约束正在运行的 Host。
 升级前启动的 Host 仍从原环境和原基础包运行，而 cleanup 正会删除它们：删除前停止此安装的所有 `alphaavatar start`、`dev` 和 `doctor`，之后再重新启动。
 `--dry-run` 可以随时运行。
+持有锁之后，若有升级的执行器在完成前被结束，cleanup 先让目标构建自己的代码恢复它（[交接](upgrade-zh.md#交接)），再清点恢复后留下的内容。
 
 ## 删除与保留的内容
 

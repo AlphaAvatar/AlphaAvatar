@@ -1421,3 +1421,124 @@ alphaavatar upgrade --file /srv/<目标>/alphaavatar-<id>-linux-x86_64.tar.gz
 - 从 v0.6.9 经 `install.sh` 重装、再 setup 的路径。
 
 **下一步。** B 的结论等用户决定。CFG-04 在 4f2b993c 的 iOS 作业实际运行前保持 `in-progress`。
+
+### 18.17 升级由目标版本执行：单元 1，交接（2026-12-23）
+
+基线是 c279bb23（只含 §18.16 的日志，代码与 4f2b993c 相同）。用户在 review 中定下了方向和 D1–D6，要求分成两个单元推进；本节只记单元 1（交接）。单元 2（配置迁移与事务恢复）尚未开始。改动未提交，停在 review。
+
+**c279bb23 的 CI。** 只改了日志，按路径过滤只触发 Quality，结果通过。4f2b993c 的 iOS 作业三次都没有分配到 runner（§18.16），仍不计为通过；下一次推送改动了 avatar-host，会重新触发它。
+
+**调研表述的更正。** 上一轮回复里的两句说得太绝对：
+- 「成熟的做法都是由新版本的代码执行升级」：查到的只是部分项目这样做。dpkg 调用新包的维护脚本，kubeadm 先升级自身二进制，Nextcloud 用新代码执行迁移。Homebrew 和 rustup 的细节没有查证。
+- 「各项目都只保证从上一个版本迁移」：各家限制不同。kubeadm 一次一个次版本，Nextcloud 一次一个大版本，GitLab 规定必经版本。Home Assistant 和 Terraform 的迁移依赖版本号，VS Code 和 Zed 按键或形状识别。
+- 方案的依据是 AlphaAvatar 自身的约束和 §18.16 的真实证据：旧版本的安装代码装不了新计划，也不知道有第二段。
+
+**定下的决定（D1–D6）。**
+- D1：目标版本没有声明交接，或声明了另一个修订号时，明确拒绝，不保留旧流程作为备用。只有目标声明了交接（说明它的 install.sh 支持交接）时，才提示改用它的 install.sh。交接协议的修订号与配置版本计数是两回事。
+- D2：install.sh 在已有安装上运行时，交给同一个执行器；首次安装保持原有语义；已有 setup 环境不再先切成裸 base、再要求重新 setup。
+- D3–D5 属于单元 2：迁移按所属模块支持的旧结构保留；备份按独立的升级事务 ID 保存；盘点全部受管的 bundle 和 profile。
+- D6：v0.7.0 新增 `CFG-05`，与 CFG-04 分开。
+
+**方案与修改。**
+- **交接契约**（新模块 `tools/upgrade/handover.py`）：
+  - `HANDOVER = 1`。build.sh 从 base 自己的代码读取它，写进 manifest 的 `handover`。
+  - 安装程序把交接文档（`Handover`：修订号、事务 ID、前缀、锁的 FD、源和目标构建、`unpacked`、应用目录、交接时 current 的指向、`artifacts`/`release`、首个步骤号、结果文件）写进管道后关闭，以 `upgrade --continue FD` 启动目标版本的命令。锁的 FD 和管道通过 `pass_fds` 继承。argv、普通日志和事务记录里都没有凭据；`.env` 的值沿用 `FILE_VALUES`，放在环境变量里。
+  - 事务记录 `<prefix>/.upgrades/<事务>.json`：写到旁边、fsync 后再改名，最后 fsync 目录；最后一条删除时，目录一并删除。
+  - `run_executor`：等待执行器期间，父进程把只发给自己的 INT/TERM/HUP 转给执行器，自己不处理；返回执行器的退出状态。
+  - `recover_unfinished`：每条遗留的记录交给目标版本自己的 `upgrade --recover FD` 处理；目标 base 已不存在的记录直接删除；恢复失败就停止，记录保留。
+- **源版本**（`upgrade.py`）：只做 01（取包、SHA-256、manifest、`accepted()`、本机检查、解包并检查 base），然后交接。交接后，fresh base 归事务所有，父进程不再删除它。执行器结束后，只要它的记录还在，就先恢复；执行器自己已报告的失败用 `ExecutorEnded` 返回，不重复输出；被信号结束的执行器，恢复后以失败报告。
+- **目标版本的执行器**（新模块 `tools/upgrade/executor.py`）：
+  - 核对顺序：前缀；锁（同一文件、同一 inode，且已持有）；自己就是目标 base；然后写事务记录；再核对 current、current 所在的 base 是源构建、应用目录。
+  - 原先 `upgrade()` 里的规划、安装和校验搬到这里，用的都是目标版本自己的代码，`replacing` 是源构建，因此不再要求「运行版本必须等于 current」。
+  - `making` 回调：新环境出现之前先记入事务；`capabilities` 读出目标环境后写入 `result`。
+  - `finish`：执行器的最后一步，删除事务创建且 current 未使用的内容，环境在前、base 最后，然后删除记录。
+  - `recover`：已切换且 current 能运行目标版本，就算完成；否则把 current 切回原处再回滚。恢复时持有锁，所以顺带删除已停止运行留下的 setup stage。
+- **CLI**：`--continue`、`--recover` 不出现在帮助里，也不能与其他选项同用。执行器的第一个停止信号按一次中断处理，之后的信号忽略（安装程序转来的 Ctrl+C 副本不会打断回滚）。失败由执行器输出一次，前面总是空一行；清理本身被中断时给出一行说明，不输出回溯。`upgrade --check` 会说明目标版本是否接受本构建的交接。
+- **`environment.py`**：`locked()` 返回锁的 FD，拿到锁后先恢复未完成的事务；`install_locked()` 增加 `making` 回调。
+- **install.sh**：
+  - `HANDOVER=1`，由契约测试保证它与 Python 端一致。
+  - 拿到锁后先恢复遗留的事务。
+  - current 是另一个构建的 setup 环境时进入交接：目标没有声明交接或声明了别的修订号就拒绝，安装保持原样。交接时执行器在后台运行，INT/TERM/HUP 转发给它；03–05 是执行器的步骤，06 是 PATH。
+  - fresh base 的清理改为 `used()` 判定：current 指向它、current 的环境在它之上，或有未完成的记录引用它时，都保留。交接后它归事务所有。
+  - 「能力属于之前版本」的 WARN 已不可能出现，删除。
+- **文档**：升级指南中英两版新增「交接」一节（文档字段、核对、记录与恢复、两个进程的停止语义、install.sh 交接）；改写了 DEPLOY 中英两版关于「再次运行 install.sh」的段落；cleanup 中英两版写明先恢复事务；Roadmap 见下。
+
+**测试。**
+- 替身构建：
+  - manifest 默认声明交接；
+  - base 的 `upgrade --continue/--recover` 以该构建的身份运行真实的 CLI `main`（只把 `Installation.running` 指向它自己的 base），并记录 `continue`/`recover` 和构建 ID；
+  - 执行器在子进程里遇到的故障用 `UPGRADE_FAULT` 指定；
+  - `UPGRADE_PAUSE` 在 describe 或新环境的 config check 处暂停，用来在事务进行中发信号。
+- 原有升级测试全部适配：日志多了 `continue` 一行；失败信息改从执行器的 stderr 读取；原先在进程内打的补丁改成子进程里的故障；进程内取的锁要返回 FD。
+- 新增回归：
+  - 未声明交接或声明了另一个修订号：解包前就拒绝；只有前一种不提 install.sh。
+  - 交接期间另一个安装拿不到锁。
+  - 执行器拒绝五种交接：其他文件、其他运行持有的锁、其他前缀、current 已变、其他应用目录。
+  - 没有继承锁的 `--continue` 什么都不做。
+  - 父子进程停止的 8 种情况：进程组 Ctrl+C；只给安装程序 TERM；只给执行器 TERM；执行器 KILL（在 describe 处，以及新环境建好后）；只杀安装程序（执行器独自完成）；两者都被杀（下一个拿锁的进程恢复，分别在 describe 处和新环境建好后）。
+  - install.sh：在另一构建的 setup 环境上交接、交接失败、不接受交接的包、修订号契约、进程组 Ctrl+C、只给 install.sh TERM、只杀 install.sh、先恢复遗留记录。
+  - CLI：`--check` 说明不可升级；执行器的失败只输出一次。
+- **修复前证据**：
+  - c279bb23 的 install.sh 在另一构建的 setup 环境上安装 B（替身构建）：current 从 `envs/…` 切到裸 base `versions/9.9.9-bbbb`，并提示「run `alphaavatar setup <bundle>`」。
+  - 「旧版本代码执行安装」的真实证据是 §18.16 的 R2c（v0.6.9 的安装代码因 `FileExistsError` 失败）和 R2e（旧升级程序不运行 describe）。
+- **变异**：12 项全部被拦下。
+  - 不核对锁；
+  - 父进程不转发信号；
+  - 安装程序不恢复；
+  - 不要求声明交接；
+  - 执行器最后不回滚；
+  - `locked()` 不恢复；
+  - 不记录新建的环境；
+  - 不核对 current；
+  - install.sh 不交接；
+  - install.sh 不恢复；
+  - install.sh 删除仍在使用的 base（`used()` 失效，且交接后不清空 fresh）；
+  - install.sh 不转发 TERM。
+
+**真实包验证。**
+- 构建：用工作树构建 A `0.6.9-c279bb2390fe-dirty.20261223110011` 和 B `0.6.9-c279bb2390fe-dirty.20261223110121`。uv 0.14.0，`--max-glibc 2.32 --allow-dirty`，两者 manifest 中都是 `handover: 1`。
+- 环境：每个场景在 bwrap 沙箱里跑，空 HOME，凭据只用 CI 的占位值。被测命令在独立的会话和进程组中启动，SIGINT 与终端一致。观察脚本每轮取一次进程快照。
+- 准备：每个沙箱都装 A，人脸关闭时 setup，再在 profile 里打开人脸。
+
+| 场景 | 结果 |
+| --- | --- |
+| g1 目标规划时拒绝（`character.plugin: airi`） | 进程记录：B 的执行器 `versions/B/…/python3 … upgrade --continue 5`，随后是 B 的 `setup reference --plan`，拒绝；退出码 1；状态不变（current、命令、应用目录摘要；B 的 base、stage、记录都已删除） |
+| g2 describe 拒绝（`face.max_faces: 999`） | describe 在 stage 的 parts 环境里运行并拒绝；退出码 1；状态不变 |
+| g3 第二段断网（代理在 describe 完成后拒绝） | 取 insightface 时 URLError；退出码 1；状态不变 |
+| h4 整个进程组 Ctrl+C（第二段下载 ml_dtypes 时） | 「WARN Interrupted; A stays current」，退出码 130；状态不变 |
+| h5 执行器单独 SIGKILL（下载 insightface 时） | 父进程启动 B 的 `upgrade --recover 5`，「rolled back」；父进程报告「executor was ended by signal 9; what it left is recovered」，退出码 1；状态不变，setup stage 也已清理 |
+| h6 成功升级 | B 的执行器、B 的 `setup --plan`、stage 的 describe、新环境的 probe 和 config check，全部来自 B；19:21:33.999 输出「04 Validate PASS · 8 runners」，19:21:34.004 的采样里 current 才切换；之后记录删除；计划含 `persona[face]`、insightface，共 219 个包 |
+| h7 只杀安装程序（下载 insightface 时） | 执行器独自校验 PASS 并切换；锁随后释放（`flock -n` 成功）；insightface 可导入，config check 通过；安装程序带标记的 stage 留给下一次运行 |
+| i1 B 的 install.sh 交接（在 A 的 setup 环境上） | 01、02 由 install.sh 完成；B 的执行器（`upgrade --continue 8`）完成 03 Plan、04 Install、05 Validate PASS；06 PATH；current 指向 B 上的环境，B 的 base 保留，记录删除 |
+| k1 同构建重装（B 已是 current，再运行一次 B 的 install.sh） | 「already installed · current: envs/…, set up over this build」；环境保留，状态不变 |
+| k2 B 的 `upgrade` 指向 v0.6.9 正式版的包（没有声明交接） | `--check` 显示「WARN Not upgradable from this build」；`upgrade` 在解包前就拒绝，退出码 1，没有建议用 install.sh；状态不变 |
+| j1 v0.6.9 正式版自身的默认配置（未作任何改写），运行 B 的 install.sh | B 的执行器规划时拒绝（`voice.stt.*` 等）；install.sh 退出码 1；状态不变：current 仍是 v0.6.9 的环境，应用目录摘要不变，B 的 base 已删除。这条完整链路留到单元 2 |
+
+- 启动：i1 和此前的 u1 之后，新环境都能启动 Host（`host start`，从 `current` 运行，本地入口提供 App），`doctor --no-metrics` 9 项通过、6 项跳过。
+- 另外两次运行：g4 本想发 Ctrl+C，但触发条件没有生效，升级完整成功，计为又一次成功升级；之后的 g5 遇到「已是当前构建」，什么都没做。h4、h5 在新沙箱 v2 里重跑。
+- 更早的一轮：用第一次构建的 A、B（u1、u2）跑过 S、F1–F5 和 Host 启动，结果相同。随后改了执行器失败前的空行和恢复时清理 stage，所以重新构建，上表全部取自最终构建。
+- 构建之后只改动了 `tools/upgrade/__init__.py` 的包说明（docstring），没有行为改动。
+
+**验证（本地）。**
+- 离线全量测试在最终代码上 1775 个全部通过：core 62、agents 132、rtc 2、plugins 389、host setup 176、cli 126、configs 119、doctor 92、management 500、execution 32、其余 145。
+- ruff check 和 format、`git diff --check`、`uv lock --check`、工作区检查、版本检查都通过；协议导出未变（`fab2da925a7c3ae6`）；`bash -n` 检查了 install.sh 和 build.sh；check_docs 108 份，0 问题。
+- 文档站：用本地克隆构建，站点测试 76 个通过，check-export 858 个地址都可达；alphaavatar-docs 的目录没有改动。
+- 以上都是本地通过，不是 CI 通过。
+
+**待决定。** 执行器的失败提示固定写着「then run `alphaavatar upgrade` again」。从 install.sh 进入时（j1），用户运行的是 install.sh。按「先报告再修」的规则，这次不改，待用户决定。
+
+**我的疏漏。**
+- 观察脚本最初用了沙箱的 `COLUMNS=200`，`ps` 截断了长命令行，漏记了 B 的执行器和 B 的 `setup --plan`；改用 `ps -ww` 后重跑。
+- 「看到 describe 进程才触发」的条件在采样慢时会漏，g4 因此没有发出 Ctrl+C。改成每轮只取一次进程快照，并以事务记录写入 `result` 作为第二段开始的标志。
+- 测试里起初在进程内 patch 了函数，到子进程里就不起作用；也改漏了包装 `locked()`（它现在返回 FD）的测试替身。这些都在跑测试时发现并改正。
+- 检查替身脚本时一次 `tempfile.mkdtemp()` 用了默认目录，在 /tmp 下留了一个临时构建，发现后已按字面路径删除。
+
+**未验证。**
+- 本单元对应提交的 GitHub CI，包括 iOS。
+- 真实服务上的 Doctor 运行时诊断和 LiveKit。
+- 未来某个构建作为源、交接修订号变化后的情况（目前只有修订号 1）。
+- v0.6.9 原配置的完整升级：属于单元 2。
+
+**Roadmap。** v0.7.0 新增 `CFG-05`「升级由目标版本执行，配置迁移由所属模块声明」，中英同步，状态 `in-progress`。说明里写明单元 1 已在源码中，未完成的是单元 1 的复审、对应提交的 CI 和单元 2。CFG-04 的未完成项按事实改为：4f2b993c 的复审没有新问题，CI 中 iOS 未运行、不计为通过。
+
+**下一步。** 停在 review。复审通过、对应提交的 CI 核对完后，再开始单元 2。

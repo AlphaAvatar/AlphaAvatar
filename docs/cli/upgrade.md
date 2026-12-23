@@ -2,9 +2,10 @@
 
 Upgrade a Linux x86_64 installation to another build: its base package and, when
 [`alphaavatar setup`](setup.md) made the environment `current` runs, the default bundle's
-environment, both prepared and checked beside the current ones, then switched to at once. Part
-of the Linux package; in a source checkout, `git pull` and `uv sync --all-packages --locked`
-update it.
+environment, both prepared and checked beside the current ones, then switched to at once. The
+build `current` runs checks and unpacks the target; the target's own code carries out the rest
+([handover](#the-handover)). Part of the Linux package; in a source checkout, `git pull` and
+`uv sync --all-packages --locked` update it.
 
 ```bash
 alphaavatar upgrade --check                 # the current build, the latest release's, and whether it upgrades
@@ -44,7 +45,11 @@ Next
 A target that is the build current runs is current already: `--check` says so, and `upgrade`
 ends at once, changing nothing. A package file is told where it is, by its SHA-256 and the
 manifest inside, so that takes no copy and no stage. An older version is not an upgrade:
-`--check` says so and `upgrade` refuses it.
+`--check` says so and `upgrade` refuses it. Nor is a build whose manifest declares no
+[handover](#the-handover) of the revision this build hands over by: `--check` says it is not
+upgradable from this build, and `upgrade` refuses it before anything is unpacked. One that
+declares another revision is installed with its own `install.sh`, which speaks it; one that
+declares none carries out no upgrade, and nothing else is suggested.
 
 A release publishes `alphaavatar-linux-x86_64.manifest.json` beside its package, so its build is
 known before the package is downloaded: `--check` reads that file alone, and so does an upgrade
@@ -77,23 +82,26 @@ Next
   alphaavatar doctor my-avatar
 ```
 
-1. **Package**: the package matches its SHA-256, as for `install.sh`: a file where it is,
-   then this run's own copy, or the download, which is what unpacks. It is unpacked into
-   `<prefix>/versions/<build>/` and checked as `install.sh` checks one: its command reports its
-   version, its help runs and the native libraries of the base load. `current` is not touched.
-2. **Plan**: the target plans the environment for the default bundle in the two stages its
-   setup installs: its own `alphaavatar setup <bundle> --plan` gives the parts, so its
-   configuration parser reads the bundle's settings and its catalog gives the packages, and the
-   most the packages for local inference may add bounds the free space needed. The plan also
-   keeps what the current environment holds, so bundles set up earlier keep working. When
-   `current` runs a base that has no setup environment, the target's base is switched to alone.
+1. **Package**, by the build `current` runs: the package matches its SHA-256, as for
+   `install.sh`: a file where it is, then this run's own copy, or the download, which is what
+   unpacks. It is unpacked into `<prefix>/versions/<build>/` and checked as `install.sh` checks
+   one: its command reports its version, its help runs and the native libraries of the base
+   load. `current` is not touched. Then the upgrade is handed over, and the steps that follow
+   are the target's.
+2. **Plan**, by the target's executor: it plans the environment for the default bundle in the
+   two stages its setup installs: its own `alphaavatar setup <bundle> --plan` gives the parts,
+   so its configuration parser reads the bundle's settings and its catalog gives the packages,
+   and the most the packages for local inference may add bounds the free space needed. The
+   plan also keeps what the current environment holds, so bundles set up earlier keep
+   working. When `current` runs a base that has no setup environment, the target's base is
+   switched to alone.
 3. **Install**: the parts first, in an environment of this run's own; there the target's own
    code reads the bundle's settings as they are now for the packages the runners of the
    capabilities on require, as its setup's 03 does: a capability switched on since setup, face
    recognition say, gets its packages here. Then each package of that whole plan, matching the
    size and SHA-256 the target's catalog records, into `<prefix>/envs/<plan>/` beside the
-   current environment; the parts' environment is removed. Model weights are no package: the
-   runners fetch theirs into the model cache when they start.
+   current environment, by the target's own installer; the parts' environment is removed.
+   Model weights are no package: the runners fetch theirs into the model cache when they start.
 4. **Validate**: the new environment's command reports the target's version, its native
    libraries load, and its `config check` accepts the default bundle, with the credentials of
    the environment, `.env` and those stored, each the first that holds a value as `start`
@@ -102,8 +110,8 @@ Next
 
 Only then does `<prefix>/current` switch, once, and the command is run through it; if it does
 not report the target, `current` goes back. Upgrading takes `<prefix>/.install.lock`, the lock
-`install.sh`, `setup` and `cleanup` take: another installation into the prefix is refused while
-one runs. The default bundle, and the stored credentials the target's commands read, are read
+`install.sh`, `setup` and `cleanup` take, and holds it through the handover until the target's
+executor ends: another installation into the prefix is refused while one runs. The default bundle, and the stored credentials the target's commands read, are read
 once the lock is held, the plan and the check taking the same: a `setup` that finished just
 before is planned and checked as it left them. Those commands run from `/`: they read `.env`
 as `upgrade` read it when it started, never the file again, even under a relative `ENV_FILE`.
@@ -128,7 +136,8 @@ FAIL  Upgrade failed; AlphaAvatar 0.6.9-0600b13e01d0 stays current
 ```
 
 A bundle the target does not accept fails at its plan or at the check; fix the bundle (or the
-credentials it reads), then upgrade again. A package that does not match its SHA-256, a wheel
+credentials it reads), then upgrade again. The executor says a failure of its own on stderr,
+once: `upgrade` adds nothing to it and ends with its exit status. A package that does not match its SHA-256, a wheel
 that cannot be fetched or does not match, a machine without the glibc or CPU the target needs,
 and too little free space fail the same way; the machine is checked against what installs,
 the parts and then the packages of the capabilities on, so a capability off never refuses it.
@@ -139,11 +148,61 @@ previous version and its environment stay in the prefix until
 [`alphaavatar cleanup`](cleanup.md) removes them, with the Host stopped; there is no command
 to go back to them.
 
+## The handover
+
+From step 2 on, the upgrade is the target build's: `upgrade` starts the target's own command,
+`<prefix>/versions/<target>/bin/alphaavatar upgrade --continue FD`, from `/`. Its arguments are
+an inherited descriptor and nothing else; the descriptor holds the handover document, JSON the
+installer wrote to a pipe and closed:
+
+| Field | What it holds |
+| --- | --- |
+| `revision` | The revision of this contract, the one the target's manifest declares as `handover` |
+| `transaction` | This upgrade's ID |
+| `prefix` | The installation |
+| `lock` | The descriptor of `<prefix>/.install.lock`, held by the installer and inherited |
+| `source`, `target` | The build `current` runs and the build whose executor this is |
+| `unpacked` | Whether the installer unpacked the target's base for this upgrade |
+| `home` | The application home whose settings and stored credentials the target reads |
+| `current` | Where `current` pointed when the upgrade was handed over |
+| `artifacts`, `release` | Where the target's own wheels are: `--artifacts` or beside `--file`, or its release |
+| `step` | The number the executor's first step is shown with |
+| `result` | The file the executor writes what `current` runs to, once it has switched |
+
+No credential is in it, nor anything of it in argv: the executor reads the environment it
+inherits, with the `.env` values `upgrade` read given there in place of the file, and the
+stored credentials itself. Before it acts, it checks the document against the installation:
+the descriptor is the prefix's lock itself and held, the executor runs from the target's base,
+`current` still points where it was handed over, and the home is the one named. A document
+without a held lock of its own prefix is refused, so `--continue` is never a way past the lock.
+
+The executor records its transaction in `<prefix>/.upgrades/<transaction>.json` before it
+changes anything: the source and target builds, where `current` pointed, and each directory it
+makes, written before that directory appears. Once it has switched, or rolled back after a
+failure or a stop, it removes the record, its last step; after a failure the base the upgrade
+unpacked goes last, after the transaction's environment. A record left while nobody holds the
+lock is a transaction whose executor is gone: the next `install.sh`, `setup`, `upgrade` or
+`cleanup` has the target's own code recover it before anything else (`upgrade --recover FD`):
+switched and running the target, it is done; otherwise `current` goes back to where it pointed,
+and what the transaction made goes. A record whose target's base is gone left nothing to finish.
+
+A Ctrl+C reaches both processes: the executor stops once, rolls back and says so, and
+`upgrade` ends as it did. A signal sent to `upgrade` alone, it passes on to the executor. The
+executor ended by a signal it cannot take, `upgrade` has its transaction recovered, then fails.
+`upgrade` ended by one, the executor goes on alone, its lock its own, and finishes or rolls
+back.
+
+`install.sh` hands an upgrade over the same way when it installs a build over a setup
+environment of another build: its executor plans, installs and checks the default bundle's
+environment and switches `current` to it, with its steps numbered after `install.sh`'s two;
+the environment is never left for the new base alone. A package that takes no handover of the
+revision this `install.sh` hands over by is refused there, the installation left as it was.
+
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | 0 | Upgraded, the target current already, or `--check` printed |
-| 1 | Nothing changed: a download, the SHA-256, the package, the plan, an install or the check failed; an older version; another installation running; not run from a Linux package |
+| 1 | Nothing changed: a download, the SHA-256, the package, the plan, an install or the check failed; an older version, or a target that takes no handover of this build's revision; another installation running; not run from a Linux package |
 | 2 | Nothing changed: another error |
 | 130 | Interrupted with Ctrl+C; 143 for SIGTERM, 129 for SIGHUP |

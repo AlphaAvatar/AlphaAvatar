@@ -1692,3 +1692,189 @@ def test_a_build_that_is_no_release_offers_setup_its_own_wheels_from_beside_its_
             "alphaavatar setup --artifacts DIR",
             "DIR: this build's wheels; it is not a release",
         )
+
+
+"""Over a setup environment of another build: the package's executor upgrades it"""
+
+
+@pytest.fixture
+def set_up(tmp_path: Path):
+    """Build A installed and set up for the default bundle, B beside it with its install.sh's
+    executor; and install.sh run for a package, its process the caller's to signal."""
+    from upgrade_samples import build, installed
+
+    prefix, log = tmp_path / "prefix", tmp_path / "commands.log"
+    first, second = build(tmp_path / "out", "aaaa"), build(tmp_path / "out", "bbbb")
+    installation = installed(prefix, first, ("alpha", "host"))
+    settings = tmp_path / "home/.local/share/alphaavatar/settings"
+    settings.mkdir(parents=True)
+    (settings / "settings.yaml").write_text("default_bundle: avatar\n")
+    environ = dict(os.environ, UPGRADE_LOG=str(log), UPGRADE_PREFIX=str(prefix), LANG="C.UTF-8")
+
+    def start(package: Path, **extra: str) -> subprocess.Popen:
+        command = ["bash", str(SCRIPT), "--file", str(package), "--prefix", str(prefix)]
+        command += ["--bin-dir", str(tmp_path / "bin"), "--non-interactive"]
+        return subprocess.Popen(
+            command,
+            env=environ | extra,
+            cwd="/",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,  # Its own process group, as a terminal's job is.
+        )
+
+    def run(package: Path, **extra: str) -> subprocess.CompletedProcess:
+        started = start(package, **extra)
+        out, err = started.communicate(timeout=120)
+        return subprocess.CompletedProcess(started.args, started.returncode, out, err)
+
+    return installation, first, second, log, run, start
+
+
+def logged(log: Path) -> list[list[str]]:
+    return [line.split() for line in log.read_text().splitlines()] if log.exists() else []
+
+
+def test_over_another_builds_setup_environment_the_packages_executor_upgrades_it(set_up) -> None:
+    """Never a bare base: B's executor plans, installs and checks the default bundle's
+    environment with B's code and switches current to it; B's base stays, the environment is
+    over it, and no record is left."""
+    installation, first, second, log, run, _ = set_up
+    prefix = installation.prefix
+    previous = os.readlink(prefix / "current")
+    done = run(second.package)
+    assert done.returncode == 0, done.stderr
+    shown = [line[:15].rstrip() for line in done.stdout.splitlines() if line[:2].isdigit()]
+    steps = ["01  Package", "02  Check", "03  Plan", "04  Install", "05  Validate", "06  PATH"]
+    assert list(dict.fromkeys(shown)) == steps, done.stdout
+    assert logged(log) == [
+        [action, second.id, previous]
+        for action in ("continue", "plan:avatar", "describe:avatar", "check:avatar")
+    ]
+    now = os.readlink(prefix / "current")
+    assert now.startswith("envs/") and now != previous
+    assert (
+        json.loads((prefix / now / "share/alphaavatar/plan.json").read_text())["base"] == second.id
+    )
+    assert (prefix / "versions" / second.id / "bin/alphaavatar").is_file()  # Kept: it is in use.
+    assert f"Current      ~/prefix/current -> {now}" in done.stdout.replace(str(prefix.parent), "~")
+    assert "Bundle       avatar" in done.stdout
+    assert not (prefix / ".upgrades").exists()
+    ran = subprocess.run([prefix / "current/bin/python", "-c", "import beta"], capture_output=True)
+    assert ran.returncode == 0, ran.stderr
+
+
+def test_a_handover_that_fails_leaves_current_and_removes_the_base_unpacked_for_it(set_up) -> None:
+    installation, first, second, log, run, _ = set_up
+    prefix = installation.prefix
+    previous, before = os.readlink(prefix / "current"), sorted(prefix.rglob("*"))
+    failed = run(second.package, UPGRADE_CHECK="refuse")
+    assert failed.returncode == 1
+    assert failed.stderr.count("FAIL") == 1, failed.stderr  # The executor said why, once.
+    assert f"FAIL  Upgrade failed; AlphaAvatar {first.id} stays current" in failed.stderr
+    assert os.readlink(prefix / "current") == previous
+    assert sorted(prefix.rglob("*")) == before
+
+
+@pytest.mark.parametrize("declared", [None, 2], ids=["none", "another"])
+def test_a_package_taking_no_handover_of_this_revision_leaves_the_environment(
+    set_up, tmp_path: Path, declared: int | None
+) -> None:
+    from upgrade_samples import build
+
+    installation, first, second, log, run, _ = set_up
+    prefix = installation.prefix
+    previous, before = os.readlink(prefix / "current"), sorted(prefix.rglob("*"))
+    other = build(tmp_path / "other", "cccc", handover=declared)
+    refused = run(other.package)
+    assert refused.returncode == 1
+    if declared is None:
+        assert f"AlphaAvatar {other.id} takes no upgrade over" in refused.stderr
+    else:
+        assert f"revision {declared}, and this install.sh hands it over by revision" in (
+            refused.stderr.replace("\n      ", " ")
+        )
+    assert os.readlink(prefix / "current") == previous and sorted(prefix.rglob("*")) == before
+    assert logged(log) == []
+
+
+def test_install_sh_hands_over_by_the_revision_the_executor_takes() -> None:
+    from alphaavatar.host.tools.upgrade.handover import HANDOVER
+
+    declared = re.search(r"^HANDOVER=(\d+)", SCRIPT.read_text(), re.MULTILINE)
+    assert declared is not None and int(declared[1]) == HANDOVER
+
+
+@pytest.mark.parametrize("whom", ["group", "installer-term", "installer-kill"])
+def test_install_sh_stopped_while_the_executor_works(set_up, tmp_path: Path, whom: str) -> None:
+    """A Ctrl-C reaches both: the executor rolls back, and install.sh ends as it did. SIGTERM to
+    install.sh alone it passes on, with the same end. Killed alone, install.sh leaves the
+    executor to finish: B is current, its base kept."""
+    installation, first, second, log, run, start = set_up
+    prefix, pause = installation.prefix, tmp_path / "pause"
+    previous = os.readlink(prefix / "current")
+    started = start(second.package, UPGRADE_PAUSE=str(pause))
+    ready = Path(f"{pause}.ready")
+    while not ready.is_file() or not ready.read_text():
+        assert started.poll() is None, started.communicate()
+        time.sleep(0.02)
+    executing = int(ready.read_text())
+    if whom == "group":
+        os.killpg(started.pid, signal.SIGINT)
+    elif whom == "installer-term":
+        os.kill(started.pid, signal.SIGTERM)
+    else:
+        os.kill(started.pid, signal.SIGKILL)
+        Path(f"{pause}.go").touch()
+    out, err = started.communicate(timeout=60)
+    while Path(f"/proc/{executing}").exists():
+        status = Path(f"/proc/{executing}/status").read_text()
+        if "zombie" in status:
+            break
+        time.sleep(0.02)
+    Path(f"{pause}.go").touch()
+    assert not (prefix / ".upgrades").exists()
+    if whom in ("group", "installer-term"):
+        stop = signal.SIGINT if whom == "group" else signal.SIGTERM
+        stopped = "Interrupted" if whom == "group" else "Stopped"
+        assert started.returncode == 128 + stop, err
+        assert f"WARN  {stopped}; AlphaAvatar {first.id} stays current" in err, err
+        assert os.readlink(prefix / "current") == previous
+        assert not (prefix / "versions" / second.id).exists()
+    else:
+        now = os.readlink(prefix / "current")
+        assert now.startswith("envs/") and now != previous
+        assert (prefix / "versions" / second.id / "bin/alphaavatar").is_file()
+
+
+def test_install_sh_has_an_unfinished_upgrade_recovered_before_anything_else(set_up) -> None:
+    """A record an executor left, its lock free: B's own code rolls it back, B's base goes;
+    then the package installs as it would have."""
+    import tarfile
+
+    installation, first, second, log, run, _ = set_up
+    prefix = installation.prefix
+    previous = os.readlink(prefix / "current")
+    with tarfile.open(second.package) as archive:
+        archive.extractall(prefix / "versions/.unpacking", filter="data")
+        top = archive.getnames()[0].split("/")[0]
+    (prefix / "versions/.unpacking" / top).rename(prefix / "versions" / second.id)
+    (prefix / "versions/.unpacking").rmdir()
+    (prefix / ".upgrades").mkdir()
+    record = {
+        "revision": 1,
+        "id": "2" * 32,
+        "source": first.id,
+        "target": second.id,
+        "original": previous,
+        "made": [f"versions/{second.id}"],
+        "result": None,
+    }
+    (prefix / ".upgrades" / f"{'2' * 32}.json").write_text(json.dumps(record))
+    again = run(first.package)
+    assert again.returncode == 0, again.stderr
+    assert f"The unfinished upgrade to AlphaAvatar {second.id} is rolled back" in again.stderr
+    assert logged(log)[0] == ["recover", second.id, previous]
+    assert not (prefix / ".upgrades").exists() and not (prefix / "versions" / second.id).exists()
+    assert os.readlink(prefix / "current") == previous  # A again: its environment stays.

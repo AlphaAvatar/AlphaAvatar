@@ -19,7 +19,9 @@ alphaavatar cleanup              # remove it
 the lock covers installations only, not a running Host. A Host started before an upgrade still
 runs from the previous environment and base, which cleanup removes: stop every
 `alphaavatar start`, `dev` and `doctor` of this installation before removing, and start it
-again afterwards. `--dry-run` can run at any time.
+again afterwards. `--dry-run` can run at any time. Once it holds the lock, an upgrade whose
+executor was ended before it finished is recovered first, by the target's own code
+([handover](upgrade.md#the-handover)), so what cleanup surveys is what that leaves.
 
 ## What it removes and keeps
 
