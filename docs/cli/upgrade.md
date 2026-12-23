@@ -20,7 +20,7 @@ alphaavatar upgrade --file ./alphaavatar-0.6.9-<commit>-linux-x86_64.tar.gz   # 
 | `--version X.Y.Z` | That release, instead of the latest |
 | `--file PACKAGE` | A package already downloaded, such as a CI build of a commit; its SHA-256 from `--sha256` or `PACKAGE.sha256` beside it |
 | `--sha256 HEX` | The package's SHA-256, instead of the `.sha256` file beside it |
-| `--artifacts DIR\|URL` | Where the target build's own wheels are; by default beside `--file` for a CI build, and a release's in that release |
+| `--artifacts DIR\|URL` | Where the target build's own wheels are, a directory named from where `upgrade` runs or a URL; by default beside `--file` for a CI build, and a release's in that release |
 
 Stop `alphaavatar start` before upgrading, and start it again afterwards.
 
@@ -132,7 +132,7 @@ FAIL  Upgrade failed; AlphaAvatar 0.6.9-0600b13e01d0 stays current
         caused by: ValidationError
           fields: acceptance_marker
           at pydantic.main:705 in model_validate
-      Fix what it names, then run `alphaavatar upgrade` again
+      Fix what it names, then run the same install or upgrade command again
 ```
 
 A bundle the target does not accept fails at its plan or at the check; fix the bundle (or the
@@ -165,7 +165,7 @@ installer wrote to a pipe and closed:
 | `unpacked` | Whether the installer unpacked the target's base for this upgrade |
 | `home` | The application home whose settings and stored credentials the target reads |
 | `current` | Where `current` pointed when the upgrade was handed over |
-| `artifacts`, `release` | Where the target's own wheels are: `--artifacts` or beside `--file`, or its release |
+| `artifacts`, `release` | Where the target's own wheels are: a URL or a directory named from `/` (`--artifacts`, made absolute from where `upgrade` ran, or beside `--file`), or its release |
 | `step` | The number the executor's first step is shown with |
 | `result` | The file the executor writes what `current` runs to, once it has switched |
 
@@ -174,7 +174,9 @@ inherits, with the `.env` values `upgrade` read given there in place of the file
 stored credentials itself. Before it acts, it checks the document against the installation:
 the descriptor is the prefix's lock itself and held, the executor runs from the target's base,
 `current` still points where it was handed over, and the home is the one named. A document
-without a held lock of its own prefix is refused, so `--continue` is never a way past the lock.
+without a held lock of its own prefix is refused, so `--continue` is never a way past the lock;
+so is one naming a relative directory for the wheels, which the executor, running from `/`,
+would read elsewhere.
 
 The executor records its transaction in `<prefix>/.upgrades/<transaction>.json` before it
 changes anything: the source and target builds, where `current` pointed, and each directory it
@@ -186,8 +188,21 @@ lock is a transaction whose executor is gone: the next `install.sh`, `setup`, `u
 switched and running the target, it is done; otherwise `current` goes back to where it pointed,
 and what the transaction made goes. A record whose target's base is gone left nothing to finish.
 
+Every process the executor starts, such as the one creating the new environment, holds the
+transaction's ID in its environment (`ALPHAAVATAR_UPGRADE_TRANSACTION`), and so does each it
+starts. The executor ended by a signal, they may run on: before a recovery removes or switches
+anything, it kills each still running, wherever it now belongs, and waits until none is left.
+One that does not end stops the recovery, nothing removed and the record kept for the next.
+
+Until the executor has recorded the transaction, the base the installer unpacked is the
+installer's: if the handover document cannot be made, the executor does not start, or it ends
+before its record exists, the installer removes that base once the executor has ended. Once
+recorded, the record holds it: removed by the transaction's rollback or recovery, kept while a
+recovery that failed leaves the record.
+
 A Ctrl+C reaches both processes: the executor stops once, rolls back and says so, and
-`upgrade` ends as it did. A signal sent to `upgrade` alone, it passes on to the executor. The
+`upgrade` ends as it did. A signal sent to `upgrade` alone, it passes on to the executor, one
+that comes as the executor is being started as soon as it runs. The
 executor ended by a signal it cannot take, `upgrade` has its transaction recovered, then fails.
 `upgrade` ended by one, the executor goes on alone, its lock its own, and finishes or rolls
 back.

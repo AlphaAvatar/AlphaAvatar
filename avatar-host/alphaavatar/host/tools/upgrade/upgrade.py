@@ -34,10 +34,11 @@ Then the upgrade is the target's (``handover``): its executor, started with the 
 handover, plans the default bundle's environment as its setup installs one, installs and checks
 it with its own commands, and switches current once (``executor``). This run waits, passes on a
 signal it alone receives, and ends as the executor ends: a failure it reported, the exit status
-it gave; ended by a signal, its transaction recovered by its own code first. Until the switch a
-failure or signal leaves current, the command, configurations, credentials, workspaces and model
-caches as they were. The previous version and environment stay; ``alphaavatar cleanup`` removes
-them.
+it gave; ended by a signal, its transaction recovered by its own code first. The base this run
+unpacked stays its own to remove until the executor has recorded the transaction, which owns it
+from then on. Until the switch a failure or signal leaves current, the command, configurations,
+credentials, workspaces and model caches as they were. The previous version and environment
+stay; ``alphaavatar cleanup`` removes them.
 """
 
 from __future__ import annotations
@@ -366,6 +367,7 @@ def upgrade(
         remove_stages(versions, INSTALL_STAGE, INSTALL_MARK)  # install.sh's, or this one's.
         stage: Path | None = None
         fresh: Path | None = None
+        record: Path | None = None  # The transaction's, which owns fresh while it is there.
         try:
             with signals_deferred():  # It appears marked, and this run's to remove.
                 stage = Path(tempfile.mkdtemp(prefix=INSTALL_STAGE, dir=versions))
@@ -398,14 +400,14 @@ def upgrade(
                 tree = _unpack(package, stage, top)
                 with signals_deferred():  # In place and this run's at once, whatever arrives.
                     os.rename(tree, base)
-                    fresh = base  # Removed at the end unless the upgrade is handed over.
+                    fresh = base  # Removed at the end, unless current runs it or a record holds it.
 
             package.unlink()
             progress(f"Checking AlphaAvatar {manifest['id']}")
             _check_base(base, manifest, environ)
             step(1, "Package", f"AlphaAvatar {manifest['id']} · SHA-256 checked")
 
-            sources = source.sources(manifest)
+            sources = source.sources(manifest).absolute()  # The executor runs from /.
             link = prefix / "current"
             handover = Handover(
                 revision=HANDOVER,
@@ -423,22 +425,25 @@ def upgrade(
                 result=stage / "result.json",
             )
             handed = dict(environ) | {FILE_VALUES: json.dumps(dict(file or {}))}
-            fresh = None  # The transaction's from here on: its executor removes it on a failure.
+            record = prefix / TRANSACTIONS / f"{handover.transaction}.json"
             code = run_executor(base, "continue", handover.document(), lock, handed)
-            if (prefix / TRANSACTIONS / f"{handover.transaction}.json").exists():
+            if recorded := record.exists():
                 # Ended where it could not finish: its own code recovers what it left.
                 recover_unfinished(prefix, lock, environ)
             if code < 0:
+                left = "what it left is recovered" if recorded else "it had taken nothing over"
                 raise SetupError(
-                    f"AlphaAvatar {manifest['id']}'s executor was ended by signal {-code}; "
-                    "what it left is recovered"
+                    f"AlphaAvatar {manifest['id']}'s executor was ended by signal {-code}; {left}"
                 )
             if code != 0:
                 raise ExecutorEnded(code)
             return Upgraded.read(json.loads(handover.result.read_text(encoding="utf-8")))
         finally:
+            # Only once the executor has ended: its record, kept by a recovery that failed,
+            # holds the base for the next to recover; without one, it is this run's.
             with signals_deferred():
-                if fresh is not None and installation.current_base() != fresh.name:
+                held = record is not None and record.exists()
+                if fresh is not None and not held and installation.current_base() != fresh.name:
                     with suppress(OSError):
                         discard(fresh, INSTALL_STAGE, INSTALL_MARK)
                 if stage is not None:

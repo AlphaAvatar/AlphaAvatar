@@ -1711,21 +1711,24 @@ def set_up(tmp_path: Path):
     (settings / "settings.yaml").write_text("default_bundle: avatar\n")
     environ = dict(os.environ, UPGRADE_LOG=str(log), UPGRADE_PREFIX=str(prefix), LANG="C.UTF-8")
 
-    def start(package: Path, **extra: str) -> subprocess.Popen:
-        command = ["bash", str(SCRIPT), "--file", str(package), "--prefix", str(prefix)]
+    def start(package: Path | str, cwd: Path | str = "/", **extra: str) -> subprocess.Popen:
+        given = ["--url" if str(package).startswith("http") else "--file", str(package)]
+        command = ["bash", str(SCRIPT), *given, "--prefix", str(prefix)]
         command += ["--bin-dir", str(tmp_path / "bin"), "--non-interactive"]
         return subprocess.Popen(
             command,
             env=environ | extra,
-            cwd="/",
+            cwd=cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             start_new_session=True,  # Its own process group, as a terminal's job is.
         )
 
-    def run(package: Path, **extra: str) -> subprocess.CompletedProcess:
-        started = start(package, **extra)
+    def run(
+        package: Path | str, cwd: Path | str = "/", **extra: str
+    ) -> subprocess.CompletedProcess:
+        started = start(package, cwd, **extra)
         out, err = started.communicate(timeout=120)
         return subprocess.CompletedProcess(started.args, started.returncode, out, err)
 
@@ -1771,8 +1774,11 @@ def test_a_handover_that_fails_leaves_current_and_removes_the_base_unpacked_for_
     previous, before = os.readlink(prefix / "current"), sorted(prefix.rglob("*"))
     failed = run(second.package, UPGRADE_CHECK="refuse")
     assert failed.returncode == 1
-    assert failed.stderr.count("FAIL") == 1, failed.stderr  # The executor said why, once.
-    assert f"FAIL  Upgrade failed; AlphaAvatar {first.id} stays current" in failed.stderr
+    # The executor said why, once, and nothing else is said: the base it removed is not
+    # removed again.
+    said = [line for line in failed.stderr.splitlines() if line.strip()]
+    assert said[0] == f"FAIL  Upgrade failed; AlphaAvatar {first.id} stays current", said
+    assert all(line.startswith("      ") for line in said[1:]), said
     assert os.readlink(prefix / "current") == previous
     assert sorted(prefix.rglob("*")) == before
 
@@ -1828,11 +1834,7 @@ def test_install_sh_stopped_while_the_executor_works(set_up, tmp_path: Path, who
         os.kill(started.pid, signal.SIGKILL)
         Path(f"{pause}.go").touch()
     out, err = started.communicate(timeout=60)
-    while Path(f"/proc/{executing}").exists():
-        status = Path(f"/proc/{executing}/status").read_text()
-        if "zombie" in status:
-            break
-        time.sleep(0.02)
+    ended(executing)
     Path(f"{pause}.go").touch()
     assert not (prefix / ".upgrades").exists()
     if whom in ("group", "installer-term"):
@@ -1846,6 +1848,21 @@ def test_install_sh_stopped_while_the_executor_works(set_up, tmp_path: Path, who
         now = os.readlink(prefix / "current")
         assert now.startswith("envs/") and now != previous
         assert (prefix / "versions" / second.id / "bin/alphaavatar").is_file()
+
+
+def running(pid: int) -> bool:
+    """``pid`` is neither gone nor a zombie."""
+    try:
+        return "zombie" not in Path(f"/proc/{pid}/status").read_text()
+    except OSError:
+        return False
+
+
+def ended(pid: int) -> None:
+    deadline = time.monotonic() + 60
+    while running(pid):
+        assert time.monotonic() < deadline, f"{pid} runs on"
+        time.sleep(0.02)
 
 
 def test_install_sh_has_an_unfinished_upgrade_recovered_before_anything_else(set_up) -> None:
@@ -1878,3 +1895,114 @@ def test_install_sh_has_an_unfinished_upgrade_recovered_before_anything_else(set
     assert logged(log)[0] == ["recover", second.id, previous]
     assert not (prefix / ".upgrades").exists() and not (prefix / "versions" / second.id).exists()
     assert os.readlink(prefix / "current") == previous  # A again: its environment stays.
+
+
+def test_install_sh_has_what_the_executor_started_ended_before_it_recovers(
+    set_up, tmp_path: Path
+) -> None:
+    """The executor killed while the process it started to create the transaction's environment
+    has written nothing yet: install.sh has B's own code recover the transaction, which ends
+    that process first. Let go after that, it writes nothing; install.sh then upgrades again."""
+    installation, first, second, log, run, start = set_up
+    prefix, pause = installation.prefix, tmp_path / "pause"
+    previous, before = os.readlink(prefix / "current"), sorted(prefix.rglob("*"))
+    started = start(second.package, UPGRADE_PAUSE=str(pause), UPGRADE_PAUSE_AT="create")
+    ready = Path(f"{pause}.ready")
+    while not ready.is_file() or len(ready.read_text().split()) < 2:
+        assert started.poll() is None, started.communicate()
+        time.sleep(0.02)
+    executing, creating = map(int, ready.read_text().split())
+    os.kill(executing, signal.SIGKILL)
+    started.wait(timeout=60)  # Its output, inherited, is held open by whatever runs on.
+    try:
+        assert not running(creating)  # Ended by the recovery, before it removed anything.
+    finally:
+        Path(f"{pause}.go").touch()  # Let go: what runs on writes now.
+    ended(creating)
+    out, err = started.communicate(timeout=60)
+    assert started.returncode == 1, err
+    assert f"executor ended (exit {128 + signal.SIGKILL}); what it left is recovered" in err, err
+    assert logged(log)[-1] == ["recover", second.id, previous]
+    assert os.readlink(prefix / "current") == previous
+    assert sorted(prefix.rglob("*")) == before
+
+    again = run(second.package)
+    assert again.returncode == 0, again.stderr
+    assert (prefix / os.readlink(prefix / "current") / "bin/alphaavatar").is_file()
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "preparing",
+        "killed before its record",
+        "killed after its record",
+        "killed after its record, its recovery failing",
+    ],
+)
+def test_install_sh_keeps_the_base_it_unpacked_its_own_until_a_record_holds_it(
+    set_up, ending: str
+) -> None:
+    """The handover not made, or the executor ended before it recorded the transaction:
+    install.sh removes the base it unpacked. Recorded, the recovery removes it, and one that
+    fails leaves it to the record, which the next run recovers. Then B installs, its base
+    kept under its environment."""
+    installation, first, second, log, run, _ = set_up
+    prefix = installation.prefix
+    previous, before = os.readlink(prefix / "current"), sorted(prefix.rglob("*"))
+    base = prefix / "versions" / second.id
+    if ending == "preparing":  # Its Python fails as install.sh makes the transaction's ID.
+        failed = run(second.package, UPGRADE_PYTHON_FAILS="uuid")
+    else:
+        failed = run(second.package, UPGRADE_FAULT=ending)
+    assert failed.returncode != 0
+    said = failed.stderr.replace("\n      ", " ")
+    expected = {
+        "preparing": "Not installed (exit 1)",
+        "killed before its record": "executor was ended by SIGKILL; it had taken nothing over",
+        "killed after its record": "what it left is recovered",
+        "killed after its record, its recovery failing": "and its recovery failed;",
+    }[ending]
+    assert expected in said, said
+    assert os.readlink(prefix / "current") == previous
+    if ending.endswith("failing"):
+        assert base.is_dir() and list((prefix / ".upgrades").glob("*.json"))
+    else:
+        assert sorted(prefix.rglob("*")) == before
+
+    again = run(second.package)
+    assert again.returncode == 0, again.stderr
+    assert base.is_dir() and not (prefix / ".upgrades").exists()
+
+
+@pytest.mark.parametrize("given", ["relative", "url"])
+def test_the_executor_takes_the_wheels_beside_the_package_however_install_sh_was_given_it(
+    set_up, given: str
+) -> None:
+    """A package file named from where install.sh runs, or a URL: the executor, which runs from
+    /, gets the wheels beside it."""
+    installation, first, second, log, run, _ = set_up
+    prefix, asked = installation.prefix, []
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            asked.append(self.path)
+
+    if given == "relative":
+        done = run(second.package.name, cwd=second.package.parent)
+    else:
+        server = http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), functools.partial(Handler, directory=str(second.directory))
+        )
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            done = run(f"http://127.0.0.1:{server.server_port}/{second.package.name}")
+        finally:
+            server.shutdown()
+            server.server_close()
+        assert "/host-1.0-py3-none-any.whl" in asked
+    assert done.returncode == 0, done.stderr
+    now = os.readlink(prefix / "current")
+    assert json.loads((prefix / now / "share/alphaavatar/plan.json").read_text())["base"] == (
+        second.id
+    )

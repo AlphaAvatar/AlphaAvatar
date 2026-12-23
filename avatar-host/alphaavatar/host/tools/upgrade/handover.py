@@ -31,6 +31,10 @@ The executor records its transaction (``Transaction``) before it changes anythin
 thing it makes before it appears; it removes the record once it has switched or rolled back,
 as its last step. A record left while nobody holds the lock is a transaction whose executor is
 gone: whoever takes the lock next has the target's own code recover it before anything else.
+Each process the executor starts holds the transaction's ID in its environment (``MEMBER``),
+and so does each they start: whatever ends the executor, nothing of the transaction is removed
+until none of them runs on. Until the transaction is recorded, the base the installer unpacked
+for it is the installer's own.
 """
 
 from __future__ import annotations
@@ -44,7 +48,9 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import suppress
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from alphaavatar.host.tools.setup.environment import SIGNALS, SetupError
@@ -53,11 +59,12 @@ from .schemas import Recovery, Transaction
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from pathlib import Path
 
 HANDOVER = 1  # This contract's revision: what a manifest's ``handover`` declares.
 TRANSACTIONS = ".upgrades"  # <prefix>/.upgrades/<transaction>.json
+MEMBER = "ALPHAAVATAR_UPGRADE_TRANSACTION"  # Held by each process an executor starts.
 _TRANSACTION = re.compile(r"[0-9a-f]{32}")
+_ENDING = 30.0  # Seconds the transaction's processes, killed, are given to be gone.
 
 
 def lock_handed(prefix: Path, descriptor: int) -> None:
@@ -137,6 +144,44 @@ def transactions(prefix: Path) -> list[Transaction]:
     return [read_transaction(prefix, path.stem) for path in found if path.is_file()]
 
 
+"""The transaction's processes"""
+
+
+def _killed(pid: int, marker: bytes) -> bool:
+    """SIGKILL to ``pid`` if it is a process whose environment holds ``marker``, sent the moment
+    after that is read: whether one was sent."""
+    try:
+        if marker not in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+            return False  # Another's, or ending: its memory, and so its environment, is gone.
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        return False  # Gone, or another user's.
+    return True
+
+
+def end_processes(transaction: str) -> None:
+    """None of the transaction's processes runs on: each still running is killed, then waited
+    for until none is left, however it was started and whichever process it now belongs to.
+    One that does not end stops this run, which then removes nothing of the transaction."""
+    marker = f"{MEMBER}={transaction}".encode()
+    deadline = time.monotonic() + _ENDING
+    while True:
+        try:
+            running = [int(entry.name) for entry in os.scandir("/proc") if entry.name.isdigit()]
+        except OSError:
+            raise SetupError(
+                "/proc cannot be read: whether processes of the upgrade still run is not known"
+            ) from None
+        if not (left := [pid for pid in running if pid != os.getpid() and _killed(pid, marker)]):
+            return
+        if time.monotonic() > deadline:
+            raise SetupError(
+                f"Processes of the upgrade do not end ({', '.join(map(str, left))}); "
+                "nothing of it is removed while they run"
+            )
+        time.sleep(0.05)
+
+
 """Running the target's executor"""
 
 
@@ -152,32 +197,50 @@ def run_executor(
     base: Path, action: str, document: Mapping[str, Any], lock: int, environ: Mapping[str, str]
 ) -> int:
     """``<base>/bin/alphaavatar upgrade --<action> FD``, the lock and the document inherited,
-    from /: its exit status, negative for the signal that ended it. While it runs, a signal this
-    process receives goes on to it, and nothing here acts on it: a Ctrl-C, which reaches both,
-    the executor takes once."""
+    from /: its exit status, negative for the signal that ended it. Once it has started, this
+    returns only when it has ended. From before it starts, a signal this process receives goes
+    on to it, and nothing here acts on it: one that comes first is passed on once it runs; a
+    Ctrl-C, which reaches both, it takes once. Never started, signals received meanwhile act
+    here as they would have."""
     sys.stdout.flush()
     sys.stderr.flush()
-    reading = _document(document)
-    try:
-        process = subprocess.Popen(
-            [base / "bin" / "alphaavatar", "upgrade", f"--{action}", str(reading)],
-            cwd="/",
-            env=dict(environ),
-            pass_fds=(lock, reading),
-        )
-    finally:
-        os.close(reading)
+    process: subprocess.Popen | None = None
+    pending: list[int] = []
 
     def passed(signum: int, frame: object) -> None:
+        if process is None:
+            pending.append(signum)
+            return
         with suppress(ProcessLookupError):
             process.send_signal(signum)
 
     handlers = {signum: signal.signal(signum, passed) for signum in SIGNALS}
     try:
+        try:
+            reading = _document(document)
+            try:
+                process = subprocess.Popen(
+                    [base / "bin" / "alphaavatar", "upgrade", f"--{action}", str(reading)],
+                    cwd="/",
+                    env=dict(environ),
+                    pass_fds=(lock, reading),
+                )
+            finally:
+                os.close(reading)
+        except OSError as error:
+            reason = error.strerror or type(error).__name__
+            raise SetupError(f"{base / 'bin' / 'alphaavatar'} does not start: {reason}") from None
+
+        for signum in dict.fromkeys(pending):
+            with suppress(ProcessLookupError):
+                process.send_signal(signum)
         return process.wait()
     finally:
         for signum, handler in handlers.items():
             signal.signal(signum, handler)
+        if process is None:
+            for signum in dict.fromkeys(pending):
+                signal.raise_signal(signum)
 
 
 def received(descriptor: int) -> Any:

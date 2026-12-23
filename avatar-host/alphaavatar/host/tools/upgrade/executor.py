@@ -22,7 +22,8 @@ its own commands and switches current once; a bare base current gives way to its
 After a failure, current is as it was, and the executor's last step removes what the
 transaction made, this build's base last, then its record. A transaction an executor left
 unfinished is recovered by the same code, from where current points: switched, and running the
-target, it is done; otherwise current goes back, and what the transaction made goes.
+target, it is done; otherwise current goes back, and what the transaction made goes, once no
+process the executor started runs on.
 """
 
 from __future__ import annotations
@@ -59,7 +60,14 @@ from alphaavatar.host.tools.setup.environment import (
 )
 from alphaavatar.host.tools.setup.plan import PlanError, plan_install, plan_upper
 
-from .handover import HANDOVER, drop_transaction, lock_handed, read_transaction, write_transaction
+from .handover import (
+    HANDOVER,
+    drop_transaction,
+    end_processes,
+    lock_handed,
+    read_transaction,
+    write_transaction,
+)
 from .schemas import Transaction, Upgraded
 from .upgrade import reports
 
@@ -71,7 +79,7 @@ if TYPE_CHECKING:
 
     from .schemas import Handover, Recovery
 
-FIX = "Fix what it names, then run `alphaavatar upgrade` again"
+FIX = "Fix what it names, then run the same install or upgrade command again"
 
 
 def _requirements(
@@ -318,7 +326,8 @@ def carry_out(
 
 def finish(installation: Installation, transaction: str) -> None:
     """After a failure or a stop, the executor's last step: what its transaction made and
-    current does not use goes, this build's base last, then its record. Without a record the
+    current does not use goes, this build's base last, then its record. Every command it ran
+    has ended: waited for, or killed and waited for when a stop came. Without a record the
     transaction never began, and there is nothing of it to remove."""
     try:
         record = read_transaction(installation.prefix, transaction)
@@ -329,8 +338,9 @@ def finish(installation: Installation, transaction: str) -> None:
 
 def recover(installation: Installation, recovery: Recovery, environ: Mapping[str, str]) -> str:
     """A transaction an executor of this build left, recovered under the lock the installer
-    hands over: switched, and current running this build, it is done; otherwise current goes
-    back to where it pointed, and what the transaction made goes. What happened, said."""
+    hands over, once none of the processes its executor started runs on: switched, and current
+    running this build, it is done; otherwise current goes back to where it pointed, and what
+    the transaction made goes. What happened, said."""
     prefix = installation.prefix
     if recovery.prefix.resolve() != prefix.resolve():
         raise SetupError(f"The recovery was handed over for {recovery.prefix}, not {prefix}")
@@ -343,6 +353,8 @@ def recover(installation: Installation, recovery: Recovery, environ: Mapping[str
             f"AlphaAvatar {installation.manifest['id']}'s"
         )
 
+    # The executor is gone, its lock free: what it started, writing still, is ended first.
+    end_processes(record.id)
     # Under the lock, every setup stage is a stopped run's: the executor's among them.
     remove_stages(prefix / "envs", SETUP_STAGE)
     now = _link(prefix)

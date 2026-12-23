@@ -94,7 +94,7 @@ class Handover:
     unpacked: bool  # The caller unpacked the target's base for this upgrade: it goes if it fails.
     home: Path  # The application home, whose settings and credentials the executor reads.
     current: str | None  # current's link as it was handed over: versions/... or envs/....
-    artifacts: str | None  # Where the target's own wheels are (--artifacts or beside its file).
+    artifacts: str | None  # Where the target's own wheels are: a URL, or a directory from /.
     release: str | None  # The target's release, whose assets hold them otherwise.
     step: int  # The number the executor's first step is shown with.
     result: Path  # Where the executor writes what current runs once it has switched.
@@ -124,6 +124,11 @@ class Handover:
             },
             "an upgrade handed over",
         )
+        if (artifacts := found["artifacts"]) is not None and not (
+            Sources(artifacts).remote or Path(artifacts).is_absolute()
+        ):
+            # The executor runs from /: a directory named from elsewhere is not the one meant.
+            raise SetupError(f"Not an upgrade handed over: artifacts {artifacts} is not absolute")
         paths = {key: Path(found[key]) for key in ("prefix", "home", "result")}
         return cls(**(found | paths))
 

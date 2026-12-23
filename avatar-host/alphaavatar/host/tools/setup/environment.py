@@ -207,9 +207,21 @@ class Sources:
         says; a build that is not a release publishes them nowhere."""
         return self.location is not None or self.release is not None
 
+    @property
+    def remote(self) -> bool:
+        """Whether the location is a URL rather than a directory."""
+        return self.location is not None and "://" in self.location
+
+    def absolute(self) -> Sources:
+        """The same sources for a process that runs elsewhere: a directory named from /, as
+        this process's working directory reaches it; a URL as it is."""
+        if self.location is None or self.remote:
+            return self
+        return Sources(str(Path(self.location).absolute()), self.release)
+
     def candidates(self, artifact: Artifact) -> list[str | Path]:
         found: list[str | Path] = []
-        remote = self.location is not None and "://" in self.location
+        remote = self.remote
         if self.location is not None and not remote:
             found.append(Path(self.location) / artifact.file)
         if artifact.url is not None:

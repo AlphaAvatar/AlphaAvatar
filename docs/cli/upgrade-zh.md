@@ -18,7 +18,7 @@ alphaavatar upgrade --file ./alphaavatar-0.6.9-<commit>-linux-x86_64.tar.gz   # 
 | `--version X.Y.Z` | 使用该发布版本，而不是最新版本 |
 | `--file PACKAGE` | 已下载的包，例如某个提交的 CI 构建；其 SHA-256 取自 `--sha256` 或其旁边的 `PACKAGE.sha256` |
 | `--sha256 HEX` | 包的 SHA-256，代替其旁边的 `.sha256` 文件 |
-| `--artifacts DIR\|URL` | 目标构建自身 wheel 所在的位置；CI 构建默认在 `--file` 旁边，发布版本默认在该发布中 |
+| `--artifacts DIR\|URL` | 目标构建自身 wheel 所在的位置：相对于运行 `upgrade` 的目录的路径，或 URL；CI 构建默认在 `--file` 旁边，发布版本默认在该发布中 |
 
 升级前停止 `alphaavatar start`，升级后再重新启动。
 
@@ -92,7 +92,7 @@ FAIL  Upgrade failed; AlphaAvatar 0.6.9-0600b13e01d0 stays current
         caused by: ValidationError
           fields: acceptance_marker
           at pydantic.main:705 in model_validate
-      Fix what it names, then run `alphaavatar upgrade` again
+      Fix what it names, then run the same install or upgrade command again
 ```
 
 目标构建不接受的 bundle 会在规划或检查时失败；修正 bundle（或它读取的凭据）后再次升级。
@@ -117,21 +117,28 @@ FAIL  Upgrade failed; AlphaAvatar 0.6.9-0600b13e01d0 stays current
 | `unpacked` | 目标构建的基础包是否由安装程序为本次升级解包 |
 | `home` | 目标构建读取其设置和已存储凭据的应用主目录 |
 | `current` | 交接时 `current` 指向的位置 |
-| `artifacts`、`release` | 目标构建自己的 wheel 所在位置：`--artifacts` 或 `--file` 的旁边，或者它的发布 |
+| `artifacts`、`release` | 目标构建自己的 wheel 所在位置：URL，或从 `/` 起的目录（`--artifacts` 按 `upgrade` 运行时所在目录转成的绝对路径，或 `--file` 的旁边），或者它的发布 |
 | `step` | 执行器第一步显示的编号 |
 | `result` | 执行器切换后写入 `current` 运行内容的文件 |
 
 其中没有凭据，argv 中也没有任何交接内容：执行器读取继承的环境变量（`upgrade` 读到的 `.env` 值也放在其中，代替再次读取文件），并自行读取已存储的凭据。
 动手之前，执行器先对照安装核对交接文档：描述符正是该 prefix 的锁且已被持有，执行器从目标构建的基础包运行，`current` 仍指向交接时的位置，应用主目录与文档一致。
-没有持有本 prefix 锁的文档会被拒绝，因此 `--continue` 不能用来绕过锁。
+没有持有本 prefix 锁的文档会被拒绝，因此 `--continue` 不能用来绕过锁；wheel 目录写成相对路径的文档同样会被拒绝，因为执行器从 `/` 运行，会读到别处。
 
 执行器在做任何更改之前，把事务记录到 `<prefix>/.upgrades/<transaction>.json`：源构建和目标构建、`current` 原来的指向，以及它创建的每个目录，每个都在目录出现之前写入。
 切换完成，或者在失败或被中止后回滚完毕，它删除这份记录，作为最后一步；失败时，本次升级解包的基础包在事务的环境之后最后删除。
 无人持有锁时仍留下的记录，表示其执行器已不在：下一次 `install.sh`、`setup`、`upgrade` 或 `cleanup` 会先让目标构建自己的代码恢复它（`upgrade --recover FD`），再做其他事：已经切换且运行的是目标构建，就算完成；否则 `current` 切回原来的指向，事务创建的内容被删除。
 目标构建的基础包已不存在的记录，没有留下可以完成的内容。
 
+执行器启动的每个进程（例如创建新环境的进程），以及这些进程再启动的进程，环境变量中都带有事务 ID（`ALPHAAVATAR_UPGRADE_TRANSACTION`）。
+执行器被信号结束时，这些进程可能仍在运行：恢复在删除或切换任何内容之前，先结束其中仍在运行的每一个（无论它现在归属哪个父进程），并等到一个也不剩。
+有进程无法结束时，恢复停止，不删除任何内容，记录保留给下一次恢复。
+
+执行器记录事务之前，安装程序解包的基础包仍归安装程序负责：交接文档无法生成、执行器没有启动，或执行器在记录写入前结束，安装程序都会在执行器结束后删除这个基础包。
+记录写入后，基础包由记录负责：由事务的回滚或恢复删除；恢复失败、记录保留时，基础包也一并保留。
+
 Ctrl+C 会同时到达两个进程：执行器只停止一次，回滚并说明，`upgrade` 以同样的方式结束。
-只发给 `upgrade` 的信号，由它转给执行器。
+只发给 `upgrade` 的信号，由它转给执行器；执行器正在启动时到达的信号，在执行器运行后立即转交。
 执行器被无法处理的信号结束时，`upgrade` 让目标构建的代码恢复其事务，然后以失败结束。
 `upgrade` 被这样的信号结束时，执行器独自继续，锁由它自己持有，最终完成或回滚。
 

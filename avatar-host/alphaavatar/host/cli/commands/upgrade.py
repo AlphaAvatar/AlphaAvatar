@@ -253,7 +253,7 @@ def carried_out(installation, descriptor: int) -> int:
     from alphaavatar.host.tools.setup.environment import SetupError
     from alphaavatar.host.tools.setup.plan import PlanError
     from alphaavatar.host.tools.upgrade.executor import carry_out, finish
-    from alphaavatar.host.tools.upgrade.handover import received
+    from alphaavatar.host.tools.upgrade.handover import MEMBER, received
     from alphaavatar.host.tools.upgrade.schemas import Handover
 
     out, errors = Report(), Report(sys.stderr)
@@ -277,6 +277,9 @@ def carried_out(installation, descriptor: int) -> int:
     succeeded = False
     try:
         handover = Handover.read(received(descriptor))
+        # Each process this one starts is the transaction's: nothing of it is removed while
+        # one runs on, whatever ends this process.
+        os.environ[MEMBER] = handover.transaction
         file = load_env_file()  # Or the values the installer read, as it hands them over.
         result = carry_out(
             installation,

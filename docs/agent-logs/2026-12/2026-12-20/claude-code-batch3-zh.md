@@ -1542,3 +1542,122 @@ alphaavatar upgrade --file /srv/<目标>/alphaavatar-<id>-linux-x86_64.tar.gz
 **Roadmap。** v0.7.0 新增 `CFG-05`「升级由目标版本执行，配置迁移由所属模块声明」，中英同步，状态 `in-progress`。说明里写明单元 1 已在源码中，未完成的是单元 1 的复审、对应提交的 CI 和单元 2。CFG-04 的未完成项按事实改为：4f2b993c 的复审没有新问题，CI 中 iOS 未运行、不计为通过。
 
 **下一步。** 停在 review。复审通过、对应提交的 CI 核对完后，再开始单元 2。
+
+### 18.18 c124a59b 复审：三个 P2 与失败提示（2026-12-23 至 2026-12-24）
+
+用户把 §18.17 提交为 c124a59b。复审发现三个 P2，并要求把失败提示一并改掉；单元 1 未通过，单元 2 不开始，App 和设计不动。改动未提交，停在 review。
+
+**c124a59b 的 CI。**
+- Linux package、Docs site 通过。
+- Quality 失败：install 作业 1 failed、1776 passed。失败的是 `test_install_sh_stopped_while_the_executor_works[installer-kill]`：测试先判断 `/proc/<pid>` 存在，再读 `status`，进程恰好在两步之间退出，抛出 `ProcessLookupError`。这是我写的测试里的竞态，不是产品行为；已改为读不到即视为已结束（`running()`/`ended()`），与 test_upgrade 里的 `_state` 一致。
+- macOS package 和 iOS App：「The job was not acquired by Runner of type hosted even after multiple attempts」，15:04 UTC 被取消，没有运行，不计为通过。
+
+**P2-1：执行器被强制结束后，它启动的写盘进程仍可能继续。**
+- 原因：恢复只等执行器退出。执行器用 `subprocess.run` 启动的进程（例如创建 `envs/<plan>` 的 `python -m venv`）在执行器被 SIGKILL 后成为孤儿继续运行；恢复删掉环境、base 和记录并释放锁后，它重新建出没有 setup 标记的目录，下一次升级报「exists and is not setup's; left as it is」。
+- 修复：事务的进程有明确的归属。
+  - 执行器（`upgrade --continue`）读到交接文档后，把事务 ID 放进自己的环境变量 `ALPHAAVATAR_UPGRADE_TRANSACTION`，它启动的每个进程以及这些进程再启动的进程都继承这个变量，与父进程是谁无关。
+  - 目标版本的 `recover()` 在删除或切换任何内容之前先调用 `end_processes()`：扫描 `/proc`，向环境中带有该事务 ID 的每个进程（自身除外）发 SIGKILL，并等到一个也不剩。已成僵尸或正在退出的进程，`environ` 已为空，不再算数。30 秒内仍有进程未结束时，恢复失败，什么都不删，记录保留给下一次。
+  - CLI 的安装程序、install.sh 和下一个拿到锁的运行，都是通过目标版本的 `--recover` 恢复，所以三种入口都先结束这些进程。
+  - 执行器自己的 `finish()` 不需要这一步：它运行的每个命令都已被等待；收到停止信号时，`subprocess.run` 会先杀掉子进程再等待它。最初我也在 `finish()` 里加了这一步，但没有任何测试能触及它，已撤掉。
+  - 按 PID 发信号的时机紧接在读取 `environ` 之后。原本想用 pidfd 排除 PID 复用，但本机 venv 的 Python 和安装包自带的 Python 3.13 都没有 `os.pidfd_open`，所以不用。
+- 只让子进程继承锁 FD 不够：安装程序自己也持有同一个锁，锁的状态说明不了子进程是否还在。
+
+**P2-2：相对路径的 `--artifacts` 在交接后失效。**
+- 原因：`upgrade.py` 把 `sources.location` 原样写进交接文档，执行器从 `/` 启动，`./dist` 被当作 `/dist`。
+- 修复：`Sources.absolute()`：目录按调用者当前目录转为绝对路径，URL 保持原样（判断沿用 `Sources.remote`，即原来 `"://"` 的规则）。`upgrade.py` 在交接边界调用它。目标版本的 `Handover.read` 拒绝相对目录：「Not an upgrade handed over: artifacts … is not absolute」。install.sh 原本就从 `--file` 的目录用 `pwd -P` 得到绝对路径，URL 取包所在的目录，不需要改。
+
+**P2-3：目标建立事务之前，源程序就放弃了新 base 的清理责任。**
+- 原因：`upgrade.py` 在执行器启动前就把 `fresh` 置空；install.sh 在生成事务 ID 和交接文档之前就清空 `fresh`。交接准备失败、执行器启动失败、执行器在写入记录前退出时，原 current 不变，但新 base 留下，也没有记录负责它。
+- 修复：
+  - 源侧一直对它解包的 base 负责，直到执行器结束；结束后看事务记录：记录在，交给目标版本恢复，恢复失败时 base 随记录保留；记录不在且 current 没用它，源侧删除。`upgrade.py` 和 install.sh（`used()` 本来就把未完成记录引用的 base 视为在用）都按这个规则处理。
+  - `run_executor` 在启动执行器之前就装好转发信号的处理函数：执行器还不存在时到达的信号，先记下，执行器一启动就转给它；执行器根本没启动时，信号恢复原处理后照常作用于本进程。启动成功后，只在执行器结束后返回。管道或 `Popen` 的 `OSError` 改为 SetupError「… does not start: …」。
+  - install.sh 同样在启动执行器之前设好转发，并用 `pending` 记下先到的信号。cleanup 先确认 base 仍在再移走（执行器的回滚可能已经删掉它）。执行器被它不处理的信号（INT/TERM/HUP 以外）结束且没有留下记录时，install.sh 说明「executor was ended by SIGKILL; it had taken nothing over」，不再无声退出。
+  - CLI 被信号结束、没有记录时说「it had taken nothing over」；有记录时仍是「what it left is recovered」。
+
+**失败提示。** `FIX` 改为「Fix what it names, then run the same install or upgrade command again」，不再把从 install.sh 进入的用户引向 `alphaavatar upgrade`，也不给出可能丢失参数的具体命令。升级指南中英两版的示例同步。
+
+**测试。**
+- 替身构建：
+  - `UPGRADE_PAUSE_AT=create`：执行器创建 `envs/<plan>` 的 Python 进程已经运行，在写任何内容之前等待，`.ready` 里依次写执行器和它自己的 PID。最初用 shell 包一层再 `exec` Python，但 base 被删后 `exec` 失败，复现不出评审描述的链路，于是改成等待发生在 Python 进程内部。
+  - 故障「killed before/after its record」「…, its recovery failing」。
+  - `UPGRADE_PYTHON_FAILS`：安装包自带的 Python 在参数中出现指定字符串时失败，用来让 install.sh 生成事务 ID 的那一步失败。
+- 新增回归（test_upgrade）：
+  - 执行器单独被杀，以及执行器和安装程序都被杀（由下一个拿锁的运行恢复）：恢复结束时创建进程已结束；放行后不再写入；没有记录；锁空闲；同一目标再次升级成功。
+  - `--artifacts` 为相对目录、绝对目录、URL（本机回环），升级都成功。
+  - `Handover.read` 拒绝相对目录，接受绝对目录和 URL。
+  - base 的归属：交接文档的管道创建失败（EMFILE）、启动失败（EAGAIN）、记录前被杀、记录后被杀、记录后被杀且恢复失败（base 和记录保留，下一个拿锁的运行恢复）；每种之后同一目标都能再次升级，base 保留在 current 之下。
+  - 执行器正在启动时到达的 Ctrl-C：启动成功时转给执行器，`upgrade` 等它结束后才处理 base；没有启动时作用于 `upgrade` 自身；两种情况安装都不变。
+  - 不肯结束的事务进程：恢复失败，什么都不删。
+- 新增回归（test_install_script）：执行器被杀时创建进程仍在等待，install.sh 的恢复先结束它，之后再运行 install.sh 成功；base 的归属（交接信息生成失败、记录前被杀、记录后被杀、恢复失败），每种之后再运行都成功；install.sh 以相对 `--file` 和 `--url` 交接时，执行器拿到包旁边的 wheel。交接失败的测试补了一条断言：stderr 只有执行器的报告，不能有 `mv: cannot stat`。
+- **修复前证据**：
+  - 新测试在 c124a59b 的产品代码上（测试和替身用新的）：10 个失败、8 个通过。
+    - 两种杀法下，恢复之后创建进程仍是 `S (sleeping)`。
+    - 相对 `--artifacts` 下执行器报错。
+    - `Handover.read` 没有拒绝相对目录。
+    - 管道失败、启动失败、记录前被杀时，异常信息与预期不同，且 base 留下。
+    - install.sh 在生成事务 ID 失败、执行器在记录前被杀时，base 留下。
+  - 通过的 8 个属于覆盖性用例，修复前就通过：绝对目录、URL、记录后被杀、恢复失败，以及 install.sh 的相对路径和 URL。
+  - 同一份 c124a59b 代码上的完整链路（scratchpad 里的脚本，替身构建）：恢复后创建进程仍是 `S (sleeping)`；放行后 `envs/<plan>` 重新出现且没有标记；再升级报「… exists and is not setup's; left as it is」。相对 `--artifacts ci` 报「Cannot get alpha-1.0-py3-none-any.whl: ci/…: No such file or directory」，绝对路径成功。管道失败、启动失败、记录前被杀三种情况下 B 的 base 都留下，没有记录。
+- **变异**：17 项全部被拦下。第 11 项让测试卡住，靠 300 秒超时判定。
+  1. 恢复不结束进程；
+  2. `recover` 跳过这一步；
+  3. 执行器不标记进程；
+  4. 不转绝对路径；
+  5. 目标版本接受相对目录；
+  6. 记录还在时也删除 base；
+  7. 启动执行器前放弃 base；
+  8. 执行器启动前到达的信号被丢掉；
+  9. 执行器没启动时信号被丢掉；
+  10. 启动失败不转换为 SetupError；
+  11. 不肯结束的进程无限等待；
+  12. 不区分「nothing over」；
+  13. install.sh 交接前清空 `fresh`；
+  14. install.sh 移走已不存在的 base；
+  15. install.sh 对信号致死不说明；
+  16. install.sh 不把包所在目录转为绝对路径；
+  17. install.sh 的 `used()` 不看记录。
+
+**真实包验证。**
+- 构建：用本轮的工作树构建 A3 `0.6.9-c124a59b3090-dirty.20261223161045` 和 B3 `0.6.9-c124a59b3090-dirty.20261223161157`，manifest 都是 `handover: 1`，包里都有 `end_processes`。
+- 环境：每个 bwrap 沙箱都装 A3，人脸关闭时 setup `reference`，再在 profile 里打开人脸。
+- 观察脚本每 1 ms 扫一次 `/proc`。它要么在执行器出现时立即 SIGKILL，要么在真实的 `python -m venv … envs/<plan>` 出现时 SIGSTOP 它，再 SIGKILL 执行器。安装包本身不做任何改动。
+
+| 场景 | 结果 |
+| --- | --- |
+| R1 CLI，执行器一出现就 SIGKILL（此前没有记录） | 「executor was ended by signal 9; it had taken nothing over」，退出码 1；B3 的 base 由源侧删除；状态不变（current、命令、prefix 条目、应用目录摘要）；锁空闲 |
+| R2 CLI，SIGSTOP 正在创建 `envs/4512431d68ceb32a` 的进程（目录里只有 `.alphaavatar-setup`），再 SIGKILL 执行器 | B3 的 `--recover`：「rolled back」；命令结束时创建进程已不存在，没有可放行的进程；环境、B3 的 base 和记录都已删除；状态不变；锁空闲 |
+| R3 CLI，在 `/srv` 下运行 `upgrade --file B/… --artifacts B` | 退出码 0；current 指向 B3 之上的 `envs/4512431d68ceb32a`，219 个包，含 `persona[face]`，没有记录；B3 自己的 wheel（不是发布版本，只能从 `/srv/B` 取）已安装，说明相对路径以绝对路径交给了执行器；`--version` 为 0.6.9，`config check reference` 通过，`doctor reference --no-metrics` 9 项通过、6 项跳过 |
+| I1 B3 的 install.sh，执行器一出现就 SIGKILL | 「executor was ended by SIGKILL; it had taken nothing over」，退出码 1；install.sh 解包的 B3 base 已删除；状态不变；锁空闲 |
+| I2 B3 的 install.sh，SIGSTOP 创建进程后 SIGKILL 执行器 | install.sh 启动 B3 的 `--recover`：「rolled back」，然后「executor ended (exit 137); what it left is recovered」；创建进程已不存在；状态不变；锁空闲 |
+| I3 在 `/srv/B` 下运行 `bash install.sh --file ./… --non-interactive` | 退出码 0；03 Plan、04 Install（219 个包）、05 Validate PASS · 8 runners 由 B3 的执行器完成，06 PATH；current 指向 B3 之上的环境，B3 的 base 保留；`config check reference` 通过 |
+
+- 交接准备失败、启动失败、恢复失败这三种情况，只用替身构建验证过，没有在真实安装包上注入。
+- install.sh 下执行器被信号结束时，bash 会自己打印一行作业状态（「line 540: … Killed …」）。这是 bash 对后台作业的通知，c124a59b 也有，这次没有改。
+
+**验证（本地）。**
+- 离线全量测试：1797 个通过，1 个失败。失败的是 `avatar-plugins-voice/tests/test_openai_segment.py::test_the_final_goes_out_once_and_the_bodys_rest_never_holds_the_next_segment[stall]` 的时间断言（`queue_ms < answered + tail + 150 ms`）。这次运行时，两个安装包的构建和两个沙箱的 setup 正在同时进行；该测试单独重跑 3 次（每次 6 个用例）都通过，本轮也没有改动 avatar-plugins。
+- 改动直接相关的测试：test_upgrade 59 个、install.sh 交接部分 16 个，单独运行和在全量测试中都通过。
+- ruff check 和 format（993 个文件）、`git diff --check`、`uv lock --check`、工作区检查（16 个成员）、版本检查都通过；`bash -n` 检查了 install.sh 和 build.sh；check_docs 108 份，0 问题；没有残留的 `__pycache__`。
+- 文档站：用本地克隆构建，站点测试 76 个通过、0 失败，check-export 858 个地址都可达；alphaavatar-docs 的目录没有改动。
+- 以上都是本地结果，不是 CI 结果。
+
+**已知但未改。**
+- 在 install.sh 下，后台作业的 SIGINT 处置是忽略。执行器在自己装好处理函数之前收到的 SIGINT（包括 pending 转发和进程组 Ctrl+C）会被忽略，升级继续进行。这个窗口在 c124a59b 里就有，只有 Python 启动的那一小段，没有改。
+- install.sh 在 `&` 与 `executor=$!` 之间收到信号时，会由 `pending` 处理。这一顺序没法用测试稳定触发，所以没有回归测试。
+
+**我的疏漏。**
+- c124a59b 的 Quality 失败来自我写的测试竞态（见上）。
+- 排查时发现机器上留着我前几次测试运行遗留的进程，都已按 PID 结束：
+  - 单元 1 开发期间（18:56）一次 install.sh 测试留下的 install.sh、执行器和 describe 进程，它们所在的 pytest 目录早已删除，进程一直卡在暂停点；
+  - 本轮最初几次修复前运行中，shell 版的暂停进程卡住了 6 个。原因是测试在超时前没有放行它们；现在测试在 `finally` 里放行，并改为等待进程而不是等待管道。
+- 真实包的 R3 把输出写到了沙箱里 `/srv` 的 tmpfs 上，日志丢失。结果是在沙箱外从安装状态读取的；I3 改用绝对路径。
+- 脚本最初没有设置替身需要的 `UPGRADE_LOG`/`UPGRADE_PREFIX`，卡在第一步；沙箱的系统 Python 是 3.6，观察脚本第一次因类型注解报错，没有执行任何操作。两次都修正后重跑。
+
+**未验证。**
+- 本轮修复对应提交的 GitHub CI，包括 macOS 和 iOS。
+- 上面三种只用替身验证的失败路径。
+- 真实服务上的 Doctor 运行时诊断和 LiveKit。
+
+**Roadmap。** CFG-05 保持 `in-progress`。说明里写明 c124a59b 复审的三个问题已在源码中修复、c124a59b 的 CI 未通过，未完成的是这些修复的复审、对应提交的 CI 和单元 2。中文 CFG-04 一处多余的「尚」字已删除。
+
+**下一步。** 停在 review。这三项的复审通过、对应提交的 CI 也通过后，才开始单元 2。

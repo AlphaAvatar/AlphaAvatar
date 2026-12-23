@@ -30,10 +30,14 @@ check refuse; ``UPGRADE_REFUSE=<bundle>`` makes the check refuse that bundle alo
 The base's ``upgrade --continue`` and ``--recover``, the handover to the build's executor, run
 AlphaAvatar's own CLI (``main``) as that build, its installation its own base, recording
 ``continue`` or ``recover`` first. ``UPGRADE_FAULT`` names a fault the executor meets
-(``FAULTS``); ``UPGRADE_RELEASES`` is where it finds releases. Given ``UPGRADE_PAUSE``, the description writes ``<path>.ready`` with the
-executor's process ID and waits until ``<path>.go`` exists: a point to signal the executor or
-its installer at, while the executor's transaction is under way; ``UPGRADE_PAUSE_AT=check``
-moves that point to the new environment's config check, once the environment is made.
+(``FAULTS``); ``UPGRADE_RELEASES`` is where it finds releases. Given ``UPGRADE_PAUSE``, the
+description writes ``<path>.ready`` with the executor's process ID and waits until
+``<path>.go`` exists: a point to signal the executor or its installer at, while the
+executor's transaction is under way; ``UPGRADE_PAUSE_AT=check`` moves that point to the new
+environment's config check, once the environment is made, and ``UPGRADE_PAUSE_AT=create`` into
+the process the executor starts to create that environment, before it writes anything: there
+``.ready`` holds the executor's ID, then that process's. ``UPGRADE_PYTHON_FAILS`` makes the
+package's Python fail any command naming it.
 """
 
 from __future__ import annotations
@@ -95,11 +99,13 @@ if os.environ.get("UPGRADE_LOG"):
         log.write(f"{{argv[1][2:]}} {id} {{current}}\\n")
 
 sys.path.insert(0, "{support}")
-from upgrade_samples import FAULTS
+from upgrade_samples import FAULTS, paused_creation
 from alphaavatar.host.cli.app import main
 from alphaavatar.host.tools.setup import environment
 
 FAULTS[os.environ.get("UPGRADE_FAULT", "")](base.parent.parent)
+if os.environ.get("UPGRADE_PAUSE_AT") == "create":
+    paused_creation(base.parent.parent)
 if releases := os.environ.get("UPGRADE_RELEASES"):
     environment.RELEASES = releases
 installation = environment.Installation(base.parent.parent, base)
@@ -139,7 +145,7 @@ request = json.load(sys.stdin)
 current = os.readlink(os.environ["UPGRADE_PREFIX"] + "/current")
 with open(os.environ["UPGRADE_LOG"], "a") as log:
     log.write(f"describe:{{request['bundle']}} {id} {{current}}\\n")
-if (pause := os.environ.get("UPGRADE_PAUSE")) and os.environ.get("UPGRADE_PAUSE_AT") != "check":
+if (pause := os.environ.get("UPGRADE_PAUSE")) and os.environ.get("UPGRADE_PAUSE_AT", "describe") == "describe":
     with open(pause + ".ready", "w") as ready:
         ready.write(str(os.getppid()))
     while not os.path.exists(pause + ".go"):
@@ -153,6 +159,26 @@ if code := os.environ.get("UPGRADE_REQUIRES"):
     found = [os.environ["UPGRADE_PYTHON"], "-c", code, json.dumps(request)]
     requires = json.loads(subprocess.run(found, capture_output=True, text=True, check=True).stdout)
 print(json.dumps({{"requires": requires}}))
+"""
+PYTHON = """\
+#!/bin/sh
+if [ -n "$UPGRADE_PYTHON_FAILS" ]; then
+  case "$*" in *"$UPGRADE_PYTHON_FAILS"*) exit 1 ;; esac
+fi
+exec "{python}" "$@"
+"""
+# The creation of an environment, its Python running already, waiting until it may go on: the
+# executor's ID and its own in .ready; then venv, as `-m venv` runs it.
+CREATING = """\
+import os, runpy, sys, time
+
+pause = os.environ["UPGRADE_PAUSE"]
+with open(pause + ".ready", "w") as ready:
+    ready.write(f"{os.getppid()} {os.getpid()}")
+while not os.path.exists(pause + ".go"):
+    time.sleep(0.02)
+sys.argv = ["venv", *sys.argv[1:]]
+runpy.run_module("venv", run_name="__main__", alter_sys=True)
 """
 
 
@@ -265,7 +291,7 @@ def build(
         _add(archive, f"{name}/share/alphaavatar/manifest.json", json.dumps(manifest, indent=2))
         _add(archive, f"{name}/share/alphaavatar/catalog.json", json.dumps(catalog))
         # The package's own Python, as relocatable as the real one: no link out of it.
-        python = f'#!/bin/sh\nexec "{sys._base_executable}" "$@"\n'
+        python = PYTHON.format(python=sys._base_executable)
         _add(archive, f"{name}/python/bin/python3", python, 0o755)
         executor = EXECUTOR.format(id=id, support=Path(__file__).parent)
         command = BASE.format(
@@ -383,6 +409,45 @@ def _stopped_removal(prefix: Path) -> None:
     shutil.rmtree = stopped_rmtree(INSTALL_MARK, OWNER)
 
 
+def _killed_at_record(after: bool, recovery_fails: bool = False):
+    """The executor killed by SIGKILL as it records its transaction, before the record is
+    written or just after; its recovery, given ``recovery_fails``, failing too."""
+
+    def fault(prefix: Path) -> None:
+        from alphaavatar.host.tools.upgrade import executor
+
+        write = executor.write_transaction
+
+        def killed(*args) -> None:
+            if after:
+                write(*args)
+            os.kill(os.getpid(), signal.SIGKILL)
+
+        def failing(*args) -> str:
+            raise SetupError("The recovery meets a fault")
+
+        executor.write_transaction = killed
+        if recovery_fails:
+            executor.recover = failing
+
+    return fault
+
+
+def paused_creation(prefix: Path) -> None:
+    """The transaction's environment, ``envs/<plan>``, created by the Python process the
+    executor starts, which waits before it writes anything (``CREATING``)."""
+    import subprocess
+
+    run = subprocess.run
+
+    def paused(command, *args, **kwargs):
+        if command[2:4] == ["-m", "venv"] and Path(command[-1]).parent == prefix / "envs":
+            command = [*command[:2], "-c", CREATING, *command[4:]]
+        return run(command, *args, **kwargs)
+
+    subprocess.run = paused
+
+
 # Faults the executor meets, by the name UPGRADE_FAULT gives, each applied before it runs.
 FAULTS = {
     "": lambda prefix: None,
@@ -392,4 +457,7 @@ FAULTS = {
     "rename in envs": _signalled("rename", "envs"),
     "mkdtemp in envs": _signalled("mkdtemp", "envs"),
     "stopped removal": _stopped_removal,
+    "killed before its record": _killed_at_record(after=False),
+    "killed after its record": _killed_at_record(after=True),
+    "killed after its record, its recovery failing": _killed_at_record(True, recovery_fails=True),
 }

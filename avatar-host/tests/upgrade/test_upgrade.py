@@ -21,6 +21,7 @@ partway is recovered by its own code."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import functools
 import http.server
@@ -51,7 +52,7 @@ from alphaavatar.host.tools.setup import environment
 from alphaavatar.host.tools.setup.environment import SetupError, Sources
 from alphaavatar.host.tools.setup.plan import plan_install
 from alphaavatar.host.tools.upgrade import executor, handover, upgrade
-from alphaavatar.host.tools.upgrade.schemas import Handover, Source, Upgraded
+from alphaavatar.host.tools.upgrade.schemas import Handover, Recovery, Source, Transaction, Upgraded
 from alphaavatar.host.tools.upgrade.upgrade import ExecutorEnded, package_file
 
 pytestmark = pytest.mark.skipif(
@@ -934,3 +935,237 @@ def _state(pid: int) -> str:
         return Path(f"/proc/{pid}/status").read_text().split("State:")[1].split("\n")[0]
     except (OSError, IndexError):
         return "zombie"
+
+
+def _ended(pid: int) -> None:
+    deadline = time.monotonic() + 60
+    while _state(pid) != "zombie":
+        assert time.monotonic() < deadline, f"{pid} runs on"
+        time.sleep(0.02)
+
+
+@pytest.mark.parametrize("whom", ["executor", "both"])
+def test_what_the_executor_started_has_ended_before_its_transaction_is_recovered(
+    builds, tmp_path: Path, whom: str
+) -> None:
+    """The transaction's environment is in place, and the process the executor started to
+    create it has written nothing yet, when the executor is killed, alone or with its
+    installer. The recovery, the installer's or the next to take the lock, ends that process
+    before it removes anything: once it is done, nothing of the transaction runs on, nothing
+    comes back where it removed, no record stays, the lock is free, and the same target
+    upgrades again."""
+    installation, first, second, run, log = builds
+    prefix, pause = installation.prefix, tmp_path / "pause"
+    previous, before = os.readlink(prefix / "current"), listing(prefix)
+    environ = dict(
+        os.environ,
+        UPGRADE_LOG=str(log),
+        UPGRADE_PREFIX=str(prefix),
+        UPGRADE_PAUSE=str(pause),
+        UPGRADE_PAUSE_AT="create",
+    )
+    command = [sys.executable, "-c", SOURCE, prefix, installation.base, second.package]
+    upgrading = subprocess.Popen(
+        command, env=environ, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    )
+    ready = Path(f"{pause}.ready")
+    while not ready.is_file() or len(ready.read_text().split()) < 2:
+        assert upgrading.poll() is None, upgrading.communicate()
+        time.sleep(0.02)
+    executing, creating = map(int, ready.read_text().split())
+    made = [path for path in (prefix / "envs").iterdir() if path.name[0] != "."]
+    assert len(made) == 2 and environment.marked(max(made, key=lambda path: path.stat().st_mtime))
+
+    if whom == "both":
+        os.kill(upgrading.pid, signal.SIGKILL)
+    os.kill(executing, signal.SIGKILL)
+    upgrading.wait(timeout=60)  # Its output, inherited, is held open by whatever runs on.
+    if whom == "both":
+        _ended(executing)
+        assert (prefix / handover.TRANSACTIONS).is_dir()
+        told = {"UPGRADE_LOG": str(log), "UPGRADE_PREFIX": str(prefix)}
+        with mock.patch.dict(os.environ, told), environment.locked(prefix):
+            pass  # The next to take the lock recovers it.
+    try:
+        assert _state(creating) == "zombie"  # Ended by the recovery, before it removed anything.
+    finally:
+        Path(f"{pause}.go").touch()  # Let go: what runs on writes now.
+    _ended(creating)
+    out, err = upgrading.communicate(timeout=60)
+    if whom == "both":
+        assert upgrading.returncode == -signal.SIGKILL
+    else:
+        assert upgrading.returncode == 1, err
+        assert f"ended by signal {signal.SIGKILL}; what it left is recovered" in err, err
+    assert commands(log)[-1] == ["recover", second.id, previous]
+    assert os.readlink(prefix / "current") == previous
+    assert not (prefix / handover.TRANSACTIONS).exists()
+    left = sorted(set(listing(prefix)) - set(before))
+    assert all(path.split("/")[1].startswith(".") for path in left), left
+    with environment.locked(prefix):
+        pass  # Free.
+
+    upgraded = run(package_file(second.package))
+    assert upgraded.current == second.id
+    assert (prefix / os.readlink(prefix / "current") / "bin/alphaavatar").is_file()
+
+
+@pytest.mark.parametrize("named", ["relative", "absolute", "url"])
+def test_the_artifacts_named_are_the_executors_wherever_it_runs(
+    builds, releases, tmp_path: Path, named: str
+) -> None:
+    """--artifacts as `upgrade` was given it: a directory named from where it runs, or a URL;
+    the executor, which runs from /, gets the same wheels."""
+    installation, first, second, run, log = builds
+    publish, asked, url = releases
+    wheels = tmp_path / "ci"
+    shutil.copytree(second.directory, wheels)
+    for path in second.directory.glob("*.whl"):
+        path.unlink()  # Nowhere else: not beside the package.
+    location = {
+        "relative": os.path.relpath(wheels, tmp_path),
+        "absolute": str(wheels),
+        "url": f"{url}/ci",
+    }[named]
+    if named == "url":
+        shutil.copytree(wheels, tmp_path / "github" / "ci")
+    with contextlib.chdir(tmp_path):
+        upgraded = run(package_file(second.package, artifacts=location))
+    assert upgraded.current == second.id
+    if named == "url":
+        assert "/ci/host-1.0-py3-none-any.whl" in asked
+
+
+def test_a_handover_naming_a_relative_directory_is_refused(tmp_path: Path) -> None:
+    """The executor runs from /: a directory named from elsewhere is not the one meant."""
+    given = Handover(
+        revision=handover.HANDOVER,
+        transaction="3" * 32,
+        prefix=tmp_path,
+        lock=9,
+        source="a",
+        target="b",
+        unpacked=False,
+        home=tmp_path,
+        current=None,
+        artifacts="ci",
+        release=None,
+        step=2,
+        result=tmp_path / "result.json",
+    ).document()
+    with pytest.raises(SetupError, match="artifacts ci is not absolute"):
+        Handover.read(given)
+    for artifacts in (str(tmp_path / "ci"), "http://127.0.0.1/ci"):
+        assert Handover.read(given | {"artifacts": artifacts}).artifacts == artifacts
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "preparing",
+        "starting",
+        "killed before its record",
+        "killed after its record",
+        "killed after its record, its recovery failing",
+    ],
+)
+def test_the_base_unpacked_for_the_target_is_the_installers_until_a_record_holds_it(
+    builds, ending: str
+) -> None:
+    """The handover not made, the executor not started, or ended before it recorded the
+    transaction: `upgrade` removes the base it unpacked. Recorded, the transaction's recovery
+    removes it, and a recovery that fails leaves it to the record, for the next to recover.
+    Either way the same target upgrades again, its base kept once current is over it."""
+    installation, first, second, run, log = builds
+    prefix = installation.prefix
+    previous, before = os.readlink(prefix / "current"), listing(prefix)
+    base = prefix / "versions" / second.id
+    with contextlib.ExitStack() as patched:
+        extra = {}
+        if ending == "preparing":  # The pipe for the document.
+            failing = OSError(errno.EMFILE, "Too many open files")
+            patched.enter_context(mock.patch.object(handover, "_document", side_effect=failing))
+        elif ending == "starting":
+            again = BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
+            started = mock.Mock(Popen=mock.Mock(side_effect=again))
+            patched.enter_context(mock.patch.object(handover, "subprocess", started))
+        else:
+            extra = {"UPGRADE_FAULT": ending}
+        with pytest.raises((OSError, SetupError)) as failed:
+            run(package_file(second.package), **extra)
+    said = str(failed.value)
+    expected = {
+        "preparing": "does not start: Too many open files",
+        "starting": "does not start: Resource temporarily unavailable",
+        "killed before its record": f"signal {signal.SIGKILL}; it had taken nothing over",
+        "killed after its record": f"signal {signal.SIGKILL}; what it left is recovered",
+        "killed after its record, its recovery failing": "was left unfinished and its recovery",
+    }[ending]
+    assert expected in said, said
+    assert os.readlink(prefix / "current") == previous
+    if ending.endswith("failing"):
+        # Held by the record: the next to take the lock recovers it.
+        assert base.is_dir() and list((prefix / handover.TRANSACTIONS).glob("*.json"))
+        with environment.locked(prefix):
+            pass
+    assert listing(prefix) == before
+
+    assert run(package_file(second.package)).current == second.id
+    assert base.is_dir() and not (prefix / handover.TRANSACTIONS).exists()
+
+
+@pytest.mark.parametrize("started", [True, False], ids=["started", "never-started"])
+def test_a_signal_as_the_executor_starts_goes_on_to_it_and_nothing_goes_before_it_ends(
+    builds, started: bool
+) -> None:
+    """A Ctrl-C comes as the executor is being started. Started, it goes on to the executor,
+    which ends as it does, and only then does `upgrade` decide what of the base it unpacked
+    goes; never started, it acts on `upgrade` itself. Either way the installation is as it was
+    and nothing of the upgrade runs on."""
+    installation, first, second, run, log = builds
+    prefix = installation.prefix
+    before, made = listing(prefix), []
+
+    def interrupted(*args, **kwargs) -> subprocess.Popen:
+        if not started:
+            signal.raise_signal(signal.SIGINT)
+            raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
+        made.append(subprocess.Popen(*args, **kwargs))
+        signal.raise_signal(signal.SIGINT)
+        return made[-1]
+
+    popen = mock.Mock(Popen=interrupted)
+    with mock.patch.object(handover, "subprocess", popen):
+        with pytest.raises((ExecutorEnded, SetupError, KeyboardInterrupt)) as stopped:
+            run(package_file(second.package))
+    if started:
+        assert made and made[0].poll() is not None  # It ended before `upgrade` did.
+        assert not isinstance(stopped.value, KeyboardInterrupt)
+    else:
+        assert isinstance(stopped.value, KeyboardInterrupt)
+    assert listing(prefix) == before
+
+
+def test_a_process_of_the_transaction_that_does_not_end_leaves_it_to_the_record(builds) -> None:
+    """The recovery waits for the transaction's processes, killed, to be gone; one that is not
+    stops it before anything is removed: the record and what it holds stay."""
+    installation, first, second, run, log = builds
+    prefix = installation.prefix
+    base = unpacked(installation, second)
+    previous = os.readlink(prefix / "current")
+    record = Transaction(
+        handover.HANDOVER, "4" * 32, first.id, second.id, previous, [f"versions/{second.id}"]
+    )
+    handover.write_transaction(prefix, record)
+    before = listing(prefix)
+    target = environment.Installation(prefix, base)
+    with (prefix / ".install.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        recovery = Recovery(handover.HANDOVER, record.id, prefix, lock.fileno())
+        with (
+            mock.patch.object(handover, "_killed", return_value=True),
+            mock.patch.object(handover, "_ENDING", 0.1),
+            pytest.raises(SetupError, match="Processes of the upgrade do not end"),
+        ):
+            executor.recover(target, recovery, os.environ)
+    assert listing(prefix) == before

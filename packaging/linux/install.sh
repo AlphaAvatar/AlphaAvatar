@@ -30,14 +30,15 @@
 # environment of another build, the package's own executor carries out the upgrade, as
 # `alphaavatar upgrade` hands it over (avatar-host/alphaavatar/host/tools/upgrade/handover.py):
 # this script holds the lock, hands it over with the facts below, waits, and passes on a signal
-# it alone receives; the environment is never left for a bare base. A target that declares no
-# handover of this script's revision is refused there. An upgrade an executor left unfinished
-# is recovered first, by its target's own code. A failed or interrupted run removes only what it
-# created, judged by where current points when it ends and what an unfinished upgrade names;
-# the current version, the command and existing data stay as they were, and a path this script
-# cannot tell it made is never removed. A signal acts between steps, never while one makes a
-# directory or link and records it; what a stopped or failed removal leaves is a stage still
-# marked, which the next run, setup or upgrade removes.
+# it alone receives; the environment is never left for a bare base. The base it unpacked is its
+# own to remove once the executor has ended, unless a record of the upgrade holds it. A target
+# that declares no handover of this script's revision is refused there. An upgrade an executor
+# left unfinished is recovered first, by its target's own code. A failed or interrupted run
+# removes only what it created, judged by where current points when it ends and what an
+# unfinished upgrade names; the current version, the command and existing data stay as they
+# were, and a path this script cannot tell it made is never removed. A signal acts between
+# steps, never while one makes a directory or link and records it; what a stopped or failed
+# removal leaves is a stage still marked, which the next run, setup or upgrade removes.
 
 # Read whole before anything runs: piped to bash, a download cut short runs nothing.
 {
@@ -254,8 +255,9 @@ used() {
 cleanup() {
   trap '' INT TERM HUP  # Finish cleaning up whatever else arrives.
   # Removed unless in use: a signal may land just after the switch. Moved into the stage whole,
-  # then removed with it: a stop leaves no half of it in place.
-  if [[ -n "$fresh" ]] && ! used "${fresh##*/}"; then
+  # then removed with it: a stop leaves no half of it in place. Its upgrade's executor may have
+  # removed it already.
+  if [[ -n "$fresh" && -e "$fresh" ]] && ! used "${fresh##*/}"; then
     mv -T -- "$fresh" "$stage/fresh" || true
   fi
   [[ -z "$stage" ]] || remove_stage "$stage" || true
@@ -497,10 +499,10 @@ fi
 switch="versions/$id" path_step=4 bundle=""
 if [[ -n "$handover" ]]; then
   # The upgrade is this package's executor's from here on: it switches current, or leaves it
-  # as it is, and its transaction owns the base this run unpacked. Its steps follow on.
+  # as it is. The base this run unpacked is its transaction's once recorded; until then, and
+  # whenever no record of it is left, this run's. Its steps follow on.
   unpacked=false
   [[ -z "$fresh" ]] || unpacked=true
-  fresh=""
   artifacts=""
   if [[ -z "$release" && -n "$file" ]]; then
     artifacts="$(cd -- "$(dirname -- "$file")" && pwd -P)"
@@ -520,13 +522,19 @@ print(json.dumps({
 }))' "$HANDOVER" "$prefix" "$transaction" "$source" "$id" "$unpacked" "$home" "$previous" \
     "$artifacts" "$release" "$stage/result.json")"
   settle
-  # In the background, waited for: a signal this script alone receives goes on to it, and a
-  # Ctrl-C, which reaches both, it takes once.
+  # In the background, waited for: from before it starts, a signal this script alone receives
+  # goes on to it, one that comes first once it runs, and a Ctrl-C, which reaches both, it takes
+  # once. Nothing is removed until it has ended.
+  executor="" pending=""
+  pass_on() {
+    if [[ -n "$executor" ]]; then kill -s "$1" "$executor" 2>/dev/null || :; else pending="$1"; fi
+  }
+  trap 'pass_on INT' INT
+  trap 'pass_on TERM' TERM
+  trap 'pass_on HUP' HUP
   "$target/bin/alphaavatar" upgrade --continue 8 8<<< "$document" &
   executor=$!
-  trap 'kill -s INT "$executor" 2>/dev/null || :' INT
-  trap 'kill -s TERM "$executor" 2>/dev/null || :' TERM
-  trap 'kill -s HUP "$executor" 2>/dev/null || :' HUP
+  [[ -z "$pending" ]] || kill -s "$pending" "$executor" 2>/dev/null || :
   while :; do
     code=0
     wait "$executor" || code=$?
@@ -537,6 +545,10 @@ print(json.dumps({
     # Ended where it could not finish: its own code recovers what it left.
     recover "$prefix/.upgrades/$transaction.json"
     die "AlphaAvatar $id's executor ended (exit $code); what it left is recovered"
+  fi
+  if (( code > 128 )) && [[ ! "$(kill -l "$code")" =~ ^(INT|TERM|HUP)$ ]]; then
+    # Ended by a signal it does not take, before it recorded anything: nothing of it is left.
+    die "AlphaAvatar $id's executor was ended by SIG$(kill -l "$code"); it had taken nothing over"
   fi
   if [[ "$code" -ne 0 ]]; then
     reported=1  # The executor said why.
