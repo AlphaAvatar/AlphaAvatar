@@ -37,14 +37,8 @@ from alphaavatar.agents.utils.env_utils import server_key
 from alphaavatar.host.configs import ConfigSource, resolve_capabilities, validate_application
 from alphaavatar.host.configs.credentials import configuration_needs
 from alphaavatar.host.configs.template import create_bundle, render_bundle
-from alphaavatar.host.tools.setup.choices import (
-    bundle_requirements,
-    choices,
-    given,
-    local_models,
-    server_problem,
-)
-from alphaavatar.host.tools.setup.plan import plan_install
+from alphaavatar.host.tools.setup.choices import bundle_requirements, choices, given, server_problem
+from alphaavatar.host.tools.setup.plan import local_inference, plan_install
 from alphaavatar.host.workspace import ApplicationPaths
 
 OPENAI_KEY = "OPENAI_API_KEY"
@@ -395,10 +389,10 @@ def test_speech_out_is_written_with_what_its_implementation_and_model_take(
     assert found | ({"speed": written["speed"]} if "speed" in written else {}) == taken
 
 
-def test_the_parts_plan_no_local_model_nor_its_accelerators(tmp_path: Path) -> None:
+def test_the_parts_plan_no_package_of_local_inference_nor_its_accelerators(tmp_path: Path) -> None:
     """From uv.lock through the Linux build's own catalog logic to setup's first stage: the
-    parts, whatever their switches, hold no local model; the second stage at most holds them
-    all, and never a CUDA library."""
+    parts, whatever their switches, hold no library local inference runs with; the second stage
+    at most holds them all, and never a CUDA library."""
     spec = importlib.util.spec_from_file_location("catalog", ROOT / "packaging/linux/catalog.py")
     assert spec is not None and spec.loader is not None
     catalog = importlib.util.module_from_spec(spec)
@@ -428,7 +422,7 @@ def test_the_parts_plan_no_local_model_nor_its_accelerators(tmp_path: Path) -> N
         config = validated(inlined(offered(answered)), tmp_path / "home")
         needs, unserved = bundle_requirements(config.host, config.avatar, plugins)
         assert unserved == ()
-        local = local_models(needs, document["requirements"])
+        local = local_inference(needs, document["requirements"])
         stages = (
             plan_install(document, needs, base="base"),
             plan_install(document, {*needs, *local}, base="base"),
@@ -436,7 +430,7 @@ def test_the_parts_plan_no_local_model_nor_its_accelerators(tmp_path: Path) -> N
         return tuple({item.name for item in stage.artifacts} for stage in stages)
 
     (_, upper), (remote, _), (silent, _) = planned({}), planned(remote), planned(silent)
-    assert LOCAL <= upper  # At most, every local model the parts' runners may need.
+    assert LOCAL <= upper  # At most, every package local inference of the parts may need.
     assert not LOCAL & remote and "onnxruntime" in remote  # Silero VAD's, by its selection.
     assert not LOCAL & silent and "onnxruntime" not in silent
     for plan in (upper, remote, silent):
@@ -726,3 +720,25 @@ def test_the_session_transport_is_a_part_its_catalog_offers_and_installs() -> No
     assert "alpha-avatar-host[livekit]" not in needs
     with pytest.raises(ValueError, match="'relay'; no installed package declares it"):
         validate_session_config(host.rtc)
+
+
+def test_each_host_setting_selecting_an_implementation_has_the_group_it_is_declared_in() -> None:
+    """A Host setting marked SELECTS selects from the entry point group its section's path
+    names, ``alphaavatar.<type>``: each group the installed packages declare under
+    ``alphaavatar.host`` has its setting, the Host creates the implementation from that very
+    group, and the setting's default is declared there."""
+    from importlib.metadata import entry_points
+
+    from alphaavatar.host.service.application.host_config import HostConfig
+    from alphaavatar.host.service.sessions import factory
+
+    groups = {f"alphaavatar.{kind}": at for at, kind in HostConfig.selections().items()}
+    declared = {group for group in entry_points().groups if group.startswith("alphaavatar.host.")}
+    assert groups.keys() == declared and declared
+    assert groups[factory.GROUP] == "host.rtc.backend"  # Where start finds its session backend.
+    for group, location in groups.items():
+        *keys, name = location.split(".")
+        model = HostConfig
+        for key in keys[1:]:
+            model = model.model_fields[key].annotation
+        assert model.model_fields[name].default in {e.name for e in entry_points(group=group)}

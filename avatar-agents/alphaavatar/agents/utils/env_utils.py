@@ -11,15 +11,24 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+from __future__ import annotations
+
 import hashlib
 import os
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from pydantic import ValidationInfo
 
 ENV_PATTERN = re.compile(r"<([A-Z0-9_]+)>")
 SERVER_KEY = "ALPHAAVATAR_SERVER_KEY_"
+# The validation context of a launch snapshot (``restore_application``, a runner's
+# ``config_for``): what its first resolution read from the environment, a value or none, is
+# kept as it is, and the environment is never read again.
+SNAPSHOT = {"snapshot": True}
 
 
 def credential(name: str, environ: Mapping[str, str | None] = os.environ) -> str | None:
@@ -27,6 +36,12 @@ def credential(name: str, environ: Mapping[str, str | None] = os.environ) -> str
     which is no credential."""
     value = environ.get(name)
     return value if value is not None and value.strip() else None
+
+
+def from_snapshot(info: ValidationInfo) -> bool:
+    """Whether settings are validated from a launch snapshot (``SNAPSHOT``): a setting that
+    reads the environment when first resolved keeps the snapshot's value then, even none."""
+    return bool((info.context or {}).get("snapshot"))
 
 
 class MissingVariable(ValueError):

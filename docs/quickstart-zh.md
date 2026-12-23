@@ -5,7 +5,7 @@
 ## 准备条件
 
 - Linux x86_64，glibc 2.28 或更新版本，以及 `tar`、`gzip`、coreutils 和 `curl`。安装包自带 Python：不需要 Python、Node 或编译器。
-- 默认 bundle 约需下载 815 MB（本机除语音活动检测外不运行任何模型、RAG 也关闭时约 220 MB），并需要约四倍于此的可用空间；语义寻址需要 x86-64-v3 CPU。
+- 默认 bundle 约需下载 815 MB 的包（本机除语音活动检测外不做任何推理、RAG 也关闭时约 220 MB），并需要约四倍于此的可用空间；语义寻址的依赖包需要 x86-64-v3 CPU。模型权重另计：每个 runner 首次启动时把自己的权重获取到模型缓存中。
 - 一台 LiveKit 服务器，即已实现的会话传输：`LIVEKIT_URL`（除非服务器就在本机，否则为 `wss://`）、`LIVEKIT_API_KEY` 和 `LIVEKIT_API_SECRET`。
 - 所选供应商的密钥：默认使用 OpenAI（`OPENAI_API_KEY`），DeepResearch 使用 Tavily（`TAVILY_API_KEY`）；ENV memory 在设置了 Google 的密钥（`GOOGLE_API_KEY`）时读取它。setup 也提供其他供应商和你自己的服务器。
 - 一个加入 LiveKit 房间的客户端；本仓库不提供客户端（`avatar-app/` 为预留目录）。

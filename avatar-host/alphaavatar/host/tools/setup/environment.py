@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
     from .schemas import Artifact, Plan
 
@@ -462,6 +462,15 @@ def megabytes(size: int) -> str:
     return f"{size / 1e6:,.0f} MB"
 
 
+def _cpu_flags() -> set[str]:
+    """This machine's CPU flags, as /proc/cpuinfo lists them; none where it cannot be read."""
+    try:
+        text = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace")
+        return set(next(line for line in text.splitlines() if line.startswith("flags")).split())
+    except (OSError, StopIteration):
+        return set()
+
+
 def machine_problems(glibc: str | None, cpu: Sequence[str]) -> list[str]:
     """What this machine lacks for native code needing ``glibc`` and the ``cpu`` flags."""
     problems = []
@@ -470,30 +479,81 @@ def machine_problems(glibc: str | None, cpu: Sequence[str]) -> list[str]:
     if glibc is not None and (have is None or have < tuple(map(int, glibc.split(".")))):
         problems.append(f"glibc {glibc} or newer; found {found or 'none'}")
 
-    try:
-        text = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace")
-        flags = set(next(line for line in text.splitlines() if line.startswith("flags")).split())
-    except (OSError, StopIteration):
-        flags = set()
+    flags = _cpu_flags()
     if lacking := [flag for flag in cpu if flag not in flags]:
         problems.append(f"a CPU with {', '.join(cpu)}; {', '.join(lacking)} missing")
 
     return problems
 
 
-def check_machine(installation: Installation, plan: Plan) -> None:
-    """This machine runs the plan's native code, and the prefix has room for it unless its
-    environment is installed: installed packages take about three times their download."""
+def check_machine(plan: Plan) -> None:
+    """This machine runs the native code of what ``plan`` installs: never judged by what a
+    later stage might add, which ``plan_whole`` checks once the capabilities are known."""
     if problems := machine_problems(plan.glibc, plan.cpu):
         raise SetupError("This machine lacks what the plan needs: " + "; ".join(problems))
 
+
+def check_room(installation: Installation, plan: Plan) -> None:
+    """The prefix has room for ``plan``, the most a run may install, unless its environment is
+    installed: installed packages take about three times their download."""
     free = os.statvfs(installation.prefix)
     room = free.f_bavail * free.f_frsize
     if not installation.reusable(plan) and room < 4 * plan.download_bytes:
         raise SetupError(
-            f"{megabytes(room)} free in {installation.prefix}; the plan downloads "
+            f"{megabytes(room)} free in {installation.prefix}; the plan downloads up to "
             f"{megabytes(plan.download_bytes)} and needs about four times"
         )
+
+
+def describe_bundle(
+    environment: Path, request: dict[str, Any], env: Mapping[str, str]
+) -> dict[str, Any]:
+    """What the installed packages say of a bundle (``tools.setup.describe``), asked in the
+    environment that holds them: its own code reads the bundle's settings."""
+    command = [environment / "bin" / "python", "-I", "-m", "alphaavatar.host.tools.setup.describe"]
+    run = subprocess.run(
+        command, input=json.dumps(request), cwd="/", env=env, capture_output=True, text=True
+    )
+    try:
+        answer = json.loads(run.stdout)
+    except ValueError:
+        raise SetupError(
+            f"The new environment cannot describe the bundle:\n{run.stderr.strip()}"
+        ) from None
+    if "error" in answer:
+        raise SetupError(
+            f"The new environment refuses the bundle:\n{answer['error']['diagnostic']}"
+        )
+    return answer
+
+
+def plan_whole(
+    catalog: dict[str, Any], installed: Plan, requires: Sequence[Mapping[str, str]]
+) -> Plan:
+    """The whole plan of a bundle: the parts as ``installed`` and what the runners its settings
+    start require (``describe_bundle``'s ``requires``), the packages for the local inference of
+    the capabilities on, which this machine must run: refused otherwise, naming each
+    requirement it cannot. Model weights are no package: each runner fetches its own."""
+    from .plan import plan_install
+
+    needs = {*installed.requirements, *(found["requirement"] for found in requires)}
+    whole = plan_install(catalog, needs, base=installed.base)
+    if not (problems := machine_problems(whole.glibc, whole.cpu)):
+        return whole
+
+    runners: dict[str, list[str]] = {}
+    for found in requires:
+        runners.setdefault(found["requirement"], []).append(found["method"])
+    named = []
+    for requirement, methods in sorted(runners.items()):
+        own = plan_install(catalog, [requirement], base=installed.base)
+        if lacking := machine_problems(own.glibc, own.cpu):
+            named.append(f"{requirement} ({', '.join(methods)}): {'; '.join(lacking)}")
+    raise SetupError(
+        "This machine lacks what the capabilities on need:\n  "
+        + "\n  ".join(named or problems)
+        + "\nSwitch them off in the bundle's settings, or set up on a machine that runs them"
+    )
 
 
 def holds(installation: Installation, plan: Plan) -> bool:

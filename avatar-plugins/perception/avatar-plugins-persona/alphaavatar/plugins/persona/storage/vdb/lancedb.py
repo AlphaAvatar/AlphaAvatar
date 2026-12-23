@@ -19,6 +19,7 @@ from alphaavatar.agents.avatar.provider.factory import create_embedding_model
 from alphaavatar.agents.configs.plugins.perception.persona_config import PersonaStoreConfig
 from alphaavatar.agents.persona.enums import VectorRunnerOP
 from alphaavatar.agents.runtime.inference import InferenceRunner
+from alphaavatar.agents.utils.env_utils import SNAPSHOT
 from alphaavatar.agents.utils.vdb import lancedb
 from alphaavatar.agents.utils.vdb.backend import lancedb_directory, vdb_embeddings, vdb_requirement
 from alphaavatar.agents.utils.vdb.probe import probe_dimension
@@ -330,7 +331,7 @@ class LanceDBRunner(InferenceRunner):
     #
 
     def initialize(self) -> None:
-        store = PersonaStoreConfig.model_validate(self.config_for(NAMESPACE))
+        store = PersonaStoreConfig.model_validate(self.config_for(NAMESPACE), context=SNAPSHOT)
         self._profiler_collection_name = store.profiler_collection_name
         self._face_collection_name = store.face_collection_name
         self._speaker_collection_name = speaker_vector_collection(

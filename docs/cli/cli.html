@@ -44,16 +44,17 @@ ran on 2026-11-23 in an empty home on Alibaba Cloud Linux 3 (glibc 2.32), with t
 package CI built for 3e5b8e2d (0.6.8-3e5b8e2d9b2a). Setup, config, and Doctor declined
 or with --no-metrics (init-bare, check-bare, setup-unserved, setup-first, setup-bundle, check,
 setup-cancel, setup-interrupt, setup-nocolor, doctor-declined, doctor-nometrics) were recorded
-again on 2026-12-23, once Setup installs in two stages, the parts and then the local models of
-the capabilities kept, and each speech implementation holds its own settings: on the same
-machine, with a package built from that change's source (0.6.9-466c68884042-dirty.20261222155004,
-uv 0.14.0), installed by its own install.sh into an empty home seen as /home/tester, its own
+again on 2026-12-23, once Setup installs in two stages, the parts and then the packages for
+the local inference of the capabilities kept (model weights apart: their runners fetch them),
+and each speech implementation holds its own settings: on the same machine, with a package built
+from that change's source (0.6.9-c912772fddb1-dirty.20261222192205, uv 0.14.0), installed by
+its own install.sh into an empty home seen as /home/tester, its own
 wheels given with --artifacts, and fictional credentials; Setup installed and validated for
 real. setup-bundle, setup-cancel and setup-nocolor plan beside the environment setup-first
-left, whose local models stay planned. Doctor's measured runs used the offline test doubles of
+left, whose packages for local inference stay planned. Doctor's measured runs used the offline test doubles of
 its tests, marked 离线测试替身: their services and model files are stand-ins and their timings
-are the doubles', in rounds of their own. They were recorded again on 2026-12-23 from the same
-source, their directory as $WORK; doctor-partial alone is historical: an earlier build recorded
+are the doubles', in rounds of their own. They were recorded again on 2026-12-23 from the
+source committed as c912772f, their directory as $WORK; doctor-partial alone is historical: an earlier build recorded
 it, and its layout predates the others'. No panel here holds a real service's figures: those are
 recorded apart, in the acceptance log. Every figure ends at the Host's output; LiveKit's
 transport, a client's playback and the devices are measured separately. Lines wider than a
@@ -164,9 +165,10 @@ Next
       MCP                        default · no server yet: add one in its settings
 
     <span style="color:rgb(34,211,238);font-weight:700">Installation</span>
-      Packages                   213, then up to 13 for local models
-      Download                   773 MB, then up to 49 MB for the local models of the capabilities
-                                 you keep
+      Packages                   213, then up to 13 for local inference
+      Download                   773 MB, then up to 49 MB of packages for the local inference of the
+                                 capabilities you keep
+      Model weights              Not included: each runner fetches its own as it first starts
 
     <span style="color:rgb(34,211,238)">Install, then choose the capabilities and models, and enable? [Y/n]: </span>
 02  Install        213 packages
@@ -192,7 +194,7 @@ Next
       7  on   People recognized by their face, on this machine (persona.init_config.face.enabled)
               runs on this machine: alphaavatar.persona.face.analysis
     <span style="color:rgb(34,211,238)">Switch which (Enter takes them as listed): </span>
-03  Capabilities   7 on · 0 off · local models: 6 packages, 42 MB
+03  Capabilities   7 on · 0 off · local inference: 6 packages, 42 MB
 <span style="color:rgb(34,211,238)">04  Models</span>
     <span style="color:rgb(34,211,238)">Provider for loop.init_config.model:</span> OpenAI
     <span style="color:rgb(34,211,238)">  Model for loop.init_config.model:</span> gpt-5.6-luna
@@ -230,7 +232,7 @@ Next
 
 <span style="color:#86EFAC">OK</span>    Bundle enabled
       Default       first
-      Environment   ~/.local/lib/alphaavatar/envs/b22d4efea7882f9a
+      Environment   ~/.local/lib/alphaavatar/envs/c9cc75c52ab59410
       <span style="color:#A1A1AA">Start reads OPENAI_API_KEY, TAVILY_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET</span>
       <span style="color:#A1A1AA">from the environment or .env.</span>
 
@@ -323,14 +325,15 @@ Next
       MCP                        default · no server yet: add one in its settings
 
     <span style="color:rgb(34,211,238);font-weight:700">Installation</span>
-      Packages                   219, then up to 7 for local models
+      Packages                   219, then up to 7 for local inference
       Kept                       alpha-avatar-plugins-persona[face],
                                  alpha-avatar-plugins-persona[speaker],
                                  alpha-avatar-plugins-router[semantic],
                                  alpha-avatar-plugins-router[turn-taking] · from the current
                                  environment
-      Download                   815 MB, then up to 7 MB for the local models of the capabilities
-                                 you keep
+      Download                   815 MB, then up to 7 MB of packages for the local inference of the
+                                 capabilities you keep
+      Model weights              Not included: each runner fetches its own as it first starts
 
     <span style="color:rgb(34,211,238)">Install and enable? [Y/n]: </span>
 02  Install        219 packages
@@ -352,7 +355,7 @@ Next
          alphaavatar.persona.speaker.vector
     on   People recognized by their face, on this machine (persona.init_config.face.enabled)
          runs on this machine: alphaavatar.persona.face.analysis
-03  Capabilities   As the bundle&#x27;s settings choose them · local models: none to add
+03  Capabilities   As the bundle&#x27;s settings choose them · local inference: no packages to add
 <span style="color:rgb(34,211,238)">04  Models</span>
     loop.init_config.model: OpenAI gpt-5.6-luna
     memory.conversation_delta: OpenAI gpt-4o
@@ -370,7 +373,7 @@ Next
 
 <span style="color:#86EFAC">OK</span>    Bundle enabled
       Default       reference
-      Environment   ~/.local/lib/alphaavatar/envs/b22d4efea7882f9a
+      Environment   ~/.local/lib/alphaavatar/envs/c9cc75c52ab59410
 
 <span style="font-weight:700">Next</span>
   <span style="color:rgb(34,211,238)">alphaavatar doctor reference</span></pre></div></section>
@@ -445,15 +448,18 @@ Next
                                  settings
 
     <span style="color:rgb(34,211,238);font-weight:700">Installation</span>
-      Packages                   219, then up to 7 for local models
+      Packages                   219, then up to 7 for local inference
       Kept
         alpha-avatar-plugins-persona[face],
         alpha-avatar-plugins-persona[speaker],
         alpha-avatar-plugins-router[semantic],
         alpha-avatar-plugins-router[turn-taking] · from the current
         environment
-      Download                   815 MB, then up to 7 MB for the local
-                                 models of the capabilities you keep
+      Download                   815 MB, then up to 7 MB of packages for
+                                 the local inference of the capabilities
+                                 you keep
+      Model weights              Not included: each runner fetches its
+                                 own as it first starts
 
     <span style="color:rgb(34,211,238)">Install and enable? [Y/n]: </span>n
 
@@ -497,14 +503,15 @@ Next
       MCP                        default · no server yet: add one in its settings
 
     Installation
-      Packages                   219, then up to 7 for local models
+      Packages                   219, then up to 7 for local inference
       Kept                       alpha-avatar-plugins-persona[face],
                                  alpha-avatar-plugins-persona[speaker],
                                  alpha-avatar-plugins-router[semantic],
                                  alpha-avatar-plugins-router[turn-taking] · from the current
                                  environment
-      Download                   815 MB, then up to 7 MB for the local models of the capabilities
-                                 you keep
+      Download                   815 MB, then up to 7 MB of packages for the local inference of the
+                                 capabilities you keep
+      Model weights              Not included: each runner fetches its own as it first starts
 
     Install and enable? [Y/n]:
 02  Install        219 packages
@@ -527,9 +534,9 @@ Next
     on   People recognized by their face, on this machine (persona.init_config.face.enabled)
          runs on this machine: alphaavatar.persona.face.analysis
 03  Capabilities
-    Environment /home/tester/.local/lib/alphaavatar/envs/b22d4efea7882f9a is already installed;
+    Environment /home/tester/.local/lib/alphaavatar/envs/c9cc75c52ab59410 is already installed;
     checking it
-03  Capabilities   As the bundle&#x27;s settings choose them · local models: none to add
+03  Capabilities   As the bundle&#x27;s settings choose them · local inference: no packages to add
 04  Models
     loop.init_config.model: OpenAI gpt-5.6-luna
     memory.conversation_delta: OpenAI gpt-4o
@@ -547,7 +554,7 @@ Next
 
 OK    Bundle enabled
       Default       reference
-      Environment   ~/.local/lib/alphaavatar/envs/b22d4efea7882f9a
+      Environment   ~/.local/lib/alphaavatar/envs/c9cc75c52ab59410
 
 Next
   alphaavatar doctor reference</pre></div></section>

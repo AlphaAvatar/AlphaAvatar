@@ -84,3 +84,30 @@ def plan_install(catalog: dict[str, Any], requirements: Iterable[str], *, base: 
             raise PlanError(f"The catalog's {name} names an unsafe file")
 
     return Plan(catalog["version"], catalog["platform"], base, requirements, tuple(artifacts))
+
+
+def local_inference(requirements: Iterable[str], keys: Iterable[str]) -> tuple[str, ...]:
+    """Each extra the catalog lists (``keys``, its requirements) for the distributions
+    ``requirements`` install: at most the packages the local inference of their capabilities
+    needs, the second stage of an installation, before the capabilities are chosen. Model
+    weights are no package: each runner fetches its own into the model cache."""
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    names = {canonicalize_name(Requirement(found).name) for found in requirements}
+    return tuple(
+        sorted(
+            key
+            for key in keys
+            if (parsed := Requirement(key)).extras and canonicalize_name(parsed.name) in names
+        )
+    )
+
+
+def plan_upper(catalog: dict[str, Any], plan: Plan) -> Plan:
+    """``plan`` with its second stage at most, before the capabilities are chosen: the packages
+    the local inference of every capability of its parts may need (``local_inference``). It
+    bounds the room an installation takes; what installs is the whole plan the capabilities on
+    make."""
+    local = local_inference(plan.requirements, catalog["requirements"])
+    return plan_install(catalog, {*plan.requirements, *local}, base=plan.base)

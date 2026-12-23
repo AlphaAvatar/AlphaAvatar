@@ -28,7 +28,6 @@ from __future__ import annotations
 import json
 import os
 import signal
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -424,28 +423,6 @@ def _credentials(
     return values, saved
 
 
-def _described(environment: Path, request: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
-    """What the installed packages say of a bundle (``tools.setup.describe``), asked in the
-    environment that holds them."""
-    from alphaavatar.host.tools.setup.environment import SetupError
-
-    command = [environment / "bin" / "python", "-I", "-m", "alphaavatar.host.tools.setup.describe"]
-    run = subprocess.run(
-        command, input=json.dumps(request), cwd="/", env=env, capture_output=True, text=True
-    )
-    try:
-        answer = json.loads(run.stdout)
-    except ValueError:
-        raise SetupError(
-            f"The new environment cannot describe the bundle:\n{run.stderr.strip()}"
-        ) from None
-    if "error" in answer:
-        raise SetupError(
-            f"The new environment refuses the bundle:\n{answer['error']['diagnostic']}"
-        )
-    return answer
-
-
 def _parts(host, avatar) -> list[tuple[str, tuple[str, ...]]]:
     """Each part by its name, the Host's and the Avatar's, as its setting selects it: its
     implementation, with why it creates nothing yet where its settings say (``idle``), or
@@ -469,8 +446,9 @@ def _summary(
     out: Report, host, avatar, *, bundle: str, default: bool, plan, upper, kept: list[str]
 ) -> None:
     """What will be installed and enabled: the bundle, each part's implementation, then the
-    installation's two stages: the parts now, then at most the local models (``upper``) of the
-    capabilities kept. The models and credentials follow, as the installed packages say."""
+    installation's two stages: the parts now, then at most the packages for the local
+    inference of the capabilities kept (``upper``); model weights are no package of either.
+    The models and credentials follow, as the installed packages say."""
     from alphaavatar.host.tools.setup.environment import megabytes
 
     becomes = "already the default" if default else "will become the default"
@@ -483,16 +461,17 @@ def _summary(
         ],
         "Parts": _parts(host, avatar),
         "Installation": [
-            ("Packages", (f"{len(plan.artifacts)}, then up to {later} for local models",)),
+            ("Packages", (f"{len(plan.artifacts)}, then up to {later} for local inference",)),
             *([("Kept", (f"{', '.join(kept)} · from the current environment",))] if kept else []),
             (
                 "Download",
                 (
                     f"{megabytes(plan.download_bytes)}, then up to "
-                    f"{megabytes(upper.download_bytes - plan.download_bytes)} for the local "
-                    "models of the capabilities you keep",
+                    f"{megabytes(upper.download_bytes - plan.download_bytes)} of packages for "
+                    "the local inference of the capabilities you keep",
                 ),
             ),
+            ("Model weights", ("Not included: each runner fetches its own as it first starts",)),
         ],
     }
     column = out.column([label for rows in groups.values() for label, _ in rows])
@@ -587,11 +566,14 @@ def _setup(args: argparse.Namespace) -> int:
         Sources,
         check_environment,
         check_machine,
+        check_room,
+        describe_bundle,
         holds,
         install,
         megabytes,
+        plan_whole,
     )
-    from alphaavatar.host.tools.setup.plan import PlanError, plan_install
+    from alphaavatar.host.tools.setup.plan import PlanError, plan_install, plan_upper
 
     existing = args.bundle  # Set up as its settings say; without one, each part is asked.
     terminal = sys.stdin.isatty()
@@ -650,17 +632,18 @@ def _setup(args: argparse.Namespace) -> int:
         needed = tuple(sorted(found))
         kept = installation.installed_requirements()
         plan = plan_install(catalog, {*needed, *kept}, base=manifest["id"])
-        # The second stage at most, before the capabilities are chosen: every extra of the
-        # parts' distributions the catalog lists, the local models their runners may need.
-        local = choices.local_models(plan.requirements, catalog.get("requirements", {}))
-        upper = plan_install(catalog, {*plan.requirements, *local}, base=manifest["id"])
+        # The second stage at most, before the capabilities are chosen: the packages the local
+        # inference of every capability of the parts may need. It bounds the room alone: this
+        # machine must run what installs, the parts now and the capabilities on later.
+        upper = plan_upper(catalog, plan)
         if args.plan:
             document = plan.document() | {"id": plan.id, "download_bytes": plan.download_bytes}
-            document["local_models_up_to_bytes"] = upper.download_bytes - plan.download_bytes
+            document["local_inference_up_to_bytes"] = upper.download_bytes - plan.download_bytes
             print(json.dumps(document, indent=1))
             return 0
 
-        check_machine(installation, upper)
+        check_machine(plan)
+        check_room(installation, upper)
         if not sources.own and not holds(installation, plan):
             raise SetupError(_unpublished(manifest["id"]))
         if existing is not None:
@@ -702,34 +685,32 @@ def _setup(args: argparse.Namespace) -> int:
         def capabilities(parts: Path, installed) -> Any:
             """03, in the environment holding the parts: each capability, asked of a new
             bundle, shown as an existing one's settings choose it; then the whole plan, the
-            parts' and the local models the runners of the capabilities on require."""
+            parts' and the packages the runners of the capabilities on require for local
+            inference, which this machine must run."""
             out.step(2, "Install", f"{len(installed.artifacts)} packages")
             out.begin(3, "Capabilities")
             if existing is None:
                 request = {"home": home, "name": name, "avatar_id": avatar_id, "given": given}
-                switched = _switches(out, _described(parts, request, env)["switches"])
+                switched = _switches(out, describe_bundle(parts, request, env)["switches"])
                 request["given"] = choices.given(chosen, switched)
-                requires = _described(parts, request, env)["requires"]
+                requires = describe_bundle(parts, request, env)["requires"]
                 on = sum(switched.values())
                 chosen_as = f"{on} on · {len(switched) - on} off"
                 asked_of.update(request=request, switched=switched)
             else:
-                described = _described(parts, {"home": home, "bundle": name}, env)
+                described = describe_bundle(parts, {"home": home, "bundle": name}, env)
                 _shown_switches(out, described["switches"])
                 requires = described["requires"]
                 chosen_as = "As the bundle's settings choose them"
 
-            needs = {*installed.requirements, *(found["requirement"] for found in requires)}
-            whole = plan_install(catalog, needs, base=manifest["id"])
+            whole = plan_whole(catalog, installed, requires)
             if not sources.own and not installation.reusable(whole):
                 raise SetupError(_unpublished(manifest["id"]))
             added = len(whole.artifacts) - len(installed.artifacts)
             size = megabytes(whole.download_bytes - installed.download_bytes)
-            models = (
-                f"local models: {added} packages, {size}" if added else "local models: none to add"
-            )
-            asked_of["step"] = f"{chosen_as} · {models}"
-            out.begin(3, "Capabilities")  # The local models' progress, on its line.
+            local = f"{added} packages, {size}" if added else "no packages to add"
+            asked_of["step"] = f"{chosen_as} · local inference: {local}"
+            out.begin(3, "Capabilities")  # Their packages' progress, on its line.
             return whole
 
         def check(environment: Path) -> None:
@@ -739,9 +720,9 @@ def _setup(args: argparse.Namespace) -> int:
                 # on, then the credentials they read.
                 request, switched = asked_of["request"], asked_of["switched"]
                 out.begin(4, "Models")
-                answered = _models(out, _described(environment, request, env)["models"])
+                answered = _models(out, describe_bundle(environment, request, env)["models"])
                 request["given"] = choices.given(chosen, switched | answered)
-                described = _described(environment, request, env)
+                described = describe_bundle(environment, request, env)
                 written.update(described["texts"])
                 # The embeddings now chosen, against the vectors the Avatar keeps.
                 document = _inlined(written, name)
@@ -760,7 +741,7 @@ def _setup(args: argparse.Namespace) -> int:
             else:
                 # Its models, shown as its settings choose them; then what its installed parts
                 # read, filled as start fills it. Nothing is asked.
-                described = _described(environment, {"home": home, "bundle": name}, env)
+                described = describe_bundle(environment, {"home": home, "bundle": name}, env)
                 out.begin(4, "Models")
                 _shown(out, described["models"])
                 out.step(4, "Models", "As the bundle's settings choose them")

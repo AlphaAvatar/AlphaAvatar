@@ -10,9 +10,10 @@ see [the macOS desktop application](cli/host.md#the-macos-desktop-application).
 
 - Linux x86_64 with glibc 2.28 or newer, and `tar`, `gzip`, coreutils and `curl`. The package
   brings its own Python: no Python, Node or compiler is needed.
-- About 815 MB to download for the default bundle (about 220 MB with no model on this machine
-  but voice activity detection, RAG off too), and about four times that free; semantic
-  addressing needs an x86-64-v3 CPU.
+- About 815 MB of packages to download for the default bundle (about 220 MB with nothing
+  inferred on this machine but voice activity detection, RAG off too), and about four times
+  that free; semantic addressing's packages need an x86-64-v3 CPU. Model weights come on top:
+  each runner fetches its own into the model cache as it first starts.
 - A LiveKit server, the implemented session transport: `LIVEKIT_URL` (`wss://` unless the
   server is on this machine), `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`.
 - Keys for the providers you choose: the defaults use OpenAI (`OPENAI_API_KEY`) and, for

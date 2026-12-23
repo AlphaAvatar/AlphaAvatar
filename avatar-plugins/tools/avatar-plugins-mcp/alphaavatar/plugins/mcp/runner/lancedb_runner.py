@@ -24,6 +24,7 @@ from alphaavatar.agents.avatar.provider.factory import create_embedding_model
 from alphaavatar.agents.configs.plugins.tools.tools_config import MCPStoreConfig
 from alphaavatar.agents.runtime.inference import InferenceRunner
 from alphaavatar.agents.tools.schemas import ToolError
+from alphaavatar.agents.utils.env_utils import SNAPSHOT
 from alphaavatar.agents.utils.loop_thread import AsyncLoopThread
 from alphaavatar.agents.utils.vdb import lancedb
 from alphaavatar.agents.utils.vdb.backend import lancedb_directory, vdb_embeddings, vdb_requirement
@@ -537,7 +538,7 @@ class LanceDBRunner(InferenceRunner):
             raise RuntimeError("MCP runner can only initialize once")
 
         options = self.config_for(NAMESPACE)
-        store = MCPStoreConfig.model_validate(options.get("vdb_config", {}))
+        store = MCPStoreConfig.model_validate(options.get("vdb_config", {}), context=SNAPSHOT)
         servers = options.get("servers", {})
         if not isinstance(servers, dict) or not servers or len(servers) > 64:
             raise ValueError("MCP requires between one and 64 configured servers")

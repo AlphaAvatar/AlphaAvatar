@@ -50,6 +50,17 @@ def test_voice_ai_takes_a_voice_id_and_no_speed_nor_instructions() -> None:
     assert refused(voiceai, speaker="ash") == [("speaker",)]
 
 
+@pytest.mark.parametrize("language", ["", " ", "\t"], ids=["empty", "space", "tab"])
+def test_voice_ai_refuses_a_blank_language_where_its_settings_are_read(language: str) -> None:
+    """Refused at the setting, as config check reads it, as creating it refuses it: never
+    accepted there and first refused when start creates it."""
+    from alphaavatar.plugins.voice.tts.voiceai import VoiceAITTS
+
+    assert refused(VoiceAITTSPlugin(), language=language) == [("language",)]
+    with pytest.raises(ValueError, match="requires a language"):
+        VoiceAITTS(model="voiceai-tts-v1-latest", language=language, api_key="fictional")
+
+
 def test_a_first_audio_hedge_needs_a_retry_and_a_shorter_deadline() -> None:
     assert refused(OpenAITTSPlugin(), max_retries=0) == [()]
     assert refused(VoiceAITTSPlugin(), first_audio_hedge_after=6.0) == [()]

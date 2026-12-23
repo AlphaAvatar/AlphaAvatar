@@ -15,11 +15,11 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from alphaavatar.agents.avatar.provider.enums import ProviderKind
 from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
-from alphaavatar.agents.utils.env_utils import credential
+from alphaavatar.agents.utils.env_utils import credential, from_snapshot
 from alphaavatar.agents.utils.vdb.backend import (
     LOCAL_BACKEND,
     SERVER_BACKEND,
@@ -72,7 +72,8 @@ class VectorStoreConfig(BaseModel):
     api_key: str | None = Field(
         default=None,
         repr=False,
-        description=f"The server's key; null: {SERVER_KEY} where set, never written here.",
+        description=f"The server's key; null: {SERVER_KEY} where set when the settings are "
+        "first read, never written here.",
     )
     prefer_grpc: bool = Field(default=False, description="Reach the server over gRPC.")
 
@@ -81,12 +82,13 @@ class VectorStoreConfig(BaseModel):
         return SERVER_BACKEND if self.url or self.host else LOCAL_BACKEND
 
     @model_validator(mode="after")
-    def _server(self) -> VectorStoreConfig:
+    def _server(self, info: ValidationInfo) -> VectorStoreConfig:
         if (self.url or self.host) and not self.servers:
             raise ValueError("This part keeps its vectors on this machine: name no server")
         if self.host is not None and self.port is None:
             raise ValueError("A server's host requires an explicit port")
-        if self.backend == SERVER_BACKEND and self.api_key is None:
+        # Read once: a launch snapshot keeps what was read, a key or none.
+        if self.backend == SERVER_BACKEND and self.api_key is None and not from_snapshot(info):
             self.api_key = credential(SERVER_KEY)
         return self
 

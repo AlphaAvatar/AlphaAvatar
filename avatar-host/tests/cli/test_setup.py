@@ -48,7 +48,7 @@ CREDENTIALS = {
 }
 CATALOG = "share/alphaavatar/catalog.json"
 NEW = "Install, then choose the capabilities and models, and enable?"
-# The local models' extras, the second stage of an installation, as the runners require them.
+# The extras for local inference, the second stage of an installation, as runners require them.
 LOCAL = {
     "alpha-avatar-plugins-persona[face]",
     "alpha-avatar-plugins-persona[speaker]",
@@ -88,8 +88,9 @@ def described() -> Iterator[None]:
     new environment's own interpreter answering is test_describe's."""
     from alphaavatar.host.tools.setup.describe import describe
 
-    with mock.patch(
-        "alphaavatar.host.cli.commands.setup._described",
+    with mock.patch.object(
+        environment,
+        "describe_bundle",
         lambda environment, request, env: json.loads(json.dumps(describe(request))),
     ):
         yield
@@ -231,11 +232,11 @@ def test_an_existing_bundle_is_planned_from_its_settings_and_refused_what_none_i
         first = capsys.readouterr()
         assert main(["setup", "reference", "--plan"]) == 0
         assert json.loads(capsys.readouterr().out) == json.loads(first.out)
-        # The parts alone, whatever the switches: the local models follow from the
+        # The parts alone, whatever the switches: the packages for local inference follow from the
         # capabilities once the parts are installed, and are bounded beforehand.
         planned = json.loads(first.out)
         assert not LOCAL & set(planned["requirements"])
-        assert planned["local_models_up_to_bytes"] >= 0
+        assert planned["local_inference_up_to_bytes"] >= 0
         assert "01  Parts          Bundle reference · as its settings choose them\n" in first.err
         before = home_files()
         # A selection this release's setup has nothing for: refused before anything installs.
@@ -424,7 +425,7 @@ def test_an_existing_bundle_is_enabled_only_by_a_successful_install_with_what_it
     # Its capabilities and models shown as its settings choose them, as the installed
     # packages read them.
     assert any(
-        line.startswith("03  Capabilities   As the bundle's settings choose them · local models")
+        line.startswith("03  Capabilities   As the bundle's settings choose them · local inference")
         for line in shown
     )
     assert "04  Models         As the bundle's settings choose them" in shown
@@ -468,8 +469,12 @@ def test_a_plan_declined_installs_and_enables_nothing(
         assert main(["setup"]) == 1
     output = capsys.readouterr()
     # The plan and what it downloads were shown before the question; then nothing changed.
-    assert re.search(r"\n      Packages +\d+, then up to \d+ for local models\n", output.out)
-    assert re.search(r"\n      Download +0 MB, then up to 0 MB for the local models", output.out)
+    assert re.search(r"\n      Packages +\d+, then up to \d+ for local inference\n", output.out)
+    assert re.search(
+        r"\n      Download +0 MB, then up to 0 MB of packages for the local", output.out
+    )
+    # Model weights are no package of either stage: never counted as downloaded here.
+    assert re.search(r"\n      Model weights +Not included: each runner fetches", output.out)
     assert person.rules == []
     assert output.err == "WARN  Cancelled; nothing was enabled\n\n"
     assert home_files() == []
@@ -1078,12 +1083,12 @@ def test_a_build_that_is_no_release_needs_its_wheels_named_before_anything_is_as
     assert home_files()  # Enabled: given its wheels, nothing else was needed.
 
 
-def test_the_second_stage_installs_the_local_models_of_the_capabilities_kept(
+def test_the_second_stage_installs_the_local_inference_of_the_capabilities_kept(
     package: environment.Installation, capsys: pytest.CaptureFixture
 ) -> None:
     """The parts are installed first; then the whole plan adds what the runners of the
     capabilities on require, as the installed parts say: face recognition switched off in
-    the bundle, its model is not installed."""
+    the bundle, the package its runner needs is not installed."""
     wholes: list[set[str]] = []
 
     def recorded(installation, plan, sources, *, check, enable, describe=None, **kwargs):
@@ -1100,3 +1105,37 @@ def test_the_second_stage_installs_the_local_models_of_the_capabilities_kept(
         assert main(["setup", "reference"]) == 0
     assert LOCAL <= wholes[0]
     assert wholes[1] == wholes[0] - {"alpha-avatar-plugins-persona[face]"}
+
+
+@pytest.mark.parametrize("semantic", [False, True], ids=["off", "on"])
+def test_this_machine_must_run_what_installs_while_what_might_bounds_the_room_alone(
+    package: environment.Installation, capsys: pytest.CaptureFixture, semantic: bool
+) -> None:
+    """A CPU without AVX2, which the local inference of semantic addressing needs: off in the
+    bundle's settings, setup installs; on, it is refused once the capabilities are known,
+    naming what needs it, and nothing is enabled."""
+    catalog = json.loads((package.base / CATALOG).read_text())
+    native = {"version": "1", "sha256": "0" * 64, "size": 1, "url": None, "cpu": ["avx2"]}
+    catalog["distributions"]["llama-cpp-python"] = native | {"file": "llama.whl"}
+    catalog["requirements"]["alpha-avatar-plugins-router[semantic]"].append("llama-cpp-python")
+    (package.base / CATALOG).write_text(json.dumps(catalog))
+    init(package, "reference")
+    semantic_enabled = ("init_config", "addressing", "semantic", "enabled")
+    edit(profile("reference", "router"), *semantic_enabled, value=semantic)
+    capsys.readouterr()
+    before = home_files()
+
+    no_avx2 = mock.patch.object(environment, "_cpu_flags", return_value={"sse4_2", "fma"})
+    with setting_up(package, terminal=False), no_avx2:
+        code = main(["setup", "reference"])
+    output = capsys.readouterr()
+    if not semantic:
+        assert code == 0, output.err
+        return
+
+    assert code == 1 and home_files() == before
+    assert "Setup failed; nothing was enabled" in output.err
+    assert (
+        "alpha-avatar-plugins-router[semantic] (alphaavatar.router.addressing.semantic."
+        "qwen3_0_6b): a CPU with avx2; avx2 missing"
+    ) in output.err

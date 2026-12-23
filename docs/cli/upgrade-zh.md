@@ -53,8 +53,8 @@ Next
 AlphaAvatar / Upgrade
 
 01  Package        AlphaAvatar 0.6.9-3ade593c77ca · SHA-256 checked
-02  Plan           Bundle my-avatar · 105 packages · 514 MB
-03  Install        105 packages · 514 MB
+02  Plan           Bundle my-avatar · 213 packages · 773 MB, then up to 49 MB for local inference
+03  Install        219 packages · 815 MB
 04  Validate       PASS · 8 runners
 
 OK    Upgraded to AlphaAvatar 0.6.9-3ade593c77ca
@@ -68,8 +68,8 @@ Next
 ```
 
 1. **Package**：与 `install.sh` 相同，包须与其 SHA-256 一致：给定的文件先在原位置校验，再校验本次运行自己的副本；或者校验下载的包；解包的正是该副本或下载的包。它被解包到 `<prefix>/versions/<build>/`，并按 `install.sh` 的方式检查：其命令报告自身版本，帮助能够运行，基础包的原生库能够加载。`current` 不受影响。
-2. **Plan**：目标构建用它自己的 `alphaavatar setup <bundle> --plan` 为默认 bundle 规划环境，因此由它的配置解析器读取 bundle 的设置，由它的包目录给出所需的包。规划还会保留当前环境已有的内容，因此之前 setup 过的 bundle 仍可使用。当 `current` 运行的是没有 setup 环境的基础包时，只切换到目标构建的基础包。
-3. **Install**：将规划中的每个包安装到当前环境旁边的 `<prefix>/envs/<plan>/`，每个包须与目标构建的包目录记录的大小和 SHA-256 一致。
+2. **Plan**：目标构建按它的 setup 的两段安装方式为默认 bundle 规划环境：用它自己的 `alphaavatar setup <bundle> --plan` 给出各部分，由它的配置解析器读取 bundle 的设置，由它的包目录给出所需的包；本机推理依赖包最多可能增加的部分用于计算所需的可用空间。规划还会保留当前环境已有的内容，因此之前 setup 过的 bundle 仍可使用。当 `current` 运行的是没有 setup 环境的基础包时，只切换到目标构建的基础包。
+3. **Install**：先把各部分装进本次运行自己的一个环境；目标构建自己的代码在其中按 bundle 当前的设置，读出开启的能力的 runner 所需的包，与它的 setup 在 03 所做的一样：setup 之后才开启的能力（例如人脸识别）会在这里装上它的包。然后将这个完整计划中的每个包安装到当前环境旁边的 `<prefix>/envs/<plan>/`，每个包须与目标构建的包目录记录的大小和 SHA-256 一致；第一段的那个环境随后删除。模型权重不是包：runner 启动时把自己的权重获取到模型缓存中。
 4. **Validate**：新环境的命令报告目标版本，其原生库能够加载，其 `config check` 接受默认 bundle。所用凭据来自环境变量、`.env` 和已存储的凭据，与 `start` 的取法相同，每项取第一个有值的来源：环境变量中为空或只有空白的值让位于文件中的值，再让位于已存储的值。
 
 只有到这时，`<prefix>/current` 才切换，且只切换一次，随后经由它运行命令；如果命令报告的不是目标版本，`current` 会切回原处。
@@ -93,7 +93,7 @@ FAIL  Upgrade failed; AlphaAvatar 0.6.9-0600b13e01d0 stays current
 ```
 
 目标构建不接受的 bundle 会在规划或检查时失败；修正 bundle（或它读取的凭据）后再次升级。
-包与其 SHA-256 不一致、wheel 无法获取或不一致、机器缺少目标构建所需的 glibc 或 CPU、可用空间不足，都会以同样的方式失败。
+包与其 SHA-256 不一致、wheel 无法获取或不一致、机器缺少目标构建所需的 glibc 或 CPU、可用空间不足，都会以同样的方式失败；本机按实际要安装的内容检查，即各部分，以及开启的能力的包，所以关闭的能力不会让机器被拒绝。
 
 不会写入应用主目录中的任何内容：默认 bundle 及其 profile、Avatar ID、设置、已存储的凭据、工作区和模型缓存都保持原样。
 原版本及其环境保留在 prefix 中，直到在 Host 停止后由 [`alphaavatar cleanup`](cleanup.md) 删除；没有回退到它们的命令。

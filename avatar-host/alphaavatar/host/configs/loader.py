@@ -60,17 +60,19 @@ def _snapshot_scalar(value: Any) -> Any:
     raise ValueError("Application configuration contains a non-serializable value")
 
 
-def _avatar(data: dict[str, Any]) -> AvatarConfig:
+def _avatar(data: dict[str, Any], *, snapshot: bool = False) -> AvatarConfig:
     """The Avatar settings, validated; a variable they read that holds no value, such as an MCP
-    server's ``<NAME>``, named at the setting that reads it (``MissingVariables``)."""
+    server's ``<NAME>``, named at the setting that reads it (``MissingVariables``). From a
+    launch ``snapshot``, what the first validation read from the environment is kept."""
     from pydantic import ValidationError
 
     from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.utils.env_utils import SNAPSHOT
 
     from .problems import missing_variables
 
     try:
-        return AvatarConfig.model_validate(data)
+        return AvatarConfig.model_validate(data, context=SNAPSHOT if snapshot else None)
     except ValidationError as error:
         if (missing := missing_variables(error)) is not None:
             raise missing from None
@@ -78,7 +80,11 @@ def _avatar(data: dict[str, Any]) -> AvatarConfig:
 
 
 def _validate(
-    value: Any, *, paths: ApplicationPaths | None = None, source: ConfigSource | None = None
+    value: Any,
+    *,
+    paths: ApplicationPaths | None = None,
+    source: ConfigSource | None = None,
+    snapshot: bool = False,
 ) -> ApplicationConfig:
     from alphaavatar.agents.runtime.inference import plan_inference_runners
     from alphaavatar.agents.runtime.plugin import UnavailablePlugins
@@ -107,7 +113,7 @@ def _validate(
     validate_session_config(host.rtc)
 
     # AvatarConfig
-    avatar = _avatar(avatar_data)
+    avatar = _avatar(avatar_data, snapshot=snapshot)
     # The selected plugins resolve with their settings and providers, then runtime.inference
     # is checked against all their runners: pure, no process, model or environment.
     try:
@@ -149,9 +155,10 @@ def validate_application(
 
 
 def restore_application(payload: str) -> ApplicationConfig:
-    """Restore explicit roots without consulting the child process environment; the selected
-    plugins resolve and load again here, before any session."""
-    return _validate(json.loads(payload))
+    """Restore explicit roots and the credentials read at load, a value or none, without
+    consulting the child process environment; the selected plugins resolve and load again
+    here, before any session."""
+    return _validate(json.loads(payload), snapshot=True)
 
 
 def check_application_paths(config: ApplicationConfig) -> None:

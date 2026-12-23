@@ -15,7 +15,7 @@ alphaavatar setup my-avatar --plan   # print the install plan, change nothing
 | `BUNDLE` | An existing bundle: no questions about capabilities, models or credentials, which come from the environment, `.env` or those stored; in a terminal, its summary and `Install and enable?`. Omitted, setup asks in a terminal |
 | `--name`, `--avatar-id` | The new bundle's name (default `avatar`) and Avatar ID (default: the name); not with `BUNDLE` |
 | `--artifacts DIR\|URL` | Where this build's own wheels are when it is not a release: a CI or local build's directory. Without it, such a build is refused before the first question |
-| `--plan` | Print the first stage's plan as JSON, the parts: packages, sizes, SHA-256s, and `local_models_up_to_bytes`, the most the second stage may add; nothing is installed or written. A refusal prints `{"error": {"diagnostic": …}}` there too, the reason as the report gives it |
+| `--plan` | Print the first stage's plan as JSON, the parts: packages, sizes, SHA-256s, and `local_inference_up_to_bytes`, the most the second stage's packages for local inference may add to the download (model weights are in neither: their runners fetch them); nothing is installed or written. A refusal prints `{"error": {"diagnostic": …}}` there too, the reason as the report gives it |
 
 ## Asked: a new bundle
 
@@ -32,10 +32,12 @@ configuration runs with. In a terminal, it asks step by step:
    One the catalog does not offer, such as Character in this release, is off. MCP is on with no
    server: it connects to nothing until a server is added to its settings.
 2. **Install**, the first stage: the bundle, each part's implementation and the installation,
-   the parts' packages now and at most the local models of the capabilities you keep later,
-   then whether to install: the one question before anything downloads. It installs each
-   part's implementation, the provider backends, the vector stores and the session transport,
-   none of the local models a capability runs.
+   the parts' packages now and at most the packages for the local inference of the
+   capabilities you keep later, then whether to install: the one question before anything
+   downloads. It installs each part's implementation, the provider backends, the vector stores
+   and the session transport, none of the packages a capability's local inference needs.
+   Model weights are no package of either stage: `Model weights` says each runner fetches its
+   own into the [model cache](../layouts/models-cache.md) as it first starts.
 3. **Capabilities**, listed as the installed packages' schemas have them: each capability a
    part's schema marks as one a person switches (vision; memory drawn from the conversation,
    from tool use and from the session's audio and video; persona's profiles, speaker and face
@@ -43,9 +45,12 @@ configuration runs with. In a terminal, it asks step by step:
    on: its models and their providers, the keys they read (`if set` where it works without), the
    models it runs on this machine. Enter takes them as listed; a number or a name, such as
    `4` or `environment`, switches it and lists it again, until Enter. One off asks no model or
-   credential of its own. Then, on this step's line, the second stage: what the runners of the
-   capabilities kept require, as the installed parts say, the turn-taking, addressing, face and
-   speaker models and their libraries; one switched off downloads nothing of its own.
+   credential of its own. Then, on this step's line, the second stage, `local inference`: the
+   packages the runners of the capabilities kept require, as the installed parts say, the
+   libraries the turn-taking, addressing, face and speaker models run with, not their weights;
+   one switched off downloads nothing of its own. A capability kept whose packages this machine
+   cannot run (semantic addressing's needs an x86-64-v3 CPU) is refused here, named, and
+   nothing is enabled.
 4. **Models**, asked of the installed packages: each model the bundle's settings choose
    for the capabilities on (the conversation model, each memory and persona task, each store's
    embeddings, speech's model and voice). A task's provider is chosen from those its backend
@@ -66,8 +71,9 @@ configuration runs with. In a terminal, it asks step by step:
 6. **Validate**: `config check` of the bundle in the new environment, then the bundle is
    written as those packages describe it and made the default.
 
-Speech synthesis that takes no speed or instructions (Voice.ai; `tts-1`, `tts-1-hd`) is written
-with speed 1.0 and `instructions: null`; a configuration that leaves them out takes those too.
+Speech's settings are its implementation's own (`voice.tts.init_config`): Voice.ai's take no
+speed or instructions, and with OpenAI's `tts-1` or `tts-1-hd`, which read no instructions,
+they are written `instructions: null`, as a configuration that leaves them out takes them.
 
 On a terminal, a provider or model is chosen from a list: the arrow keys move, typing narrows it to the
 options holding what is typed, Escape clears that, Enter takes the marked one. With `TERM=dumb`
@@ -81,8 +87,9 @@ Without a terminal, setup refuses with exit code 1 and names `alphaavatar setup 
 
 `alphaavatar setup <bundle>` installs what the bundle's settings select, overrides and edits
 included, as `start` would resolve them: the plugins of each part, the providers' backends,
-the vector stores, and the local models the switches leave on, in the same two stages: the
-parts, then, as the parts installed say of its settings, its capabilities' local models. A
+the vector stores, and the packages for the local inference the switches leave on, in the
+same two stages: the parts, then, as the parts installed say of its settings, its
+capabilities' packages for local inference. A
 model task that names its model alone takes its kind and backend from the provider schema's
 defaults, as `start` does. It imports no plugin to plan the parts; set up again with the parts
 the current environment holds, that environment says what follows, and nothing is installed
@@ -97,7 +104,7 @@ setting:
 
 ```text
 FAIL  Setup failed; nothing was enabled
-      This release's setup installs nothing for: tools.rag.plugin: tools.rag 'default'
+      This release's setup installs nothing for: character.plugin: character 'airi'
 ```
 
 This is the way for CI and unattended installs, after [`config init`](config.md#config-init)
@@ -153,13 +160,17 @@ need a variable that holds no value, before anything runs, naming each (stage
 
 ## What it does
 
-- Plans from the catalog in the package, in two stages: the parts, then the local models of
-  the capabilities kept; every artifact with its version and SHA-256. What the current
-  environment holds stays in the plan, so earlier bundles keep working. The default bundle
-  downloads about 815 MB in all (semantic addressing needs an x86-64-v3 CPU); with no model on
-  this machine but voice activity detection, RAG off too, about 220 MB, the first stage alone.
-- Checks the machine (glibc, CPU) and the free space (about four times the download, the most
-  the second stage may add counted) first.
+- Plans from the catalog in the package, in two stages: the parts, then the packages for the
+  local inference of the capabilities kept; every artifact with its version and SHA-256. What
+  the current environment holds stays in the plan, so earlier bundles keep working. The
+  default bundle's packages download about 815 MB in all (semantic addressing's need an
+  x86-64-v3 CPU); with nothing inferred on this machine but voice activity detection, RAG off
+  too, about 220 MB, the first stage alone. Model weights come on top, as their runners fetch
+  them.
+- Checks first that this machine runs the first stage's native code (glibc, CPU), and the
+  free space: about four times the download, the most the second stage may add counted. What
+  the second stage installs is checked against the machine once the capabilities are known,
+  so a capability off never refuses a machine.
 - Installs the parts into an environment of the run's own, which describes the bundle; then
   the whole plan, the files got already taken as they are, and removes the parts' one.
 - Installs into `<prefix>/envs/<plan>/` beside the current version, or reuses the environment
@@ -221,7 +232,7 @@ are listed, then taken as they are or switched first:
 ```
 
 A first setup as a terminal showed it once done, colors and all: `alphaavatar setup --artifacts
-DIR` on Linux at 100 columns, recorded on 2026-12-22 with a package built that day from this
+DIR` on Linux at 100 columns, recorded on 2026-12-23 with a package built that day from this
 source, each part, capability and model at its default and fictional credentials;
 [cli.html](cli.html) holds it with the other recordings:
 
@@ -271,9 +282,10 @@ AlphaAvatar / Setup
       MCP                        default · no server yet: add one in its settings
 
     Installation
-      Packages                   213, then up to 13 for local models
-      Download                   773 MB, then up to 49 MB for the local models of the capabilities
-                                 you keep
+      Packages                   213, then up to 13 for local inference
+      Download                   773 MB, then up to 49 MB of packages for the local inference of the
+                                 capabilities you keep
+      Model weights              Not included: each runner fetches its own as it first starts
 
     Install, then choose the capabilities and models, and enable? [Y/n]:
 02  Install        213 packages
@@ -299,7 +311,7 @@ AlphaAvatar / Setup
       7  on   People recognized by their face, on this machine (persona.init_config.face.enabled)
               runs on this machine: alphaavatar.persona.face.analysis
     Switch which (Enter takes them as listed):
-03  Capabilities   7 on · 0 off · local models: 6 packages, 42 MB
+03  Capabilities   7 on · 0 off · local inference: 6 packages, 42 MB
 04  Models
     Provider for loop.init_config.model: OpenAI
       Model for loop.init_config.model: gpt-5.6-luna
@@ -337,7 +349,7 @@ AlphaAvatar / Setup
 
 OK    Bundle enabled
       Default       first
-      Environment   ~/.local/lib/alphaavatar/envs/b22d4efea7882f9a
+      Environment   ~/.local/lib/alphaavatar/envs/c9cc75c52ab59410
       Start reads OPENAI_API_KEY, TAVILY_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
       from the environment or .env.
 

@@ -4,6 +4,8 @@ AlphaAvatar downloads the local models needed by your selected configuration dur
 startup. A first launch may therefore take longer than later launches. Models are separate
 from your [Avatar workspace](avatar-workspace.md): removing a model cache is not the
 same as removing memories, profiles or conversation data.
+[`alphaavatar setup`](../cli/setup.md) installs the packages local inference runs with, never
+the model weights: each runner fetches its own here as it starts.
 
 ## Find or choose the cache location
 

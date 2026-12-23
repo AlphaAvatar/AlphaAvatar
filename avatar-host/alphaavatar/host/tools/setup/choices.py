@@ -30,7 +30,7 @@ from alphaavatar.agents.utils.vdb.backend import vdb_requirement
 from .schemas import Choice
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping
+    from collections.abc import Iterator, Mapping
 
     from pydantic.fields import FieldInfo
 
@@ -185,13 +185,14 @@ def bundle_requirements(
     name) says installs it; so do the provider backends its tasks name and its vector stores'
     embeddings. Its vector stores, found by their type, need their backends. Nothing is
     imported from the plugins: a bare base plans with this before any of them is installed.
-    The local models its capabilities run are the second stage: their runners say what they
-    require once the parts are installed and the capabilities chosen (``describe``).
+    The packages for the local inference its capabilities run are the second stage: their
+    runners say what they require once the parts are installed and the capabilities chosen
+    (``describe``).
     """
     from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
     from alphaavatar.agents.runtime.plugin import AvatarModule
     from alphaavatar.agents.utils.vdb.backend import vdb_embeddings
-    from alphaavatar.host.service.sessions.session_config import SESSION_BACKENDS
+    from alphaavatar.host.service.application.host_config import HostConfig
 
     needs: dict[str, str] = {}
     unserved: list[str] = []
@@ -202,7 +203,12 @@ def bundle_requirements(
         else:
             needs.setdefault(found, location)
 
-    install("host.rtc.backend", SESSION_BACKENDS, host.rtc.backend)
+    for location, kind in HostConfig.selections().items():
+        section: Any = host
+        for key in location.split(".")[1:-1]:
+            section = getattr(section, key)
+        if (name := getattr(section, location.rpartition(".")[2])) is not None:
+            install(location, kind, name)
     # Every provider backend offered: the tasks a plugin's own schema gives cannot be read
     # before it is installed, and one install serves each provider a task may name.
     for module in (AvatarModule.PROVIDER_LLM, AvatarModule.PROVIDER_EMBEDDING):
@@ -228,20 +234,3 @@ def bundle_requirements(
                     install(f"{location} (embeddings)", module.value, backend)
 
     return needs, tuple(unserved)
-
-
-def local_models(requirements: Iterable[str], keys: Iterable[str]) -> tuple[str, ...]:
-    """Each extra the catalog lists (``keys``, its requirements) for the distributions
-    ``requirements`` install: at most what the local models of their capabilities need, the
-    second stage of an installation, before the capabilities are chosen."""
-    from packaging.requirements import Requirement
-    from packaging.utils import canonicalize_name
-
-    names = {canonicalize_name(Requirement(found).name) for found in requirements}
-    return tuple(
-        sorted(
-            key
-            for key in keys
-            if (parsed := Requirement(key)).extras and canonicalize_name(parsed.name) in names
-        )
-    )

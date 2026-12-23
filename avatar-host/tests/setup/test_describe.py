@@ -24,8 +24,7 @@ import pytest
 
 # Imported at collection: the persona plugin's OpenCV adjusts process variables (O-2).
 import alphaavatar.plugins.persona.factory  # noqa: F401
-from alphaavatar.host.cli.commands.setup import _described
-from alphaavatar.host.tools.setup.environment import SetupError
+from alphaavatar.host.tools.setup.environment import SetupError, describe_bundle
 from alphaavatar.host.workspace import ApplicationPaths
 
 SECRET = "sk-openai-fictional-0042"
@@ -45,7 +44,7 @@ def environment(tmp_path: Path) -> Path:
 def test_a_new_bundle_is_described_by_names_never_values(environment: Path, tmp_path: Path) -> None:
     home = str(tmp_path / "home")
     request = {"home": home, "name": "alpha", "avatar_id": "alpha", "given": {}}
-    answer = _described(environment, request, os.environ | {"OPENAI_API_KEY": SECRET})
+    answer = describe_bundle(environment, request, os.environ | {"OPENAI_API_KEY": SECRET})
     assert SECRET not in str(answer)
     assert "bundles/alpha.yaml" in answer["texts"]
     paths = [tuple(found["path"]) for found in answer["models"]]
@@ -65,7 +64,7 @@ def test_a_new_bundle_is_described_by_names_never_values(environment: Path, tmp_
     face = "alpha-avatar-plugins-persona[face]"
     assert face in {found["requirement"] for found in answer["requires"]}
     off = request | {"given": {"persona": {"init_config": {"face": {"enabled": False}}}}}
-    answer = _described(environment, off, dict(os.environ))
+    answer = describe_bundle(environment, off, dict(os.environ))
     assert face not in {found["requirement"] for found in answer["requires"]}
 
 
@@ -78,7 +77,9 @@ def test_an_existing_bundle_is_described_by_the_credentials_its_parts_read(
     create_bundle(
         paths, "alpha", avatar_id="alpha", given={"tools": {"deepresearch": {"plugin": None}}}
     )
-    answer = _described(environment, {"home": str(paths.root), "bundle": "alpha"}, dict(os.environ))
+    answer = describe_bundle(
+        environment, {"home": str(paths.root), "bundle": "alpha"}, dict(os.environ)
+    )
     names = {need["name"] for need in answer["needs"]}
     assert "OPENAI_API_KEY" in names and "TAVILY_API_KEY" not in names  # Off: it reads none.
 
@@ -94,7 +95,7 @@ def test_a_bundle_the_packages_refuse_is_refused_by_the_setting(
         "given": given,
     }
     with pytest.raises(SetupError, match="The new environment refuses the bundle") as refused:
-        _described(environment, request, dict(os.environ))
+        describe_bundle(environment, request, dict(os.environ))
     assert "voice.tts.init_config.speed" in str(refused.value)
 
 

@@ -33,6 +33,7 @@ from alphaavatar.agents.avatar.provider.factory import create_embedding_model
 from alphaavatar.agents.configs.plugins.perception.memory_config import MemoryStoreConfig
 from alphaavatar.agents.memory.enums import VectorRunnerOP
 from alphaavatar.agents.runtime.inference import InferenceRunner
+from alphaavatar.agents.utils.env_utils import SNAPSHOT
 from alphaavatar.agents.utils.vdb import qdrant
 from alphaavatar.agents.utils.vdb.backend import vdb_embeddings, vdb_requirement
 from alphaavatar.agents.utils.vdb.probe import probe_dimension
@@ -511,7 +512,7 @@ class QdrantRunner(InferenceRunner):
                 )
 
     def initialize(self) -> None:
-        store = MemoryStoreConfig.model_validate(self.config_for(NAMESPACE))
+        store = MemoryStoreConfig.model_validate(self.config_for(NAMESPACE), context=SNAPSHOT)
         self._collection_name = store.collection_name
 
         self._client = qdrant.get_client(**store.server_settings())

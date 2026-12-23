@@ -21,8 +21,11 @@ what ran and where current pointed: the base's answers ``--version``, ``--help``
 records ``UPGRADE_SECRET`` too when it is set, as a credential the target reads.
 ``UPGRADE_LOAD``, Python code ``UPGRADE_PYTHON`` runs with the bundle's name, stands in for how
 the plan and the check load the bundle: they record what it prints as the credential read.
-``UPGRADE_PLAN=refuse`` and ``UPGRADE_CHECK=refuse`` make the plan and the check refuse;
-``UPGRADE_REFUSE=<bundle>`` makes the check refuse that bundle alone.
+The environment's setup describe answers what the runners of the bundle require, none unless
+``UPGRADE_REQUIRES``, Python code ``UPGRADE_PYTHON`` runs with the request, prints them, as
+the target's own reads the bundle's settings. ``UPGRADE_PLAN=refuse``,
+``UPGRADE_DESCRIBE=refuse`` and ``UPGRADE_CHECK=refuse`` make the plan, the description and the
+check refuse; ``UPGRADE_REFUSE=<bundle>`` makes the check refuse that bundle alone.
 """
 
 from __future__ import annotations
@@ -80,6 +83,23 @@ def main():
         return 2
     print(json.dumps({{"valid": True, "inference": {{"a": 1, "b": 2}}}}))
 """
+DESCRIBE = """\
+import json, os, subprocess, sys
+
+request = json.load(sys.stdin)
+current = os.readlink(os.environ["UPGRADE_PREFIX"] + "/current")
+with open(os.environ["UPGRADE_LOG"], "a") as log:
+    log.write(f"describe:{{request['bundle']}} {id} {{current}}\\n")
+if os.environ.get("UPGRADE_DESCRIBE") == "refuse":
+    why = "  error: ValidationError\\n    persona.init_config.face: Extra inputs are not permitted"
+    print(json.dumps({{"error": {{"diagnostic": why}}}}))
+    sys.exit(1)
+requires = []
+if code := os.environ.get("UPGRADE_REQUIRES"):
+    found = [os.environ["UPGRADE_PYTHON"], "-c", code, json.dumps(request)]
+    requires = json.loads(subprocess.run(found, capture_output=True, text=True, check=True).stdout)
+print(json.dumps({{"requires": requires}}))
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,11 +143,14 @@ def build(
     *,
     version: str = VERSION,
     needs: tuple[str, ...] = ("beta", "host"),
+    local: tuple[str, ...] = (),
     release: bool = False,
     runs: bool = True,
 ) -> Build:
     """A build of ``commit``: a release's (named by its version) or a CI build's. The bundle it
-    plans needs ``needs``; ``runs=False`` makes its command report another version."""
+    plans needs ``needs``; its catalog has each of ``local``, an extra a runner may require
+    (``name[extra]``), in a wheel of its own; ``runs=False`` makes its command report another
+    version."""
     id = f"{version}-{commit}"
     name = f"alphaavatar-{version if release else id}-linux-x86_64"
     directory = root / id
@@ -142,15 +165,21 @@ def build(
             {
                 "alphaavatar/host/main.py": MAIN.format(version=version, id=id),
                 "alphaavatar/host/tools/setup/probe.py": "",
+                "alphaavatar/host/tools/setup/describe.py": DESCRIBE.format(id=id),
             },
         ),
     }
+    requirements = {key: [key] for key in wheels}
+    for extra in local:
+        name, module = extra.split("[")[0], extra.replace("-", "_").replace("[", "_").rstrip("]")
+        wheels[module] = _wheel(directory, module, {f"{module}/__init__.py": ""})
+        requirements |= {name: requirements.get(name, []), extra: [module]}
     catalog = {
         "format": 1,
         "version": version,
         "platform": "linux-x86_64",
         "base": ["core"],
-        "requirements": {key: [key] for key in wheels},
+        "requirements": requirements,
         "distributions": {"core": {"version": version}}
         | {
             key: {

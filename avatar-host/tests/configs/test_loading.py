@@ -258,6 +258,50 @@ def test_restore_keeps_frozen_paths_and_inputs_after_the_environment_changes(
     assert not (tmp_path / "frozen-home").exists() and not (tmp_path / "other-home").exists()
 
 
+def test_a_server_without_a_key_at_load_keeps_none_through_restore_and_runners(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A server named and no key set at load: the snapshot keeps that none, in the execution's
+    restore and in each vector store runner's start, whatever key the environment gains."""
+    from alphaavatar.agents.runtime.inference import RunnerLaunch
+    from alphaavatar.agents.utils.vdb import qdrant
+    from alphaavatar.plugins.memory.storage.vdb.qdrant_runner import QdrantRunner as Memory
+    from alphaavatar.plugins.persona.storage.vdb.qdrant import QdrantRunner as Persona
+
+    value = avatar("alphaavatar_demo")
+    value["persona"]["vdb_config"].pop("client_path")
+    for part in ("memory", "persona"):
+        value[part]["vdb_config"]["url"] = f"https://{part}-vectors.example:6333"
+    path = write(tmp_path / "avatar.yaml", value)
+    monkeypatch.delenv("QDRANT_API_KEY", raising=False)
+    home = {"ALPHAAVATAR_HOME": str(tmp_path / "home"), "MCP_TEST_TOKEN": "token"}
+    with mock.patch.dict(os.environ, home):
+        loaded = load_application(path)
+    assert json.loads(loaded.payload)["memory"]["vdb_config"]["api_key"] is None
+
+    keys: list[str | None] = []
+
+    def client(**settings: object) -> None:
+        keys.append(settings["api_key"])
+        raise LookupError("no server in tests")
+
+    monkeypatch.setattr(qdrant, "get_client", client)
+    with mock.patch.dict(os.environ, {"QDRANT_API_KEY": "later-key"}):
+        restored = restore_application(loaded.payload)
+        snapshot = snapshot_inference_config(loaded.avatar)
+        launch = RunnerLaunch(str(tmp_path / "workspace"), str(tmp_path / "models"), snapshot)
+        for runner in (Memory(), Persona()):
+            runner.configure(launch)
+            with pytest.raises(LookupError):
+                runner.initialize()
+
+    assert restored.avatar.memory.vdb_config.api_key is None
+    assert restored.avatar.persona.vdb_config.api_key is None
+    assert json.loads(restored.payload) == json.loads(loaded.payload)
+    assert snapshot_inference_config(restored.avatar) == snapshot
+    assert keys == [None, None]
+
+
 def test_an_interpolation_failing_in_a_list_is_named_once_by_its_path() -> None:
     """OmegaConf says a list item ``a.b[0]``: the setting at fault is the path the variable is
     named at, ``a.b.0``, once."""

@@ -63,8 +63,8 @@ its own, install the first with `install.sh --file` and set it up, then upgrade 
 AlphaAvatar / Upgrade
 
 01  Package        AlphaAvatar 0.6.9-3ade593c77ca · SHA-256 checked
-02  Plan           Bundle my-avatar · 105 packages · 514 MB
-03  Install        105 packages · 514 MB
+02  Plan           Bundle my-avatar · 213 packages · 773 MB, then up to 49 MB for local inference
+03  Install        219 packages · 815 MB
 04  Validate       PASS · 8 runners
 
 OK    Upgraded to AlphaAvatar 0.6.9-3ade593c77ca
@@ -81,13 +81,19 @@ Next
    then this run's own copy, or the download, which is what unpacks. It is unpacked into
    `<prefix>/versions/<build>/` and checked as `install.sh` checks one: its command reports its
    version, its help runs and the native libraries of the base load. `current` is not touched.
-2. **Plan**: the target plans the environment for the default bundle with its own
-   `alphaavatar setup <bundle> --plan`, so its configuration parser reads the bundle's settings
-   and its catalog gives the packages. The plan also keeps what the current environment holds,
-   so bundles set up earlier keep working. When `current` runs a base that has no setup
-   environment, the target's base is switched to alone.
-3. **Install**: each package of the plan, matching the size and SHA-256 the target's catalog
-   records, into `<prefix>/envs/<plan>/` beside the current environment.
+2. **Plan**: the target plans the environment for the default bundle in the two stages its
+   setup installs: its own `alphaavatar setup <bundle> --plan` gives the parts, so its
+   configuration parser reads the bundle's settings and its catalog gives the packages, and the
+   most the packages for local inference may add bounds the free space needed. The plan also
+   keeps what the current environment holds, so bundles set up earlier keep working. When
+   `current` runs a base that has no setup environment, the target's base is switched to alone.
+3. **Install**: the parts first, in an environment of this run's own; there the target's own
+   code reads the bundle's settings as they are now for the packages the runners of the
+   capabilities on require, as its setup's 03 does: a capability switched on since setup, face
+   recognition say, gets its packages here. Then each package of that whole plan, matching the
+   size and SHA-256 the target's catalog records, into `<prefix>/envs/<plan>/` beside the
+   current environment; the parts' environment is removed. Model weights are no package: the
+   runners fetch theirs into the model cache when they start.
 4. **Validate**: the new environment's command reports the target's version, its native
    libraries load, and its `config check` accepts the default bundle, with the credentials of
    the environment, `.env` and those stored, each the first that holds a value as `start`
@@ -124,7 +130,8 @@ FAIL  Upgrade failed; AlphaAvatar 0.6.9-0600b13e01d0 stays current
 A bundle the target does not accept fails at its plan or at the check; fix the bundle (or the
 credentials it reads), then upgrade again. A package that does not match its SHA-256, a wheel
 that cannot be fetched or does not match, a machine without the glibc or CPU the target needs,
-and too little free space fail the same way.
+and too little free space fail the same way; the machine is checked against what installs,
+the parts and then the packages of the capabilities on, so a capability off never refuses it.
 
 Nothing in the application home is written: the default bundle and its profiles, the Avatar
 ID, settings, stored credentials, workspaces and the model cache stay as they are. The

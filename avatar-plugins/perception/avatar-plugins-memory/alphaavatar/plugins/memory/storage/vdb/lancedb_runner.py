@@ -20,6 +20,7 @@ from alphaavatar.agents.avatar.provider.factory import create_embedding_model
 from alphaavatar.agents.configs.plugins.perception.memory_config import MemoryStoreConfig
 from alphaavatar.agents.memory.enums import VectorRunnerOP
 from alphaavatar.agents.runtime.inference import InferenceRunner
+from alphaavatar.agents.utils.env_utils import SNAPSHOT
 from alphaavatar.agents.utils.vdb import lancedb
 from alphaavatar.agents.utils.vdb.backend import lancedb_directory, vdb_embeddings, vdb_requirement
 from alphaavatar.agents.utils.vdb.probe import probe_dimension
@@ -510,7 +511,7 @@ class LanceDBRunner(InferenceRunner):
         return result
 
     def initialize(self) -> None:
-        store = MemoryStoreConfig.model_validate(self.config_for(NAMESPACE))
+        store = MemoryStoreConfig.model_validate(self.config_for(NAMESPACE), context=SNAPSHOT)
         self._collection_name = store.collection_name
         workspace = WorkspacePaths.from_root(self.launch.workspace_root)
         directory = lancedb_directory(store.client_path, workspace, NAMESPACE)

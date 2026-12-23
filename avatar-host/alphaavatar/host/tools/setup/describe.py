@@ -239,7 +239,8 @@ def switches(config: AvatarConfig) -> list[dict[str, Any]]:
 
 def requires(config: AvatarConfig) -> list[dict[str, str]]:
     """What the inference runners the settings start require, each with the part using it:
-    the local models of the capabilities switched on, as start plans them (``REQUIRES``)."""
+    the packages for the local inference of the capabilities switched on, as start plans them
+    (``REQUIRES``); never model weights, which each runner fetches."""
     from alphaavatar.agents.runtime.plugin import resolve_plugins
 
     return [

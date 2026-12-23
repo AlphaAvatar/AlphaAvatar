@@ -89,7 +89,7 @@ def test_an_upgrade_reports_its_steps_and_a_failure_what_stays_current(
     shown = capsys.readouterr().out
     for line in (
         f"01  Package        AlphaAvatar {second.id} · SHA-256 checked",
-        "02  Plan           Bundle avatar · 3 packages · 0 MB",
+        "02  Plan           Bundle avatar · 3 packages · 0 MB, then up to 0 MB for local inference",
         "03  Install        3 packages · 0 MB",
         "04  Validate       PASS · 2 runners",
         f"OK    Upgraded to AlphaAvatar {second.id}",
@@ -124,7 +124,7 @@ def test_the_target_takes_a_credential_from_the_env_file_before_the_stored_one(
     with mock.patch.dict(os.environ, {"ENV_FILE": str(dotenv), "UPGRADE_SECRET": ""}):
         assert main(["upgrade", "--file", str(builds[2].package)]) == 0
     ran = [line.split()[0] for line in (tmp_path / "commands.log").read_text().splitlines()]
-    assert ran[-2:] == ["plan:avatar:from-file", "check:avatar:from-file"]
+    assert ran[-3:] == ["plan:avatar:from-file", "describe:avatar", "check:avatar:from-file"]
 
 
 # How the target's plan and check load the bundle, in their place: as start loads it, from /,
@@ -183,6 +183,8 @@ def test_the_target_loads_its_bundle_with_the_env_file_this_command_read(
     with mock.patch.dict(os.environ, variables), mock.patch.object(subprocess, "run", recorded):
         assert main(["upgrade", "--file", str(builds[2].package)]) == 0
     ran = [line.split()[0] for line in (tmp_path / "commands.log").read_text().splitlines()]
-    assert ran[-2:] == ["plan:avatar:auth-from-file", "check:avatar:auth-from-file"]
+    planned, described, checked = ran[-3:]
+    assert (planned, checked) == ("plan:avatar:auth-from-file", "check:avatar:auth-from-file")
+    assert described == "describe:avatar"
     shown = capsys.readouterr()
     assert not [text for text in [*lines, shown.out, shown.err] if "auth-from-file" in text]

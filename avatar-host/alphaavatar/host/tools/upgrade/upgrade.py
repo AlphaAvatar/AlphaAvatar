@@ -29,10 +29,13 @@ it is first, its SHA-256 and the build it holds: the build current runs already 
 there, copying nothing and making no stage. Otherwise this run's own copy, checked again, is
 what unpacks.
 
-The target plans its environment: its own ``setup <bundle> --plan``, with its configuration
-parser and catalog, for the default bundle, keeping what the current environment holds so
-earlier bundles keep working. Its own commands check it: its command runs the target, its
-native code loads, its ``config check`` accepts the bundle. The default bundle and the stored
+The target plans its environment as its setup installs one, in two stages, for the default
+bundle: its own ``setup <bundle> --plan``, with its configuration parser and catalog, gives
+the parts, kept with what the current environment holds so earlier bundles keep working; once
+those are installed in this run's stage, its own code there reads the bundle's settings for
+what the runners of the capabilities on require for local inference, which completes the
+plan. Its own commands check it: its command runs the target, its native code loads, its
+``config check`` accepts the bundle. The default bundle and the stored
 credentials those commands read come from one read of the settings under the lock, so a setup
 that ran just before is planned and checked as it left them; the .env file's values from this
 command's own read of it, as they run from / and read no file again. Only then does current
@@ -65,19 +68,22 @@ from alphaavatar.host.tools.setup.environment import (
     SetupError,
     check_environment,
     check_machine,
+    check_room,
+    describe_bundle,
     discard,
     download,
     install_locked,
     locked,
     machine_problems,
     megabytes,
+    plan_whole,
     remove_marked,
     remove_stages,
     sha256,
     signals_deferred,
     switch_current,
 )
-from alphaavatar.host.tools.setup.plan import PlanError, plan_install
+from alphaavatar.host.tools.setup.plan import PlanError, plan_install, plan_upper
 
 from .enums import Verdict
 from .schemas import Source, Upgraded
@@ -85,6 +91,7 @@ from .schemas import Source, Upgraded
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from alphaavatar.host.tools.setup.schemas import Plan
     from alphaavatar.host.workspace import ApplicationPaths
 
 LATEST = "https://github.com/AlphaAvatar/AlphaAvatar/releases/latest/download"
@@ -301,7 +308,8 @@ def _check_base(base: Path, manifest: Mapping[str, Any], environ: Mapping[str, s
 def _requirements(
     base: Path, target: str, bundle: str, environ: Mapping[str, str]
 ) -> tuple[str, ...]:
-    """What the bundle needs, as the target's own setup plans it from the bundle's settings."""
+    """What the bundle's parts need, the first stage, as the target's own setup plans it from
+    the bundle's settings."""
     run = subprocess.run(
         [base / "bin" / "alphaavatar", "setup", bundle, "--plan"],
         cwd="/",
@@ -460,15 +468,35 @@ def upgrade(
 
             if extra := sorted(set(kept) - set(needed)):
                 progress(f"Kept from the current environment: {', '.join(extra)}")
-            check_machine(target, plan)
-            size = "installed already" if target.reusable(plan) else megabytes(plan.download_bytes)
-            planned = f"{len(plan.artifacts)} packages · {size}"
-            step(2, "Plan", f"Bundle {bundle} · {planned}")
+            # As setup's: this machine runs what installs, the room bounded by the most.
+            upper = plan_upper(target.catalog, plan)
+            check_machine(plan)
+            check_room(target, upper)
+            later = megabytes(upper.download_bytes - plan.download_bytes)
+            planned = f"{len(plan.artifacts)} packages · {megabytes(plan.download_bytes)}"
+            step(2, "Plan", f"Bundle {bundle} · {planned}, then up to {later} for local inference")
 
             runners: list[int] = []
+            installs: list[str] = []
+
+            def capabilities(parts: Path, installed: Plan) -> Plan:
+                """The whole plan: the target's code, installed with the parts, reads the
+                bundle's settings as they are now for what the runners of the capabilities on
+                require, as its setup's 03 does."""
+                request = {"home": str(paths.root), "bundle": bundle}
+                try:
+                    requires = describe_bundle(parts, request, environ)["requires"]
+                    whole = plan_whole(target.catalog, installed, requires)
+                except (SetupError, PlanError) as error:
+                    raise SetupError(f"{error}\n{FIX}") from None
+
+                done = target.reusable(whole)
+                size = "installed already" if done else megabytes(whole.download_bytes)
+                installs.append(f"{len(whole.artifacts)} packages · {size}")
+                return whole
 
             def check(environment: Path) -> None:
-                step(3, "Install", planned)
+                step(3, "Install", installs[-1])
                 step(4, "Validate", None)
                 try:
                     _reports(environment / "bin" / "alphaavatar", manifest["version"], environ)
@@ -485,6 +513,7 @@ def upgrade(
                 check=check,
                 # Through current itself: what it points to runs the target.
                 enable=lambda: _reports(entry, manifest["version"], environ),
+                describe=capabilities,
                 replacing=current["id"],
                 progress=progress,
             )

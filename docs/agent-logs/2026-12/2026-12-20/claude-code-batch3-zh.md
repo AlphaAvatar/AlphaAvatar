@@ -1186,3 +1186,124 @@ Avatar 启停单元到此结束。
 - **Doctor 服务名修复之后**：重跑了受影响的 Doctor 测试（Doctor 组和 `cli/test_doctor.py`），97 个全部通过。期间与构建同时运行时，曾有 2 个计时敏感的测试失败，单独重跑后通过。
 - **静态检查**：ruff check 和 format、`git diff --check`、`uv lock --check`、工作区检查、协议导出（`fab2da925a7c3ae6`，未变）、check_docs（108 份，0 问题）均通过；没有留下字节码。
 - **文档站**：用本地克隆（工作区改动只在克隆里提交）在 alphaavatar-docs 构建：`v0.7.0 ← dev/v0.7.0`，生成 141 个文件，站点测试 76 个通过，check-export 858 个地址全部可达。
+
+### 18.15 c912772f 的复审问题（2026-12-23）
+
+审查基线是已推送的 c912772f。改动在它之上，未提交；仍属 Setup 单元 1，没有进入下一单元。
+
+**c912772f 的 CI。**
+- Quality、Docs site：通过。
+- Linux package：失败在 verify 的「Setup 不提供 RAG」断言。RAG 在 18.14 之前已由 Setup 提供，断言过时，属于代码问题。往后还会碰到两处：第一段 `--plan` 应含全部本机推理依赖的断言（两段安装后已不成立），以及默认开启的 DeepResearch 需要的 `TAVILY_API_KEY`（verify 的环境里没有）。
+- macOS package、iOS App：「The job was not acquired by Runner」，macOS runner 未分配，属于环境问题，没有运行任何步骤。
+
+**1. Qdrant 凭据的快照。**
+- **问题**：`VectorStoreConfig` 的校验器在指定了服务器、`api_key` 为空时读 `QDRANT_API_KEY`。启动快照里记下的 `api_key: null` 被 `restore_application()` 和 Memory、Persona runner 的 `config_for()` 再次校验时，又会读一次环境：首次解析时没有密钥、恢复前环境里新加了密钥，子进程和 runner 就会拿到首次解析时没有的密钥。
+- **修法**：
+  - `agents/utils/env_utils.py` 新增校验上下文 `SNAPSHOT` 和 `from_snapshot()`。
+  - `VectorStoreConfig` 仍按自己的规则在首次解析时读环境，在快照上下文里不读，所以快照里的值，或「当时没有密钥」，都原样保留。
+  - `restore_application()` 以 `SNAPSHOT` 校验 AvatarConfig。
+  - Memory、Persona（Qdrant 和 LanceDB）以及 MCP 的 runner，校验 `config_for()` 的内容时都带 `SNAPSHOT`。
+- **核对**：配置校验器里读环境的只有这一处。`<NAME>` 占位符在组合阶段解析，恢复路径不经过它。
+- **测试**：`configs/test_loading.py` 新增完整链路回归：
+  - 场景：指定服务器、首次没有密钥；然后在环境里加入密钥，再恢复，并启动 Memory 和 Persona 的 Qdrant runner（截获 `get_client` 收到的 key）。
+  - 修复前失败：恢复后得到新加的密钥。
+  - 变异：分别拿掉 restore、Memory runner、Persona runner 的 `SNAPSHOT`，测试各自失败。
+
+**2. 空间预估与硬件检查分开。**
+- **问题**：`check_machine(installation, upper)` 用第二段的上限检查 CPU 和 glibc。上限包含 llama-cpp-python（需要 avx2、bmi2、f16c、fma，本地构建为 glibc 2.32），所以一个已关闭语义寻址的 bundle，在缺少 AVX2 的机器上也会被拒绝。
+- **修法**（`tools/setup/environment.py`）：
+  - `check_machine(plan)` 只检查实际要装的第一段；`check_room(installation, upper)` 只用上限检查空间。
+  - 第二段由 `plan_whole(catalog, installed, requires)` 规划，并对照本机检查。拒绝时按依赖列出需要它的 runner 和缺少的 CPU 或 glibc，并说明什么都没有启用。
+  - CPU 标志的读取提成 `_cpu_flags()`。
+  - setup 和升级共用以上函数。
+- **测试**：`cli/test_setup.py` 新增参数化回归，场景是已有 bundle、机器没有 AVX2：
+  - 关闭语义寻址：安装成功。
+  - 开启语义寻址：在 03 之后被拒绝，指出 `alpha-avatar-plugins-router[semantic]` 和它的 runner。
+- **修复前证据**：在 c912772f 的独立 worktree 上运行同一回归，CPU 标志改为替换 `/proc/cpuinfo` 的读取，因为旧代码没有 `_cpu_flags()`。两种情况都失败：关闭时被「This machine lacks what the plan needs: a CPU with avx2」拒绝；开启时在安装前就被拒绝，信息也不同。
+
+**3. 升级适配两段安装。**
+- **问题**：升级把目标版本 `setup <bundle> --plan` 的输出当作完整计划，但它只有第一段。setup 时关闭、之后在配置里打开的能力（例如人脸识别），升级后缺少 `persona[face]`。
+- **修法**（`tools/upgrade/upgrade.py`）：
+  - 第一段仍是目标的 `--plan`，加上当前环境已有的依赖；上限只用来检查空间。
+  - `install_locked` 加了 `describe` 回调：第一段装进本次运行的 stage 后，用目标版本自己的 describe（在第一段的环境里运行，是目标的代码）按 bundle 当前的设置读出 `requires`，再由 `plan_whole` 得到整体计划并安装。
+  - describe 拒绝时附上「Fix what it names」。校验完成后才切换，失败和取消时的清理与恢复都沿用 `install_locked`。
+  - 依赖仍由 runner 的 `REQUIRES` 声明，Host 没有特例表。
+  - `describe_bundle` 从 setup 的 CLI 移到 `tools/setup/environment.py`，setup 和升级共用。
+- **测试**：
+  - 升级测试替身的构建新增 describe 替身：`UPGRADE_REQUIRES` 交给真实的 describe 读 bundle；catalog 可以带指定的 extra。
+  - 新增回归：用 `create_bundle` 建一个关闭人脸识别的 bundle，按其 `requires` 安装 A；再在 persona 的 profile 里打开人脸识别；升级到 B。B 的环境必须包含 `alpha-avatar-plugins-persona[face]`（可以导入），且 describe 在 B 的第一段环境里运行。
+  - 修复前（worktree）失败。变异：忽略 describe 的 `requires`，测试失败。
+  - 失败场景新增「description refused」：current 不变，本次产生的目录全部移除。
+  - 现有升级测试（`upgrade/`、`cli/test_upgrade.py`）的命令记录都加上了 describe。
+- **文档**：upgrade 中英版的步骤说明。
+
+**4. Linux CI 的安装验证。**
+- **改动**（`.github/workflows/linux-package.yml` 的 verify 作业）：
+  - 环境加占位的 `TAVILY_API_KEY`。
+  - 基础步骤：RAG 改为断言「`alphaavatar setup reference` installs it」；另用 `character.plugin=airi` 保留「this release's `alphaavatar setup` does not offer it」的覆盖。
+  - 第一段：各部分和 torch 在内（RAG 默认开启）；不含 llama-cpp-python、insightface；`local_inference_up_to_bytes` 大于 0。
+  - 安装后：03 的行显示第二段装了几个包；current 的 `plan.json` 含 torch、llama-cpp-python、insightface 以及 `persona[face]`、`persona[speaker]`、`router[semantic]`、`router[turn-taking]`；`config check` 通过。
+  - 其余（Host 本地入口、大小、glibc 下限）保留。
+- **本地按工作流验证**：从 YAML 取出 verify 各步骤的脚本原样执行。空 home，新构建挂在 `/srv/alphaavatar`，使用作业的占位环境。不同之处：跳过「干净机器」的工具检查和 apt-get；工作目录为 `/` 的步骤改在一个空目录里运行，因为沙箱的 `/` 只读。
+  - 安装、基础 CLI、第一段、安装与配置、Host 本地入口：全部通过。第一段 213 个包，上限 48,981,001 字节；03 的行为「local inference: 6 packages, 42 MB」；`PASS · 8 runners`。
+  - glibc 下限一步失败：环境需要 2.32。原因是本地构建用 `--max-glibc 2.32` 在本机编译了 llama-cpp-python；CI 在 manylinux_2_28 中构建，上一次通过的运行（30e9b082）环境下限是 2.28。这是本地构建环境造成的，不是代码问题；对应提交的 CI 才能验证这一步。
+- **`build.sh`**：构建自带的规划检查还在调用旧的 `choices.local_models`，第一次构建因此失败。已改为 `plan_upper`，并把输出改为「local inference up to … MB more」。
+
+**5. 其余收尾。**
+- **Host `SELECTS` 契约测试**（`setup/test_choices.py`）：
+  - 已安装的包在 `alphaavatar.host.*` 下声明的入口点组，与 `HostConfig.selections()` 的能力类型一一对应。
+  - 创建会话后端所用的组正是 `host.rtc.backend` 的组。
+  - 字段默认值在该组里有声明。
+  - 变异：把 `SESSION_BACKENDS` 改为 `host.session`，或把默认值改为 `webrtc`，测试都失败。
+  - 顺带去掉了 `choices.bundle_requirements` 里写死的 `host.rtc.backend`，改为遍历 `HostConfig.selections()`。
+- **Voice.ai 的 language**：从 `min_length=1` 改为 `pattern=r"\S"`，与创建实例时的检查一致。回归覆盖空串、空格、制表符；修复前空格和制表符被接受。
+- **本机推理依赖包与模型权重**：第二段装的是 runner 运行模型所需的包，不含权重；权重仍由各 runner 首次启动时获取。
+  - **CLI**：
+    - 摘要为「Packages 213, then up to 13 for local inference」「Download 773 MB, then up to 49 MB of packages for the local inference of the capabilities you keep」；
+    - 新增一行「Model weights · Not included: each runner fetches its own as it first starts」；
+    - 03 的行为「local inference: N packages, X MB」或「local inference: no packages to add」。
+  - **JSON 和代码**：字段改名为 `local_inference_up_to_bytes`；`local_models` 改名为 `local_inference` 并移到 `plan.py`，新增 `plan_upper`。
+  - **文档**：setup、upgrade、models-cache、quickstart、DEPLOY 的中英版都说明「约 815 MB」是包、权重另计。顺带修正了 setup 文档中两处过时内容：RAG 已由 Setup 提供，示例改为 `character 'airi'`；TTS 的设置已属于各实现。
+  - **录制面板**：用新构建重录 11 个包面板（见下）。
+
+**6. Roadmap。** v0.7.0 新增 `CFG-04`「修复并更新 alphaavatar setup 引入的 hardcode 问题」，中英两版同步，状态 `in-progress`。
+- 说明里列出已在源码中的部分。
+- 未完成的写明：本轮复审和对应提交的 CI。
+- Setup 的管理 API 和 App 的 Setup 页面不属于本事项，也尚未交付。
+
+**我的疏漏（都已改正）。**
+- `_avatar()` 加参数时漏了 `load_selections` 这个调用方，setup 测试大面积失败后发现，参数改为默认 `False`。
+- `build.sh` 对 `local_models` 的引用没有搜到，第一次构建失败。
+- `cli/test_upgrade.py` 起初没有跑，全量测试中发现 3 处断言需要更新。
+- 一次变异检查中变量为空，`cp` 把 upgrade.py 的副本写成了仓库根目录的 `.bak`。发现后已删除，从未进入 git。
+
+**构建与录制。**
+- **包**：`build.sh --app <App Web 导出> --max-glibc 2.32 --allow-dirty`，uv 0.14.0，Build ID `0.6.9-c912772fddb1-dirty.20261222192205`。包内规划检查：
+  - 默认 bundle：第一段 213 个包、773 MB，本机推理依赖最多再加 49 MB；
+  - 关闭 RAG：第一段 86 个包、221 MB，最多再加 302 MB。
+- **重录**：与 18.14 相同的沙箱录制了 11 个包面板。退出码与旧面板一致；页面里没有本机路径和凭据值。
+  - 有变化的只有 setup-first、setup-bundle、setup-cancel、setup-nocolor 四个：措辞，以及新构建的环境 ID。其余七个与上次完全相同。
+  - Doctor 测试替身的 7 个面板，涉及的代码本轮没有改，保留；导语注明它们来自提交为 c912772f 的源码。doctor-partial 仍是历史录制。
+  - 中英页面导语、`cli.html`、`cli-zh.html` 和文档中的面板块已重新生成。
+
+**验证。**
+- **全量测试**：离线全量测试在最终代码上 1747 个全部通过：
+
+  | 组 | 通过 |
+  | --- | --- |
+  | core | 62 |
+  | agents | 132 |
+  | rtc | 2 |
+  | plugins | 389 |
+  | host setup | 167 |
+  | host cli | 124 |
+  | host configs | 119 |
+  | host doctor | 92 |
+  | host management | 500 |
+  | host execution | 32 |
+  | host 其余（含 upgrade） | 128 |
+- **静态检查**：ruff check 和 format、`git diff --check`、`uv lock --check`、工作区检查、版本检查、协议导出（`fab2da925a7c3ae6`，未变）、check_docs（108 份，0 问题）、工作流 YAML 解析，均通过；没有新文件，也没有留下字节码。
+- **文档站**：用本地克隆在 alphaavatar-docs 构建，站点测试 76 个通过，check-export 858 个地址全部可达；alphaavatar-docs 的目录没有改动。
+- **未验证**：对应提交的 GitHub CI，尤其是 manylinux_2_28 构建下的 glibc 下限一步，以及 macOS、iOS 两个作业；真实服务上的 Doctor 和 LiveKit；真实机器上的跨版本升级（替身构建之外）。
+
+**下一步。** 等这一轮的复审和对应提交的 CI 通过，再进入下一单元。

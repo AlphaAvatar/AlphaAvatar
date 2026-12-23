@@ -161,5 +161,5 @@ class VoiceAITTSConfig(TTSConfig):
         json_schema_extra=asked(custom=True),
     )
     language: str = Field(
-        default="en", min_length=1, description="The language Voice.ai speaks the text in."
+        default="en", pattern=r"\S", description="The language Voice.ai speaks the text in."
     )

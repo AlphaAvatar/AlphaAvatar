@@ -125,8 +125,10 @@ jobs:
       run:
         shell: bash
     env:
-      # Placeholders: setup stores them; nothing here reaches a service.
+      # Placeholders for what the reference bundle's parts read, DeepResearch's web search on as
+      # the defaults have it: setup stores them; nothing here reaches a service.
       OPENAI_API_KEY: ci-placeholder
+      TAVILY_API_KEY: ci-placeholder
       LIVEKIT_URL: wss://livekit.invalid
       LIVEKIT_API_KEY: ci-placeholder
       LIVEKIT_API_SECRET: ci-placeholder
@@ -162,24 +164,47 @@ jobs:
           # installs it for this bundle, the default; wide enough that each diagnostic is one
           # line, as searched for here.
           if COLUMNS=1000 alphaavatar config check 2> check.txt; then exit 1; fi
-          grep -F "loop.plugin: no installed package provides loop 'realtime'; \`alphaavatar setup reference\` installs it" check.txt
-          if COLUMNS=1000 alphaavatar config check tools.rag.plugin=default 2> rag.txt; then exit 1; fi
-          grep -F "\`alphaavatar setup\` does not offer it" rag.txt
-      - name: Setup plans the reference bundle from its settings
+          for part in "loop.plugin: no installed package provides loop 'realtime'" \
+            "tools.rag.plugin: no installed package provides tools.rag 'default'"; do
+            grep -F "$part; \`alphaavatar setup reference\` installs it" check.txt
+          done
+          # A selection no package of this release provides says that setup offers none.
+          if COLUMNS=1000 alphaavatar config check character.plugin=airi 2> none.txt; then exit 1; fi
+          grep -F "character.plugin: no installed package provides character 'airi'; this release's \`alphaavatar setup\` does not offer it" none.txt
+      - name: Setup plans the reference bundle's parts, the first stage
         working-directory: /
         run: |
           alphaavatar setup reference --plan > plan.json 2> plan.err
           # stdout is the plan alone; the steps went to stderr.
           head -c 1 plan.json | grep -qx '{'
           grep -F 'Bundle reference' plan.err
-          for name in torch llama-cpp-python insightface; do
+          # The parts: RAG's own document models' runtime among them, as it is on by default.
+          for name in alpha-avatar-plugins-rag alpha-avatar-plugins-router torch; do
             grep -q "\"name\": \"$name\"" plan.json || { echo "The plan lacks $name" >&2; exit 1; }
           done
+          # Not the packages of local inference the capabilities on need: those install once the
+          # parts say which (the second stage); only their most is counted, and no model weight.
+          for name in llama-cpp-python insightface; do
+            if grep -q "\"name\": \"$name\"" plan.json; then echo "The plan has $name" >&2; exit 1; fi
+          done
+          grep -E '"local_inference_up_to_bytes": [1-9][0-9]*' plan.json
           grep -c '"name":' plan.json
       - name: Setup installs, checks and enables the reference bundle
         working-directory: /
         run: |
-          alphaavatar setup reference --artifacts /srv/alphaavatar
+          alphaavatar setup reference --artifacts /srv/alphaavatar | tee setup.txt
+          # The second stage, at the end of 03: what the runners of the capabilities on require.
+          grep -E '^03  Capabilities +As the bundle.s settings choose them · local inference: [1-9][0-9]* packages' setup.txt
+          # The environment current runs holds both stages: the parts' and the second's.
+          installed="$HOME/.local/lib/alphaavatar/current/share/alphaavatar/plan.json"
+          for name in alpha-avatar-plugins-rag torch llama-cpp-python insightface; do
+            grep -q "\"name\": \"$name\"" "$installed" || { echo "current lacks $name" >&2; exit 1; }
+          done
+          for extra in 'persona[face]' 'persona[speaker]' 'router[semantic]' 'router[turn-taking]'; do
+            requirement="alpha-avatar-plugins-$extra"
+            grep -qF "\"$requirement\"" "$installed" || { echo "current lacks $requirement" >&2; exit 1; }
+          done
+          # And the configuration it enabled: checked as start checks it.
           alphaavatar config check
           alphaavatar config check \
             'runtime.inference.methods={"alphaavatar.voice.vad.silero": {"workers": 2}}' \

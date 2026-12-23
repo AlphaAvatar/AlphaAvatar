@@ -290,15 +290,16 @@ grep -q "voice.vad.plugin: no installed package provides voice.vad 'silero'" <<<
 # The catalog plans offline (the base is not installed into a prefix here) the first stage of
 # what setup installs, the parts: a bundle as config init and setup write it in the package,
 # each part at its default where the catalog installs it and off where not, from its settings
-# in this bare base as `alphaavatar setup <bundle>` plans it; then the most the local models of
-# its capabilities add, the second stage. The parts never hold a local model library.
+# in this bare base as `alphaavatar setup <bundle>` plans it; then the most the packages for the
+# local inference of its capabilities add, the second stage. The parts never hold a library
+# local inference runs with; model weights are in neither stage.
 run "$py" -I - "$tree" <<'PY' || die "The catalog cannot plan the default bundle"
 import json, sys
 from pathlib import Path
 from alphaavatar.host.configs import application_paths, load_selections, select_configuration
 from alphaavatar.host.configs.template import create_bundle
-from alphaavatar.host.tools.setup.choices import bundle_requirements, choices, given, local_models
-from alphaavatar.host.tools.setup.plan import plan_install
+from alphaavatar.host.tools.setup.choices import bundle_requirements, choices, given
+from alphaavatar.host.tools.setup.plan import plan_install, plan_upper
 catalog = json.loads((Path(sys.argv[1]) / "share/alphaavatar/catalog.json").read_text())
 plugins = catalog["plugins"]
 chosen = {choice.location: choice.default for choice in choices(plugins)}
@@ -312,14 +313,14 @@ for name, label, answered in (
     needs, unserved = bundle_requirements(host, avatar, plugins)
     assert not unserved, unserved
     plan = plan_install(catalog, sorted(needs), base="build")
-    local = local_models(needs, catalog["requirements"])
-    upper = plan_install(catalog, sorted({*needs, *local}), base="build")
+    upper = plan_upper(catalog, plan)
     added = (upper.download_bytes - plan.download_bytes) / 1e6
     print(
         f"    {label}: {len(plan.artifacts)} packages, {plan.download_bytes / 1e6:,.0f} MB; "
-        f"local models up to {added:,.0f} MB more"
+        f"local inference up to {added:,.0f} MB more"
     )
-# The parts, RAG off, hold no local model library nor its accelerators: the second stage does.
+# The parts, RAG off, hold no library local inference runs with nor its accelerators: the second
+# stage does.
 local = {"torch", "torchaudio", "llama-cpp-python", "insightface", "transformers", "onnx", "scipy"}
 assert not local & {artifact.name for artifact in plan.artifacts}, sorted(local & {a.name for a in plan.artifacts})
 assert local <= {artifact.name for artifact in upper.artifacts}

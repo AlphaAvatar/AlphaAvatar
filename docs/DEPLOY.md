@@ -123,8 +123,9 @@ installer takes its arguments after `bash -s --`.
 
 Asked, setup starts from each part's default, the values the demo configuration runs with:
 voice, vision, memory, persona and the tools, with turn taking, addressing, face and speaker
-models and RAG's document parsing on this machine (about 815 MB to download; the semantic
-addressing model needs an x86-64-v3 CPU). A part can be switched off or given another
+models and RAG's document parsing on this machine (about 815 MB of packages to download; the
+semantic addressing model's packages need an x86-64-v3 CPU; the model weights each runner
+fetches as it first starts come on top). A part can be switched off or given another
 implementation; with no model on the machine but the voice activity detection speech input
 needs, RAG off too, about 220 MB. The vectors go to LanceDB in the
 Avatar workspace, or to your Qdrant set in the bundle's settings, and each model comes from a

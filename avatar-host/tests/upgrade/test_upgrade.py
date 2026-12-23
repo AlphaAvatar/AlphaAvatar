@@ -29,11 +29,13 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
 
 import pytest
+import yaml
 from upgrade_samples import VERSION, build, installed, listing, stopped_rmtree
 
 # Imported at collection: the persona plugin's OpenCV adjusts process variables (O-2).
@@ -94,10 +96,12 @@ def test_the_target_is_prepared_beside_by_its_own_plan_then_current_switches_onc
     assert upgraded.bundle == "avatar"
     now = os.readlink(prefix / "current")
     assert now.startswith("envs/") and now != previous and upgraded.path == prefix / now
-    # The target's own setup planned the bundle; its environment's config check accepted it
-    # while current still ran A's.
+    # The target's own setup planned the bundle's parts; its code installed with them told what
+    # the capabilities on require; its environment's config check accepted it: all while
+    # current still ran A's.
     assert commands(log) == [
         ["plan:avatar", second.id, previous],
+        ["describe:avatar", second.id, previous],
         ["check:avatar", second.id, previous],
     ]
     # Its plan keeps what the current environment holds: the earlier bundle's alpha.
@@ -114,6 +118,63 @@ def test_the_target_is_prepared_beside_by_its_own_plan_then_current_switches_onc
         [previous.removeprefix("envs/"), now.removeprefix("envs/")]
     )
     assert os.readlink(prefix / "current") == now
+
+
+def test_a_capability_switched_on_after_setup_has_its_packages_installed_by_the_upgrade(
+    tmp_path: Path,
+) -> None:
+    """Set up with face recognition off, then switched on in the bundle's saved settings: the
+    target reads the settings as they are now, as its setup's 03 does, and its environment
+    holds the package face recognition requires beside what the current one keeps."""
+    from alphaavatar.host.tools.setup.describe import describe
+
+    face = "alpha-avatar-plugins-persona[face]"
+    prefix, log, paths = tmp_path / "prefix", tmp_path / "commands.log", application_paths()
+    given = {"persona": {"init_config": {"face": {"enabled": False}}}}
+    create_bundle(paths, "avatar", avatar_id="avatar", make_default=True, given=given)
+    request = {"home": str(paths.root), "bundle": "avatar"}
+    off = sorted({found["requirement"] for found in describe(request)["requires"]})
+    assert face not in off
+    # As setup left it: the parts, and what the runners of the capabilities on required.
+    first = build(tmp_path / "out", "aaaa", local=tuple(off))
+    installation = installed(prefix, first, ("alpha", "host", *off))
+    previous = os.readlink(prefix / "current")
+
+    persona = paths.root / "configs/profiles/avatar/plugins/perception/persona.yaml"
+    settings = yaml.safe_load(persona.read_text())
+    settings["init_config"]["face"]["enabled"] = True
+    persona.write_text(yaml.safe_dump(settings))
+    on = sorted({found["requirement"] for found in describe(request)["requires"]})
+    second = build(tmp_path / "out", "bbbb", local=tuple(on))
+    requires = (
+        "import json, sys\n"
+        "from alphaavatar.host.tools.setup.describe import describe\n"
+        "print(json.dumps(describe(json.loads(sys.argv[1]))['requires']))"
+    )
+    environ = dict(
+        os.environ,
+        UPGRADE_LOG=str(log),
+        UPGRADE_PREFIX=str(prefix),
+        UPGRADE_PYTHON=sys.executable,
+        UPGRADE_REQUIRES=requires,
+    )
+    upgraded = upgrade.upgrade(
+        installation, package_file(second.package), paths=paths, environ=environ
+    )
+
+    assert commands(log) == [
+        ["plan:avatar", second.id, previous],
+        ["describe:avatar", second.id, previous],
+        ["check:avatar", second.id, previous],
+    ]
+    plan = json.loads((upgraded.path / environment.PLAN_FILE).read_text())
+    assert plan["base"] == second.id
+    assert set(plan["requirements"]) == {"alpha", "beta", "host", *on} and face in on
+    module = "alpha_avatar_plugins_persona_face"
+    imported = subprocess.run(
+        [upgraded.path / "bin" / "python", "-I", "-c", f"import {module}"], capture_output=True
+    )
+    assert imported.returncode == 0, imported.stderr
 
 
 def test_the_same_build_ends_at_once_and_an_older_version_is_refused(
@@ -207,6 +268,7 @@ def test_a_setup_just_before_the_lock_is_what_the_target_plans_and_checks(
     assert read_settings(paths)["default_bundle"] == "new"
     assert commands(log) == [
         ["plan:new:after", second.id, previous],
+        ["describe:new", second.id, previous],
         ["check:new:after", second.id, previous],
     ]
     assert os.readlink(prefix / "current") == previous and listing(prefix) == before
@@ -242,6 +304,7 @@ def test_the_target_reads_a_stored_credential_where_the_environment_holds_none(
     run(package_file(second.package), values, UPGRADE_SECRET=given)
     assert commands(log) == [
         [f"plan:avatar:{read}", second.id, previous],
+        ["describe:avatar", second.id, previous],
         [f"check:avatar:{read}", second.id, previous],
     ]
 
@@ -259,6 +322,7 @@ def test_the_target_reads_a_default_credential_as_start_does(
     run(package_file(second.package), {"UPGRADE_SECRET": "from-file"}, UPGRADE_SECRET="")
     assert commands(log) == [
         ["plan:avatar:from-file", second.id, previous],
+        ["describe:avatar", second.id, previous],
         ["check:avatar:from-file", second.id, previous],
     ]
 
@@ -274,6 +338,7 @@ class Interrupted(BaseException):
         "not a package",
         "base does not run",
         "plan refused",
+        "description refused",
         "artifact missing",
         "another build's artifact",
         "configuration refused",
@@ -293,6 +358,7 @@ def test_a_failure_leaves_current_and_removes_only_what_the_run_made(
         "not a package": "Not an AlphaAvatar package: no manifest",
         "base does not run": f"does not run AlphaAvatar {VERSION}",
         "plan refused": "does not plan bundle avatar:\n  error: ValidationError",
+        "description refused": "refuses the bundle:\n  error: ValidationError",
         "artifact missing": "Cannot get beta-1.0-py3-none-any.whl",
         "another build's artifact": "host-1.0-py3-none-any.whl: not the planned file",
         "configuration refused": "fails check avatar:\n  error: ValidationError",
@@ -310,6 +376,8 @@ def test_a_failure_leaves_current_and_removes_only_what_the_run_made(
         source = package_file(build(tmp_path / "broken", "bbbb", runs=False).package)
     elif failure == "plan refused":
         extra = {"UPGRADE_PLAN": "refuse"}
+    elif failure == "description refused":
+        extra = {"UPGRADE_DESCRIBE": "refuse"}
     elif failure == "artifact missing":
         (second.directory / "beta-1.0-py3-none-any.whl").unlink()
     elif failure == "another build's artifact":
@@ -337,7 +405,7 @@ def test_a_failure_leaves_current_and_removes_only_what_the_run_made(
     with pytest.raises((SetupError, Interrupted)) as failed:
         run(source, **extra)
     assert why in str(failed.value)
-    if failure in ("plan refused", "configuration refused"):
+    if failure in ("plan refused", "description refused", "configuration refused"):
         assert str(failed.value).endswith(upgrade.FIX)
     # A is current and whole; what the run made is gone, the lock it took aside.
     assert os.readlink(prefix / "current") == previous
