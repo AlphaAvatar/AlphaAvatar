@@ -1827,3 +1827,131 @@ alphaavatar upgrade --file /srv/<目标>/alphaavatar-<id>-linux-x86_64.tar.gz
   - 文档站从克隆构建：站点测试 76 项通过，check-export 858 个地址都可达，alphaavatar-docs 的目录没有改动。
 
 **下一步。** 停在 review。
+
+### 18.21 2443b44c 的 CI 收尾与 macOS 检查中的两个 P2（2026-12-24）
+
+基线是 2443b44c（用户提交并推送的 §18.19–§18.20，即 origin/dev/v0.7.0），开始时工作区干净。用户定的范围：当前优先完成 v0.7.0，只做两个 P2 和必要的 CI 收尾，不扩大到发布基础设施；改动留在工作区，停在 review；upgrade 单元 2 不开始。
+
+**2443b44c 的实际 CI**（各 run 都是第 1 次尝试，没有重跑；d0027f54 也没有重跑过）
+
+| 工作流 | run | 结果 |
+| --- | --- | --- |
+| Docs site | 51516094435 | 通过 |
+| Linux package | 51516093815 | 通过 |
+| Quality | 51516093954 | 通过：离线测试 1832 项全部通过，用时 1083.64 秒（18:03），在 30 分钟上限之内；进度摘要为「Ended tests: 1832; last event at 1083.7 s: session ended」 |
+| macOS native | 51516094123 | 通过：GitHub 的 macOS runner，05:15:46–05:17:24 UTC，HostCore 测试和共用传输层的测试 |
+| iOS App | 51516093825 | 通过：simulator 作业 05:20:43–05:56:49 UTC，各步骤都成功 |
+| macOS bundle | 51516094102 | **未执行**。run 的结论显示为 failure，但唯一的作业从未分配到 runner：05:15:39 排队，05:30:41 被取消，0 个步骤；注释为「The job was not acquired by Runner of type hosted even after multiple attempts」和「Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times」。不是代码失败，也不能算通过 |
+
+#### P2-1：历史 macOS Release 查询失败，被当成没有历史安装包
+
+**问题。** 2443b44c 的 `macos-release.yml` 中，`previous` 作业对每个更早的标签执行 `gh release view … 2>/dev/null | grep -qx …`，而且写在 `if` 条件里。GitHub API、权限或网络出错，都等同于「这个版本没有 macOS 包」。循环走完后得到 `found=false`。build 作业的升级步骤又把不是 `true` 的任何值都当作「没有」，在摘要里写「No earlier release carries a macOS build」，最后照样设置 `verified=true`。
+
+**修复。**
+- 改为一次列表查询：`gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100"`。失败时重试，最多三次，间隔 15 秒和 30 秒。三次都失败，就输出 `::error::` 并让作业失败。build 作业依赖它，因此不会运行，`verified` 不会设置，Release 也不会公开。
+- 从读到的 JSON 中挑选：已发布（`draft` 为 false）、带有 `alphaavatar-macos-arm64.manifest.json` 的版本。在本标签之前的标签中（`git tag --merged "${RELEASE}^"`，按版本从新到旧），取第一个符合条件的，下载它的包（同样最多三次，`--clobber`）。没有符合条件的版本时，写 `found=false`，摘要说明这是依据读到的发布列表得出的。
+- `git describe … || true` 改为 `git tag --merged`：真正出错时失败，没有更早的标签时输出为空。
+- 升级步骤改为 `case "$FOUND"`：`true` 时检查升级；`false` 时写摘要后通过；其他任何值都报错失败。
+
+**测试**（`avatar-host/tests/packaging/test_ci_workflows.py`）。测试直接运行工作流中的这一步脚本，用替身 `gh` 和 `sleep`，在临时克隆中打好 v0.6.8、v0.6.9、v0.6.10、v0.7.0 四个标签。发布列表分两页：v0.7.0 的草稿（本次发布上一次尝试留下的，带 macOS）、v0.6.10 的草稿（从未发布，带 macOS）、v0.6.9（只有 Linux）、v0.6.8（Linux，按用例决定是否带 macOS）。
+- 查询三次都失败：作业失败，并说明发布列表无法读取；调用顺序为 api、sleep、api、sleep、api；不输出任何 `found=`。
+- 第二次读到，v0.6.8 带 macOS 包：`found=true`、`tag=v0.6.8`，下载一次。
+- 读到了，但没有版本带 macOS 包：`found=false`，摘要写明。
+- 升级步骤：`FOUND=false` 时通过，`FOUND` 为空时失败。
+
+**修复前**（2443b44c 的 `macos-release.yml`，同样的测试）：4 项失败。
+- 查询三次都失败：旧脚本以 0 退出，写出 `found=false`、`tag` 为空，正是这个缺陷。
+- 第二次读到：旧脚本得到 `found=false`。它按标签查询 `gh release view`，替身不回答这种调用，空结果被当作「没有」，同样是把查询吞掉。
+- 没有版本带 macOS 包：只是摘要措辞不同（旧的写作「…: none」）。
+- `FOUND` 为空：旧的升级步骤以 0 退出。
+
+**变异**（在副本中改，跑对应的测试）：5 项全部被拦下，失败原因都与所改的内容一致。
+- 读取失败时当作空列表：作业以 0 退出。
+- 只尝试一次：调用顺序不符。
+- 草稿也算数：选中了 v0.6.10。
+- 去掉 `--slurp`：多页输出无法解析，作业失败。
+- 升级步骤把空值当作 `false`：通过了。
+
+「按版本排序」的变异没有计入：这组数据中字母序和版本序的结果相同，测试分辨不出来。
+
+#### P2-2：macOS 安装验证的清理不能影响已有的 Host
+
+**问题**（2443b44c 的 `packaging/macos/verify.sh`）：
+1. 它只检查默认的 `~/Library/Application Support/AlphaAvatar`。Host 的主目录可以在别处：`ALPHAAVATAR_HOME`，或 `ENV_FILE` 指定的 `.env` 文件。而 verify.sh 自己执行的 `host locate`、`host stop` 都继承了这些设置。
+2. `began` 在「是否有 Host 在运行」的检查之前就写下了。安装因为该主目录已有 Host 在运行而拒绝时，清理阶段仍会执行 `host stop`，把别人的 Host 停掉。
+3. 用 `open` 打开的应用继承的是登录会话（launchd）的环境，不是这一步的环境。它启动的 Host 可能用的是另一个主目录，而不是 verify.sh 检查的那个。
+4. 检查自己创建的、默认位置以外的主目录，清理时不会删除。另外，清理在应用可能还在用包内的运行时停止它的 Host 时，就删掉了应用包。修复前的测试运行中，就因此留下了两个 Host 进程，已按 PID 结束。
+
+**修复。**
+- 第一次安装（`begin`）：
+  - 应用或它的 Application Support 已经存在，或者有 AlphaAvatar 应用进程在运行（`pgrep -x AlphaAvatar`），就拒绝开始。
+  - 在创建之前，先把应用和 Application Support 记为本次所有。
+  - 放好应用后，用安装的运行时，在继承的环境中执行 `host locate`，得到主目录和为它运行的 Host。
+  - 有 Host 在为它运行，或者主目录已经存在，就拒绝开始；这两项都通过后，才把主目录记为本次所有。
+  - 摘要写明哪些内容属于本次。
+- 之后的每个 CLI 调用都固定 `ALPHAAVATAR_HOME=<该主目录>`。应用用 `open --env ALPHAAVATAR_HOME=<该主目录>` 打开，因此应用、它的 Host 和检查用的是同一个主目录。每次打开后，把看到的 Host 进程 ID 记下来。
+- 清理（`clean`）只处理记下的内容：
+  - 本次安装的应用正在运行时，退出它，并等它结束。
+  - 只停止为本次创建的主目录运行的 Host。
+  - 之后如果应用或任何记下的 Host 进程仍在运行，就失败，并且什么都不删。
+  - 都已结束后，再删除应用、Application Support 和主目录（路径必须是绝对路径，且不是 `$HOME`），最后清空状态。
+- `put` 用 `bundle_info.py check` 代替 PlistBuddy，按 manifest 核对构建号、版本和 Bundle ID。这比原来只核对构建号更严，测试也因此能在 Linux 上运行。
+
+**测试**（新增 `avatar-host/tests/packaging/test_macos_verify.py`，6 项，约 33 秒）。
+
+替身：
+- `ditto`、`shasum`、`osascript`；
+- `open`：照 LaunchServices 的方式，从 `/` 启动，只用会话环境加上 `--env` 给出的值，不继承调用方的环境；
+- 应用：运行时是本仓库的 Python，打开后启动真实的 Host，或者使用已在运行的 Host，然后像 App 窗口一样保存记录。它有两种出错方式：保存了另一台 Host，或者崩溃时留下自己的 Host。
+
+Host 都是真实进程。用例：
+- 自定义主目录中已有 Host（分别由 `ALPHAAVATAR_HOME` 和 `ENV_FILE` 指定）：安装拒绝，清理成功；对方的 Host 仍在运行（PID 和 host_id 不变），主目录和数据都在；`$HOME` 下没有留下文件，状态为空。
+- 验证中途失败（App 保存了另一台 Host；应用分别正常退出、崩溃并留下 Host）：清理后，应用、记录和主目录都已删除，本次的进程都已结束。
+- 正常完成（平台默认的主目录；`ENV_FILE` 指定的主目录）：安装和打开都通过，摘要写明使用的主目录；清理后什么都不留。
+
+**修复前**（2443b44c 的 verify.sh，只把 PlistBuddy 那一行换成 plistlib，以便在 Linux 上运行，其余不变）：6 项全部失败。
+- 已有 Host：清理之后对方的 Host 不见了，被旧的清理停掉了。这正是缺陷本身。
+- 中途失败的两项和正常完成的 `ENV_FILE` 一项：报「the application did not start the management service」。应用打开时没有拿到主目录，它的 Host 在平台默认目录，而 verify.sh 看的是继承的那个。
+- 正常完成的平台默认目录一项：Host 的主目录留了下来。Linux 上它是 `~/.local/share/alphaavatar`，不是 Application Support；macOS 上默认主目录就是 Application Support，所以这一项在 macOS 上对应的是「自定义主目录没有删除」，不是默认目录。
+
+**变异**：8 项中 7 项被拦下，失败原因都与所改的内容一致。
+- 清理按继承的环境停 Host：对方的 Host 被停。
+- 先记主目录、后做检查：对方的 Host 被停。
+- 去掉对正在运行的 Host 的检查：拒绝的原因不对。
+- 打开时不给主目录：应用的 Host 不在找到的主目录中。
+- 清理不删主目录：主目录留了下来。
+- 清理时不退出应用：报「still running」。
+- 清理时不停 Host：应用崩溃留下的 Host 仍在运行，报「still running」。
+
+没有拦下的一项：同时去掉「等应用结束」和「应用仍在运行」两项检查。这些用例里清理自己会停掉 Host，结果相同；「应用仍在运行」的检查已由「清理时不退出应用」那项变异覆盖。
+
+**我在这一轮的问题。**
+- 替身应用经 shell 函数启动 Host，记下的 PID 是子 shell 的，所以「不留进程」的断言和测试结束时的清理看的都不是 Host 本身。已改为直接启动，记下的就是 Host 的 PID。
+- 断言先比对措辞，修复前的运行在措辞处就停下了，看不到行为本身。已改为先断言行为、最后再比对措辞，并重新得到修复前的结果。
+- 修复前的运行和变异检查同时进行时，前者的替身应用触发了后者的 `pgrep -x AlphaAvatar`，那 5 项变异「被拦下」的原因不对。已在没有其他运行时单独重跑，上面记的是重跑的结果。
+- 临时克隆中，测试数据和脚本写的 `releases.json` 用了同一个路径，脚本写入时截断了测试数据。已把 `RUNNER_TEMP` 换到单独的目录。
+
+**其他验证（本地）。**
+- 离线全量测试首次运行即全部通过：1843 项（1832 项加本轮新增的 11 项），用时 791.18 秒；没有留下 Host 进程；除本日志外，checkout 没有变化（日志是运行期间我自己改的）。
+- ruff check（996 个文件）、ruff format、`uv lock --check`、check_workspace、`git diff --check` 都通过；`bash -n` 和 shellcheck 检查 verify.sh 通过；actionlint 只报告 `ios-app.yml` 中原有的 SC2024。
+- check_docs：108 份，0 问题。
+- 文档站从克隆构建：站点测试 76 项通过，check-export 的 858 个地址都可达；新段落在中英两版 Roadmap 和 CONTRIBUTING 中都已生成；alphaavatar-docs 的目录没有改动。
+
+**尚未执行的平台验证。**
+- 这里没有 Mac，verify.sh 的改动都没有在 macOS 上运行过：`open --env`（macOS 的 `open` 手册列有这个选项，只作用于新启动的应用；verify.sh 每次打开之前都先确认应用已经退出）、按进程名的 `pgrep -x`、osascript，以及代替 PlistBuddy 的 `bundle_info.py check`。这次改动在 `packaging/macos/**` 之下，下一次提交会触发 GitHub 上的 macOS bundle 检查；前提是分配到 runner。
+- 从更早的 macOS 版本升级：还没有任何版本带 macOS 包，`previous` 作业的查询只用替身运行过。
+- iOS 没有改动。
+
+**延期到发布准备的事项（都未解决，不算完成）。**
+1. 仓库是公开的，而发布用 Mac 是自托管 runner：来自 fork 的拉取请求可以在自己的工作流里写上 `alphaavatar-release` 等标签，让代码在那台 Mac 上运行。secrets 不会提供给 fork，但它可以在机器上留下东西，等到下一次发布时读取证书。首次使用发布用 Mac 发布之前必须处理。
+2. 签名与公证凭据是仓库级 secrets，经 `secrets: inherit` 传下去，任何工作流都能读取，没有限定给发布使用。同样必须在那之前处理。
+3. 记录的方案，暂不实施：由私有的发布仓库驱动发布用的 Mac，安装包仍上传到公开的 AlphaAvatar Releases。
+4. iOS 的凭据预检和发布流程的其余收尾，放到发布准备阶段。
+5. 发布用 Mac、它的 runner、各项 secrets 和正式 Bundle ID（两个平台的开发用 ID 前缀不同：macOS 为 `ai.alphaavatar.app.dev`，iOS 为 `io.alphaavatar.app.dev`），都在发布准备时配置。这一轮不向用户索取任何证书或密钥。
+
+**Roadmap。**
+- CFG-05 保持 in-progress。它的说明补上了 2443b44c 的 CI，以及本轮未提交的修复；这些都不算配置迁移和事务恢复的进展。
+- v0.7.0 工作顺序的第 8 步改为用户定的顺序：开发和自动验证 → 发布准备和各平台候选安装包 → 各平台在真实设备上的完整人工核验 → 正式发布。
+- 第 8 步之后加了一段，列出发布前必须处理的上面两项问题和那个暂不实施的方案。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布。用户推送后，按那个提交自己的 SHA 核对 CI；分配不到 runner 的检查记为未执行。upgrade 单元 2 要等复审通过、对应的 CI 通过之后。

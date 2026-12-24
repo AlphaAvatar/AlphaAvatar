@@ -6,9 +6,13 @@
 #   packaging/macos/verify.sh open DIR [NEXT_DIR ...]
 #   packaging/macos/verify.sh clean
 #
-# install: DIR's archive matches its sums, and the application, put in ~/Applications, checks
-#   itself. It refuses to begin where the application, its Application Support or a running Host
-#   is there already: none is this run's to change, so a Mac whose own AlphaAvatar is in use is
+# install: DIR's archive matches its sums, and the application, put in ~/Applications, is the
+#   build its manifest describes and checks itself. Its runtime then says which application home
+#   the Host uses here (`host locate`, chosen as `host start` chooses it: ALPHAAVATAR_HOME, the
+#   .env file ENV_FILE names, or the platform's), and every later command and opening uses that
+#   home, given as ALPHAAVATAR_HOME. It refuses to begin where the application, its Application
+#   Support or that home is there already, where a Host runs for that home, or where an
+#   AlphaAvatar application runs: none is this run's, so a Mac whose own AlphaAvatar is in use is
 #   never touched.
 # realhost: the installed application's runtime runs a real Host for this source's HostCore
 #   RealHostTests, each step they reach written to ALPHAAVATAR_TEST_PROGRESS as it happens.
@@ -18,19 +22,24 @@
 #   App's same record of it. Then each NEXT_DIR's build replaces it in place, in turn, opening
 #   as that build with the same Host and record: a later build of the same source (its build
 #   number higher), or this build over an earlier release's.
-# clean: what install and open made goes: the application quit, its Host stopped, the
-#   application and its Application Support removed, only where this run found none.
+# clean: what this run made goes, and nothing else: the application it installed quit, a Host
+#   still running for the home it found empty stopped (never another Host), then the
+#   application, its Application Support and that home removed. Any Host or application process
+#   of this run's still running fails it, and nothing is removed.
 #
 # A DIR holds one AlphaAvatar-*-macos-arm64.zip, its manifest (alphaavatar-macos-arm64.manifest.json)
 # and its sums (SHA256SUMS, or alphaavatar-macos-arm64.SHA256SUMS as a release names them).
-# What each check found goes to GITHUB_STEP_SUMMARY where it is set. What install found and
-# clean acts on is kept in VERIFY_STATE, or else in RUNNER_TEMP, which a runner gives each job
-# empty: never a directory another run may have left its state in.
+# What each check found goes to GITHUB_STEP_SUMMARY where it is set. What this run owns, each
+# written down before it is made, and the Host processes it saw are kept in VERIFY_STATE, or else
+# in RUNNER_TEMP, which a runner gives each job empty: never a directory another run may have
+# left its state in.
 set -euo pipefail
 die() { echo "Error: $*" >&2; exit 1; }
 
 here="$(cd "$(dirname "$0")" && pwd -P)"
 app="$HOME/Applications/AlphaAvatar.app"
+executable="$app/Contents/MacOS/AlphaAvatar"
+# The application's own records (Bundled.swift); the Host's home too, unless chosen elsewhere.
 support="$HOME/Library/Application Support/AlphaAvatar"
 records="$support/records.json"
 state="${VERIFY_STATE:-${RUNNER_TEMP:+$RUNNER_TEMP/alphaavatar-verify}}"
@@ -38,8 +47,14 @@ state="${VERIFY_STATE:-${RUNNER_TEMP:+$RUNNER_TEMP/alphaavatar-verify}}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 py() { "$app/Contents/Resources/runtime/python/bin/python3" "$@"; }
-locate() { py -I -m alphaavatar.host.main host locate; }
-running() { locate | py -I -c 'import json,sys; r=json.load(sys.stdin)["running"]; print(r["host_id"] if r else "")'; }
+# What this run owns: the application, its Application Support and the Host's home ("app",
+# "support", "home"), each a file holding its path.
+owns() { [[ -f "$state/$1" ]]; }
+# The Host CLI for the home install found, given: neither ENV_FILE nor a .env file moves it.
+cli() { ALPHAAVATAR_HOME="$(cat "$state/home")" py -I -m alphaavatar.host.main host "$@"; }
+# A `host locate` on stdin: its running Host's ID and pid, or nothing.
+found() { py -I -c 'import json,sys; r=json.load(sys.stdin)["running"]; r and print(r["host_id"], r["pid"])'; }
+running() { cli locate | found | cut -d " " -f 1; }
 # The Host the App window saved, as its records hold it: this computer's, with no route and no
 # credential (no browser, no command, no pairing made it).
 saved() {
@@ -72,22 +87,27 @@ archive() {
 }
 
 put() {
-  # DIR's build in ~/Applications, in place of any there, checking itself.
+  # DIR's build in ~/Applications, in place of this run's, the build its manifest describes,
+  # checking itself.
   local dir="$1" zip
   zip="$(archive "$dir")"
   mkdir -p "$HOME/Applications"
   rm -rf "$app"
   ditto -x -k "$zip" "$HOME/Applications"
-  [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")" == "$(build_number "$dir")" ]] \
+  python3 -I "$here/bundle_info.py" check "$app" "$dir/alphaavatar-macos-arm64.manifest.json" \
     || die "the application in place is not the build of $dir"
-  "$app/Contents/MacOS/AlphaAvatar" --self-check
+  "$executable" --self-check
 }
 
 opened() {
-  # Opened, the running Host's ID once it runs: "" if none came within 30 s.
-  open "$app"
+  # Opened as a person opens it, with this run's home: the running Host's ID once it runs, ""
+  # if none came within 30 s. Its process is noted as this run's.
+  local id pid
+  open --env "ALPHAAVATAR_HOME=$(cat "$state/home")" "$app"
   for _ in $(seq 1 150); do [[ -n "$(running)" ]] && break; sleep 0.2; done
-  running
+  read -r id pid <<< "$(cli locate | found)"
+  [[ -z "$pid" ]] || echo "$pid" >> "$state/hosts"
+  echo "$id"
 }
 
 quit() {
@@ -96,20 +116,38 @@ quit() {
   [[ -z "$(running)" ]] || die "quitting left its own service running"
 }
 
+begin() {
+  # The first install: nothing of AlphaAvatar's here, each part noted as this run's before it is
+  # made; then the home the Host uses here, which must be empty, with no Host running for it.
+  local dir="$1" located home
+  [[ ! -e "$app" ]] || die "$app is there already: not this run's to replace"
+  [[ ! -e "$support" ]] || die "$support is there already: not this run's to change"
+  ! pgrep -x AlphaAvatar > /dev/null || die "an AlphaAvatar application runs already: not this run's to quit"
+  echo "$app" > "$state/app"
+  echo "$support" > "$state/support"
+  put "$dir"
+  located="$(py -I -m alphaavatar.host.main host locate)"
+  home="$(py -I -c 'import json,sys; print(json.load(sys.stdin)["home"])' <<< "$located")"
+  [[ -z "$(found <<< "$located")" ]] || die "a Host runs for $home already: not this run's"
+  [[ ! -e "$home" ]] || die "$home, the Host's home here, is there already: not this run's to change"
+  echo "$home" > "$state/home"
+  echo "This run's own: $app, $support and the Host's home $home, none there before, and only a Host for that home" >> "$summary"
+}
+
 install() {
   local dir="$1"
   mkdir -p "$state"
-  if [[ ! -f "$state/began" ]]; then
-    [[ ! -e "$app" ]] || die "$app is there already: not this run's to replace"
-    [[ ! -e "$support" ]] || die "$support is there already: not this run's to change"
-    touch "$state/began"  # From here on, clean removes both.
+  if ! owns home; then
+    ! owns app || die "an install of this run's did not finish: clean first"
+    begin "$dir"
+    return
   fi
   put "$dir"
-  [[ -z "$(running)" ]] || die "a Host runs for this home already: not this run's"
+  [[ -z "$(running)" ]] || die "a Host runs for $(cat "$state/home") already"
 }
 
 realhost() {
-  [[ -f "$state/began" && -x "$app/Contents/MacOS/AlphaAvatar" ]] || die "nothing installed by install"
+  { owns home && [[ -x "$executable" ]]; } || die "nothing installed by install"
   # Each step the real-Host tests reach is saved on its own, flushed at once: a hang cut short at
   # the step's timeout still leaves the last one.
   ALPHAAVATAR_HOST_PYTHON="$app/Contents/Resources/runtime/python/bin/python3" \
@@ -118,6 +156,7 @@ realhost() {
 
 open_checks() {
   local first entry hostId dir later
+  owns home || die "nothing installed by install"
   [[ -z "$(running)" ]] || die "a Host runs already"
   first="$(opened)"
   [[ -n "$first" ]] || die "the application did not start the management service"
@@ -146,14 +185,38 @@ open_checks() {
 }
 
 clean() {
-  [[ -f "$state/began" ]] || { echo "Nothing of this run's to remove"; return 0; }
-  if [[ -x "$app/Contents/MacOS/AlphaAvatar" ]]; then
+  local left="" pid part path
+  owns app || owns support || owns home || { echo "Nothing of this run's to remove"; return 0; }
+
+  # The application this run installed, quit: it stops the Host it started.
+  if owns app && pgrep -f "$executable" > /dev/null; then
     osascript -e 'quit app "AlphaAvatar"' || true
-    py -I -m alphaavatar.host.main host stop || true
+    for _ in $(seq 1 150); do pgrep -f "$executable" > /dev/null || break; sleep 0.2; done
   fi
-  rm -rf "$app" "$support"
-  rm -f "$state/began"
-  echo "Removed $app and $support, both this run's"
+
+  # A Host still running for the home this run found empty is this run's; no other is stopped.
+  if owns home && [[ -x "$executable" && -n "$(running)" ]]; then
+    cli stop || true
+    for _ in $(seq 1 150); do [[ -z "$(running)" ]] && break; sleep 0.2; done
+  fi
+
+  # Nothing of this run's still running, before anything it used is removed.
+  ! pgrep -f "$executable" > /dev/null || left="$left, the application $executable"
+  if [[ -f "$state/hosts" ]]; then
+    while read -r pid; do
+      ! kill -0 "$pid" 2> /dev/null || left="$left, Host process $pid"
+    done < <(sort -u "$state/hosts")
+  fi
+  [[ -z "$left" ]] || die "still running, so nothing was removed: ${left#, }"
+
+  for part in app support home; do
+    owns "$part" || continue
+    path="$(cat "$state/$part")"
+    [[ "$path" == /?* && "$path" != "$HOME" ]] || die "not a path of this run's to remove: '$path'"
+    rm -rf "$path"
+    echo "Removed $path, this run's"
+  done
+  rm -f "$state/app" "$state/support" "$state/home" "$state/hosts"
 }
 
 case "${1:-}" in

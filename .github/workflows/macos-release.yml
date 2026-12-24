@@ -13,8 +13,9 @@ name: macOS release
 # - packaging/macos/verify.sh: installed into Applications, it checks itself and its runtime runs a
 #   real Host; opened, quit and opened again, the same Host and record; replaced by the later
 #   build, the same. Then the upgrade from the latest earlier release that carries a macOS build:
-#   installed and opened, then this build in its place, the same Host and record; the summary
-#   says when no earlier release carries one.
+#   installed and opened, then this build in its place, the same Host and record. Only the
+#   releases, read, can show that none carries one (the summary says so); releases that cannot be
+#   read fail the release, never skip the upgrade.
 # - The build uploaded as alphaavatar-macos-arm64-<sha>, and `verified` set, last.
 #
 # What the checks install, and the keychain the signing adds, are removed whatever happens. A
@@ -53,21 +54,48 @@ jobs:
           RELEASE: ${{ inputs.release }}
         run: |
           set -euo pipefail
-          found=false
-          tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "${RELEASE}^" 2>/dev/null || true)"
-          while [[ -n "$tag" ]]; do
-            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null \
-                | grep -qx 'alphaavatar-macos-arm64.manifest.json'; then
-              gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir previous \
-                --pattern 'AlphaAvatar-*-macos-arm64.zip' --pattern 'alphaavatar-macos-arm64.*'
-              found=true
-              break
-            fi
-            tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "${tag}^" 2>/dev/null || true)"
-          done
-          echo "found=$found" >> "$GITHUB_OUTPUT"
+          # A request GitHub does not answer is tried three times, then fails the job: whether an
+          # earlier release carries a macOS build is then not known, and never taken as "none".
+          attempts() {
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then return 0; fi
+              [[ $attempt -eq 3 ]] || sleep $((attempt * 15))
+            done
+            return 1
+          }
+          releases() { gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"; }
+          downloaded() {
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir previous --clobber \
+              --pattern 'AlphaAvatar-*-macos-arm64.zip' --pattern 'alphaavatar-macos-arm64.*'
+          }
+
+          attempts releases || { echo "::error::This repository's releases could not be read: whether an earlier one carries a macOS build is not known"; exit 1; }
+          # The latest of this tag's earlier release tags whose published release carries one.
+          earlier="$(git tag --merged "${RELEASE}^" --list 'v[0-9]*' --sort=-v:refname)"
+          tag="$(python3 -I - "$RUNNER_TEMP/releases.json" "$earlier" <<'PY'
+          import json, sys
+          pages, earlier = json.load(open(sys.argv[1])), sys.argv[2].split()
+          carrying = {
+              release["tag_name"]
+              for page in pages
+              for release in page
+              if not release["draft"]
+              and any(asset["name"] == "alphaavatar-macos-arm64.manifest.json" for asset in release["assets"])
+          }
+          print(next((tag for tag in earlier if tag in carrying), ""))
+          PY
+          )"
+
+          if [[ -n "$tag" ]]; then
+            attempts downloaded || { echo "::error::$tag's macOS build could not be downloaded"; exit 1; }
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "The latest earlier release with a macOS build: $tag, for the upgrade check" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "No earlier release carries a macOS build, as the releases read show: the first one; no upgrade from one to check" >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "The earlier release with a macOS build: ${tag:-none}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: steps.download.outputs.found == 'true'
         with:
@@ -222,10 +250,14 @@ jobs:
           PREVIOUS: ${{ needs.previous.outputs.tag }}
         run: |
           set -euo pipefail
-          if [[ "$FOUND" != true ]]; then
-            echo "No earlier release carries a macOS build: there is no upgrade from one to check; the replacement by a later build was checked above" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          case "$FOUND" in
+            true) ;;
+            false)
+              echo "No earlier release carries a macOS build: there is no upgrade from one to check; the replacement by a later build was checked above" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+              ;;
+            *) echo "::error::Whether an earlier release carries a macOS build is not known (found: '$FOUND')"; exit 1 ;;
+          esac
           packaging/macos/verify.sh install "$RUNNER_TEMP/previous"
           packaging/macos/verify.sh open "$RUNNER_TEMP/previous" dist/macos
           packaging/macos/verify.sh clean

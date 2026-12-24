@@ -461,7 +461,9 @@ Verify that GitHub Actions completed the six release stages and that
 the expected manual and generated notes and both packages' files, and that each manifest's
 `version` and `release` name this release. The macOS job's summary says what its Mac checked:
 notarized and stapled, the replacement by a later build, and the upgrade from the latest
-earlier release that carries a macOS build (or that none does yet).
+earlier release that carries a macOS build (or that none does yet, as the releases, read, show:
+when GitHub does not answer that query, after three tries, the job fails rather than skip the
+upgrade).
 
 Changing `.github/workflows/release.yml` on `main` does not retroactively fix
 old failed tag-triggered runs. A previously created GitHub Release remains in place.
@@ -476,8 +478,12 @@ it: no daily check needs it online. Before the first release:
   `notarytool`, `stapler`), `git` and `python3`; the workflow sets up Node and uv itself.
 - A macOS user account of its own for the runner, logged in: the checks install AlphaAvatar into
   its `~/Applications`, open it in its session, use its Application Support and add a keychain
-  to its search list for the run. The job refuses to start where AlphaAvatar or its data is
-  there already, and removes what it installed and the keychain it added however it ends.
+  to its search list for the run. The job refuses to start where the application, its
+  Application Support or the Host's home is there already (the home `host locate` names, as
+  `ALPHAAVATAR_HOME` or the `.env` file `ENV_FILE` names chooses it, which the checks then give
+  the application), where a Host runs for that home or where an AlphaAvatar application runs.
+  However it ends, it removes what it made and the keychain it added, and stops only a Host
+  running for the home it made, never another.
 - A self-hosted runner for this repository (Settings → Actions → Runners), running as that
   account (`./svc.sh install`, a LaunchAgent of its session), with the labels `self-hosted`,
   `macOS`, `ARM64` and `alphaavatar-release`. Never give those labels to a workflow a pull

@@ -23,6 +23,7 @@ until both packages have passed. The iOS release is started by hand, apart from 
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -376,3 +377,111 @@ def test_the_ios_release_is_run_from_main_for_a_commit_on_main(
     )
     assert (ran.returncode == 0) is passes, ran.stderr
     assert all("inputs" in needs for job, needs in _needs("ios-release").items() if job != "inputs")
+
+
+MACOS_MANIFEST = "alphaavatar-macos-arm64.manifest.json"
+# gh as the earlier-release query uses it: each `api` call answers as STAND_IN_ANSWERS says in
+# turn (fail: GitHub's error; read: STAND_IN_RELEASES' pages, one array of them with --slurp as
+# GitHub gives them, else one after another), `release download` writes the build; sleep, noted.
+GH = f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+with open(os.environ["STAND_IN_LOG"], "a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[1] == "api":
+    answers = Path(os.environ["STAND_IN_ANSWERS"])
+    answer, *left = answers.read_text().split()
+    answers.write_text(" ".join(left))
+    if answer == "fail":
+        sys.exit("HTTP 502: Bad Gateway (https://api.github.com/repos/AlphaAvatar/AlphaAvatar/releases)")
+    pages = json.loads(Path(os.environ["STAND_IN_RELEASES"]).read_text())
+    print(json.dumps(pages) if "--slurp" in sys.argv else "".join(map(json.dumps, pages)))
+elif sys.argv[1:3] == ["release", "download"]:
+    directory = Path(sys.argv[sys.argv.index("--dir") + 1])
+    directory.mkdir(exist_ok=True)
+    (directory / "{MACOS_MANIFEST}").write_text("{{}}")
+"""
+SLEEP = '#!/bin/sh\necho "sleep $*" >> "$STAND_IN_LOG"\n'
+
+
+def _released(name: str, *assets: str, draft: bool = False) -> dict:
+    return {"tag_name": name, "draft": draft, "assets": [{"name": asset} for asset in assets]}
+
+
+@pytest.fixture
+def tagged(tmp_path: Path) -> Path:
+    """A clone holding v0.6.8, v0.6.9, v0.6.10 and v0.7.0, the release being made."""
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", "init", "-q", "-b", "main", str(tmp_path)], check=True)
+    for tag in ("v0.6.8", "v0.6.9", "v0.6.10", "v0.7.0"):
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", tag], check=True)
+        subprocess.run([*git, "tag", tag], check=True)
+    (tmp_path / "runner").mkdir()
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name, text in (("gh", GH), ("sleep", SLEEP)):
+        (tools / name).write_text(text)
+        (tools / name).chmod(0o755)
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("answers", "carried", "found"),
+    [("fail fail fail", True, None), ("fail read", True, "v0.6.8"), ("read", False, "")],
+    ids=["unreadable", "read-when-tried-again", "read-none-carries-one"],
+)
+def test_the_upgrade_is_skipped_only_when_the_releases_read_show_none_carries_a_macos_build(
+    tagged: Path, answers: str, carried: bool, found: str | None
+) -> None:
+    mac = (MACOS_MANIFEST, "AlphaAvatar-0.6.8-macos-arm64.zip") if carried else ()
+    pages = [
+        # This release's own draft, from an earlier attempt; an earlier one's never published;
+        # the latest published one, Linux's alone; then an older one, two pages on.
+        [
+            _released("v0.7.0", MACOS_MANIFEST, draft=True),
+            _released("v0.6.10", MACOS_MANIFEST, draft=True),
+            _released("v0.6.9", "alphaavatar-linux-x86_64.manifest.json"),
+        ],
+        [_released("v0.6.8", "alphaavatar-linux-x86_64.manifest.json", *mac)],
+    ]
+    (tagged / "releases.json").write_text(json.dumps(pages))
+    (tagged / "answers").write_text(answers)
+    step = next(s for s in _workflow("macos-release")["jobs"]["previous"]["steps"] if "id" in s)
+    ran = _run(
+        step["run"],
+        tagged,
+        PATH=f"{tagged / 'bin'}:{os.environ['PATH']}",
+        RELEASE="v0.7.0",
+        GITHUB_REPOSITORY="AlphaAvatar/AlphaAvatar",
+        GITHUB_OUTPUT=str(tagged / "output"),
+        RUNNER_TEMP=str(tagged / "runner"),
+        STAND_IN_LOG=str(tagged / "gh.log"),
+        STAND_IN_ANSWERS=str(tagged / "answers"),
+        STAND_IN_RELEASES=str(tagged / "releases.json"),
+    )
+    calls = (tagged / "gh.log").read_text().splitlines()
+    output = (tagged / "output").read_text() if (tagged / "output").exists() else ""
+    if found is None:
+        # Not known: the job fails after three tries, and says nothing was found.
+        assert ran.returncode != 0
+        assert "could not be read" in ran.stdout + ran.stderr
+        assert [call.split()[0] for call in calls] == ["api", "sleep", "api", "sleep", "api"]
+        assert "found=" not in output
+        return
+    assert ran.returncode == 0, ran.stderr
+    assert f"found={'true' if found else 'false'}\ntag={found}\n" in output
+    downloads = [call for call in calls if call.startswith("release download")]
+    assert len(downloads) == bool(found)
+    assert all(call.startswith(f"release download {found} ") for call in downloads)
+    summary = (tagged / "summary.txt").read_text()
+    assert (found in summary) if found else ("No earlier release carries a macOS build" in summary)
+
+
+@pytest.mark.parametrize(("found", "passes"), [("false", True), ("", False)])
+def test_the_upgrade_check_passes_without_an_earlier_build_only_when_none_was_found(
+    tmp_path: Path, found: str, passes: bool
+) -> None:
+    build = _workflow("macos-release")["jobs"]["build"]
+    step = next(s for s in build["steps"] if s.get("name", "").startswith("The upgrade from"))
+    ran = _run(step["run"], tmp_path, FOUND=found, PREVIOUS="")
+    assert (ran.returncode == 0) is passes, ran.stderr
