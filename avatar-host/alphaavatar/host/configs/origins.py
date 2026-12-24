@@ -23,10 +23,11 @@ lines are read: no value is kept, so nothing here can show a credential. Reading
 from __future__ import annotations
 
 import os
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .bundles import NAME, PROFILE, profile_path
+from .bundles import NAME, PROFILE, ConfigFileError, profile_path
 from .paths import platform_application_root, resolve_application_paths
 from .schemas.origin import Origin
 
@@ -115,6 +116,39 @@ def referencing(paths: ApplicationPaths) -> dict[str, tuple[str, ...]]:
     return {name: tuple(bundles) for name, bundles in found.items()}
 
 
+def _overridden(overrides: Sequence[str]) -> list[tuple[str, ...]]:
+    """The paths the overrides set, as loading merges them: a mapping's keys one by one into
+    the node it overrides, any other value in place of the whole node it is given at."""
+    from omegaconf import OmegaConf
+
+    leaves: list[tuple[str, ...]] = []
+
+    def walk(node: Any, path: tuple[str, ...]) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                walk(value, (*path, str(key)))
+        else:
+            leaves.append(path)
+
+    walk(OmegaConf.to_container(OmegaConf.from_dotlist(list(overrides))), ())
+    return leaves
+
+
+def _paths(source: ConfigSource, document: dict[str, Any]) -> ApplicationPaths:
+    """The application home ``source`` belongs to, or the one its ``application.home`` names."""
+    if source.home is not None:
+        from alphaavatar.host.workspace import ApplicationPaths
+
+        return ApplicationPaths.from_root(source.home)
+    application = document.get("application")
+    chosen = application.get("home") if isinstance(application, dict) else None
+    return resolve_application_paths(
+        os.environ,
+        default_root=platform_application_root(os.environ, Path.home()),
+        home=chosen if isinstance(chosen, str) else None,
+    )
+
+
 def shown(path: Path, home: Path | None) -> str:
     """A file as a report names it: relative to the application home that holds it."""
     if home is not None and path.is_relative_to(home):
@@ -129,7 +163,6 @@ def locate(
     read from as loading composes ``source`` with ``overrides``: a setting no override sets is
     in its section's profile when the bundle places one there, else in the file itself."""
     import yaml
-    from omegaconf import OmegaConf
     from omegaconf.errors import OmegaConfBaseException
 
     from .loader import profile_references
@@ -141,24 +174,12 @@ def locate(
         document = None
     document = document if isinstance(document, dict) else {}
     try:
-        overridden = {str(key) for key in OmegaConf.from_dotlist(list(overrides)).keys()}
+        overridden = _overridden(overrides)
         references = profile_references(document, overrides)
     except (OmegaConfBaseException, ValueError, TypeError):  # Read as loading could not.
-        overridden, references = set(), {}
+        overridden, references = [], {}
 
-    home = source.home
-    if home is None:
-        application = document.get("application")
-        chosen = application.get("home") if isinstance(application, dict) else None
-        paths = resolve_application_paths(
-            os.environ,
-            default_root=platform_application_root(os.environ, Path.home()),
-            home=chosen if isinstance(chosen, str) else None,
-        )
-    else:
-        from alphaavatar.host.workspace import ApplicationPaths
-
-        paths = ApplicationPaths.from_root(home)
+    paths = _paths(source, document)
     named = referencing(paths) if references else {}
 
     origins = []
@@ -167,7 +188,8 @@ def locate(
         keys = location.split(".") if location and location != "<root>" else []
         section = keys[0] if keys else None
         part = _part(section)
-        if any(location == key or location.startswith(f"{key}.") for key in overridden):
+        # Set by an override: at a path it sets, or under a node it puts a whole value in place of.
+        if any(tuple(keys[: len(leaf)]) == leaf for leaf in overridden if leaf):
             origins.append(Origin(location, problem, section, part))
             continue
 
@@ -196,3 +218,28 @@ def locate(
             )
         )
     return tuple(origins)
+
+
+def locate_file(error: ConfigFileError, source: ConfigSource | None) -> Origin:
+    """Where a file loading could not read as configuration is, as the report names it: the
+    file, relative to the application home; for a profile, the part its section configures,
+    the reference placing it and every bundle naming it; the line the parser stopped at."""
+    paths = _paths(source, {}) if source is not None else None
+    section = error.reference.removeprefix("profiles.") if error.reference else None
+    bundles: tuple[str, ...] = ()
+    if section is not None and paths is not None:
+        with suppress(ValueError):
+            name = error.path.relative_to(paths.configs.profiles_dir).with_suffix("").as_posix()
+            bundles = referencing(paths).get(name, ())
+    return Origin(
+        "",
+        error.problem,
+        section,
+        _part(section),
+        shown(error.path, paths.root if paths is not None else None),
+        None,
+        error.line,
+        error.line is not None,
+        error.reference,
+        bundles,
+    )

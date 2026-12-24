@@ -27,7 +27,8 @@ provide, a file it cannot read) leaves what to install unknown: the upgrade stop
 anything changes (``ConfigurationRefused``), this build's base kept, ready for the same command
 once the configuration is repaired. Once the installation passes its check, every bundle of
 the home, the default one first, is checked as start reads it: one refused stops nothing, but
-is named, its configuration to repair, and does not start until it is. After a failure,
+is named, its configuration to repair, and does not start until it is; one whose check ends
+without telling (``checked``) is named not checked, never passed. After a failure,
 current is as it was, and the executor's last step removes what the transaction made, this
 build's base last, then its record. A transaction an executor left unfinished is recovered by
 the same code, from where current points: switched, and running the target, it is done;
@@ -132,18 +133,30 @@ def _bundles(paths: ApplicationPaths, bundle: str) -> list[str]:
     return [bundle, *(p.stem for p in found if NAME.fullmatch(p.stem) and p.stem != bundle)]
 
 
-def _refused(environment: Path, bundle: str, environ: Mapping[str, str]) -> dict | None:
-    """What ``environment``'s ``config check`` says of ``bundle`` when it refuses its
-    configuration as written; None when it accepts it, or refuses for what is not installed."""
+def checked(environment: Path, bundle: str, environ: Mapping[str, str]) -> dict | str | None:
+    """What ``environment``'s ``config check`` says of ``bundle``: None when it passes; its
+    description (``describe_error``'s) when it refuses the configuration as written, to
+    repair; otherwise why it could not tell (an error not the configuration's, an end without
+    its JSON, the command not run). Nothing else is a pass."""
     command = [environment / "bin" / "alphaavatar", "config", "check", bundle, "--json"]
-    run = subprocess.run(command, cwd="/", env=dict(environ), capture_output=True, text=True)
-    if run.returncode == 0:
-        return None
     try:
-        error = json.loads(run.stdout)["error"]
-    except (ValueError, KeyError, TypeError):
+        run = subprocess.run(command, cwd="/", env=dict(environ), capture_output=True, text=True)
+    except OSError as error:
+        return f"config check cannot run: {error.strerror or type(error).__name__}"
+    try:
+        answer = json.loads(run.stdout)
+    except ValueError:
+        answer = None
+    if run.returncode == 0 and isinstance(answer, dict) and answer.get("valid") is True:
         return None
-    return error if isinstance(error, dict) and error.get("configuration") else None
+
+    error = answer.get("error") if isinstance(answer, dict) else None
+    if run.returncode == 2 and isinstance(error, dict) and error.get("configuration") is True:
+        return error
+    if run.returncode != 0 and isinstance(error, dict) and isinstance(error.get("diagnostic"), str):
+        return error["diagnostic"].strip()
+    ended = f"by signal {-run.returncode}" if run.returncode < 0 else f"with {run.returncode}"
+    return f"config check ended {ended}, without its answer"
 
 
 def _link(prefix: Path) -> str | None:
@@ -244,6 +257,7 @@ def carry_out(
     step: Callable[[int, str, str | None], None] = lambda number, name, summary: None,
     progress: Callable[[str], None] = lambda line: None,
     repair: Callable[[str, dict], None] = lambda bundle, error: None,
+    unchecked: Callable[[str, str], None] = lambda bundle, why: None,
 ) -> Upgraded:
     """The upgrade handed over, carried out under the installer's lock by this build's code,
     ``installation`` its own base. One read of the settings of ``paths`` gives the default
@@ -251,7 +265,8 @@ def carry_out(
     it, the .env file's values ``file`` given to them to read in place of one. Steps are
     numbered from the handover's; ``step`` hears each begin (summary None) and end; ``repair``
     each bundle whose configuration this build refuses once installed, the default one too,
-    with what its check said. A configuration leaving what to install unknown stops it:
+    with what its check said, and ``unchecked`` each whose check did not tell, with why. A
+    configuration leaving what to install unknown stops it:
     ``ConfigurationRefused``, naming the default bundle."""
     from alphaavatar.host.configs.credentials import (
         FILE_VALUES,
@@ -328,6 +343,7 @@ def carry_out(
     runners: list[int] = []
     installs: list[str] = []
     repairs: list[str] = []
+    unchecks: list[str] = []
 
     def capabilities(parts: Path, installed: Plan) -> Plan:
         """The whole plan: this build's code, installed with the parts, reads the bundle's
@@ -361,12 +377,16 @@ def carry_out(
             raise refused(error) from None
         except SetupError as error:
             raise SetupError(f"{error}\n{FIX}") from None
-        # Installed and checked: each bundle, as this build's start reads it. One refused stops
-        # nothing, but is said, its configuration to repair.
+        # Installed and checked: each bundle, as this build's start reads it. One refused, or not
+        # told, stops nothing, but is said: its configuration to repair, or what ended its check.
         for name in _bundles(paths, bundle):
-            if (error := _refused(environment, name, environ)) is not None:
+            found = checked(environment, name, environ)
+            if isinstance(found, dict):
                 repairs.append(name)
-                repair(name, error)
+                repair(name, found)
+            elif found is not None:
+                unchecks.append(name)
+                unchecked(name, found)
         step(validating, "Validate", f"PASS · {runners[0]} runners")
 
     step(installing, "Install", None)
@@ -383,7 +403,9 @@ def carry_out(
         progress=progress,
     )
     drop_transaction(prefix, record.id)
-    return Upgraded(handover.source, target, environment, runners[0], bundle, tuple(repairs))
+    return Upgraded(
+        handover.source, target, environment, runners[0], bundle, tuple(repairs), tuple(unchecks)
+    )
 
 
 def finish(installation: Installation, transaction: str, *, ready: bool = False) -> None:

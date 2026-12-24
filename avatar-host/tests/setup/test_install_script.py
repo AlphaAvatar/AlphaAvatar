@@ -1811,6 +1811,24 @@ def test_a_handover_that_switches_names_each_bundle_to_repair(set_up, tmp_path: 
     assert os.readlink(installation.prefix / "current").startswith("envs/")
 
 
+def test_a_handover_that_switches_names_each_bundle_not_checked(set_up, tmp_path: Path) -> None:
+    """B installed and checked, its config check of a bundle ends without an answer: install.sh
+    ends as its executor does, B current, and names that bundle not checked, never passed."""
+    from upgrade_samples import VERSION
+
+    installation, first, second, log, run, _ = set_up
+    bundles = tmp_path / "home/.local/share/alphaavatar/configs/bundles"
+    bundles.mkdir(parents=True)
+    for name in ("avatar", "second"):
+        (bundles / f"{name}.yaml").write_text(f"avatar: {{id: {name}}}\n")
+    done = run(second.package, UPGRADE_UNCHECKED="second:garbled")
+    assert done.returncode == 0, done.stderr
+    said = done.stdout + done.stderr
+    assert f"WARN  AlphaAvatar {VERSION} installed; bundles not checked\n" in said, said
+    assert "      Unchecked    second\n" in said, said
+    assert "Repair" not in said
+
+
 def test_a_handover_waiting_for_the_configuration_keeps_the_target_ready(set_up) -> None:
     """B cannot tell what to install from the default bundle's configuration: install.sh ends as
     its executor does, pending, with current as it was and B's base kept, ready; run again once

@@ -305,3 +305,42 @@ def test_a_bundle_refused_once_installed_is_named_and_the_upgrade_switches(
     assert not [name for name in others if f"\n  Bundle {name}\n" in shown]
     assert "OK    Upgraded" not in shown
     assert os.readlink(prefix / "current").startswith("envs/") and contents(home) == settings
+
+
+@pytest.mark.parametrize("bundle", ["avatar", "second"])
+@pytest.mark.parametrize("mode", ["error", "garbled", "zero-garbled", "killed"])
+def test_a_bundle_whose_check_does_not_answer_is_named_unchecked_never_passed(
+    builds, capfd: pytest.CaptureFixture, bundle: str, mode: str
+) -> None:
+    """Installed and checked, config check of a bundle, the default one or another, ends with
+    no answer of passing or of a configuration to repair: an error not the configuration's, a
+    non-zero exit or a zero one without its JSON, or killed. The upgrade switches, the bundle
+    named not checked, with what ended it; nothing says it passed."""
+    installation, first, second, home = builds
+    bundles = application_paths().configs.bundles_dir
+    bundles.mkdir(parents=True)
+    for name in ("avatar", "second"):
+        (bundles / f"{name}.yaml").write_text(f"avatar: {{id: {name}}}\n")
+
+    with mock.patch.dict(os.environ, {"UPGRADE_UNCHECKED": f"{bundle}:{mode}"}):
+        assert main(["upgrade", "--file", str(second.package)]) == 0
+    shown = capfd.readouterr().out
+    for line in (
+        "Not checked",
+        f"  Bundle {bundle}",
+        f"WARN  Updated to AlphaAvatar {second.id}; bundles not checked",
+        f"      Unchecked    {bundle}",
+        f"  alphaavatar config check {bundle}",
+    ):
+        assert f"{line}\n" in shown, shown
+    other = ({"avatar", "second"} - {bundle}).pop()
+    assert f"\n  Bundle {other}\n" not in shown and "OK    Upgraded" not in shown
+    assert os.readlink(installation.prefix / "current").startswith("envs/")
+
+
+def test_a_check_that_cannot_start_is_not_a_pass(tmp_path: Path) -> None:
+    """A config check the executor cannot run at all says why, as one that ended otherwise."""
+    from alphaavatar.host.tools.upgrade.executor import checked
+
+    found = checked(tmp_path / "nowhere", "avatar", {})
+    assert isinstance(found, str) and "cannot run" in found

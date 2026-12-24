@@ -56,14 +56,16 @@ class Source:
 @dataclass(frozen=True, slots=True)
 class Upgraded:
     """What an upgrade left current running: the build before and after, and where it points;
-    the bundles whose configuration the new build refuses, theirs to repair before they run."""
+    the bundles whose configuration the new build refuses, theirs to repair before they run,
+    and those whose check did not tell, to check again."""
 
     previous: str  # The build current ran.
     current: str  # The build it runs now: the same if it was the target already.
     path: Path | None = None  # Where current points, if it switched.
     runners: int | None = None  # The inference runners the new environment plans.
     bundle: str | None = None  # The default bundle, read under the lock, when current is one's.
-    repair: tuple[str, ...] = ()  # The other bundles whose configuration it refuses.
+    repair: tuple[str, ...] = ()  # The bundles whose configuration it refuses.
+    unchecked: tuple[str, ...] = ()  # The bundles whose check did not tell.
 
     def document(self) -> dict[str, Any]:
         """As the executor writes it, its result, for the installer that handed it over."""
@@ -71,6 +73,7 @@ class Upgraded:
         return found | {
             "path": None if self.path is None else str(self.path),
             "repair": list(self.repair),
+            "unchecked": list(self.unchecked),
         }
 
     @classmethod
@@ -82,12 +85,15 @@ class Upgraded:
             "runners": (int, type(None)),
             "bundle": (str, type(None)),
             "repair": (list,),
+            "unchecked": (list,),
         }
         found = _fields(document, kinds, "an upgrade's result")
-        if not all(isinstance(name, str) for name in found["repair"]):
-            raise SetupError("Not an upgrade's result: repair is not what the contract holds")
+        for key in ("repair", "unchecked"):
+            if not all(isinstance(name, str) for name in found[key]):
+                raise SetupError(f"Not an upgrade's result: {key} is not what the contract holds")
         path = None if found["path"] is None else Path(found["path"])
-        return cls(**(found | {"path": path, "repair": tuple(found["repair"])}))
+        names = {key: tuple(found[key]) for key in ("repair", "unchecked")}
+        return cls(**(found | {"path": path} | names))
 
 
 @dataclass(frozen=True, slots=True)

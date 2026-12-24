@@ -48,7 +48,7 @@ RELEASES="https://github.com/AlphaAvatar/AlphaAvatar/releases/download"
 LATEST="https://github.com/AlphaAvatar/AlphaAvatar/releases/latest/download"
 MANIFEST="alphaavatar-linux-x86_64.manifest.json"  # Beside a release's package (build.sh).
 VERSION='^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
-HANDOVER=2  # The revision of the upgrade handover this script hands over by (handover.py's).
+HANDOVER=3  # The revision of the upgrade handover this script hands over by (handover.py's).
 # Its executor's exit status when what to install waits for the configuration (handover.py's).
 PENDING=3
 
@@ -498,7 +498,7 @@ if [[ "$(readlink "$entry" || true)" != "$link" ]]; then
   [[ -n "$made_entry" ]] \
     || die "$entry appeared meanwhile and runs $(readlink "$entry" || echo something else); choose another --bin-dir"
 fi
-switch="versions/$id" path_step=4 bundle="" repair=""
+switch="versions/$id" path_step=4 bundle="" repair="" unchecked=""
 if [[ -n "$handover" ]]; then
   # The upgrade is this package's executor's from here on: it switches current, or leaves it
   # as it is. The base this run unpacked is its transaction's once recorded; until then, and
@@ -561,11 +561,17 @@ print(json.dumps({
   switch="$(readlink "$prefix/current")" path_step=6
   pattern='"bundle": *"([^"]*)"'
   [[ "$(< "$stage/result.json")" =~ $pattern ]] && bundle="${BASH_REMATCH[1]}"
-  # The bundles whose configuration it refuses: names, as the executor listed them above.
+  # The bundles whose configuration it refuses, and those whose check did not tell: names, as
+  # the executor listed them above.
   pattern='"repair": *\[([^]]*)\]'
   if [[ "$(< "$stage/result.json")" =~ $pattern ]]; then
     repair="${BASH_REMATCH[1]//[\" ]/}"
     repair="${repair//,/, }"
+  fi
+  pattern='"unchecked": *\[([^]]*)\]'
+  if [[ "$(< "$stage/result.json")" =~ $pattern ]]; then
+    unchecked="${BASH_REMATCH[1]//[\" ]/}"
+    unchecked="${unchecked//,/, }"
   fi
 else
   # A setup environment over this very version stays current: its capabilities remain.
@@ -703,8 +709,11 @@ fi
 step "$path_step" PATH "${told[@]}"
 
 echo
-if [[ -n "$repair" ]]; then
-  status WARN "AlphaAvatar $package_version installed; configuration to repair"
+left=""  # What the bundles still need, as the executor found them.
+[[ -z "$repair" ]] || left="configuration to repair"
+[[ -z "$unchecked" ]] || left="${left:+$left, }bundles not checked"
+if [[ -n "$left" ]]; then
+  status WARN "AlphaAvatar $package_version installed; $left"
 else
   status OK "AlphaAvatar $package_version installed"
 fi
@@ -713,6 +722,7 @@ row Command "$(shown_path "$entry")"
 row Current "$(shown_path "$prefix/current") -> $switch"
 [[ -z "$bundle" ]] || row Bundle "$bundle"
 [[ -z "$repair" ]] || row Repair "$repair"
+[[ -z "$unchecked" ]] || row Unchecked "$unchecked"
 [[ -z "$path_failed" ]] || status WARN "PATH: a startup file is not configured; add it yourself"
 
 # A first setup, offered in a terminal and run on that terminal, its input included: piped to

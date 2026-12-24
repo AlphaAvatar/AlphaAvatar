@@ -33,7 +33,7 @@ Host 的功能是总览、访问、Avatar、Setup 和 Doctor；App 目前只有�
 - 连接详情是总览下的页面（总览中的"连接详情"一行）：在连接详情页上，列表中选中的仍是总览，路径返回上级到总览。不论本设备有什么访问权限，都能从总览进入它，因此未配对、不可达或身份异常的 Host 都可以在这里查看和修复（它的路线、身份、在本机忘记它）。它从不套用访问页面的权限门槛。
 - 远程 Host 只有在本设备与它配对并确认之后，才列出访问；对这台电脑的 Host，访问会打开桌面应用的 Host 窗口。
 - 远程访问是访问页面下的页面：任何已配对的设备都能在访问页面中看到这一行，包括不能管理访问权限的设备（只能查看）；路径返回上级到访问页面，它的“连接情况”会接在它后面。
-- Setup 以只读方式显示 Host 当前的配置；修改它属于后续批次。
+- Setup 以只读方式显示 Host 当前的配置；修改它属于后续批次，图形化编辑与按文件原文编辑可以往返使用（已规划：[CFG-01](../ROADMAP/v0.7.0/README-zh.md)）。
 - 打开 Host 的页面，会让它成为设置所管理、连接监督所检查的 Host；这个选择只在页面仍显示该 Host 时有效，Interaction 和 Workbench 不随它改变。
 - 首次使用的页面保持自己的地址：`/welcome`（添加 Host）、`/install`（获取 AlphaAvatar）、`/pair`、`/scan` 和 `/nearby`（附近的设备）。从设置打开时，它们是设置的页面：路径为 设置 › Hosts › 添加 Host › 当前页面，并有返回 App。
 - Host 窗口的页面是 `/host-window`（窗口首页）、`/host-window/access`、`/host-window/remote`（这台 Mac 的访问，从“访问”页进入；每项设置有自己的视图）、`/host-window/request` 和 `/host-window/recovery`（`?next=remote`：验证后，“返回这台 Mac 的访问”回到那里并重新读取；“查看设备”始终打开已配对设备，即 `/host-window/access?view=devices`）。

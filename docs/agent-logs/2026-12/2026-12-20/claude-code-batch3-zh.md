@@ -2429,3 +2429,74 @@ Host 都是真实进程。用例：
 - 本日志：本节。
 
 **下一步。** 随本轮结果一起停在 review。App Setup 单元开始时，按以上六条和第 6 条的流程验收。
+
+### 18.28 8873f57c 复审的两项 P2；Setup 的手改 YAML 与图形化编辑往返要求（2026-12-25）
+
+**来由。** 用户把 §18.26、§18.27 提交为 8873f57c 并推送。复审从源码确认了两项 P2（复审环境断连，没有动态复现，由我补齐证据），并要求把"手改 YAML 与图形化编辑能够往返使用"补入后续 Setup 的强制要求。设计文件中的 Setup 原件和 C24 合同由设计 agent 统一修订，我只同步工程要求，本轮没有改动设计文件，避免双方同时修改同一画框；§18.27 我在设计文件中加的第 20 节和 C24 的"Planned"卡片仍在，由设计 agent 一并修订。
+
+**8873f57c 的 CI**（各 run 都是第 1 次尝试）
+
+| 工作流 | 结果 |
+|---|---|
+| Docs site、Linux package | 通过 |
+| macOS bundle | 通过（15 个步骤，约 4 分钟） |
+| Quality | 通过：1879 项全部通过（24 分 25 秒），同一步骤中测试前后的 checkout 比较通过 |
+| iOS App | **未执行**：作业没有分配到 runner，0 个步骤，15 分钟后被取消；run 显示 failure，不算通过 |
+
+**P2-1：不是 YAML 的配置文件被错误分类，非默认 bundle 可能漏出修复清单。**
+- 动态复现（8873f57c）：`configs/bundles/broken.yaml` 为 `avatar: [`，`config check broken --json` 退出 2，`type` 为 `ValueError`，`configuration` 为 false，没有定位，诊断只有 `at alphaavatar.host.configs.loader:341 in _composed`，不指出文件。执行器的检查只认 `configuration` 为真的拒绝，其余非零结果和无法解析的输出都当作通过：用替身让检查以非配置错误、非零退出、零退出但无 JSON、被杀四种方式结束，8873f57c 在默认 bundle 和其他 bundle 上都显示 `OK    Upgraded`（8 个用例）。默认 bundle 的同一个文件在规划时被当作非配置的失败，升级失败并清理目标，而不是待完成。
+- 修复：
+  - 读取和解析的边界（`configs/bundles.py`）：新增 `ConfigFileError`（属于 `ConfigReferenceError`，所以是配置本身的问题），由 `read_config` 统一读取 bundle 和 profile：无法读取（附系统给出的原因）、不是 UTF-8 文本、不是 YAML（`.json` 按 JSON）各自给出文件、解析停下的行和列和固定文字，绝不带文件中的任何内容；主文件不是映射、键不是字符串、后缀不是 YAML/JSON 也归为文件问题。命令行覆盖值的语法错误、覆盖值与配置合并失败、`application.home` 无法解析，各自成为 `ConfigReferenceError`，固定文字，不回显值；不再把这些一律变成 `ValueError`，也没有把所有 `ValueError` 归为配置问题。
+  - `describe_error` 对文件问题给出一个定位：文件（相对应用主目录），profile 还给出它所配置的部分、引用它的设置和引用它的所有 bundle；修复清单显示为 `line 2  the file is not valid YAML`。
+  - 执行器的 `checked()` 分三种结果：通过（退出 0 且 JSON 的 `valid` 为真）、配置待修复（退出 2 且 `configuration` 为真）、未能给出结论（非配置错误、非零退出、零退出但没有 JSON、被信号结束、命令无法运行），后者附原因，绝不当作通过。
+  - 未给出结论的 bundle 列为 `unchecked`：升级结果新增该字段，交接契约升到修订号 3（修订号 2 只在开发构建中）；执行器输出"Not checked"并给出原因，最后一行为 `WARN  Updated to …; bundles not checked`（install.sh 为 `WARN  AlphaAvatar … installed; bundles not checked`），另有 `Unchecked` 一行，下一步逐个 `config check`。
+  - 默认 bundle 的同一个文件：`setup --plan` 按配置拒绝并定位，执行器停在待完成（退出码 3），保留目标，修复后用同一条命令继续。
+
+**P2-2：一个字段的命令行覆盖抹掉同段其他错误的文件来源。**
+- 动态复现（8873f57c）：voice profile 中写一个目标版本没有的 `stt.model`，命令行覆盖 `voice.tts.init_config.speaker=ash`，`voice.stt.model` 被定位为覆盖值（`file`、`line` 都为空，没有引用和共享它的 bundle）。
+- 修复（`configs/origins.py`）：按覆盖值的实际路径判断来源：映射按键逐个合并进它覆盖的节点，其他值整体替换所在节点；一个失败只有在某个覆盖路径上或其下时才归于覆盖值，同一 section 的其余设置仍在文件中原来的位置。
+
+**测试**（离线）。
+- 新增：
+  - `tests/configs/test_origins.py`：无法作为配置读取的文件（不是 YAML、不是 UTF-8、不是映射、无法读取），分别作为非默认 bundle 的文件和 bundle 引用的 profile（8 个用例），定位到文件和行、列出共享它的 bundle、不泄露文件中的值、文件不变；给出的配置文件不存在；覆盖同段另一个字段、覆盖值整体替换节点（其上的失败归覆盖值，旁边的仍归文件）、`profiles.voice=other/voice` 换引用后定位到那个 profile（12 个用例）。
+  - `tests/cli/test_setup.py`：默认 bundle 的文件或它的 profile 不是 YAML 时，`setup --plan` 按配置拒绝并定位（2）。
+  - `tests/cli/test_upgrade.py`：默认 bundle 和其他 bundle 的检查以四种方式未给出结论时，升级完成、列为未检查、绝不显示通过（8）；检查命令无法运行时不是通过（1）。
+  - `tests/setup/test_install_script.py`：install.sh 列出未检查的 bundle（1）。
+- 适配：`test_reference_errors_locate_the_bundle_and_profile_without_values` 中 profile 不是映射、不是 YAML 两例的期望改为新的 `ConfigFileError` 及其指出文件和行的信息；其余各例仍断言 `ConfigReferenceError`。替身的 config check 增加 `UPGRADE_UNCHECKED=<bundle>:<mode>`。
+- 修复前（工作区，生产代码为 8873f57c）：新测试 22 项失败、1 项通过（换 `profiles.voice` 引用的定位，旧代码本来就对，作为新代码的守护）；"给出的配置文件不存在"一项后补，在克隆中换回 8873f57c 的生产代码运行，失败。
+- 变异（克隆，逐项改代码，只运行指定测试）：16 项全部被拦下。F5（解析路径无法解析时不归为文件问题）第一次未拦下：原测试的无法读取只经过 `read_config`，未到达这个分支；补了"给出的配置文件不存在"的测试后拦下。
+- 离线全量测试：1903 项全部通过（847 秒），即 8873f57c 的 1879 项加本轮新增的 24 项；按 Quality 的方式比较测试前后的 `git status --porcelain --ignored`，没有差异；checkout 中没有 `__pycache__`，没有遗留进程。
+
+**真实安装包验证**（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据，可以联网）。
+- 构建：A9 `0.6.9-8873f57cc132-dirty.20261224174036`、B9 `…174144`，均由工作区构建，交接修订号 3；B9 中本轮改动的 9 个模块和 install.sh 与工作区逐字节相同；构建前后 checkout 不变。
+- P1（B9 的 install.sh 覆盖 A9）：非默认 bundle `broken.yaml` 为 `avatar: [`，另一个 bundle `second` 的 vision profile 不可读（mode 000）：退出码 0，`WARN  AlphaAvatar 0.6.9 installed; configuration to repair`，`Repair  broken, second`；`broken` 定位为 `configs/bundles/broken.yaml` 第 2 行"the file is not valid YAML"，`second` 定位为它的 vision profile"the file cannot be read (Permission denied)"并注明引用；两个文件逐字节不变、权限不变；修复后两个 bundle 检查通过。
+- P2（`alphaavatar upgrade`）：默认 bundle `reference.yaml` 为 `avatar: [`：退出码 3，升级待完成，报告定位到 `configs/bundles/reference.yaml` 第 2 行；只多了目标 base，current 不变，文件逐字节不变；改回后同一条命令复用已解包的目标，完成（219 个包，PASS · 8 runners）。
+- P3（`alphaavatar upgrade`）：`second` 的 character 选择未安装的 `airi`：退出码 0，`WARN  Updated to …; bundles not checked`，"Not checked / Bundle second"给出 MissingCapabilities 的原因，`Unchecked  second`，下一步 `alphaavatar config check second`；没有显示通过。
+- V2（`alphaavatar upgrade`）：兼容配置，退出码 0（修订号 3 的交接端到端）。
+- 每次运行应用主目录前后相同。本轮的改动不涉及下载、取消、中断和回滚的路径，这些场景沿用 §18.26 在 B8 上的结果，没有重跑；v0.6.9 经 install.sh 的路径中改动的只有修复清单和未检查的解析，由 P1 覆盖。
+
+**Setup：手改 YAML 与图形化编辑往返使用（已规划，未实现；纳入 App Setup 单元的验收）。** 在 §18.27 的六条之外，强制要求：
+1. 手动修改 YAML 后，图形界面读取实际值，包括列表之外但合法的值。
+2. 保存只修改用户明确编辑的字段，保留表单外字段、尚未处理的旧字段、用户注释及其他未修改的内容。
+3. 写回字段所属的 bundle 或 profile，不能把合并后的配置整体写回主文件。
+4. 修改共用的 profile 时，说明实际影响哪些 bundle。
+5. 编辑期间文件又被外部修改，按修订冲突处理，不能覆盖最新内容。
+6. 无法安全保留内容时，明确阻止这次图形化保存，提供原文处理入口，不能静默丢失内容。
+7. 不强制某一种 AST 技术，但内容保留是必须满足的结果。
+
+验收增加：手改 YAML 的非默认值、注释和表单外字段 → 图形界面正确回填 → 只改一项 → 保存 → 核对其他内容都保留 → 再次打开；另测编辑期间发生外部修改。
+
+已有可作为基础的部分：管理 API 按修订号读写单个文件（`base_revision`、409 修订冲突），保存发送的是完整原文；本单元的 `origins` 给出每个设置所在的文件和行。尚无：按字段读写并保留注释和其余内容的写回、表单与原文之间的往返、字段到所属文件的映射在保存时的使用。记录在：Roadmap CFG-01（中英）、App 的导航说明（中英，Setup 一条）、本节；设计文件与 C24 由设计 agent 修订。
+
+**文档。**
+- 升级指南（中英）：新增"未检查"的结果一行；待完成的条件补上无法作为配置读取的文件；验证步骤说明未给出结论的检查不算通过；结果文件的 `unchecked`、契约修订号 3、退出码 0 的说明。
+- 配置指南（中英）：覆盖值只对应它设置的路径；无法作为配置读取的文件本身被指出、附行号、不显示内容。
+- Roadmap：CFG-05 补上 8873f57c 的 CI、复审的两项问题与修复；CFG-01 补上已规划的编辑要求和验收。App 导航说明的 Setup 一条指向 CFG-01。
+
+**其他验证（本地）。**
+- ruff check、ruff format（999 个文件）、`uv lock --check`、check_workspace、`version.py check`、`bash -n`、`git diff --check` 都通过；协议导出未变（fab2da925a7c3ae6）；install.sh 的 shellcheck 警告与 HEAD 相同（5 条）；check_docs：108 个文档，0 个问题。
+- 文档站从克隆构建：站点测试 76 项通过，check-export 的 858 个地址都可达；新增的结果、配置指南的说明和 CFG-01 在中英页面中都已生成；alphaavatar-docs 的受跟踪文件没有改动。
+
+**证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-25-upgrade-unit2-p2/`（README 逐项说明）。本轮用完的沙箱、构建和克隆都已删除。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布。用户推送后，按那个提交的 SHA 核对 CI；本单元的改动会触发 macOS bundle 和 iOS App，能否执行取决于是否分配到 runner。

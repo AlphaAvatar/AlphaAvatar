@@ -112,7 +112,8 @@ Next
    those stored, each the first that holds a value as `start` takes it: an empty or blank one
    in the environment gives way to the file's, then to the stored one. Then every bundle of the
    home, the default one first, is checked there as `start` reads it (`config check`): one
-   refused stops nothing, and the upgrade ends with its configuration to repair.
+   refused stops nothing, and the upgrade ends with its configuration to repair; one whose
+   check does not tell whether it passes is named not checked, never passed.
 
 Only then does `<prefix>/current` switch, once, and the command is run through it; if it does
 not report the target, `current` goes back. Upgrading takes `<prefix>/.install.lock`, the lock
@@ -164,7 +165,8 @@ it refuses, never more.
 | --- | --- | --- |
 | `OK  Upgraded to …`, exit 0 | Every bundle of the home checks | `current` the target |
 | `WARN  Updated to …; configuration to repair`, exit 0 | Installed and checked, the target refuses a bundle's configuration, the default one's or another's | `current` the target; each bundle named is listed with what to repair, and does not start until it checks |
-| `WARN  Upgrade pending; … stays current`, exit 3 | The target cannot tell what to install from the default bundle's configuration: a value it refuses of a setting it has (the sections at the plan, a part's own settings once the parts are installed), a part it does not provide, or a file it cannot read | Everything as it was, the application home to the byte; the target's base kept in `<prefix>/versions/<target>/`, ready |
+| `WARN  Updated to …; bundles not checked`, exit 0 | Installed and checked, a bundle's check ends without telling: an error not the configuration's (packages it selects not installed, say), a non-zero exit or one without its answer, or the check not run | `current` the target; each bundle named with what ended its check, not known to start until it checks |
+| `WARN  Upgrade pending; … stays current`, exit 3 | The target cannot tell what to install from the default bundle's configuration: a value it refuses of a setting it has (the sections at the plan, a part's own settings once the parts are installed), a part it does not provide, or a file it cannot read as configuration (unreadable, not UTF-8 text, not YAML, not a mapping) | Everything as it was, the application home to the byte; the target's base kept in `<prefix>/versions/<target>/`, ready |
 | `FAIL  Upgrade failed; … stays current`, exit 1 or 2 | A download, the SHA-256, the package, the machine, an install, or a check of what is installed | Everything as it was; what the run made removed |
 
 `install.sh` over a v0.6.9 installation whose configuration is unmodified, the files kept as
@@ -286,7 +288,7 @@ installer wrote to a pipe and closed:
 | `current` | Where `current` pointed when the upgrade was handed over |
 | `artifacts`, `release` | Where the target's own wheels are: a URL or a directory named from `/` (`--artifacts`, made absolute from where `upgrade` ran, or beside `--file`), or its release |
 | `step` | The number the executor's first step is shown with |
-| `result` | The file the executor writes what `current` runs to, once it has switched, with the bundles whose configuration is to repair (`repair`), the default one among them when it is |
+| `result` | The file the executor writes what `current` runs to, once it has switched, with the bundles whose configuration is to repair (`repair`), the default one among them when it is, and those whose check did not tell (`unchecked`) |
 
 No credential is in it, nor anything of it in argv: the executor reads the environment it
 inherits, with the `.env` values `upgrade` read given there in place of the file, and the
@@ -319,8 +321,8 @@ before its record exists, the installer removes that base once the executor has 
 recorded, the record holds it: removed by the transaction's rollback or recovery, kept while a
 recovery that failed leaves the record. An executor that ends with status 3, unable to tell
 what to install from the default bundle's configuration, has rolled back all but that base: the installer
-keeps it, ready for the next run. This is revision 2 of the contract; revision 1 knew neither
-that status nor `repair`.
+keeps it, ready for the next run. This is revision 3 of the contract: revision 2 had no
+`unchecked`, and revision 1 knew neither that status nor `repair`.
 
 A Ctrl+C reaches both processes: the executor stops once, rolls back and says so, and
 `upgrade` ends as it did. A signal sent to `upgrade` alone, it passes on to the executor, one
@@ -339,7 +341,7 @@ revision this `install.sh` hands over by is refused there, the installation left
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Upgraded, the target current already, or `--check` printed; `WARN  Updated to …; configuration to repair` when a bundle's configuration is refused once the target is installed |
+| 0 | Upgraded, the target current already, or `--check` printed; `WARN  Updated to …; configuration to repair` when a bundle's configuration is refused once the target is installed, `…; bundles not checked` when a bundle's check did not tell |
 | 1 | Nothing changed: a download, the SHA-256, the package, an install or a check of what is installed failed; an older version, or a target that takes no handover of this build's revision; another installation running; not run from a Linux package |
 | 2 | Nothing changed: another error |
 | 3 | Pending: nothing changed but the target's base, ready; the target cannot tell what to install until the default bundle's configuration is repaired |

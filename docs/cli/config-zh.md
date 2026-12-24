@@ -192,7 +192,7 @@ ERROR Configuration and read-only path checks failed
     fields: avatar.timezone
 ```
 
-配置本身写的内容有问题时，每个出错的设置还会按加载时实际读取的位置列出，归在它所配置的部分之下（section 的 title，没有 title 时用 section 名）：bundle 自己的文件，或它的 `profiles` 放在该 section 下的 profile，并列出主目录中引用这个 profile 的所有 bundle；以及该文件中这个键所在的行，键没有写出时给出最近一个已写出的键所在的行（`near line`）。由覆盖项设置的，不在任何文件中。出错原因是当前 schema 的结论，用固定文字给出：`is not a setting of this version` 只说明这个键不属于该 section，绝不推测它应该放到别处。这个版本没有的设置会一次全部列出，包括各 section 的和各部分自己的设置（`init_config`，由该部分已安装的包读取）：加载会略过每一个，继续往下读。被拒绝的值会让它所在部分的读取停在那里，所以修复后再检查可能会发现更多问题。缺少安装的包不属于配置问题，不会为它列出要修复的文件；加载途中遇到的这个版本没有的设置会先列出。
+配置本身写的内容有问题时，每个出错的设置还会按加载时实际读取的位置列出，归在它所配置的部分之下（section 的 title，没有 title 时用 section 名）：bundle 自己的文件，或它的 `profiles` 放在该 section 下的 profile，并列出主目录中引用这个 profile 的所有 bundle；以及该文件中这个键所在的行，键没有写出时给出最近一个已写出的键所在的行（`near line`）。由覆盖项设置的（覆盖项给出的路径本身，或覆盖项整体替换的节点之下），不在任何文件中；该 section 的其余设置仍在文件中原来的位置。无法作为配置读取的文件（无法读取、不是 UTF-8 文本、不是 YAML、不是映射）本身会被指出：bundle 自己的文件，或某个 profile（并列出引用它的 bundle），以及解析停下的行；绝不显示文件中的任何一行。出错原因是当前 schema 的结论，用固定文字给出：`is not a setting of this version` 只说明这个键不属于该 section，绝不推测它应该放到别处。这个版本没有的设置会一次全部列出，包括各 section 的和各部分自己的设置（`init_config`，由该部分已安装的包读取）：加载会略过每一个，继续往下读。被拒绝的值会让它所在部分的读取停在那里，所以修复后再检查可能会发现更多问题。缺少安装的包不属于配置问题，不会为它列出要修复的文件；加载途中遇到的这个版本没有的设置会先列出。
 
 ```text
 AlphaAvatar / Config check

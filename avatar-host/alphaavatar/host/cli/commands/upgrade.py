@@ -15,20 +15,19 @@
 
 ``--check`` reads the current build and the target's, and changes nothing. Otherwise the
 target's package is verified and unpacked beside the current version, then the upgrade is
-handed to the target's own command (``--continue``): when setup made the environment current
-runs, it plans the default bundle's environment, installs it beside the current one and checks
-it, then switches current once. The default bundle and its credentials are read under the
-installation's lock, by the target. A failure or signal before that leaves what a person uses
-as it was, and says what current runs on stderr. The configuration is never written: once the
-target is installed and checked, it checks every bundle, and one it refuses stops nothing, the
-upgrade ending with its configuration to repair, each setting at fault named in the file it is
-written in. A configuration from which the target cannot tell what to install (a value it
-refuses of a setting it has, a selection it does not provide) leaves it all as it was, the
-target ready: the upgrade is pending until it is repaired and the same command runs again.
-``--recover`` is the target's command
-recovering a transaction its executor left, for an installer that holds the lock. Nothing here
-starts a session, runner or model, nor writes to the application home; ``alphaavatar cleanup``
-removes what the previous build leaves.
+handed to the target's own command (``--continue``): when setup made the environment current runs,
+it plans the default bundle's environment, installs it beside the current one and checks it, then
+switches current once. The default bundle and its credentials are read under the installation's
+lock, by the target. A failure or signal before that leaves what a person uses as it was, and says
+what current runs on stderr. The configuration is never written: once the target is installed and
+checked, it checks every bundle, and one it refuses stops nothing, the upgrade ending with its
+configuration to repair, each setting at fault named in the file it is written in; one whose check
+does not tell is named not checked, never passed. A configuration from which the target cannot tell
+what to install (a value it refuses of a setting it has, a selection it does not provide) leaves it
+all as it was, the target ready: the upgrade is pending until it is repaired and the same command
+runs again. ``--recover`` is the target's command recovering a transaction its executor left, for
+an installer that holds the lock. Nothing here starts a session, runner or model, nor writes to the
+application home; ``alphaavatar cleanup`` removes what the previous build leaves.
 """
 
 from __future__ import annotations
@@ -278,10 +277,16 @@ def _upgrade(args: argparse.Namespace) -> int:
         return 0
 
     out.write()
-    if result.repair:
-        out.status(
-            ReportStatus.WARN, f"Updated to AlphaAvatar {result.current}; configuration to repair"
+    left = [
+        said
+        for said, names in (
+            ("configuration to repair", result.repair),
+            ("bundles not checked", result.unchecked),
         )
+        if names
+    ]
+    if left:
+        out.status(ReportStatus.WARN, f"Updated to AlphaAvatar {result.current}; {', '.join(left)}")
     else:
         out.status(ReportStatus.OK, f"Upgraded to AlphaAvatar {result.current}")
     bundle = result.bundle
@@ -290,6 +295,8 @@ def _upgrade(args: argparse.Namespace) -> int:
         facts["Bundle"] = bundle
     if result.repair:
         facts["Repair"] = ", ".join(result.repair)
+    if result.unchecked:
+        facts["Unchecked"] = ", ".join(result.unchecked)
     column = out.column(list(facts))
     for key, value in facts.items():
         out.row(key, value, indent=STATUS, column=column)
@@ -304,8 +311,14 @@ def _upgrade(args: argparse.Namespace) -> int:
             "configuration is: repair what is named above, then check each again.",
             indent=STATUS,
         )
+    if result.unchecked:
+        out.note(
+            "The bundles not checked are not known to start: what ended each check is said "
+            "above; check each again.",
+            indent=STATUS,
+        )
     out.heading("Next")
-    for name in result.repair:
+    for name in (*result.repair, *result.unchecked):
         out.command(f"alphaavatar config check {name}")
     out.command(f"alphaavatar doctor {bundle}" if bundle is not None else "alphaavatar setup")
     out.write()
@@ -328,6 +341,7 @@ def carried_out(installation, descriptor: int) -> int:
     out, errors = Report(), Report(sys.stderr)
     handover = None
     repairs: list[tuple[str, dict[str, Any]]] = []  # The bundles refused once installed.
+    unchecks: list[tuple[str, str]] = []  # The bundles whose check did not tell, and why.
 
     def step(number: int, name: str, summary: str | None) -> None:
         if summary is None:
@@ -360,6 +374,7 @@ def carried_out(installation, descriptor: int) -> int:
             step=step,
             progress=progress,
             repair=lambda bundle, error: repairs.append((bundle, error)),
+            unchecked=lambda bundle, why: unchecks.append((bundle, why)),
         )
         handover.result.write_text(json.dumps(result.document()), encoding="utf-8")
         succeeded = True
@@ -371,6 +386,13 @@ def carried_out(installation, descriptor: int) -> int:
                 _refusal(out, error, f"AlphaAvatar {handover.target}", 4)
             out.write()
             _template(out, handover.target, "alphaavatar", repairs[0][0], 2)
+            out.write()
+        if unchecks:  # Not told: never said to pass.
+            out.write()
+            out.heading("Not checked")
+            for bundle, why in unchecks:
+                out.group(f"Bundle {bundle}", indent=2)
+                out.verbatim(why, indent=4)
             out.write()
         return 0
     except ConfigurationRefused as refused:

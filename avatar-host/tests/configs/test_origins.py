@@ -218,3 +218,118 @@ def test_every_setting_this_version_does_not_have_is_named_at_once(
         "memory.init_config.retrieval.recall_num": (value, "is not of the type it takes"),
     }
     assert contents(bundles) == before
+
+
+# A file loading cannot read as configuration: what goes in it, the problem said of it, and the
+# line the parser stopped at (None: no line to name). A secret on the broken line is never said.
+UNREADABLE = {
+    "not YAML": (f"avatar: [ {SECRETS['vdb']}\n".encode(), "is not valid YAML", 2),
+    "not UTF-8": (b"avatar:\n  id: \xff\n", "is not UTF-8 text", None),
+    "not a mapping": (b"- avatar\n", "must be a mapping", None),
+    "unreadable": (b"avatar: {id: alpha}\n", "cannot be read (Permission denied)", None),
+}
+
+
+@pytest.mark.parametrize("where", ["bundle", "profile"])
+@pytest.mark.parametrize("fault", list(UNREADABLE))
+def test_a_file_loading_cannot_read_is_named_to_repair(
+    bundles: Path, capsys: pytest.CaptureFixture, where: str, fault: str
+) -> None:
+    """A bundle another than the default, or the profile it places under a section, that is not
+    a configuration file at all: the configuration's own problem, the file named where it is
+    (and, for the profile, the bundles naming it), at the line the parser stopped at; never a
+    line of it. Every file as it was."""
+    text, problem, line = UNREADABLE[fault]
+    file = "configs/bundles/broken.yaml" if where == "bundle" else profile("voice")
+    if where == "bundle":
+        (bundles / "configs/bundles/alpha.yaml").rename(bundles / file)
+    path = bundles / file
+    path.write_bytes(text)
+    if fault == "unreadable":
+        path.chmod(0)
+    target = "broken" if where == "bundle" else "beta"
+    try:
+        before = {p: p.stat().st_mtime_ns for p in bundles.rglob("*") if p.is_file()}
+        assert main(["config", "check", target, "--json"]) == 2
+        error = json.loads(capsys.readouterr().out)["error"]
+        with mock.patch.dict(os.environ, {"COLUMNS": "200"}):
+            assert main(["config", "check", target]) == 2
+        said = capsys.readouterr().err
+    finally:
+        path.chmod(0o644)
+
+    assert error["configuration"] is True
+    (found,) = error["origins"]
+    reference, named = ("profiles.voice", ["alpha", "beta"]) if where == "profile" else (None, [])
+    assert (found["file"], found["line"], found["problem"]) == (file, line, problem)
+    assert (found["key"], found["reference"], found["bundles"]) == (None, reference, named)
+    at = f"line {line}  " if line else ""
+    assert f"{at}the file {problem}\n" in said, said
+    assert SECRETS["vdb"] not in said + json.dumps(error)
+    assert {p: p.stat().st_mtime_ns for p in bundles.rglob("*") if p.is_file()} == before
+
+
+def test_an_override_of_another_setting_leaves_the_file_where_it_is(
+    bundles: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """An override sets its own path only: a setting it does not set, in the section it
+    overrides elsewhere, is still where the profile holds it, with the bundles naming that."""
+    line = inserted(bundles, profile("voice"), "stt:", "  model: retired")
+    override = "voice.tts.init_config.speaker=ash"
+    assert main(["config", "check", "alpha", override, "--json"]) == 2
+    (found,) = json.loads(capsys.readouterr().out)["error"]["origins"]
+    assert (found["location"], found["file"], found["line"]) == (
+        "voice.stt.model",
+        profile("voice"),
+        line,
+    )
+    assert (found["reference"], found["bundles"]) == ("profiles.voice", ["alpha", "beta"])
+
+
+def test_an_override_replacing_a_node_holds_what_fails_under_it(
+    bundles: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """A value an override puts in place of a whole node: a failure at it is the override's,
+    in no file; one beside it is still the file's."""
+    line = inserted(bundles, profile("voice"), "stt:", "  model: retired")
+    assert main(["config", "check", "alpha", "voice.tts.init_config=5", "--json"]) == 2
+    found = {o["location"]: o for o in json.loads(capsys.readouterr().out)["error"]["origins"]}
+    assert (found["voice.tts.init_config"]["file"], found["voice.tts.init_config"]["line"]) == (
+        None,
+        None,
+    )
+    assert (found["voice.stt.model"]["file"], found["voice.stt.model"]["line"]) == (
+        profile("voice"),
+        line,
+    )
+
+
+def test_an_override_choosing_another_profile_locates_in_that_profile(
+    bundles: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """``profiles.voice=<name>`` places that profile under the section: a setting at fault is
+    there, the reference its override's, no bundle naming it."""
+    other = bundles / "configs/profiles/other/voice.yaml"
+    other.parent.mkdir(parents=True)
+    other.write_text((bundles / profile("voice")).read_text())
+    line = inserted(bundles, "configs/profiles/other/voice.yaml", "stt:", "  model: retired")
+    assert main(["config", "check", "alpha", "profiles.voice=other/voice", "--json"]) == 2
+    (found,) = json.loads(capsys.readouterr().out)["error"]["origins"]
+    assert (found["file"], found["line"]) == ("configs/profiles/other/voice.yaml", line)
+    assert (found["reference"], found["bundles"]) == ("profiles.voice", [])
+
+
+def test_a_file_given_that_is_not_there_is_named(
+    bundles: Path, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """A configuration file given by its path that is not there: the configuration's to repair,
+    named where it was given."""
+    missing = tmp_path / "elsewhere" / "avatar.yaml"
+    assert main(["config", "check", str(missing), "--json"]) == 2
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["configuration"] is True
+    (found,) = error["origins"]
+    assert (found["file"], found["problem"]) == (
+        str(missing),
+        "cannot be read (No such file or directory)",
+    )

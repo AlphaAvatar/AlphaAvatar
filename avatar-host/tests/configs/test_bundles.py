@@ -339,8 +339,8 @@ def test_without_a_default_bundle_selection_fails_clearly_and_settings_never_cho
         ({"profiles": VOICE}, "", "profiles must map sections to profile names"),
         ({"voice": {"vad": {"plugin": "silero"}}}, "", "voice is set both inline and by profiles"),
         ({}, f"profiles: {{voice: {VOICE}}}\n", f"'{VOICE}' references profiles; only bundles"),
-        ({}, "- vad\n", f"profile '{VOICE}' must be a mapping"),
-        ({}, f"tts: {{speaker: '{SECRETS['vdb']}\n", f"profile '{VOICE}' is not valid YAML"),
+        ({}, "- vad\n", f"{VOICE}.yaml must be a mapping"),
+        ({}, f"tts: {{speaker: '{SECRETS['vdb']}\n", f"{VOICE}.yaml is not valid YAML at line 2"),
         ({"application": {"home": "/elsewhere"}}, "", "sets another application.home"),
     ],
     ids=[
@@ -379,8 +379,10 @@ def test_reference_errors_locate_the_bundle_and_profile_without_values(
     error = capsys.readouterr().err
     assert main(["config", "check", "alpha", "--json"]) == 2
     report = json.loads(capsys.readouterr().out)["error"]
-    assert "error: ConfigReferenceError\n    Bundle 'alpha'" in error and message in error
-    assert report["type"] == "ConfigReferenceError" and message in report["diagnostic"]
+    # A profile that is not one at all, the file loading could not read as configuration.
+    kind = "ConfigFileError" if message.startswith(f"{VOICE}.yaml") else "ConfigReferenceError"
+    assert f"error: {kind}\n    Bundle 'alpha'" in error and message in error
+    assert report["type"] == kind and message in report["diagnostic"]
     if voice is None:
         assert str(target) in error
     assert SECRETS["vdb"] not in error + json.dumps(report)

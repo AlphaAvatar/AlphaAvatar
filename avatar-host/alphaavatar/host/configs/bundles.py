@@ -64,6 +64,75 @@ class ConfigReferenceError(ValueError):
     """
 
 
+class ConfigFileError(ConfigReferenceError):
+    """A configuration file loading cannot read as one: unreadable, not UTF-8 text, not YAML
+    (or JSON, by its suffix) or not a mapping. Its ``path``, what is wrong in fixed text
+    (``problem``), the ``line`` and ``column`` the parser stopped at when it names them, and
+    for a profile the setting placing it (``reference``, as ``profiles.voice``); never a line
+    of the file, which may hold a credential."""
+
+    def __init__(
+        self,
+        path: Path,
+        problem: str,
+        *,
+        line: int | None = None,
+        column: int | None = None,
+        reference: str | None = None,
+        origin: str | None = None,
+    ) -> None:
+        self.path, self.problem, self.line, self.column = path, problem, line, column
+        self.reference = reference
+        at = "" if line is None else f" at line {line}" + (f", column {column}" if column else "")
+        placed = f"{origin}: {reference}: " if origin and reference else ""
+        super().__init__(f"{placed}{path} {problem}{at}")
+
+
+def read_config(
+    path: Path, *, reference: str | None = None, origin: str | None = None
+) -> tuple[bytes, Any]:
+    """``path``'s bytes as read and its document, JSON by its suffix, YAML otherwise; a file
+    that cannot be read as one fails as ``ConfigFileError``, said where the parser stopped."""
+    import json
+
+    import yaml
+
+    def failed(problem: str, mark: Any = None) -> ConfigFileError:
+        line, column = (mark.line + 1, mark.column + 1) if mark is not None else (None, None)
+        return ConfigFileError(
+            path, problem, line=line, column=column, reference=reference, origin=origin
+        )
+
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        raise failed(f"cannot be read ({error.strerror or type(error).__name__})") from None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise failed("is not UTF-8 text") from None
+
+    if path.suffix.lower() == ".json":
+        try:
+            return data, json.loads(text)
+        except json.JSONDecodeError as error:
+            # Its message names a position only; the document's own text stays out.
+            raise ConfigFileError(
+                path,
+                "is not valid JSON",
+                line=error.lineno,
+                column=error.colno,
+                reference=reference,
+                origin=origin,
+            ) from None
+    try:
+        return data, yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        # The parser's own message would quote the line, which may hold a credential.
+        mark = getattr(error, "problem_mark", None) or getattr(error, "context_mark", None)
+        raise failed("is not valid YAML", mark) from None
+
+
 def format_failure(error: BaseException, *, details: bool = False) -> str:
     """``format_error``, except that a reference failure also shows its safe message."""
     if isinstance(error, ConfigReferenceError):
@@ -222,8 +291,6 @@ def compose_profiles(
 ) -> dict[str, Any]:
     """Place each referenced profile under its section; the result has no ``profiles``. Each
     profile read is kept in ``files``, its bytes as read, when given."""
-    import yaml
-
     references = document.pop("profiles", None)
     if references is None:
         return document
@@ -254,18 +321,13 @@ def compose_profiles(
 
         check_inside(paths, path, paths.configs.profiles_dir, f"{origin}: {where}")
 
-        try:
-            data = path.read_bytes()
-            if files is not None:
-                files[path] = data
-            body = yaml.safe_load(data.decode("utf-8"))
-        except yaml.YAMLError:
-            # The parser error would quote the line, which may hold a credential.
-            raise ConfigReferenceError(f"{origin}: profile {name!r} is not valid YAML") from None
+        data, body = read_config(path, reference=where, origin=origin)
+        if files is not None:
+            files[path] = data
 
         body = {} if body is None else body
         if not isinstance(body, dict):
-            raise ConfigReferenceError(f"{origin}: profile {name!r} must be a mapping")
+            raise ConfigFileError(path, "must be a mapping", reference=where, origin=origin)
         if "profiles" in body:
             raise ConfigReferenceError(
                 f"{origin}: profile {name!r} references profiles; only bundles do"

@@ -362,7 +362,8 @@ class Report:
                     at = f"near line {line}  "
                 # Never "<setting>: ...": the log boundary takes what follows a setting named
                 # like a credential for its value, and hides it.
-                said = f"{at}{origin['key'] or origin['location']} {origin['problem']}"
+                named = origin["key"] or origin["location"] or "the file"  # The file itself.
+                said = f"{at}{named} {origin['problem']}"
                 self.wrapped(redact(clean(said), limit=None), indent=indent + 4)
 
     def command(self, text: str) -> None:

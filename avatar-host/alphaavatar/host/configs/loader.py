@@ -31,7 +31,7 @@ from alphaavatar.host.service.sessions.factory import validate_session_config
 from alphaavatar.host.workspace import ApplicationPaths
 
 from .application_config import ApplicationConfig
-from .bundles import ConfigReferenceError, compose_profiles
+from .bundles import ConfigFileError, ConfigReferenceError, compose_profiles, read_config
 from .paths import platform_application_root, resolve_application_paths
 from .schemas import ConfigSource
 
@@ -308,7 +308,6 @@ def _composed(
     and hidden from logs: those it interpolates before, the others once it is interpolated. One
     an MCP it creates sends that then holds no value, empty or blank too, is refused at its
     setting."""
-    import yaml
     from omegaconf import OmegaConf
     from omegaconf.errors import OmegaConfBaseException
 
@@ -320,25 +319,38 @@ def _composed(
     # Resolved once and read once: recorded by the name it was chosen by (a bundle through a link
     # in the home is that bundle), with these bytes, whatever the link leads to afterwards.
     named = source.path.expanduser().absolute()
-    config_path = named.resolve(strict=True)
-    read = config_path.read_bytes()
+    try:
+        config_path = named.resolve(strict=True)
+        if config_path.suffix.lower() not in (".yaml", ".yml", ".json"):
+            raise ConfigFileError(named, "is not YAML or JSON, by its suffix")
+        read, document = read_config(config_path)
+    except OSError as error:
+        raise ConfigFileError(named, f"cannot be read ({error.strerror})") from None
+    except ConfigFileError as error:  # Said as it was named: a bundle through a link is that one.
+        raise ConfigFileError(named, error.problem, line=error.line, column=error.column) from None
     if files is not None:
         files[named] = read
-    text = read.decode("utf-8")
+    if not isinstance(document, Mapping):
+        raise ConfigFileError(named, "must be a mapping")
+    if not all(isinstance(key, str) for key in document):
+        raise ConfigFileError(named, "must have string keys")
+    data = dict(document)
 
+    # These exceptions may render the original text, an inline credential among it.
     try:
-        if config_path.suffix.lower() in (".yaml", ".yml"):
-            data = _mapping(yaml.safe_load(text))
-        elif config_path.suffix.lower() == ".json":
-            data = _mapping(json.loads(text))
-        else:
-            raise ValueError("Application configuration must be YAML or JSON")
         changes = OmegaConf.from_dotlist(list(overrides))
+    except OmegaConfBaseException:
+        raise ConfigReferenceError(
+            "An override is not KEY=VALUE as the configuration reads it"
+        ) from None
+    try:
         data = _with_profiles(data, changes)
         home = OmegaConf.select(OmegaConf.merge(data, changes), "application.home")
-    except (yaml.YAMLError, OmegaConfBaseException):
-        # These exceptions may render the original line, including an inline credential.
-        raise ValueError("Invalid YAML, configuration override, or interpolation") from None
+    except OmegaConfBaseException:
+        raise ConfigReferenceError(
+            f"{source.origin}: application.home does not resolve, or the overrides do not fit "
+            "the configuration"
+        ) from None
 
     if source.home is not None:
         if home is not None and ApplicationPaths.from_root(home).root != source.home:
@@ -358,7 +370,9 @@ def _composed(
         merged = OmegaConf.merge(data, changes)
         written = OmegaConf.to_container(merged)
     except OmegaConfBaseException:
-        raise ValueError("Invalid YAML, configuration override, or interpolation") from None
+        raise ConfigReferenceError(
+            f"{source.origin}: the overrides do not fit the configuration"
+        ) from None
 
     if settings is not None:  # Before interpolation: a value still says what it reads.
         fill_configured(interpolated_credentials(written), settings)

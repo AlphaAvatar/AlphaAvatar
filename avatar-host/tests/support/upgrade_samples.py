@@ -32,6 +32,9 @@ alone. With ``repair`` they refuse the configuration as written instead, as the 
 commands describe it (``describe_error``): a setting at fault in a profile, ``REFUSED``'s;
 ``UPGRADE_CHECK=repair`` and ``UPGRADE_REPAIR=<bundle>`` make config check refuse every
 bundle's, or that bundle's, and ``UPGRADE_INSTALLED=repair`` the installation's check.
+``UPGRADE_UNCHECKED=<bundle>:<mode>`` makes config check of that bundle end otherwise
+(``UNCHECKED``): an error not the configuration's, a non-zero exit or a zero one without its
+JSON, or killed.
 
 The base's ``upgrade --continue`` and ``--recover``, the handover to the build's executor, run
 AlphaAvatar's own CLI (``main``) as that build, its installation its own base, recording
@@ -73,6 +76,8 @@ from alphaavatar.host.tools.setup.plan import plan_install
 from alphaavatar.host.tools.upgrade.handover import HANDOVER
 
 VERSION = "9.9.9"
+# How config check of a bundle ends without its answer (UPGRADE_UNCHECKED's modes).
+UNCHECKED = ("error", "garbled", "zero-garbled", "killed")
 OUTSIDE = "is not a setting of this version"
 # Where each refusal of the configuration as written locates its setting at fault, by command:
 # the plan, the description and the installation's check refuse a value, from which what to
@@ -182,6 +187,18 @@ def main():
     if os.environ.get("UPGRADE_CHECK") == "repair" or args[2] == os.environ.get("UPGRADE_REPAIR"):
         print(json.dumps({{"valid": False, "error": json.loads({refused!r})}}))
         return 2
+    bundle, _, mode = os.environ.get("UPGRADE_UNCHECKED", "").partition(":")
+    if args[2] == bundle:
+        if mode == "error":
+            why = "  error: MissingCapabilities\\n    voice.stt.plugin: elsewhere: not installed"
+            error = {{"diagnostic": why, "configuration": False, "origins": []}}
+            print(json.dumps({{"valid": False, "error": error}}))
+            return 2
+        if mode == "killed":
+            import signal
+            os.kill(os.getpid(), signal.SIGKILL)
+        print("not what config check says")
+        return 0 if mode == "zero-garbled" else 1
     print(json.dumps({{"valid": True, "inference": {{"a": 1, "b": 2}}}}))
 """
 DESCRIBE = """\
