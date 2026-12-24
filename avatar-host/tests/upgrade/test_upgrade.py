@@ -93,11 +93,13 @@ def unindented(said: str) -> str:
 def by_target(target: str, previous: str, bundle: str = "avatar") -> list[list[str]]:
     """What the target's code ran, all while current ran the previous build: its executor,
     handed the upgrade, then its own setup's plan of the bundle's parts, its code installed with
-    them telling what the capabilities on require, and its environment's config check."""
+    them telling what the capabilities on require, the installation's check, and its
+    environment's config check."""
     return [
         ["continue", target, previous],
         [f"plan:{bundle}", target, previous],
         [f"describe:{bundle}", target, previous],
+        [f"installed:{bundle}", target, previous],
         [f"check:{bundle}", target, previous],
     ]
 
@@ -287,13 +289,13 @@ def test_a_setup_just_before_the_lock_is_what_the_target_plans_and_checks(
     monkeypatch.setattr(upgrade, "locked", after_a_setup)
     with pytest.raises(ExecutorEnded) as ended:
         run(package_file(second.package), UPGRADE_REFUSE="new")
-    assert ended.value.code == 1 and "fails check new" in capfd.readouterr().err
+    assert ended.value.code == 1 and "refuses the bundle" in capfd.readouterr().err
     assert read_settings(paths)["default_bundle"] == "new"
     assert commands(log) == [
         ["continue", second.id, previous],
         ["plan:new:after", second.id, previous],
         ["describe:new", second.id, previous],
-        ["check:new:after", second.id, previous],
+        ["installed:new", second.id, previous],
     ]
     assert os.readlink(prefix / "current") == previous and listing(prefix) == before
 
@@ -330,6 +332,7 @@ def test_the_target_reads_a_stored_credential_where_the_environment_holds_none(
         ["continue", second.id, previous],
         [f"plan:avatar:{read}", second.id, previous],
         ["describe:avatar", second.id, previous],
+        ["installed:avatar", second.id, previous],
         [f"check:avatar:{read}", second.id, previous],
     ]
 
@@ -350,6 +353,7 @@ def test_the_target_reads_a_default_credential_as_start_does(builds) -> None:
         ["continue", second.id, previous],
         ["plan:avatar:from-file", second.id, previous],
         ["describe:avatar", second.id, previous],
+        ["installed:avatar", second.id, previous],
         ["check:avatar:from-file", second.id, previous],
     ]
 
@@ -364,7 +368,7 @@ def test_the_target_reads_a_default_credential_as_start_does(builds) -> None:
         "description refused",
         "artifact missing",
         "another build's artifact",
-        "configuration refused",
+        "installation check refused",
         "current does not run it",
         "interrupted",
     ],
@@ -386,7 +390,7 @@ def test_a_failure_leaves_current_and_removes_only_what_the_run_made(
         "description refused": "refuses the bundle:\n  error: ValidationError",
         "artifact missing": "Cannot get beta-1.0-py3-none-any.whl",
         "another build's artifact": "host-1.0-py3-none-any.whl: not the planned file",
-        "configuration refused": "fails check avatar:\n  error: ValidationError",
+        "installation check refused": "refuses the bundle:\n  error: ValidationError",
         "current does not run it": "current/bin/alphaavatar does not run AlphaAvatar",
         "interrupted": "",
     }[failure]
@@ -407,7 +411,7 @@ def test_a_failure_leaves_current_and_removes_only_what_the_run_made(
         (second.directory / "beta-1.0-py3-none-any.whl").unlink()
     elif failure == "another build's artifact":
         source = package_file(second.package, artifacts=str(first.directory))
-    elif failure == "configuration refused":
+    elif failure == "installation check refused":
         extra = {"UPGRADE_CHECK": "refuse"}
     else:
         extra = {"UPGRADE_FAULT": failure}  # Met by the target's executor.
@@ -422,7 +426,7 @@ def test_a_failure_leaves_current_and_removes_only_what_the_run_made(
         assert why in unindented(said), said
     else:
         assert why in str(failed.value)
-    if failure in ("plan refused", "description refused", "configuration refused"):
+    if failure in ("plan refused", "description refused", "installation check refused"):
         assert said.rstrip().endswith(executor.FIX)
     # A is current and whole; what the run made is gone, the lock it took aside.
     assert os.readlink(prefix / "current") == previous

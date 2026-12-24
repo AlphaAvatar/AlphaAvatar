@@ -121,6 +121,19 @@ def test_missing_avatar_identity_is_rejected_instead_of_generated(
     assert_untouched(tmp_path, environment, vector_clients)
 
 
+@pytest.mark.parametrize("section", list(AvatarConfig.model_fields))
+def test_every_section_refuses_a_key_it_does_not_have(section: str) -> None:
+    """Loading is strict: a key a section's schema does not have, one an earlier release took
+    say, is refused at it, never dropped unsaid."""
+    value: dict[str, dict[str, object]] = {"avatar": {"id": "assistant"}}
+    value[section] = {**value.get(section, {}), "not_a_setting": 1}
+    with pytest.raises(ValidationError) as refused:
+        AvatarConfig.model_validate(value)
+    assert [(error["loc"], error["type"]) for error in refused.value.errors()] == [
+        ((section, "not_a_setting"), "extra_forbidden")
+    ]
+
+
 def test_accepted_configuration_only_reads_its_inputs(
     tmp_path: Path, ambient: dict[str, str], vector_clients: list[str]
 ) -> None:

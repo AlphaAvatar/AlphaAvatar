@@ -2128,3 +2128,304 @@ Host 都是真实进程。用例：
 **Roadmap。** CFG-05 保持 in-progress，说明补上 2a71693c 的实际 CI 和本轮未提交的两处修复；单元 2 尚未开始。
 
 **下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布。用户推送后，按那个提交的 SHA 核对 CI：Quality 要测试通过，也要通过 checkout 未变化的比较。本轮改了 `commands/host.py`，下一次提交会触发 macOS bundle 和 iOS App。通过之后开始单元 2。
+
+### 18.24 upgrade 单元 2（调整后）：配置兼容性检查与修复指引（2026-12-24）
+
+基线是 94fad4f7（用户提交并推送的 §18.23，即 origin/dev/v0.7.0）。用户的要求：先核对 94fad4f7 的 CI，通过后按调整后的方案完成单元 2，完成实现和验证后停在 review；改动留在工作区，不暂存、提交、推送、打标签或发布；发布仓库、secrets、签名公证和 Mac runner 继续延期。
+
+**收尾项的核实（§18.23 已完成，只核实，未重复执行）。** `host locate` 的说明已随 94fad4f7 提交；证据目录 `/home/ecs-user/alphaavatar-ci-evidence/2026-12-24-verify-clean/` 仍在；checkout 中没有 `__pycache__`，两个核对用的克隆已删除。
+
+**94fad4f7 的实际 CI**（各 run 都是第 1 次尝试，没有重跑）
+
+| 工作流 | run | 结果 |
+| --- | --- | --- |
+| Docs site | 51561959257 | 通过 |
+| Linux package | 51561958254 | 通过 |
+| Quality | 51561958271 | 通过：1846 项全部通过（1030.76 秒，17:10），测试步骤最后的 checkout 比较这次执行到了，没有差异；lint、build、app 都通过 |
+| macOS bundle | 51561958273 | **未执行**：作业没有分配到 runner（10:05:55 排队，10:20:57 取消，0 个步骤；「The job was not acquired by Runner of type hosted even after multiple attempts」） |
+| iOS App | 51561958343 | **未执行**：同上，0 个步骤 |
+
+必要的 CI（Quality、Linux package、Docs site）通过，按门槛进入单元 2。
+
+**方案调整（用户 2026-12-24 的决定，替代 §18.17 所记的单元 2 方案）。** 原方案是由各配置模块、插件和具体实现声明迁移函数，升级时在候选副本中自动改写配置，再在配置写锁下提交，按事务 ID 保留原件并在中断后恢复。用户改为：保留目标版本交接（单元 1 的规划、安装、校验、切换、安装锁、stage、事务记录和失败恢复都不变），不做自动配置迁移；由目标版本按自己当前的 schema 检查配置，把问题定位到实际出错的文件和字段，给出修复指引，由用户或 agent 修改配置后用现有入口继续。原因（用户所述）：优先完成 v0.7.0，不为各模块增加历史配置迁移的负担。因此本单元没有实现：各模块的历史迁移函数、旧字段映射、配置版本计数、自动移动/重命名/删除字段、用新模板重新渲染用户文件，以及为自动改写配置而设的备份、提交和恢复框架。§18.23 记下的 v0.6.9 字段差异只作为历史记录保留，没有据此写任何迁移。
+
+**实现。**
+- **按实际来源定位（通用，Host 的 configs）**：新模块 `configs/origins.py`，数据类型 `configs/schemas/origin.py`。一个出错设置的位置（如 `memory.init_config.retrieval.enabled`）按加载时的组合方式对应到文件：bundle 的 `profiles` 为该 section 放了 profile 时，是那个 profile 文件，键为 section 之后的部分；否则是 bundle 文件本身；由覆盖项（`KEY=VALUE`）设置的，不在任何文件中。再用 YAML 的节点位置找到键所在的行（含合并键），键没有写出时给出最近一个已写出的键的行（`written` 为 false）。引用同一 profile 的所有 bundle 一并列出。所属部分取 schema 中该 section 的 title，没有 title 时用 section 名。只读取键、名称和行号，不读取任何值。
+- **原因用固定文字**：`problems.py` 按校验错误的类型给出原因（`extra_forbidden` 为「is not a setting of this version」，`missing` 为「is required and not set」，类型、取值范围、格式等各有一句），不显示校验消息或值；只说明当前 schema 的结论，不推测字段应迁到哪里。
+- **`describe_error` 增加两项**：`configuration`（是否是配置本身写的内容有问题；缺少安装的包 `MissingCapabilities` 不算）和 `origins`（每个出错设置的位置）。定位覆盖全部失败，不受诊断文字只列前 16 个字段的限制。
+- **两处已有的定位缺陷**：插件在规划 runner 时自己校验 `init_config`，抛出的校验错误被包成 `RuntimeError`、位置不带 section（例如只有 `audio_activity.enabled`），后面的插件错误也被挡住；改为先做有定位的插件设置校验（`_provider_tasks`），再规划 runner。Host section 的校验错误位置缺少 `host.` 前缀（会话后端设置缺少 `host.rtc.init_config.`），在 `loader.py` 中补上。
+- **`config check`**：失败且是配置问题时，在诊断之后按「部分 + 文件」列出要修复的设置：引用关系、引用它的 bundle、行号、键和原因；同一文件按行号排序。JSON 增加 `configuration` 和 `origins`。管理 API 的配置检查原样返回这份 JSON，Avatar 启动失败的 `failure.problems` 也是 `describe_error`，所以 App 能拿到同样的数据，契约类型（`dict[str, Any]`）不变。
+- **setup 的 `--plan` 和 describe**：拒绝时输出 `describe_error` 的完整结构；所选实现本版本 setup 不提供时（`Unserved`，文字与原来逐字相同，录制的面板不变），定位到选择它的设置。
+- **`ConfigurationRefused(SetupError)`**：`describe_bundle`、`check_environment` 和执行器的规划步骤遇到配置问题时抛出它，带着结构化描述；其他失败仍是 `SetupError`。setup 的交互输出不变。
+- **执行器的结果**：默认 bundle 在规划（section 层）、describe（各部分自己的设置，parts 安装之后）或最终校验时被按配置拒绝，就停止：除目标 base 外回滚本次所做的一切，目标 base 保留（已准备），以 `PENDING`（3）结束。默认 bundle 全部通过后，在新环境中用 `config check --json` 逐个检查主目录中的其他 bundle：被按配置拒绝的不阻止切换，结果中列为 `repair`。
+- **输出**：
+  - 升级待完成：`WARN  Upgrade pending; <源> stays current`，说明目标已准备（路径）、拒绝的是哪个 bundle 的配置、文件所在的应用主目录，然后按文件列出，最后是「修复后运行同一条 install 或 upgrade 命令」和目标版本 `config init` 写到空目录的命令（只有 base 时，未安装的部分 `init_config` 为空，文字如实说明）。
+  - 已更新、配置待修复：执行器在步骤后列出「Configuration to repair」，源版本最后一行为 `WARN  Updated to …; configuration to repair`，并给出每个 bundle 的 `config check` 命令；install.sh 最后一行为 `WARN  AlphaAvatar … installed; configuration to repair` 并列出 bundle。
+  - 升级失败：不变（`FAIL  Upgrade failed`）。
+- **交接契约修订号 2**：结果文档增加 `repair`，执行器的 `PENDING`（3）表示保留目标 base；源版本的 `upgrade.py` 和 install.sh（`PENDING=3`，由契约测试保证与 Python 端一致）都据此保留。修订号 1 的安装程序会在解包前拒绝修订号 2 的目标；目前没有带交接的正式版，修订号 1 只存在于开发构建中。
+- **Memory section 不再静默忽略未知键**：真实验证 V3 中发现，`MemoryConfig` 没有 `extra="forbid"`，memory profile 顶层写错的键被悄悄丢掉、不报错，违背「正常配置加载仍然严格校验」。12 个 section 中只有它如此；修正后加了一项通用回归：Avatar 配置的每个 section 都拒绝自己没有的键。
+
+**三种结果与用户的表述。**
+- 「程序已更新，配置待修复」：默认 bundle 规划、安装、校验都通过并已切换，其他 bundle 的配置被拒绝；这些 bundle 在修复之前无法启动（`start`、`dev`、App 的启动都按原有的严格加载拒绝）。
+- 「目标版本已准备，修复配置后继续升级」（升级待完成）：默认 bundle 的配置导致目标无法确定依赖、完成安装或必要验证；原安装保持可用、不变，应用主目录逐字节不变，目标 base 保留。修复后用同一条 `alphaavatar upgrade` 或 `install.sh` 继续，目标按实际内容重新规划和校验。
+- 「升级失败」：下载、完整性、包、机器、安装或对已安装内容的校验失败；按单元 1 的机制清理或恢复。
+- 没有为了显示成功而跳过检查、切成缺少能力的裸 base，或关闭用户配置的功能。
+
+**App 的交互要求（记录，不实现）。** App 现有的页面不扩大；需要的数据已经能经现有接口拿到：配置检查（管理 API 的 config check 返回 `check.error.configuration`、`origins`）和 Avatar 启动失败（`failure.problems.origins`）。页面应能：
+- 按部分和文件列出出错的设置：`part`、`file`（相对应用主目录，对应管理 API 配置文件的种类和名称）、`key`、`line`、`problem`、`reference` 及引用它的 `bundles`；
+- 从每个文件直接进入对应的配置编辑（profile 或 bundle），保存后重新检查；
+- 明确区分三种状态：「已更新，配置待修复」「升级待完成」「升级失败」，并给出继续升级或启动的入口；
+- 不显示任何值。
+
+这些页面尚未经过设计复审，也没有接入，不算本单元已完成。升级本身目前只由 CLI 和 install.sh 执行，管理 API 没有升级操作；升级的三种状态如何传给 App，需要另行设计。
+
+**测试**（离线）。
+- **新增**：
+  - `avatar-host/tests/configs/test_origins.py`（8 项）：
+    - bundle 自己的设置、被两个 bundle 引用的 profile、Host 的会话后端设置、插件自己的设置，都定位到实际文件、键和行，并列出引用关系；
+    - 没写出的必填键定位到最近的键（`near line`）；
+    - 覆盖项不在任何文件中；
+    - 缺少安装的包不算配置问题；
+    - 超过诊断文字上限（16 个）的失败也逐个定位；
+    - 文本和 JSON 输出都不含值，文件逐字节不变。
+  - `cli/test_upgrade.py`：
+    - 默认 bundle 分别在规划、describe、最终校验三处被按配置拒绝，结果都是升级待完成：退出码 3，报告逐行核对，应用主目录逐字节不变，current 不变，除目标 base 外 prefix 不变，没有事务记录；修复后同一条命令完成升级，目标 base 是同一个（inode 相同）。
+    - 另一个 bundle 被拒绝：照常切换，输出「Configuration to repair」和 `WARN  Updated to …; configuration to repair`；没有问题的 bundle 不列出。
+  - `cli/test_setup.py`：`setup --plan` 的拒绝，无论是 section 中写了不存在的设置，还是选择了本版本 setup 不提供的实现，都标为配置问题，并定位到文件和行，文件不变。
+  - `setup/test_install_script.py`：install.sh 交接后升级待完成，以 3 退出，保留目标 base；再次运行时复用它完成升级。
+  - `avatar-agents/tests/test_avatar_config.py`：Avatar 配置的每个 section 都拒绝自己没有的键。
+- **适配**：
+  - 测试里写死的交接修订号改为由 `HANDOVER` 推出；契约测试同时核对 install.sh 的 `PENDING`。
+  - `unserved` 改为按位置给出的字典。
+  - 插件设置错误的位置改为带 section 前缀。这是本次修复的定位行为，旧的期望值编码的正是缺陷。
+  - `config check --json` 多了两个键。
+  - install.sh 测试读取 bash 输出时容忍 0xff：截断的脚本被 bash 报错时，会引用它内部表示文件结束的字节；install.sh 改动后，截断点正好落在 `[[ "$(sha` 中间。
+- **替身构建**：增加按配置拒绝的开关：`UPGRADE_PLAN`、`UPGRADE_DESCRIBE`、`UPGRADE_CHECK` 设为 `repair`，或用 `UPGRADE_REPAIR=<bundle>` 只拒绝指定的 bundle。
+
+**修复前证据**（独立克隆，生产代码换回 94fad4f7，新测试不变）。
+- 25 项新测试中 14 项失败，11 项通过：
+  - 通过的 11 项是本来就拒绝未知键的 section，作为保护用例；
+  - 失败的是：`memory` 那一项（DID NOT RAISE，即 MemoryConfig 静默接受未知键）、定位测试（`describe_error` 没有 `configuration` 和 `origins`），以及 CLI 和 install.sh 的升级待完成测试（因导入 `PENDING` 失败）。
+- 为了看到修复前的实际行为，又在克隆里把那两处导入换成字面值 3 再运行：三处按配置拒绝的情况都报 `FAIL  Upgrade failed`，以 1 退出；install.sh 同样如此。另一个 bundle 被拒绝时报 `OK  Upgraded`，没有修复清单。
+- `setup --plan` 的新测试在修复前两项都失败（`KeyError: 'configuration'`）。
+
+**变异**（同一克隆恢复为当前代码，每项单独运行指定的测试）：17 项全部被拦下。
+- M1：先规划 runner、后校验插件设置；
+- M2：Host 设置不加前缀；
+- M3：只定位诊断文字列出的前 16 个字段；
+- M4：配置永远不算出错；
+- M5：profile 中的设置定位到 bundle；
+- M6：覆盖项定位到文件；
+- M7：没写出的键也标为已写出；
+- M8：写成「<设置>: <原因>」；
+- M9：describe 的配置拒绝当普通错误；
+- M10：规划的配置拒绝当普通错误；
+- M11：执行器回滚时删除已准备的目标；
+- M12：源版本删除已准备的目标；
+- M13：install.sh 删除已准备的目标；
+- M14：不检查其他 bundle；
+- M15：其他 bundle 被拒绝时阻止升级；
+- M16：Memory 接受任意键；
+- M17：setup 不提供的选择不算配置问题。
+
+第一轮时我把 M4 的对应测试写成了「升级待完成[plan]」，结果没有被拦下：那项测试的替身直接输出写好的 `configuration: true`，不经过 `describe_error`，所以与 M4 无关。为此补上了 `setup --plan` 的测试，M4 改为对应它，被拦下。两轮的结果都保留在证据中。
+
+**真实安装包验证**（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据，可以联网）。
+- **构建**：
+  - A6 `0.6.9-94fad4f7c031-dirty.20261224111234`、B6 `0.6.9-94fad4f7c031-dirty.20261224111346`，均由工作树构建（`--max-glibc 2.32 --allow-dirty`），manifest 中 `handover: 2`；
+  - B6 中 Host 和 Agents 的改动文件与工作区逐个相同，包旁的 install.sh 也相同；构建之后只改了执行器 `carry_out` 和 upgrade 命令 `_pending` 的文档字符串，没有行为改动；
+  - v0.6.9 为 GitHub Release 的原样文件。
+- **准备**：
+  - v0.6.9 沙箱：v0.6.9 自己安装，`config init reference`、`config init second`，人脸关闭时用 v0.6.9 自己的 setup 安装（96 个包，PASS · 7 runners，没有 insightface），之后打开人脸；second 的 `profiles.memory` 指向 reference 的 memory profile（共用）。
+  - A6 沙箱：同样的步骤，A6 自己的 setup 装了 216 个包（RAG 开，人脸关），PASS · 7 runners，之后打开人脸。
+  - 每个场景从基础沙箱复制。
+
+| 场景 | 运行 | 结果 |
+| --- | --- | --- |
+| V1 v0.6.9 原配置经 B6 的 install.sh | 第 1 轮 | 退出码 3，升级待完成：报出 33 项，按文件和行号排列：voice 31 项、`status.enabled`、`tools.mcp.enabled`。应用主目录逐字节不变，current 不变，只多了已准备的 B6。v0.6.9 自己的 `config check` 在这一轮前后输出相同（只缺人脸的包） |
+| | 修复 1 | 按报告在原文上修改：voice 的三个子节各加 `init_config` 并把设置挪入（注释保留）；删除 `status.enabled`；MCP 的 `enabled: false` 改为 `plugin: null`（v0.6.9 中 MCP 是关闭的） |
+| | 第 2 轮 | 退出码 3：B6 已准备，直接复用；装好各部分后，报出 `stt.init_config.delay`、router 的 `audio_activity.enabled` 和 Memory 的 `retrieval.enabled`，后者注明「profiles.memory of bundles reference, second」。状态没有任何变化（parts 环境已删除） |
+| | 修复 2 | 删除 `delay`（openai_segment 不接受），以及两个值为 true 的开关（目标总是开启，行为不变） |
+| | 第 3 轮 | 退出码 0：93 个包，PASS · 8 runners，补装了人脸（`persona[face]`、insightface）；second 的 voice、status、tools 列为待修复（33 项），最后一行 `WARN  AlphaAvatar 0.6.9 installed; configuration to repair`。这一轮运行本身没有改动应用主目录 |
+| | 收尾 | 按报告修复 second 后，`config check second` 又报出它自己的 router（section 层通过后才检查插件层），修好后 `config check` 两个 bundle 都通过；Host 启动、`host status`、`host stop` 都成功；`doctor reference --no-metrics` 9 项通过、6 项跳过 |
+| V2 兼容配置，A6 → B6，`alphaavatar upgrade` | — | 退出码 0：219 个包，PASS · 8 runners，补装人脸；应用主目录不变 |
+| V3 阻止规划：memory（共用）和 vision 各一个当前没有的键 | 第 1 轮 | 退出码 3：Vision 第 13 行 `frame_budget`；Memory 第 45 行 `recall_depth`，注明 bundles reference、second。两个文件（含我写的注释）逐字节不变，current 不变，只多了已准备的 B6 |
+| | 修复后 | 退出码 0：输出「is unpacked already」，复用同一个 B6，完成升级 |
+| V4 第二段开始后断网（代理拒绝新连接） | 第 1 轮 | 退出码 1，`FAIL  Upgrade failed`：「Cannot get insightface-1.0.1…: URLError」。状态完全不变，本次解包的 B6 也已删除 |
+| | 重试 | 退出码 0 |
+| V5 第二段下载时对进程组发 SIGINT | 第 1 轮 | 退出码 130，`WARN  Interrupted`；状态完全不变 |
+| | 重试 | 退出码 0 |
+| V6 第二段下载时只杀执行器（SIGKILL） | 第 1 轮 | 父进程让 B6 恢复：「The unfinished upgrade … is rolled back」，然后 `FAIL … executor was ended by signal 9; what it left is recovered`，退出码 1；状态完全不变 |
+| | 重试 | 退出码 0 |
+
+- 每次运行前后都对比了 current、命令链接、prefix 的全部条目、计划，以及应用主目录中每个文件的摘要。所有运行，包括待完成、失败、取消和中断，都没有改动应用主目录。
+- 成功的运行另有一个约 1 KB 的 `~/.cache` 日志：新环境校验时导入 huggingface_hub 所写，§18.16 已记录，不是模型权重。
+- 用 B4、B5 做的探索性运行发现了三处，已在 A6、B6 之前修好，正式结果不含它们：同一文件内没有按行号排序；没有 title 的 section 名首字母小写；模板入口的说法不准确（只有 base、插件未安装时，`config init` 写出的 `init_config` 为空）。V3 的探索性运行（B5）只报出 Vision，Memory 的未知键被静默接受，由此发现了 MemoryConfig 的问题。
+
+**其他验证（本地）。**
+- ruff check、ruff format（999 个文件）、`uv lock --check`、工作区检查、版本检查、`git diff --check` 都通过。
+- 管理协议导出未变（`fab2da925a7c3ae6`）。
+- `bash -n` 通过，install.sh 的 shellcheck 警告与 94fad4f7 相同。
+- check_docs：108 份，0 问题。
+- 离线全量测试：1873 项全部通过（802.96 秒），即 94fad4f7 的 1846 项加本单元新增的 27 项。按 Quality 的方式比较测试前后的 `git status --porcelain --ignored`：唯一的差异是测试期间我自己编辑的 Roadmap 和日志，没有 `__pycache__`，没有测试留下的文件；没有遗留进程。
+- 文档站从克隆构建：站点测试 76 项通过，check-export 的 858 个地址都可达；升级指南的新一节、CFG-05 的新标题和 `config check` 的示例在中英两版页面中都已生成；alphaavatar-docs 的目录没有改动。
+
+**证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-24-upgrade-unit2/`，包括：
+- `ci/`：94fad4f7 的 run；
+- `real/`：脚本、正式运行的完整输出、观察记录和前后状态，以及探索性运行；
+- `prefix/`：修复前的完整输出；
+- `mutations/`：脚本、每项变异的差异和每次运行的完整输出；
+- `local/`。
+
+**观察（只报告、不修改，由用户决定）。**
+- provider 一族的模型（`ProviderTaskConfig`、`ProviderTraceConfig`、`ProvidersConfig`，以及继承前者的向量库 `embedding`）没有 `extra="forbid"`，写错的键会被静默忽略。它们覆盖所有插件的 provider 任务，而且整族一致，可能是刻意的，所以没有改。
+- Context 的 profile 仍接受已删除的 `history_max_*`，并忽略它们的值（`test_a_context_profile_with_the_removed_history_limits_still_loads`）。这正是「通过兼容别名接受旧写法」，是这次之前就有的。
+- 检查分两层：section 层先校验，通过之后（各部分安装后）才校验插件自己的设置，所以修复可能要分轮进行。V1 用了两轮；second 在升级后的 `config check` 中，修好 section 层之后又报出了 router。报告中已写明「may then find more」。
+- 为目标版本修复过的文件，可能被 current 运行的旧版本拒绝。v0.6.9 正是如此：修复 1 之后，v0.6.9 已不能加载 reference。指南中写明：从修复开始到升级完成，保持 Host 停止。
+
+**未执行的平台验证。**
+- 本单元没有改动 macOS 和 iOS 的代码。94fad4f7 的 macOS bundle 和 iOS App 都没有分配到 runner，未执行。
+- 下一次提交改动了 `avatar-host/alphaavatar/host/configs/**` 和 `host/cli/render.py`，在 macOS bundle 和 iOS App 的路径过滤之内，会触发它们；能否执行取决于是否分配到 runner。
+- 本单元提交的 CI 尚未运行。
+
+**Roadmap。**
+- CFG-05 改名为「升级由目标版本执行，提供配置兼容性检查与修复指引」（中英）。
+- 说明中保留全部历史，只补上 94fad4f7 的 CI、方案调整和单元 2 的状态。
+- 状态仍为 in-progress；未完成的是单元 2 的复审、包含它的提交 CI 通过，以及 App 的页面（已记录、未实现）。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布。用户推送后，按那个提交的 SHA 核对 CI：Quality 要测试通过，也要通过 checkout 比较；分配不到 runner 的检查记为未执行。
+
+### 18.25 删除 Context 对 `history_max_*` 的兼容处理（2026-12-24）
+
+**来由。** §18.24 的观察第二条报告：Context 的 profile 仍接受已删除的 `history_max_turns`、`history_max_items`、`history_max_bytes`，并忽略它们的值。用户确认这三个参数已没有任何用处后，决定删除。与 §18.24 的改动同在工作区，未提交；§18.24 的记录保持原样。
+
+**核实。**
+- 这三个参数在当前代码中没有任何读者：整个仓库只有 `context/config.py` 列出键名，在校验前丢掉；`ContextHistory` 的构造只接收 `output` 和 `turns`，没有容量参数；`ContextCompressor` 只替换历史图片，与它们无关。
+- 来历：v0.6.8 中它们是真实上限（32 轮、4096 条、8 MB），示例配置写了它们，v0.6.8 还没有 `config init`；v0.6.9 去掉历史容量时删除了字段，因开发构建的 `config init` 写过它们而加了忽略（2026-11-04 Context 日志）。v0.6.9 正式版的 `config init` 不写它们：真实验证沙箱中 v0.6.9 生成的两份 Context profile 都没有这些键。
+- 写了它们的配置不会得到任何效果，也没有任何提示，比报错更容易误导；且违背「正常加载保持严格，不提供兼容别名」。
+
+**改动。**
+- `avatar-plugins/foundation/avatar-plugins-context/alphaavatar/plugins/context/config.py`：删除 `_HISTORY_LIMITS` 和 `mode="before"` 的校验器（及随之不用的导入）；`ContextConfig` 只剩 `extra="forbid"` 下的两个设置。
+- Context README（中英）：历史没有容量设置；Context 没有的设置会被拒绝，包括早期版本的这三个键，`config check` 指出每一项的文件和行。examples README（中英）：这三个设置同样会被拒绝。
+- 测试：`avatar-host/tests/configs/test_bundles.py` 中原来的 `test_a_context_profile_with_the_removed_history_limits_still_loads` 改为 `test_a_context_profile_with_the_removed_history_limits_is_refused_where_it_sets_them`：`config init` 生成 bundle，把 Context profile 的正文换成旧版正文（三键都在，文件头不变）；`config check --json` 返回 2，三项分别定位到该 profile 文件和各自的行，原因为「is not a setting of this version」；文件逐字节不变。原测试中「旁边再加 `history_max_tokens` 被拒绝」的部分不再需要：三个旧键本身就是被拒绝的未知键，通用的未知键拒绝由 §18.24 的 `test_every_section_refuses_a_key_it_does_not_have` 和 `test_origins.py` 覆盖。
+
+**修复前与变异。**
+- 修复前（当前工作区，只换了测试）：新测试失败，`config check` 返回 0（三键被丢掉，配置通过）。
+- 变异：只忽略 `history_max_bytes` 一个键：新测试失败，缺少该键的定位。之后放回原文件。
+
+**验证。**
+- 相关目录（`avatar-host/tests/configs`、`tests/cli/test_check.py`、Context 插件测试、`tests/application/test_lifecycle.py`、`avatar-agents/tests/test_avatar_config.py`）：189 项通过；2 条警告是有意使用 OmegaConf 已弃用的 `${oc.env:NAME,}` 写法的既有测试。
+- 离线全量测试：1873 项全部通过（800.74 秒；新测试替换了原测试，总数不变）。按 Quality 的方式比较测试前后的 `git status --porcelain --ignored`，没有差异；checkout 中没有 `__pycache__`，没有遗留进程。
+- ruff check/format（999 个文件）、`git diff --check`、check_docs（108 个文档，0 个问题）通过。
+- 文档站从克隆构建（含下面的 Roadmap 修改，构建两次）：站点测试 76 项通过，check-export 858 个地址可达；Context 页面的新文字在中英两版中都已生成，`config check` 链接指向 `/…/v0.7.0/cli/config/#config-check`；alphaavatar-docs 的受跟踪文件没有改动。
+
+**Roadmap。** CFG-05 的说明补一句（中英）：Context 不再接受并忽略已删除的历史上限，和它没有的其他设置一样会被拒绝。CFG-05 写着「正常加载不接受旧字段别名」，这次删除之前它并不完全成立。
+
+**影响。** 仍写着这三个键的配置（从 v0.6.8 示例抄来的，或开发构建留下的），`config check` 会拒绝，并按 §18.24 的方式指出 Context profile 的文件和行（已测试）；`start` 和升级时对各部分设置的检查走同一个 `ContextConfig` 校验，同样会拒绝（这次没有单独实测）。删去这几行后用同一条命令继续。
+
+**证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-24-upgrade-unit2/history-limits/`。
+
+**下一步。** 同 §18.24：停在 review；用户推送后按那个提交的 SHA 核对 CI。
+
+### 18.26 单元 2 回退后按原要求重做：先更新程序，再检查配置并提示修复（2026-12-24）
+
+**来由。** 用户指出：已说好的是"先完成升级，不覆盖原来配置，重新配置检查，然后提示"；随后要求"除了删除 history max 的配置的代码以及 bug 修复的代码以外，其他全部回退"，按此前发来的单元 2 要求（重新贴出）实现。§18.24 的实现偏离了要求第 4 条：默认 bundle 的配置只要被目标版本拒绝（规划、describe 或装好之后的最终检查），升级就停在"待完成"，连程序和依赖已装好、已校验的情况也是如此；V1 因此要先修两轮配置，升级才在第三轮完成。要求中的"升级待完成"只用于配置问题使目标版本无法确定依赖、完成安装或必要校验的情况。§18.24、§18.25 的记录保持原样，本节记录回退与重做。
+
+**回退。**
+- 回退前，完整工作区（补丁、新文件、状态）存档到证据目录 `reverted/`。
+- 保留：§18.25 删除 Context 对 `history_max_*` 的忽略（代码、测试，以及按用户要求改写的 README；测试改为断言 `fields`，因为定位模块随回退一度不在）；三处 bug 修复及其测试：插件设置在规划 runner 之前按其 schema 校验（位置带 section，不再被包成 `RuntimeError`、不挡住后面插件的错误）、Host section 的错误带 `host.` 前缀、`MemoryConfig` 补上 `extra="forbid"`（附"每个 section 都拒绝自己没有的键"的通用测试）。
+- 其余全部回退到 94fad4f7。回退后受影响的测试 327 项通过。
+
+**重做。**
+- 原实现中符合要求第 2、3 条及结果契约的部分，从存档按文件原样套用：按实际加载来源定位（`configs/origins.py`）、`describe_error` 的 `configuration` 和 `origins`、`config check` 的修复清单、`setup --plan` 和 describe 拒绝时的结构化描述（`Unserved` 定位到选择它的设置）、`ConfigurationRefused`、交接修订号 2（`PENDING`=3、结果中的 `repair`）、install.sh 的对应处理。
+- 改动的是何时停下：
+  1. **目标版本没有的设置（未知键）不影响它要安装的内容**：目标只读取自己有的设置。规划（`setup --plan`）、describe 和对安装内容的检查都在内存中略过这类设置，文件不动。V1 的数据：v0.6.9 原配置被拒绝的 36 项全部属于这一类。
+  2. 其他拒绝（它有的设置的值被拒绝、所选实现它不提供、文件读不了）使目标版本无法确定要安装什么：升级待完成，退出码 3，保留已准备的目标。
+  3. 安装且必要校验通过后（原生库加载；默认 bundle 的设置所选内容都已安装，`check_upgraded`），按 `start` 的读取方式检查主目录中的每个 bundle，先检查默认 bundle：被拒绝的不阻止切换，升级以 `WARN  Updated to …; configuration to repair` 结束（退出码 0），逐个列出要修复的文件、行和原因，并给出目标版本的模板命令；修好之前这些 bundle 无法启动。
+  4. **严格加载一次列出全部未知设置**：加载略过每个未知设置继续读取，所以 section 的和各部分自己的（`init_config`）都能一次读到，同时遇到的值错误一并列出；其间遇到的其他失败（例如缺少包）让位于配置本身的问题。`config check`、Doctor 和管理服务的 Avatar 启动用的是同一个加载，所以都这样报告。
+- `setup --plan` 的 JSON 增加 `left_out`（略过的设置的位置）；`setup` 本身仍拒绝它们。describe 的请求增加 `left_out` 和 `installed`（仅升级使用）。
+
+**文档。** 按用户要求，文档不再描述已不存在的内容：examples README（中英）去掉已移除的 `llm` 部分、`history_max_*`、`voice.allow_interruptions` 的说明，Context README（中英）去掉关于 `history_max_*` 的句子。Context README 第 44 行"SDK 生成桥接已移除"属于同类，早已存在，不在用户点名的文件中，未改，报告给用户。
+
+**三种结果与用户的表述。**
+- 「程序已更新，配置待修复」：程序和所需依赖已安装、必要校验通过，某个 bundle（默认的或其他的）的配置被拒绝：`WARN  Updated to …; configuration to repair`（install.sh 为 `WARN  AlphaAvatar … installed; configuration to repair`），退出码 0，修复清单和模板命令；修好之前不能用它启动 Avatar（`start`、`dev` 和管理服务的启动都用同一个严格加载）。
+- 「目标版本已准备，修复配置后继续升级」：目标版本无法从默认 bundle 的配置确定要安装什么（规划时某个 section 的值、各部分装好后某个部分自己的值、所选实现不提供、文件读不了）：`WARN  Upgrade pending; … stays current`，退出码 3，除已准备的目标外没有任何更改；同一条命令继续。
+- 「升级失败」：下载、安装、完整性或必要校验失败，按原有机制回滚。
+
+**App 的交互要求。** §18.24 记录的要求不变（哪个模块、哪个文件、查看问题、进入编辑、修复后重新检查、三种状态分开），改动的是「已更新，配置待修复」现在也可能是默认 bundle：App 应在默认 bundle 待修复时不提供启动入口，而是进入修复。仍只记录，不实现。
+
+**测试**（离线，相对 94fad4f7）。
+- 新增 33 个测试用例，替换 1 个（Context 的 `history_max_*`）：
+  - `tests/configs/test_origins.py`（9）：按实际来源定位（profile、bundle、Host、插件设置）、键没写出时给出最近的键、覆盖项不在文件中、缺少安装的包不是配置的问题且与未知设置同时出现时先报未知设置、诊断的 16 项上限之外也全部定位、一次列出 section 层和插件层的全部未知设置及插件层的值错误。
+  - `tests/cli/test_setup.py`（3）：`--plan` 略过未知设置并在 `left_out` 中列出、`setup` 本身仍拒绝；值错误（与未知设置同在）和 setup 不提供的选择按配置拒绝并定位。
+  - `tests/setup/test_describe.py`（2）：升级方式的 describe 略过未知设置、runner 与原样配置相同；`installed` 时缺少的包被发现。
+  - `tests/cli/test_upgrade.py`（5）：在规划、describe、安装检查三处无法确定要安装什么时升级待完成并保留目标、修复后用同一目标继续；默认 bundle 或其他 bundle 安装后被拒绝时升级完成并列出修复清单和模板。
+  - `tests/setup/test_install_script.py`（2）：install.sh 在待完成时保留目标；切换后按 JSON 的写法逐个列出待修复的 bundle（一个空格）。
+  - `avatar-agents/tests/test_avatar_config.py`（12）：每个 section 都拒绝自己没有的键。
+  - `tests/configs/test_bundles.py`（1，替换）：带 `history_max_*` 的 Context profile 被拒绝。
+- 适配：替身的 describe 只接受升级方式的请求（`left_out`），`installed` 时报告 runner 数；安装检查改由 describe 完成，相应的日志序列和失败用例名随之调整。
+- 离线全量测试：1879 项全部通过（737 秒），即 94fad4f7 的 1846 项加本单元新增的 33 项。按 Quality 的方式比较测试前后的 `git status --porcelain --ignored`，没有差异；没有遗留进程。
+
+**修复前证据**（独立克隆，生产代码换成指定版本，测试用当前的；`redo/prefix/`）。
+- 当前代码：37 项全部通过。
+- 94fad4f7：20 项失败，describe 的测试无法导入（`ConfigurationRefused` 不存在）；通过的 11 项是本来就严格的 section。
+- 回退前的第一版实现：10 项失败：`config check` 不一次列全两层的未知设置；`--plan` 和 describe 不略过未知设置，describe 也没有安装检查；默认 bundle 安装后被拒绝时停在待完成，而不是完成升级并列出修复清单（其他 bundle 的那项因修复清单不带模板而失败）；待完成的三项和 install.sh 的一项，是因为第一版的执行器不按升级的方式请求 describe（替身据此拒绝），提示文字也不同。
+- install.sh 修复清单的双空格：修复前新测试失败，输出为 `avatar,  second`。
+
+**变异**（克隆，逐项改代码，只运行指定测试；`redo/mutations/`）：28 项全部被拦下。
+- 第一轮 L3（插件层的值错误不带上之前略过的未知设置）未拦下：测试里未知设置和值错误在同一层，pydantic 本来就一起报。补了"section 层未知设置 + 插件层值错误"的测试后拦下。
+- 第二轮因同步脚本漏掉"改回与 HEAD 相同"的文件，测试无法导入，全部显示为错误；该轮作废（记录保留），修好同步脚本后重跑。
+
+**真实安装包验证**（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据，可以联网）。
+- 构建：A7 `0.6.9-94fad4f7c031-dirty.20261224152522`、B7、B8 `…20261224153227`，均由工作区构建，交接修订号 2；B8 中 18 个改动的模块和 install.sh 与工作区逐字节相同；构建前后 checkout 不变。B7 跑 V1 时发现 install.sh 修复清单的双空格（`reference,  second`），修复后构建 B8，V1–V6 全部用 B8 重跑。
+- V1：v0.6.9 正式版原样配置，B8 的 install.sh：一次完成，退出码 0；93 个包，PASS · 8 runners；reference 和 second 都列为待修复（各 36 项，其中共用的 memory profile 注明"of bundles reference, second"）；应用主目录 27 个文件前后摘要相同，检查之后也相同；B8 的 `config check` 两个 bundle 都以 2 结束并给出同样的定位。按报告手动修复（repair1/repair2，原文上编辑、保留注释）后两个 bundle 检查通过，Host 启动、status、stop 正常，doctor 以 0 结束。
+- V2：兼容配置，A7 → B8，`alphaavatar upgrade`：退出码 0。
+- V3a：共用的 memory profile 和 vision 各写一个目标版本没有的设置：退出码 0，`WARN  Updated …; configuration to repair`，reference 两项、second 一项（共用的 memory）；两个文件逐字节不变；删去两行后两个 bundle 检查通过。
+- V3b：memory 的 `maximum_memory_num: many`（section 层的值）、`init_config.conversation.enabled: maybe`（插件自己的值），以及 vision 一个未知设置：r1 待完成（退出码 3），报出 memory 的值和 vision 的未知设置，只多了目标 base；r2（修好 section 的值）再次待完成，报出插件自己的值，没有任何更改；r3（修好插件的值）复用同一个目标 base 完成，退出码 0，只剩 vision 待修复；删去后两个 bundle 检查通过。两次待完成时文件逐字节不变。第一次 V3b 的脚本把插件的值写错了地方（A7 的 `config init` 在没有插件的 base 中运行，profile 里只有 `init_config: {}`），只测到一半，记录保留在 `out/v3b-first/`。
+- V4 断网（第二段下载时代理拒绝）：退出码 1，`Cannot get insightface-1.0.1…: URLError`；重试 0。
+- V5 Ctrl+C：130；重试 0。V6 杀掉执行器：由目标版本的代码回滚，退出码 1；重试 0。
+- 每次运行：应用主目录前后相同；失败、中断和待完成时 current 不变；缓存只多出 huggingface 的约 1 KB 日志（此前已记录）。
+
+**其他验证（本地）。**
+- ruff check、ruff format（999 个文件）、`uv lock --check`、check_workspace、`version.py check`、`git diff --check`、`bash -n` 都通过；协议导出未变（fab2da925a7c3ae6）；install.sh 的 shellcheck 警告与 HEAD 相同（5 条）；check_docs：108 个文档，0 个问题。
+- 文档站从克隆构建：站点测试 76 项通过，check-export 的 858 个地址都可达；升级指南的两段真实示例、`config check` 示例和修复清单在中英页面中都已生成；示例和 Context 页面中不再出现 `history_max`；alphaavatar-docs 的受跟踪文件没有改动。
+- checkout 中曾有 146 个 `__pycache__`：是我为查看模板两次运行 `uv run alphaavatar config init` 时没有加 `-B` 写下的（2026-12-24 23:09–23:18），不是测试写的（全量测试前后比较没有差异）；已逐个核对后删除，checkout 中不再有。
+
+**证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-24-upgrade-unit2/` 的 `reverted/` 和 `redo/`（README 逐项说明）。按用户新的规则，本单元用完的沙箱、构建和克隆都已删除（约 50 GB，含此前各轮遗留的）。
+
+**观察（只报告、不修改）。**
+- provider 一族的模型（`ProviderTaskConfig` 等，以及向量库的 `embedding`）仍会静默忽略写错的键（§18.24 已报告）。
+- Context README 第 44 行"SDK 生成桥接已移除"描述已不存在的内容，与用户这次的文档要求同类，不在点名的文件中，未改。
+- 第一轮受影响目录的运行中，远程访问的一项测试（`test_a_configured_public_address_is_a_route_from_outside_with_or_without_a_gateway`）在并行负载下失败一次；单独运行和整文件重跑 3 次都通过，最终全量见上。
+
+**未执行的平台验证。** 本单元没有改动 macOS 和 iOS 的代码；下一次提交改动了 `host/configs/**` 和 `host/cli/render.py`，会触发 macOS bundle 和 iOS App，能否执行取决于是否分配到 runner。本单元的提交 CI 尚未运行。
+
+**Roadmap。** CFG-05 的说明改写单元 2 的部分（中英）：第一版实现的偏离与回退、重做后的行为、真实验证；去掉了此前关于 `history_max_*` 的一句。状态仍为 in-progress。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布。用户推送后，按那个提交的 SHA 核对 CI。
+
+
+### 18.27 已规划：图形化编辑已配置的 Avatar，纳入 App Setup 单元的验收（2026-12-25）
+
+**来由。** 用户要求：先完成 upgrade 单元，再把下面的要求补进 Setup 设计说明、实现交接文档和本日志，作为后续 App Setup 单元的验收范围；这次只补文档和后续实现要求，不提前开始 App 页面开发，文档中区分「已规划」和「已实现」。本节全部为**已规划，未实现**。
+
+**要求：Setup 必须能通过图形化界面编辑已经配置好的 Avatar，不能只提供 YAML 原文编辑。**
+1. 首次 Setup 与之后的编辑复用同一套配置声明和表单。打开已有配置时，回填当前所选的实现、模型、服务器、能力开关和各实现自己的设置。
+2. 字段、选项、校验和依赖仍由对应的配置模块（Agents、Host/RTC、Plugins）声明；Host、管理 API 和 App 不新增写死的内容。
+3. 图形化编辑支持校验、安全保存和修订冲突处理；保存后明确告知是否需要重启才能生效。
+4. 普通设置的修改不重复执行完整安装；引入新依赖时按需规划，经用户确认后才安装。
+5. 升级发现配置不兼容时，能定位到字段的问题引导到对应的图形化设置页修复；YAML 原文编辑保留为高级入口。
+6. 验收覆盖完整流程：首次配置完成 → 再次打开 → 图形化修改已有配置 → 校验并保存 → 按规则生效。
+
+**已实现的、可作为基础的部分**（只列事实，不等于上面的要求已实现）：
+- Host 的管理 API 按修订号读取和保存单个 bundle 与 profile 文件（`base_revision`、409 修订冲突、422 文本无效），凭据单独读写且从不返回其值（[host](../../../cli/host-zh.md)）；App 的 Setup 页目前只读显示正在运行的配置。
+- 配置模块用 schema 标记声明 Setup 问什么、怎么问（CFG-04，§18.13–§18.16）；CLI 的 `alphaavatar setup` 按两段安装（各部分，再按开启的能力安装本机推理依赖包）。
+- 本单元（§18.26）：配置被拒绝时按实际文件和行给出定位（`config check --json` 的 `configuration` 与 `origins`，管理 API 原样返回，Avatar 启动失败也带上），是第 5 条把字段对应到设置页所需的数据。
+
+**尚无的部分**（实现时按需补齐接口，不在本次范围）：按 schema 生成表单所需的字段描述、为已有配置计算差异并只按差异规划依赖、保存后的生效判定（是否需要重启）随编辑返回、把 `origins` 的位置映射到表单中的字段。
+
+**文档。**
+- 设计文件（Setup 页）：「Setup / Configuration sources, original files and recovery」新增第 20 节「编辑已配置的 Avatar · Editing a configured Avatar」，中英两段，开头标明「已规划，未实现 · 纳入后续 App Setup 单元的验收范围」；实现交接合同 C24（Feature settings and file editing）新增一张「Planned · Editing a configured Avatar · App Setup unit」卡片，写明「Not implemented」及以上六条和验收流程。为容纳新增内容，同一分区中位于这两个画框下方的画框整体下移（C24 下方 185 px，说明画框下方再 344 px），相对位置不变，没有重叠；分区高度相应增加。设计 agent 此前已加的「Saved configurations」和「Repair after an update」两个设计复审画框与这些要求一致（复用首次 Setup 的表单；三种升级结论分开；可定位的字段直接打开），未改动。
+- 本日志：本节。
+
+**下一步。** 随本轮结果一起停在 review。App Setup 单元开始时，按以上六条和第 6 条的流程验收。

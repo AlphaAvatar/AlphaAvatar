@@ -21,11 +21,17 @@ what ran and where current pointed: the base's answers ``--version``, ``--help``
 records ``UPGRADE_SECRET`` too when it is set, as a credential the target reads.
 ``UPGRADE_LOAD``, Python code ``UPGRADE_PYTHON`` runs with the bundle's name, stands in for how
 the plan and the check load the bundle: they record what it prints as the credential read.
-The environment's setup describe answers what the runners of the bundle require, none unless
-``UPGRADE_REQUIRES``, Python code ``UPGRADE_PYTHON`` runs with the request, prints them, as
-the target's own reads the bundle's settings. ``UPGRADE_PLAN=refuse``,
+The environment's setup describe, asked as an upgrade asks (``left_out``) and refusing
+otherwise, answers what the runners of the bundle require, none unless ``UPGRADE_REQUIRES``,
+Python code ``UPGRADE_PYTHON`` runs with the request, prints them, as the target's own reads
+the bundle's settings; asked once installed (``installed``, recorded as ``installed``), it
+counts two runners, the installation's check. ``UPGRADE_PLAN=refuse``,
 ``UPGRADE_DESCRIBE=refuse`` and ``UPGRADE_CHECK=refuse`` make the plan, the description and the
-check refuse; ``UPGRADE_REFUSE=<bundle>`` makes the check refuse that bundle alone.
+installation's check refuse; ``UPGRADE_REFUSE=<bundle>`` makes that check refuse that bundle
+alone. With ``repair`` they refuse the configuration as written instead, as the target's
+commands describe it (``describe_error``): a setting at fault in a profile, ``REFUSED``'s;
+``UPGRADE_CHECK=repair`` and ``UPGRADE_REPAIR=<bundle>`` make config check refuse every
+bundle's, or that bundle's, and ``UPGRADE_INSTALLED=repair`` the installation's check.
 
 The base's ``upgrade --continue`` and ``--recover``, the handover to the build's executor, run
 AlphaAvatar's own CLI (``main``) as that build, its installation its own base, recording
@@ -67,6 +73,39 @@ from alphaavatar.host.tools.setup.plan import plan_install
 from alphaavatar.host.tools.upgrade.handover import HANDOVER
 
 VERSION = "9.9.9"
+OUTSIDE = "is not a setting of this version"
+# Where each refusal of the configuration as written locates its setting at fault, by command:
+# the plan, the description and the installation's check refuse a value, from which what to
+# install is unknown; config check, once installed, a setting the version does not have.
+REFUSED = {
+    command: {
+        "location": f"{section}.{key}",
+        "problem": problem,
+        "section": section,
+        "part": section.title(),
+        "file": f"configs/profiles/avatar/{section}.yaml",
+        "key": key,
+        "line": line,
+        "written": True,
+        "reference": f"profiles.{section}",
+        "bundles": ["avatar"],
+    }
+    for command, section, key, line, problem in (
+        ("plan", "voice", "stt.plugin", 6, "is not of the type it takes"),
+        ("describe", "memory", "init_config.retrieval.enabled", 9, "is not of the type it takes"),
+        ("installed", "persona", "init_config.face.enabled", 15, "is not of the type it takes"),
+        ("check", "router", "init_config.audio_activity.enabled", 12, OUTSIDE),
+    )
+}
+
+
+def refusal(command: str) -> str:
+    """The refusal ``command`` answers with JSON for, of the configuration as written."""
+    found = REFUSED[command]
+    diagnostic = f"  error: ValidationError\n    fields: {found['location']}"
+    return json.dumps({"diagnostic": diagnostic, "configuration": True, "origins": [found]})
+
+
 BASE = """\
 #!/bin/sh
 log() {{ [ -z "$UPGRADE_LOG" ] || echo "$1 {id} $(readlink "$UPGRADE_PREFIX/current")" >> "$UPGRADE_LOG"; }}
@@ -78,6 +117,10 @@ case "$1" in
     log "plan:$2${{UPGRADE_SECRET:+:$UPGRADE_SECRET}}"
     if [ "$UPGRADE_PLAN" = refuse ]; then
       printf '%s\\n' '{{"error": {{"diagnostic": "  error: ValidationError\\n    voice.stt.init_config.model: String should match pattern"}}}}'
+      exit 2
+    fi
+    if [ "$UPGRADE_PLAN" = repair ]; then
+      printf '%s\\n' '{{"error": {refused}}}'
       exit 2
     fi
     printf '%s\\n' '{{"requirements": {needs}}}' ;;
@@ -136,29 +179,40 @@ def main():
         why = "  error: ValidationError\\n    loop.init_config.model: Field required"
         print(json.dumps({{"valid": False, "error": {{"diagnostic": why}}}}))
         return 2
+    if os.environ.get("UPGRADE_CHECK") == "repair" or args[2] == os.environ.get("UPGRADE_REPAIR"):
+        print(json.dumps({{"valid": False, "error": json.loads({refused!r})}}))
+        return 2
     print(json.dumps({{"valid": True, "inference": {{"a": 1, "b": 2}}}}))
 """
 DESCRIBE = """\
 import json, os, subprocess, sys, time
 
 request = json.load(sys.stdin)
+installed = request.get("installed")
 current = os.readlink(os.environ["UPGRADE_PREFIX"] + "/current")
 with open(os.environ["UPGRADE_LOG"], "a") as log:
-    log.write(f"describe:{{request['bundle']}} {id} {{current}}\\n")
-if (pause := os.environ.get("UPGRADE_PAUSE")) and os.environ.get("UPGRADE_PAUSE_AT", "describe") == "describe":
+    log.write(f"{{'installed' if installed else 'describe'}}:{{request['bundle']}} {id} {{current}}\\n")
+if not installed and (pause := os.environ.get("UPGRADE_PAUSE")) and os.environ.get("UPGRADE_PAUSE_AT", "describe") == "describe":
     with open(pause + ".ready", "w") as ready:
         ready.write(str(os.getppid()))
     while not os.path.exists(pause + ".go"):
         time.sleep(0.02)
-if os.environ.get("UPGRADE_DESCRIBE") == "refuse":
+if not request.get("left_out"):
+    print(json.dumps({{"error": {{"diagnostic": "not asked as an upgrade asks"}}}}))
+    sys.exit(1)
+refuse = os.environ.get("UPGRADE_CHECK" if installed else "UPGRADE_DESCRIBE")
+if refuse == "refuse" or installed and request["bundle"] == os.environ.get("UPGRADE_REFUSE"):
     why = "  error: ValidationError\\n    persona.init_config.face: Extra inputs are not permitted"
     print(json.dumps({{"error": {{"diagnostic": why}}}}))
+    sys.exit(1)
+if os.environ.get("UPGRADE_INSTALLED" if installed else "UPGRADE_DESCRIBE") == "repair":
+    print(json.dumps({{"error": json.loads({installed!r} if installed else {refused!r})}}))
     sys.exit(1)
 requires = []
 if code := os.environ.get("UPGRADE_REQUIRES"):
     found = [os.environ["UPGRADE_PYTHON"], "-c", code, json.dumps(request)]
     requires = json.loads(subprocess.run(found, capture_output=True, text=True, check=True).stdout)
-print(json.dumps({{"requires": requires}}))
+print(json.dumps({{"requires": requires, "left_out": []}} | ({{"runners": 2}} if installed else {{}})))
 """
 PYTHON = """\
 #!/bin/sh
@@ -244,9 +298,13 @@ def build(
             directory,
             "host",
             {
-                "alphaavatar/host/main.py": MAIN.format(version=version, id=id),
+                "alphaavatar/host/main.py": MAIN.format(
+                    version=version, id=id, refused=refusal("check")
+                ),
                 "alphaavatar/host/tools/setup/probe.py": "",
-                "alphaavatar/host/tools/setup/describe.py": DESCRIBE.format(id=id),
+                "alphaavatar/host/tools/setup/describe.py": DESCRIBE.format(
+                    id=id, refused=refusal("describe"), installed=refusal("installed")
+                ),
             },
         ),
     }
@@ -300,6 +358,7 @@ def build(
             needs=json.dumps(list(needs)),
             python=sys.executable,
             executor=executor,
+            refused=refusal("plan"),
         )
         _add(archive, f"{name}/bin/alphaavatar", command, 0o755)
     digest = hashlib.sha256(package.read_bytes()).hexdigest()
@@ -370,13 +429,13 @@ def _current_does_not_run(prefix: Path) -> None:
 def _interrupted(prefix: Path) -> None:
     from alphaavatar.host.tools.upgrade import executor
 
-    checked = executor.check_environment
+    checked = executor.check_upgraded
 
     def interrupted(*args):
         checked(*args)
         raise Interrupted
 
-    executor.check_environment = interrupted
+    executor.check_upgraded = interrupted
 
 
 def _default_credential(prefix: Path) -> None:

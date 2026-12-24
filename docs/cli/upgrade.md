@@ -93,20 +93,26 @@ Next
    so its configuration parser reads the bundle's settings and its catalog gives the packages,
    and the most the packages for local inference may add bounds the free space needed. The
    plan also keeps what the current environment holds, so bundles set up earlier keep
-   working. When `current` runs a base that has no setup environment, the target's base is
-   switched to alone.
+   working. A setting the target does not have decides nothing it installs, so the plan leaves
+   it out; a configuration from which the target cannot tell what to install ends the upgrade
+   here, pending ([below](#a-configuration-the-target-refuses)). When `current` runs a base
+   that has no setup environment, the target's base is switched to alone.
 3. **Install**: the parts first, in an environment of this run's own; there the target's own
    code reads the bundle's settings as they are now for the packages the runners of the
    capabilities on require, as its setup's 03 does: a capability switched on since setup, face
-   recognition say, gets its packages here. Then each package of that whole plan, matching the
+   recognition say, gets its packages here; a part's own setting the target does not have is
+   left out the same way, and one from which it cannot tell what to install ends the upgrade
+   there, pending. Then each package of that whole plan, matching the
    size and SHA-256 the target's catalog records, into `<prefix>/envs/<plan>/` beside the
    current environment, by the target's own installer; the parts' environment is removed.
    Model weights are no package: the runners fetch theirs into the model cache when they start.
 4. **Validate**: the new environment's command reports the target's version, its native
-   libraries load, and its `config check` accepts the default bundle, with the credentials of
-   the environment, `.env` and those stored, each the first that holds a value as `start`
-   takes it: an empty or blank one in the environment gives way to the file's, then to the
-   stored one.
+   libraries load, and everything the default bundle's settings select is installed, the
+   settings read as the plan read them, with the credentials of the environment, `.env` and
+   those stored, each the first that holds a value as `start` takes it: an empty or blank one
+   in the environment gives way to the file's, then to the stored one. Then every bundle of the
+   home, the default one first, is checked there as `start` reads it (`config check`): one
+   refused stops nothing, and the upgrade ends with its configuration to repair.
 
 Only then does `<prefix>/current` switch, once, and the command is run through it; if it does
 not report the target, `current` goes back. Upgrading takes `<prefix>/.install.lock`, the lock
@@ -126,17 +132,12 @@ stderr:
 
 ```text
 FAIL  Upgrade failed; AlphaAvatar 0.6.9-0600b13e01d0 stays current
-      The new environment fails check my-avatar:
-        error: RuntimeError
-          at alphaavatar.agents.runtime.plugin.resolution:189 in plan
-        caused by: ValidationError
-          fields: acceptance_marker
-          at pydantic.main:705 in model_validate
-      Fix what it names, then run the same install or upgrade command again
+      Cannot get insightface-1.0.1-py3-none-any.whl:
+        https://files.pythonhosted.org/packages/…/insightface-1.0.1-py3-none-any.whl: URLError
 ```
 
-A bundle the target does not accept fails at its plan or at the check; fix the bundle (or the
-credentials it reads), then upgrade again. The executor says a failure of its own on stderr,
+A configuration the target refuses is no failure: the upgrade ends with it to repair, or pending
+([below](#a-configuration-the-target-refuses)). The executor says a failure of its own on stderr,
 once: `upgrade` adds nothing to it and ends with its exit status. A package that does not match its SHA-256, a wheel
 that cannot be fetched or does not match, a machine without the glibc or CPU the target needs,
 and too little free space fail the same way; the machine is checked against what installs,
@@ -147,6 +148,124 @@ ID, settings, stored credentials, workspaces and the model cache stay as they ar
 previous version and its environment stay in the prefix until
 [`alphaavatar cleanup`](cleanup.md) removes them, with the Host stopped; there is no command
 to go back to them.
+
+## A configuration the target refuses
+
+The target reads the configuration only as its own code does: strictly, by its current
+schemas, with no alias for an earlier spelling, and it rewrites nothing. The program is updated
+first: a setting the target does not have decides nothing it installs, so its plan and the
+check of what it installs leave such a setting out; once installed and checked, every bundle is
+checked as `start` reads it, and each setting refused is named, for a person or an agent to
+repair. Only a configuration from which the target cannot tell what to install keeps the
+upgrade waiting. Whether one build upgrades from another is the target's to say: it names what
+it refuses, never more.
+
+| The upgrade ends | When | What is left |
+| --- | --- | --- |
+| `OK  Upgraded to …`, exit 0 | Every bundle of the home checks | `current` the target |
+| `WARN  Updated to …; configuration to repair`, exit 0 | Installed and checked, the target refuses a bundle's configuration, the default one's or another's | `current` the target; each bundle named is listed with what to repair, and does not start until it checks |
+| `WARN  Upgrade pending; … stays current`, exit 3 | The target cannot tell what to install from the default bundle's configuration: a value it refuses of a setting it has (the sections at the plan, a part's own settings once the parts are installed), a part it does not provide, or a file it cannot read | Everything as it was, the application home to the byte; the target's base kept in `<prefix>/versions/<target>/`, ready |
+| `FAIL  Upgrade failed; … stays current`, exit 1 or 2 | A download, the SHA-256, the package, the machine, an install, or a check of what is installed | Everything as it was; what the run made removed |
+
+`install.sh` over a v0.6.9 installation whose configuration is unmodified, the files kept as
+they were:
+
+```text
+05  Validate       PASS · 8 runners
+
+Configuration to repair
+
+  Bundle reference
+    Voice configuration is not compatible with AlphaAvatar 0.6.9-94fad4f7c031-dirty.20261224153227;
+    repair it:
+      configs/profiles/reference/plugins/foundation/voice.yaml
+        profiles.voice of bundle reference
+        line 7  vad.min_speech_duration is not a setting of this version
+        …
+        line 18  stt.model is not a setting of this version
+        …
+
+    Memory configuration is not compatible with AlphaAvatar 0.6.9-94fad4f7c031-dirty.20261224153227;
+    repair it:
+      configs/profiles/reference/plugins/perception/memory.yaml
+        profiles.memory of bundles reference, second
+        line 17  init_config.retrieval.enabled is not a setting of this version
+
+  Bundle second
+    …
+
+  How AlphaAvatar 0.6.9-94fad4f7c031-dirty.20261224153227 writes each section, by its own command
+  into an empty application home, this one left as it is; a part whose packages are not installed
+  has its own settings (init_config) left empty there:
+  ALPHAAVATAR_HOME="$(mktemp -d)" alphaavatar config init reference --avatar-id reference
+
+06  PATH           ~/.local/bin is on PATH already
+
+WARN  AlphaAvatar 0.6.9 installed; configuration to repair
+      Build        0.6.9-94fad4f7c031-dirty.20261224153227
+      Command      ~/.local/bin/alphaavatar
+      Current      ~/.local/lib/alphaavatar/current -> envs/cfbaee0ea3bd3e9b
+      Bundle       reference
+      Repair       reference, second
+```
+
+Each setting refused is named in the file loading read it from, as
+[`config check`](config.md#config-check) names it: under the part it configures, the
+bundle's own file or the profile its `profiles` places under the section, with every bundle
+naming that profile, and the line of its key. `is not a setting of this version` is what the
+target's schema says of a key it does not have, and no more: it never says where else the
+setting belongs.
+
+To repair, edit what is named and check the bundle again with `alphaavatar config check
+<bundle>`: it names every setting this version does not have at once, a part's own settings
+too, so one round of repair takes them; a value it refuses stops the reading of that part, and
+a check after its repair may name more. `start`, `dev` and the App's start refuse the bundle
+until it checks, as they refuse any configuration that does not load. The target's own `config
+init`, run into an empty application home as the report shows it, writes each section as the
+target takes it; a part whose packages are not installed has its own settings empty there, and
+its README lists them. A setting left out of the plan does not install what it switches on: once
+the configuration checks, `alphaavatar setup <bundle>` installs what its settings now need, and
+reuses the rest.
+
+### Pending
+
+```text
+WARN  Upgrade pending; AlphaAvatar 0.6.9-94fad4f7c031-dirty.20261224152522 stays current
+      AlphaAvatar 0.6.9-94fad4f7c031-dirty.20261224153227 is ready, in
+      ~/.local/lib/alphaavatar/versions/0.6.9-94fad4f7c031-dirty.20261224153227, but cannot tell
+      what to install from bundle reference's configuration, its files in
+      ~/.local/share/alphaavatar:
+
+      Vision configuration is not compatible with AlphaAvatar
+      0.6.9-94fad4f7c031-dirty.20261224153227; repair it:
+        configs/profiles/reference/plugins/foundation/vision.yaml
+          profiles.vision of bundle reference
+          line 13  frame_budget is not a setting of this version
+
+      Memory configuration is not compatible with AlphaAvatar
+      0.6.9-94fad4f7c031-dirty.20261224153227; repair it:
+        configs/profiles/reference/plugins/perception/memory.yaml
+          profiles.memory of bundles reference, second
+          line 9  maximum_memory_num is not of the type it takes
+
+      Repair it, then run the same install or upgrade command again: it plans from the configuration
+      again before anything changes, and each part's own settings, read once its packages are
+      installed, may then name more.
+      How AlphaAvatar 0.6.9-94fad4f7c031-dirty.20261224153227 writes each section, by its own
+      command into an empty application home, this one left as it is; a part whose packages are not
+      installed has its own settings (init_config) left empty there:
+  ALPHAAVATAR_HOME="$(mktemp -d)" /home/me/.local/lib/alphaavatar/versions/0.6.9-94fad4f7c031-dirty.20261224153227/bin/alphaavatar config init reference --avatar-id reference
+```
+
+The plan stops at the first configuration it cannot install from; the report names what the
+target refuses there, the settings it does not have with it. A part's own settings are read by
+its package, so the target reads them once the parts are installed: a run after a repair may
+name more. To continue, repair what is named and run the same `alphaavatar upgrade` or
+`install.sh` again: the target kept ready is taken up as it is, and everything is planned and
+checked again before anything changes. A file repaired for the target may be refused by the
+build `current` runs: keep the Host stopped from the repair until the upgrade has finished.
+`alphaavatar cleanup` removes a target kept ready like any base `current` does not use; the next
+upgrade unpacks it again.
 
 ## The handover
 
@@ -167,7 +286,7 @@ installer wrote to a pipe and closed:
 | `current` | Where `current` pointed when the upgrade was handed over |
 | `artifacts`, `release` | Where the target's own wheels are: a URL or a directory named from `/` (`--artifacts`, made absolute from where `upgrade` ran, or beside `--file`), or its release |
 | `step` | The number the executor's first step is shown with |
-| `result` | The file the executor writes what `current` runs to, once it has switched |
+| `result` | The file the executor writes what `current` runs to, once it has switched, with the bundles whose configuration is to repair (`repair`), the default one among them when it is |
 
 No credential is in it, nor anything of it in argv: the executor reads the environment it
 inherits, with the `.env` values `upgrade` read given there in place of the file, and the
@@ -198,7 +317,10 @@ Until the executor has recorded the transaction, the base the installer unpacked
 installer's: if the handover document cannot be made, the executor does not start, or it ends
 before its record exists, the installer removes that base once the executor has ended. Once
 recorded, the record holds it: removed by the transaction's rollback or recovery, kept while a
-recovery that failed leaves the record.
+recovery that failed leaves the record. An executor that ends with status 3, unable to tell
+what to install from the default bundle's configuration, has rolled back all but that base: the installer
+keeps it, ready for the next run. This is revision 2 of the contract; revision 1 knew neither
+that status nor `repair`.
 
 A Ctrl+C reaches both processes: the executor stops once, rolls back and says so, and
 `upgrade` ends as it did. A signal sent to `upgrade` alone, it passes on to the executor, one
@@ -217,7 +339,8 @@ revision this `install.sh` hands over by is refused there, the installation left
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Upgraded, the target current already, or `--check` printed |
-| 1 | Nothing changed: a download, the SHA-256, the package, the plan, an install or the check failed; an older version, or a target that takes no handover of this build's revision; another installation running; not run from a Linux package |
+| 0 | Upgraded, the target current already, or `--check` printed; `WARN  Updated to …; configuration to repair` when a bundle's configuration is refused once the target is installed |
+| 1 | Nothing changed: a download, the SHA-256, the package, an install or a check of what is installed failed; an older version, or a target that takes no handover of this build's revision; another installation running; not run from a Linux package |
 | 2 | Nothing changed: another error |
+| 3 | Pending: nothing changed but the target's base, ready; the target cannot tell what to install until the default bundle's configuration is repaired |
 | 130 | Interrupted with Ctrl+C; 143 for SIGTERM, 129 for SIGHUP |

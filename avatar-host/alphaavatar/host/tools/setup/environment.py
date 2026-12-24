@@ -87,6 +87,17 @@ class SetupError(RuntimeError):
     """An installation that cannot proceed; the message is safe to show."""
 
 
+class ConfigurationRefused(SetupError):
+    """A build's command refused the configuration as written: what it said, and its
+    description (``describe_error``'s, with where each setting at fault is written), for the
+    configuration's owner to repair; what is installed is not at fault. For an upgrade, what
+    to install is unknown until it is repaired."""
+
+    def __init__(self, message: str, described: Mapping[str, Any]) -> None:
+        super().__init__(message)
+        self.described = dict(described)
+
+
 def complete(environment: Path, plan: Plan) -> bool:
     """The environment holds the plan, checked: plan.json is written last."""
     try:
@@ -538,9 +549,11 @@ def describe_bundle(
             f"The new environment cannot describe the bundle:\n{run.stderr.strip()}"
         ) from None
     if "error" in answer:
-        raise SetupError(
-            f"The new environment refuses the bundle:\n{answer['error']['diagnostic']}"
-        )
+        error = answer["error"]
+        message = f"The new environment refuses the bundle:\n{error['diagnostic']}"
+        if error.get("configuration"):
+            raise ConfigurationRefused(message, error)
+        raise SetupError(message)
     return answer
 
 
@@ -752,8 +765,27 @@ def check_environment(environment: Path, config: Path | str, env: dict[str, str]
     for name, command in ((" ".join(probe[-2:]), probe), (f"check {config}", check)):
         result = subprocess.run(command, cwd="/", env=env, capture_output=True, text=True)
         if result.returncode != 0:
-            output = (result.stdout + result.stderr).strip()
+            output, error = (result.stdout + result.stderr).strip(), None
             with suppress(ValueError, KeyError, TypeError):
-                output = json.loads(result.stdout)["error"]["diagnostic"]  # As its text shows.
-            raise SetupError(f"The new environment fails {name}:\n{output}")
+                error = json.loads(result.stdout)["error"]
+                output = error["diagnostic"]  # As its text shows.
+            message = f"The new environment fails {name}:\n{output}"
+            if isinstance(error, dict) and error.get("configuration"):
+                raise ConfigurationRefused(message, error)
+            raise SetupError(message)
     return len(json.loads(result.stdout)["inference"])
+
+
+def check_upgraded(environment: Path, home: Path, bundle: str, env: dict[str, str]) -> int:
+    """An upgrade's ``check_environment``: the environment's native code loads, and everything
+    the bundle's settings select is installed, the settings read as the upgrade planned from
+    them, each one this version does not have left out (``describe``'s ``left_out``): such a
+    setting is the configuration's to repair, not the installation's fault. The inference
+    runners those settings plan, as config check counts them."""
+    probe = [environment / "bin" / "python", "-I", "-m", "alphaavatar.host.tools.setup.probe"]
+    result = subprocess.run(probe, cwd="/", env=env, capture_output=True, text=True)
+    if result.returncode != 0:
+        output = (result.stdout + result.stderr).strip()
+        raise SetupError(f"The new environment fails {' '.join(probe[-2:])}:\n{output}")
+    request = {"home": str(home), "bundle": bundle, "left_out": True, "installed": True}
+    return describe_bundle(environment, request, env)["runners"]

@@ -192,6 +192,27 @@ ERROR Configuration and read-only path checks failed
     fields: avatar.timezone
 ```
 
+配置本身写的内容有问题时，每个出错的设置还会按加载时实际读取的位置列出，归在它所配置的部分之下（section 的 title，没有 title 时用 section 名）：bundle 自己的文件，或它的 `profiles` 放在该 section 下的 profile，并列出主目录中引用这个 profile 的所有 bundle；以及该文件中这个键所在的行，键没有写出时给出最近一个已写出的键所在的行（`near line`）。由覆盖项设置的，不在任何文件中。出错原因是当前 schema 的结论，用固定文字给出：`is not a setting of this version` 只说明这个键不属于该 section，绝不推测它应该放到别处。这个版本没有的设置会一次全部列出，包括各 section 的和各部分自己的设置（`init_config`，由该部分已安装的包读取）：加载会略过每一个，继续往下读。被拒绝的值会让它所在部分的读取停在那里，所以修复后再检查可能会发现更多问题。缺少安装的包不属于配置问题，不会为它列出要修复的文件；加载途中遇到的这个版本没有的设置会先列出。
+
+```text
+AlphaAvatar / Config check
+ERROR Configuration and read-only path checks failed
+
+  error: ValidationError
+    fields: vision.frame_budget, memory.recall_depth
+    at alphaavatar.host.configs.loader:145 in _strictly
+
+  Vision configuration is not compatible with AlphaAvatar 0.6.9; repair it:
+    configs/profiles/reference/plugins/foundation/vision.yaml
+      profiles.vision of bundle reference
+      line 13  frame_budget is not a setting of this version
+
+  Memory configuration is not compatible with AlphaAvatar 0.6.9; repair it:
+    configs/profiles/reference/plugins/perception/memory.yaml
+      profiles.memory of bundles reference, second
+      line 45  recall_depth is not a setting of this version
+```
+
 ```text
 AlphaAvatar / Config check
 ERROR Configuration and read-only path checks failed
@@ -222,7 +243,7 @@ installs it (alpha-avatar-plugins-loop) ``。对于配置文件（setup 不接�
 `setup installs it for a bundle, not a file`，不给出命令。
 
 - 错误输出到 stderr，stdout 保持为空；错误指出失败的字段、bundle、profile 或变量，绝不显示被拒绝的值、文件内容、校验消息或异常自身的文本。终端放得下时，错误行完整输出；在较窄的终端上，每个出错的设置及其问题、包和安装方式各占一行。
-- `--json` 输出 `{"valid": true, "config", "avatar_id", "home", "workspace", "plugins", "inference", "health"}`（`config` 为 `{"bundle", "default", "file"}`；`plugins` 将每个部分按其所在段（如 `voice.stt`）映射为 `{"plugin"}`，适用时另有 `"vdb"`（其存储的后端）、`"switches"`（其 schema 标记的每个能力的开关）和 `"idle"`（暂不创建的原因），只有开关的段（如 `vision`）映射为 `{"switches"}`；`inference` 将每个 runner 方法映射到其 worker）或 `{"valid": false, "error": {"type", "fields", "diagnostic", "problems", "action"}}`：`fields` 是出错的设置，`problems` 列出每个出错设置及其 `line`、`location`、`problem`、`package`、`action` 和 `variable`，`action` 是下一步操作，与 [`doctor`](doctor.md) 的 `config.load` 给出的一致；凭据和控制字符已被移除。
+- `--json` 输出 `{"valid": true, "config", "avatar_id", "home", "workspace", "plugins", "inference", "health"}`（`config` 为 `{"bundle", "default", "file"}`；`plugins` 将每个部分按其所在段（如 `voice.stt`）映射为 `{"plugin"}`，适用时另有 `"vdb"`（其存储的后端）、`"switches"`（其 schema 标记的每个能力的开关）和 `"idle"`（暂不创建的原因），只有开关的段（如 `vision`）映射为 `{"switches"}`；`inference` 将每个 runner 方法映射到其 worker）或 `{"valid": false, "error": {"type", "fields", "diagnostic", "problems", "action", "configuration", "origins"}}`：`fields` 是出错的设置，`problems` 列出每个出错设置及其 `line`、`location`、`problem`、`package`、`action` 和 `variable`，`action` 是下一步操作，与 [`doctor`](doctor.md) 的 `config.load` 给出的一致；`configuration` 表示出错的是否是配置本身写的内容（而不是安装的内容），`origins` 按读取位置列出每个出错的设置：`location`、`problem`、`section`、`part`、`file`（相对于应用主目录；覆盖项为 null）、`key`、`line`、`written`、`reference` 和 `bundles`；凭据和控制字符已被移除。
 - 文本遵循[各命令共用的布局](README.md#output)：终端一行放不下的值，续行与该值的起始位置对齐。每个部分以其所在段的最后一级为名，列在其 profile 所属的层中，关闭的部分显示为 `none`。在终端中，分组以粗体信号青显示；管道、`NO_COLOR` 和 `TERM=dumb` 得到相同的文本，但不带样式。
 
 ## 退出码

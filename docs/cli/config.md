@@ -298,6 +298,38 @@ ERROR Configuration and read-only path checks failed
     fields: avatar.timezone
 ```
 
+When the configuration as written is at fault, each setting at fault is also named where loading
+read it, under the part it configures (its section's title, else its name): the bundle's own
+file, or the profile its `profiles` places under the section, with every bundle of the home
+naming that profile; there, the line of its key, or of the nearest key written when it is not
+(`near line`). One an override sets is in no file. What is wrong is the current schema's
+verdict in fixed text: `is not a setting of this version` says only that the key is none of the
+section's, never where else it might belong. Every setting this version does not have is named
+at once, a section's and each part's own (its `init_config`, read by the part's installed
+package): loading goes on without each. A value it refuses stops the reading of its part, so a
+check after that repair may find more. A package missing is not the configuration's: nothing is
+named to repair for it, and a setting this version does not have, met on the way, is named
+first.
+
+```text
+AlphaAvatar / Config check
+ERROR Configuration and read-only path checks failed
+
+  error: ValidationError
+    fields: vision.frame_budget, memory.recall_depth
+    at alphaavatar.host.configs.loader:145 in _strictly
+
+  Vision configuration is not compatible with AlphaAvatar 0.6.9; repair it:
+    configs/profiles/reference/plugins/foundation/vision.yaml
+      profiles.vision of bundle reference
+      line 13  frame_budget is not a setting of this version
+
+  Memory configuration is not compatible with AlphaAvatar 0.6.9; repair it:
+    configs/profiles/reference/plugins/perception/memory.yaml
+      profiles.memory of bundles reference, second
+      line 45  recall_depth is not a setting of this version
+```
+
 ```text
 AlphaAvatar / Config check
 ERROR Configuration and read-only path checks failed
@@ -342,10 +374,13 @@ it says `setup installs it for a bundle, not a file`, and gives no command.
   stores' backends), `"switches"` (each capability its schema marks, on or off) and `"idle"` (why
   it creates nothing yet), and a section only switched, such as `vision`, to `{"switches"}`;
   `inference` maps each runner method to its workers) or `{"valid": false, "error": {"type", "fields",
-  "diagnostic", "problems", "action"}}`: `fields` are the settings at fault, `problems` each
-  one with its `line`, `location`, `problem`, `package`, `action` and `variable`, and `action`
-  the next step, as [`doctor`](doctor.md)'s `config.load` gives it; credentials and control
-  characters removed.
+  "diagnostic", "problems", "action", "configuration", "origins"}}`: `fields` are the settings at
+  fault, `problems` each one with its `line`, `location`, `problem`, `package`, `action` and
+  `variable`, and `action` the next step, as [`doctor`](doctor.md)'s `config.load` gives it;
+  `configuration` says whether the configuration as written is at fault, not what is installed,
+  and `origins` each setting at fault where it was read: its `location`, `problem`, `section`,
+  `part`, `file` (relative to the application home; null for an override), `key`, `line`,
+  `written`, `reference` and `bundles`; credentials and control characters removed.
 - The text follows the [commands' shared layout](README.md#output): a value too long for the
   terminal goes on under its own start. Each part is listed by the last key of its section, in
   its profile's layer: a part off is `none`. On a terminal, the groups are bold signal cyan;

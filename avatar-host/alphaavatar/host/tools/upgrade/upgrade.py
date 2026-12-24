@@ -31,14 +31,15 @@ this build's revision is refused before anything is unpacked. Otherwise this run
 checked again, is what unpacks, and its base is checked as install.sh checks one.
 
 Then the upgrade is the target's (``handover``): its executor, started with the lock and the
-handover, plans the default bundle's environment as its setup installs one, installs and checks
-it with its own commands, and switches current once (``executor``). This run waits, passes on a
-signal it alone receives, and ends as the executor ends: a failure it reported, the exit status
-it gave; ended by a signal, its transaction recovered by its own code first. The base this run
-unpacked stays its own to remove until the executor has recorded the transaction, which owns it
-from then on. Until the switch a failure or signal leaves current, the command, configurations,
-credentials, workspaces and model caches as they were. The previous version and environment
-stay; ``alphaavatar cleanup`` removes them.
+handover, plans the default bundle's environment as its setup installs one, installs and checks it
+with its own commands, and switches current once (``executor``). This run waits, passes on a signal
+it alone receives, and ends as the executor ends: a failure it reported, the exit status it gave;
+ended by a signal, its transaction recovered by its own code first. The base this run unpacked
+stays its own to remove until the executor has recorded the transaction, which owns it from then
+on; one the executor ended ``PENDING`` with, what to install waiting for the configuration's
+repair, stays for the next run. Until the switch a failure or signal leaves current, the command,
+configurations, credentials, workspaces and model caches as they were. The previous version and
+environment stay; ``alphaavatar cleanup`` removes them.
 """
 
 from __future__ import annotations
@@ -74,7 +75,7 @@ from alphaavatar.host.tools.setup.environment import (
 )
 
 from .enums import Verdict
-from .handover import HANDOVER, TRANSACTIONS, recover_unfinished, run_executor
+from .handover import HANDOVER, PENDING, TRANSACTIONS, recover_unfinished, run_executor
 from .schemas import Handover, Source, Upgraded
 
 if TYPE_CHECKING:
@@ -368,6 +369,7 @@ def upgrade(
         stage: Path | None = None
         fresh: Path | None = None
         record: Path | None = None  # The transaction's, which owns fresh while it is there.
+        code: int | None = None  # The executor's exit status, once it has ended.
         try:
             with signals_deferred():  # It appears marked, and this run's to remove.
                 stage = Path(tempfile.mkdtemp(prefix=INSTALL_STAGE, dir=versions))
@@ -443,6 +445,8 @@ def upgrade(
             # holds the base for the next to recover; without one, it is this run's.
             with signals_deferred():
                 held = record is not None and record.exists()
+                # Ready, the target stays for the run that follows the configuration's repair.
+                held = held or code == PENDING
                 if fresh is not None and not held and installation.current_base() != fresh.name:
                     with suppress(OSError):
                         discard(fresh, INSTALL_STAGE, INSTALL_MARK)

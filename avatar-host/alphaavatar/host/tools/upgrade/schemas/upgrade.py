@@ -55,17 +55,23 @@ class Source:
 
 @dataclass(frozen=True, slots=True)
 class Upgraded:
-    """What an upgrade left current running: the build before and after, and where it points."""
+    """What an upgrade left current running: the build before and after, and where it points;
+    the bundles whose configuration the new build refuses, theirs to repair before they run."""
 
     previous: str  # The build current ran.
     current: str  # The build it runs now: the same if it was the target already.
     path: Path | None = None  # Where current points, if it switched.
     runners: int | None = None  # The inference runners the new environment plans.
     bundle: str | None = None  # The default bundle, read under the lock, when current is one's.
+    repair: tuple[str, ...] = ()  # The other bundles whose configuration it refuses.
 
     def document(self) -> dict[str, Any]:
         """As the executor writes it, its result, for the installer that handed it over."""
-        return asdict(self) | {"path": None if self.path is None else str(self.path)}
+        found = asdict(self)
+        return found | {
+            "path": None if self.path is None else str(self.path),
+            "repair": list(self.repair),
+        }
 
     @classmethod
     def read(cls, document: Any) -> Upgraded:
@@ -75,9 +81,13 @@ class Upgraded:
             "path": (str, type(None)),
             "runners": (int, type(None)),
             "bundle": (str, type(None)),
+            "repair": (list,),
         }
         found = _fields(document, kinds, "an upgrade's result")
-        return cls(**(found | {"path": None if found["path"] is None else Path(found["path"])}))
+        if not all(isinstance(name, str) for name in found["repair"]):
+            raise SetupError("Not an upgrade's result: repair is not what the contract holds")
+        path = None if found["path"] is None else Path(found["path"])
+        return cls(**(found | {"path": path, "repair": tuple(found["repair"])}))
 
 
 @dataclass(frozen=True, slots=True)

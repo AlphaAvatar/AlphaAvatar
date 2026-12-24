@@ -51,7 +51,7 @@ from .enums import ReportStatus
 from .schemas import Line, Option, Span
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 STATUSES = {
     ReportStatus.OK: GREEN,
@@ -325,6 +325,45 @@ class Report:
             for part in (item.problem, item.package, item.action):
                 if part:
                     self.wrapped(redact(part, limit=None), indent=indent + 2)
+
+    def repairs(self, origins: Sequence[Mapping[str, Any]], *, version: str, indent: int) -> None:
+        """Settings at fault (``origins``, as ``describe_error`` gives them) under the part each
+        configures and the file it is written in: each file once, with the reference placing
+        it and every bundle naming it; then each setting by its line (the nearest key's, where
+        it is not written) and what is wrong. Never a value."""
+        redact = Redactor()
+        groups: dict[tuple[Any, ...], list[Mapping[str, Any]]] = {}
+        for origin in origins:
+            group = (origin["part"], origin["file"], origin["reference"], tuple(origin["bundles"]))
+            groups.setdefault(group, []).append(origin)
+
+        for number, ((part, file, reference, bundles), found) in enumerate(groups.items()):
+            if number:
+                self.write()
+            named = f"{part[:1].upper()}{part[1:]} configuration" if part else "The configuration"
+            self.wrapped(f"{named} is not compatible with {version}; repair it:", indent=indent)
+            if file is None:
+                self.wrapped("set by an override, in no file", indent=indent + 2)
+            else:
+                self.write(" " * (indent + 2) + redact(clean(file), limit=None))
+            if reference is not None:
+                which = (
+                    f"bundle {bundles[0]}" if len(bundles) == 1 else f"bundles {', '.join(bundles)}"
+                )
+                self.note(f"{reference} of {which}" if bundles else reference, indent=indent + 4)
+            for origin in sorted(
+                found, key=lambda found: (found["line"] is None, found["line"] or 0)
+            ):
+                if (line := origin["line"]) is None:
+                    at = ""
+                elif origin["written"]:
+                    at = f"line {line}  "
+                else:  # Not written: the key nearest it that is.
+                    at = f"near line {line}  "
+                # Never "<setting>: ...": the log boundary takes what follows a setting named
+                # like a credential for its value, and hides it.
+                said = f"{at}{origin['key'] or origin['location']} {origin['problem']}"
+                self.wrapped(redact(clean(said), limit=None), indent=indent + 4)
 
     def command(self, text: str) -> None:
         """A command to copy, on a line of its own."""

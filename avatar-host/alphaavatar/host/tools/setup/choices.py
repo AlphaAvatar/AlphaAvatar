@@ -27,6 +27,7 @@ from urllib.parse import urlsplit
 
 from alphaavatar.agents.utils.vdb.backend import vdb_requirement
 
+from .environment import SetupError
 from .schemas import Choice
 
 if TYPE_CHECKING:
@@ -175,11 +176,22 @@ def _tasks(value: Any, location: str) -> Iterator[tuple[str, str, str]]:
             yield from _tasks(item, f"{location}.{index}")
 
 
+class Unserved(SetupError):
+    """Selections this release's setup installs nothing for, each by where it is chosen (a
+    setting, or what reads one) and what it chooses."""
+
+    def __init__(self, unserved: Mapping[str, str]) -> None:
+        said = "; ".join(f"{location}: {chosen}" for location, chosen in unserved.items())
+        super().__init__(f"This release's setup installs nothing for: {said}")
+        self.unserved = dict(unserved)
+
+
 def bundle_requirements(
     host: HostConfig, avatar: AvatarConfig, plugins: Mapping[str, Mapping[str, str]]
-) -> tuple[dict[str, str], tuple[str, ...]]:
+) -> tuple[dict[str, str], dict[str, str]]:
     """What a bundle's parts need, each with the first setting that needs it; and the
-    selections nothing here installs: the first stage of its installation.
+    selections nothing here installs, each by where it is chosen: the first stage of its
+    installation.
 
     Each selected implementation needs what ``plugins`` (the catalog's, by capability type and
     name) says installs it; so do the provider backends its tasks name and its vector stores'
@@ -195,11 +207,11 @@ def bundle_requirements(
     from alphaavatar.host.service.application.host_config import HostConfig
 
     needs: dict[str, str] = {}
-    unserved: list[str] = []
+    unserved: dict[str, str] = {}
 
     def install(location: str, kind: str, name: str) -> None:
         if (found := plugins.get(kind, {}).get(name)) is None:
-            unserved.append(f"{location}: {kind} {name!r}")
+            unserved.setdefault(location, f"{kind} {name!r}")
         else:
             needs.setdefault(found, location)
 
@@ -233,4 +245,4 @@ def bundle_requirements(
                 for module, backend in vdb_embeddings():
                     install(f"{location} (embeddings)", module.value, backend)
 
-    return needs, tuple(unserved)
+    return needs, unserved

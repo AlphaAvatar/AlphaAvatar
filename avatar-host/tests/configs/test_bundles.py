@@ -42,7 +42,6 @@ from alphaavatar.host.configs import (
     load_application,
     select_configuration,
     template,
-    validate_plugin_settings,
 )
 from alphaavatar.host.configs.bundles import layers, profile_sections
 from alphaavatar.host.configs.loader import restore_application
@@ -413,24 +412,22 @@ def test_bundles_share_profiles_and_an_accepted_snapshot_stays_frozen(
         assert speaker(restored) == "ash"
 
 
-def test_a_context_profile_with_the_removed_history_limits_still_loads(
+def test_a_context_profile_with_the_removed_history_limits_is_refused(
     home: Path, capsys: pytest.CaptureFixture
 ) -> None:
     assert create("alpha", "alpha") == 0
     context = profile(home, f"alpha/{LAYOUT['context']}")
     header = context.read_text().partition("plugin: default")[0]
     context.write_text(header + LEGACY_CONTEXT)
+    written = context.read_bytes()
     capsys.readouterr()
-    # What start reads before it builds anything: the bundle, then each plugin's settings.
-    assert main(["config", "check", "alpha", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["valid"] is True
-    loaded = load_application(select_configuration("alpha"))
-    assert validate_plugin_settings(loaded)["context"] == ContextConfig()
-    # Their values are ignored; any other unknown setting is still refused, by its location.
-    context.write_text(header + LEGACY_CONTEXT + "  history_max_tokens: 1\n")
+
+    # What start reads before it builds anything: each one refused, none ignored.
     assert main(["config", "check", "alpha", "--json"]) == 2
     error = json.loads(capsys.readouterr().out)["error"]
-    assert error["fields"] == ["context.init_config.history_max_tokens"]
+    settings = yaml.safe_load(LEGACY_CONTEXT)["init_config"]
+    assert error["fields"] == [f"context.init_config.{key}" for key in settings]
+    assert context.read_bytes() == written
 
 
 @pytest.mark.parametrize(

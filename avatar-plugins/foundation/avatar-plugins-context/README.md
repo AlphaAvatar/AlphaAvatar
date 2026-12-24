@@ -31,8 +31,6 @@ context:
 
 History keeps the complete user message throughout the session, as ContextBuilder first built it, including the order and captured content of its media. After capture, the manager uses ContextCompressor to replace historical image payloads with `<image_not_replayed />` at their original position in the outgoing request. The current Turn carries its complete user message and its own runtime context.
 
-Profiles that still set `history_max_turns`, `history_max_items` or `history_max_bytes` load, and those values are ignored.
-
 StateRuntime.global_behavior_rules may originate from client metadata. It is captured as reference/preferences, not promoted into application system instructions. Binding Memory/Persona sources does not transfer their ownership.
 
 ## Lifecycle

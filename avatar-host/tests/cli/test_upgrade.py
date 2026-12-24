@@ -129,7 +129,7 @@ def test_a_failure_the_executor_reports_is_said_once(builds, capfd: pytest.Captu
     said = capfd.readouterr().err
     assert said.count("FAIL  Upgrade failed") == 1
     assert f"FAIL  Upgrade failed; AlphaAvatar {first.id} stays current\n" in said
-    assert "fails check avatar" in said
+    assert "The new environment refuses the bundle" in said
 
 
 def test_the_target_takes_a_credential_from_the_env_file_before_the_stored_one(
@@ -147,7 +147,12 @@ def test_the_target_takes_a_credential_from_the_env_file_before_the_stored_one(
     with mock.patch.dict(os.environ, {"ENV_FILE": str(dotenv), "UPGRADE_SECRET": ""}):
         assert main(["upgrade", "--file", str(builds[2].package)]) == 0
     ran = [line.split()[0] for line in (tmp_path / "commands.log").read_text().splitlines()]
-    assert ran[-3:] == ["plan:avatar:from-file", "describe:avatar", "check:avatar:from-file"]
+    assert ran[-4:] == [
+        "plan:avatar:from-file",
+        "describe:avatar",
+        "installed:avatar",
+        "check:avatar:from-file",
+    ]
 
 
 # How the target's plan and check load the bundle, in their place: as start loads it, from /,
@@ -206,8 +211,97 @@ def test_the_target_loads_its_bundle_with_the_env_file_this_command_read(
     with mock.patch.dict(os.environ, variables), mock.patch.object(subprocess, "run", recorded):
         assert main(["upgrade", "--file", str(builds[2].package)]) == 0
     ran = [line.split()[0] for line in (tmp_path / "commands.log").read_text().splitlines()]
-    planned, described, checked = ran[-3:]
+    planned, described, installed, checked = ran[-4:]
     assert (planned, checked) == ("plan:avatar:auth-from-file", "check:avatar:auth-from-file")
-    assert described == "describe:avatar"
+    assert (described, installed) == ("describe:avatar", "installed:avatar")
     shown = capsys.readouterr()
     assert not [text for text in [*lines, shown.out, shown.err] if "auth-from-file" in text]
+
+
+@pytest.mark.parametrize("where", ["plan", "describe", "installed"])
+def test_a_configuration_leaving_what_to_install_unknown_leaves_the_upgrade_pending(
+    builds, capfd: pytest.CaptureFixture, where: str
+) -> None:
+    """The target cannot tell what to install from the default bundle's configuration, at its
+    plan, its description or the installation's check: nothing changes, the application home
+    to the byte, and the upgrade is pending, each setting at fault named in the file it is
+    written in; the target stays ready. Once the configuration is repaired, the same command
+    upgrades, with that same target."""
+    from upgrade_samples import REFUSED
+
+    from alphaavatar.host.tools.upgrade.handover import PENDING, TRANSACTIONS
+
+    installation, first, second, home = builds
+    prefix = installation.prefix
+    bundle = application_paths().configs.bundles_dir / "avatar.yaml"
+    bundle.parent.mkdir(parents=True)
+    bundle.write_text("# Mine, as I wrote it.\navatar:  {id: avatar}   # kept\n")
+    previous, before, settings = os.readlink(prefix / "current"), listing(prefix), contents(home)
+
+    with mock.patch.dict(os.environ, {f"UPGRADE_{where.upper()}": "repair"}):
+        assert main(["upgrade", "--file", str(second.package)]) == PENDING
+    said = capfd.readouterr().err
+    found = REFUSED[where]
+    for line in (
+        f"WARN  Upgrade pending; AlphaAvatar {first.id} stays current",
+        "cannot tell what to install from bundle avatar's configuration",
+        f"{found['part']} configuration is not compatible with AlphaAvatar {second.id}; repair it:",
+        f"  {found['file']}",
+        f"    profiles.{found['section']} of bundle avatar",
+        f"    line {found['line']}  {found['key']} {found['problem']}",
+        f"/versions/{second.id}/bin/alphaavatar config init avatar --avatar-id avatar",
+    ):
+        assert line in said, said
+    assert "FAIL" not in said
+    # Nothing changed but the target, ready: no environment, stage or record of the run.
+    target = prefix / "versions" / second.id
+    assert os.readlink(prefix / "current") == previous and contents(home) == settings
+    kept = [entry for entry in listing(prefix) if not entry.startswith(f"versions/{second.id}")]
+    assert kept == before and target.is_dir() and not (prefix / TRANSACTIONS).exists()
+
+    # Repaired: the same command upgrades, with the target as it was kept.
+    ready = target.stat().st_ino
+    assert main(["upgrade", "--file", str(second.package)]) == 0
+    assert f"OK    Upgraded to AlphaAvatar {second.id}\n" in capfd.readouterr().out
+    assert os.readlink(prefix / "current").startswith("envs/") and target.stat().st_ino == ready
+
+
+@pytest.mark.parametrize("refused", ["avatar", "second"])
+def test_a_bundle_refused_once_installed_is_named_and_the_upgrade_switches(
+    builds, capfd: pytest.CaptureFixture, refused: str
+) -> None:
+    """Installed and checked, the target refuses a bundle's configuration as written, the
+    default one (avatar) or another: the upgrade switches all the same, the configuration as
+    it was, and ends with that bundle's to repair, each setting at fault in its file, and the
+    target's template for it."""
+    from upgrade_samples import REFUSED
+
+    installation, first, second, home = builds
+    prefix = installation.prefix
+    bundles = application_paths().configs.bundles_dir
+    bundles.mkdir(parents=True)
+    for name in ("avatar", "second", "third"):
+        (bundles / f"{name}.yaml").write_text(f"avatar: {{id: {name}}}\n")
+    settings = contents(home)
+
+    with mock.patch.dict(os.environ, {"UPGRADE_REPAIR": refused}):
+        assert main(["upgrade", "--file", str(second.package)]) == 0
+    shown = capfd.readouterr().out
+    found = REFUSED["check"]
+    for line in (
+        "Configuration to repair",
+        f"  Bundle {refused}",
+        f"    {found['part']} configuration is not compatible with AlphaAvatar {second.id}; "
+        "repair it:",
+        f"      line {found['line']}  {found['key']} {found['problem']}",
+        f'  ALPHAAVATAR_HOME="$(mktemp -d)" alphaavatar config init {refused} '
+        f"--avatar-id {refused}",
+        f"WARN  Updated to AlphaAvatar {second.id}; configuration to repair",
+        f"      Repair       {refused}",
+        f"  alphaavatar config check {refused}",
+    ):
+        assert f"{line}\n" in shown, shown
+    others = {"avatar", "second", "third"} - {refused}
+    assert not [name for name in others if f"\n  Bundle {name}\n" in shown]
+    assert "OK    Upgraded" not in shown
+    assert os.readlink(prefix / "current").startswith("envs/") and contents(home) == settings

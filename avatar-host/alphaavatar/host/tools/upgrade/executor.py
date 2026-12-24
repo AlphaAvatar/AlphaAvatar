@@ -19,11 +19,20 @@ points where the installer left it, and the application home is the one named. I
 transaction, then plans the default bundle's environment as its own setup does, in two stages,
 keeping what the current environment holds, installs it beside the current one, checks it with
 its own commands and switches current once; a bare base current gives way to its base alone.
-After a failure, current is as it was, and the executor's last step removes what the
-transaction made, this build's base last, then its record. A transaction an executor left
-unfinished is recovered by the same code, from where current points: switched, and running the
-target, it is done; otherwise current goes back, and what the transaction made goes, once no
-process the executor started runs on.
+
+The configuration is never written. The plan and the check read it as this build has it: a
+setting this build does not have decides nothing it installs, so each is left out of them.
+Anything else this build refuses (a value of a setting it has, a selection it does not
+provide, a file it cannot read) leaves what to install unknown: the upgrade stops before
+anything changes (``ConfigurationRefused``), this build's base kept, ready for the same command
+once the configuration is repaired. Once the installation passes its check, every bundle of
+the home, the default one first, is checked as start reads it: one refused stops nothing, but
+is named, its configuration to repair, and does not start until it is. After a failure,
+current is as it was, and the executor's last step removes what the transaction made, this
+build's base last, then its record. A transaction an executor left unfinished is recovered by
+the same code, from where current points: switched, and running the target, it is done;
+otherwise current goes back, and what the transaction made goes, once no process the executor
+started runs on.
 """
 
 from __future__ import annotations
@@ -41,12 +50,13 @@ from alphaavatar.host.tools.setup.environment import (
     INSTALL_MARK,
     INSTALL_STAGE,
     SETUP_STAGE,
+    ConfigurationRefused,
     Installation,
     SetupError,
     Sources,
-    check_environment,
     check_machine,
     check_room,
+    check_upgraded,
     describe_bundle,
     discard,
     install_locked,
@@ -104,10 +114,36 @@ def _requirements(
         return tuple(needed)
 
     try:
-        said = document["error"]["diagnostic"]  # As its report shows it.
+        error = document["error"]
+        said = error["diagnostic"]  # As its report shows it.
     except (KeyError, TypeError):
-        said = (run.stdout + run.stderr).strip()[-2000:]
-    raise SetupError(f"AlphaAvatar {target} does not plan bundle {bundle}:\n{said}\n{FIX}")
+        error, said = None, (run.stdout + run.stderr).strip()[-2000:]
+    message = f"AlphaAvatar {target} does not plan bundle {bundle}:\n{said}"
+    if isinstance(error, dict) and error.get("configuration"):
+        raise ConfigurationRefused(message, error)
+    raise SetupError(f"{message}\n{FIX}")
+
+
+def _bundles(paths: ApplicationPaths, bundle: str) -> list[str]:
+    """The home's bundles by name, ``bundle`` first."""
+    from alphaavatar.host.configs.bundles import NAME
+
+    found = sorted(paths.configs.bundles_dir.glob("*.yaml"))
+    return [bundle, *(p.stem for p in found if NAME.fullmatch(p.stem) and p.stem != bundle)]
+
+
+def _refused(environment: Path, bundle: str, environ: Mapping[str, str]) -> dict | None:
+    """What ``environment``'s ``config check`` says of ``bundle`` when it refuses its
+    configuration as written; None when it accepts it, or refuses for what is not installed."""
+    command = [environment / "bin" / "alphaavatar", "config", "check", bundle, "--json"]
+    run = subprocess.run(command, cwd="/", env=dict(environ), capture_output=True, text=True)
+    if run.returncode == 0:
+        return None
+    try:
+        error = json.loads(run.stdout)["error"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return error if isinstance(error, dict) and error.get("configuration") else None
 
 
 def _link(prefix: Path) -> str | None:
@@ -132,13 +168,16 @@ def _switched(prefix: Path, to: str | None) -> None:
                 remove_marked(stage, INSTALL_MARK)
 
 
-def _rolled_back(prefix: Path, record: Transaction) -> None:
+def _rolled_back(prefix: Path, record: Transaction, *, ready: bool = False) -> None:
     """What the transaction made and current does not use goes, each whole, its environments
-    first and the target's base last, while current runs neither; then its record."""
+    first and the target's base last, while current runs neither; then its record. ``ready``
+    keeps the target's base, for the next run to take up."""
     now = _link(prefix)
     for relative in sorted(record.made, key=lambda made: made.startswith("versions/")):
         path = prefix / relative
         if relative == now or not path.exists():
+            continue
+        if ready and relative == f"versions/{record.target}":
             continue
 
         if relative.startswith("envs/") and marked(path):
@@ -204,12 +243,16 @@ def carry_out(
     file: Mapping[str, str] | None = None,
     step: Callable[[int, str, str | None], None] = lambda number, name, summary: None,
     progress: Callable[[str], None] = lambda line: None,
+    repair: Callable[[str, dict], None] = lambda bundle, error: None,
 ) -> Upgraded:
     """The upgrade handed over, carried out under the installer's lock by this build's code,
     ``installation`` its own base. One read of the settings of ``paths`` gives the default
     bundle and its stored credentials; the commands run with ``environ`` filled as start fills
     it, the .env file's values ``file`` given to them to read in place of one. Steps are
-    numbered from the handover's; ``step`` hears each begin (summary None) and end."""
+    numbered from the handover's; ``step`` hears each begin (summary None) and end; ``repair``
+    each bundle whose configuration this build refuses once installed, the default one too,
+    with what its check said. A configuration leaving what to install unknown stops it:
+    ``ConfigurationRefused``, naming the default bundle."""
     from alphaavatar.host.configs.credentials import (
         FILE_VALUES,
         default_credentials,
@@ -254,8 +297,16 @@ def carry_out(
             "`alphaavatar setup <bundle>` enables one"
         )
 
+    def refused(error: ConfigurationRefused) -> ConfigurationRefused:
+        """The default bundle's configuration leaving what to install unknown: said with the
+        bundle it is."""
+        return ConfigurationRefused(str(error), error.described | {"bundle": bundle})
+
     step(planning, "Plan", None)
-    needed = _requirements(installation.base, target, bundle, environ)
+    try:
+        needed = _requirements(installation.base, target, bundle, environ)
+    except ConfigurationRefused as error:
+        raise refused(error) from None
     kept = Installation(prefix, prefix / "versions" / handover.source).installed_requirements()
     try:
         plan = plan_install(installation.catalog, {*needed, *kept}, base=target)
@@ -276,15 +327,18 @@ def carry_out(
 
     runners: list[int] = []
     installs: list[str] = []
+    repairs: list[str] = []
 
     def capabilities(parts: Path, installed: Plan) -> Plan:
         """The whole plan: this build's code, installed with the parts, reads the bundle's
         settings as they are now for what the runners of the capabilities on require, as its
-        setup's 03 does."""
-        request = {"home": str(paths.root), "bundle": bundle}
+        setup's 03 does, each setting it does not have left out."""
+        request = {"home": str(paths.root), "bundle": bundle, "left_out": True}
         try:
             requires = describe_bundle(parts, request, environ)["requires"]
             whole = plan_whole(installation.catalog, installed, requires)
+        except ConfigurationRefused as error:
+            raise refused(error) from None
         except (SetupError, PlanError) as error:
             raise SetupError(f"{error}\n{FIX}") from None
 
@@ -302,9 +356,17 @@ def carry_out(
         step(validating, "Validate", None)
         try:
             reports(environment / "bin" / "alphaavatar", version, environ)
-            runners.append(check_environment(environment, bundle, dict(environ)))
+            runners.append(check_upgraded(environment, paths.root, bundle, dict(environ)))
+        except ConfigurationRefused as error:
+            raise refused(error) from None
         except SetupError as error:
             raise SetupError(f"{error}\n{FIX}") from None
+        # Installed and checked: each bundle, as this build's start reads it. One refused stops
+        # nothing, but is said, its configuration to repair.
+        for name in _bundles(paths, bundle):
+            if (error := _refused(environment, name, environ)) is not None:
+                repairs.append(name)
+                repair(name, error)
         step(validating, "Validate", f"PASS · {runners[0]} runners")
 
     step(installing, "Install", None)
@@ -321,19 +383,20 @@ def carry_out(
         progress=progress,
     )
     drop_transaction(prefix, record.id)
-    return Upgraded(handover.source, target, environment, runners[0], bundle)
+    return Upgraded(handover.source, target, environment, runners[0], bundle, tuple(repairs))
 
 
-def finish(installation: Installation, transaction: str) -> None:
+def finish(installation: Installation, transaction: str, *, ready: bool = False) -> None:
     """After a failure or a stop, the executor's last step: what its transaction made and
-    current does not use goes, this build's base last, then its record. Every command it ran
-    has ended: waited for, or killed and waited for when a stop came. Without a record the
-    transaction never began, and there is nothing of it to remove."""
+    current does not use goes, this build's base last (kept, ``ready``, when the
+    configuration is what is to repair), then its record. Every command it ran has ended:
+    waited for, or killed and waited for when a stop came. Without a record the transaction
+    never began, and there is nothing of it to remove."""
     try:
         record = read_transaction(installation.prefix, transaction)
     except SetupError:
         return
-    _rolled_back(installation.prefix, record)
+    _rolled_back(installation.prefix, record, ready=ready)
 
 
 def recover(installation: Installation, recovery: Recovery, environ: Mapping[str, str]) -> str:

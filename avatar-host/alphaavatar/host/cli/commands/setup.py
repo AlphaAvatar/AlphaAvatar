@@ -531,10 +531,38 @@ def _apart(out: Report, started: int) -> None:
         out.write()
 
 
-def _refused(args: argparse.Namespace, diagnostic: str) -> None:
-    """With --plan, stdout holds JSON even for a refusal: why, as the report shows it."""
-    if args.plan:
-        print(json.dumps({"error": {"diagnostic": diagnostic}}, indent=1))
+def _refused(args: argparse.Namespace, error: BaseException, source) -> None:
+    """With --plan, stdout holds JSON even for a refusal: why, as the report shows it; whether
+    the configuration as written is at fault, and where (``describe_error``). A selection this
+    release installs nothing for is the configuration's, at the setting that chooses it."""
+    from dataclasses import asdict
+
+    from alphaavatar.host.configs import describe_error
+    from alphaavatar.host.configs.origins import locate
+    from alphaavatar.host.configs.problems import path
+    from alphaavatar.host.tools.setup.choices import Unserved
+    from alphaavatar.host.tools.setup.environment import SetupError
+    from alphaavatar.host.tools.setup.plan import PlanError
+
+    if not args.plan:
+        return
+    if isinstance(error, Unserved):
+        chosen = [
+            (location, f"chooses {what}, which this release's setup installs nothing for")
+            for location, what in error.unserved.items()
+            if path(*location.split(".")) == location  # A setting, not what reads one.
+        ]
+        found = locate(source, chosen) if source is not None else ()
+        described = {
+            "diagnostic": str(error),
+            "configuration": True,
+            "origins": [asdict(origin) for origin in found],
+        }
+    elif isinstance(error, SetupError | PlanError):
+        described = {"diagnostic": str(error), "configuration": False, "origins": []}
+    else:
+        described = describe_error(error, source)
+    print(json.dumps({"error": described}, indent=1))
 
 
 def _interrupt(signum: int, frame: Any) -> None:
@@ -556,6 +584,7 @@ def _setup(args: argparse.Namespace) -> int:
         load_environment,
         stored_credentials,
     )
+    from alphaavatar.host.configs.problems import path
     from alphaavatar.host.configs.settings import set_default_bundle
     from alphaavatar.host.configs.template import create_bundle
     from alphaavatar.host.service.application.host_config import HostConfig
@@ -576,6 +605,10 @@ def _setup(args: argparse.Namespace) -> int:
     from alphaavatar.host.tools.setup.plan import PlanError, plan_install, plan_upper
 
     existing = args.bundle  # Set up as its settings say; without one, each part is asked.
+    source = None  # The existing bundle's, once selected: where a refusal locates its settings.
+    # With --plan, the settings this version does not have, left out of the plan: they decide
+    # nothing it installs. Setting up refuses them, as every other command does.
+    unknown: list | None = [] if args.plan else None
     terminal = sys.stdin.isatty()
     # The steps, and the questions under them; with --plan, stdout holds the plan alone.
     out = Report(sys.stderr if args.plan else sys.stdout)
@@ -619,13 +652,14 @@ def _setup(args: argparse.Namespace) -> int:
         else:
             name = check_bundle_name(existing)
             # Planned from the bundle's own settings, with no plugin installed yet.
-            host, avatar = load_selections(select_configuration(name, (), settings), (), settings)
+            source = select_configuration(name, (), settings)
+            host, avatar = load_selections(source, (), settings, unknown=unknown)
             out.step(1, "Parts", f"Bundle {name} · as its settings choose them")
 
         _vectors(paths, catalog, avatar)
         found, unserved = choices.bundle_requirements(host, avatar, plugins)
         if unserved:
-            raise SetupError("This release's setup installs nothing for: " + "; ".join(unserved))
+            raise choices.Unserved(unserved)
 
         # Installing for this bundle never takes from another: what the current environment
         # holds stays planned, and the same plan reuses it.
@@ -639,6 +673,7 @@ def _setup(args: argparse.Namespace) -> int:
         if args.plan:
             document = plan.document() | {"id": plan.id, "download_bytes": plan.download_bytes}
             document["local_inference_up_to_bytes"] = upper.download_bytes - plan.download_bytes
+            document["left_out"] = [path(*item["loc"]) for item in unknown or ()]
             print(json.dumps(document, indent=1))
             return 0
 
@@ -827,14 +862,14 @@ def _setup(args: argparse.Namespace) -> int:
         errors.status(ReportStatus.FAIL, "Setup failed; nothing was enabled")
         errors.verbatim(str(error), indent=STATUS)
         errors.write()
-        _refused(args, str(error))
+        _refused(args, error, source)
         return 1
     except Exception as error:
         _apart(out, started)
         errors.status(ReportStatus.FAIL, "Setup failed; nothing was enabled")
         errors.verbatim(format_failure(error))
         errors.write()
-        _refused(args, format_failure(error))
+        _refused(args, error, source)
         return 2
 
     found_stored = stored_credentials(paths)

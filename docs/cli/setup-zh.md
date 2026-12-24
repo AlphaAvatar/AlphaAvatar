@@ -13,7 +13,7 @@ alphaavatar setup my-avatar --plan   # print the install plan, change nothing
 | `BUNDLE` | 一个现有 bundle：不询问能力、模型或凭据，凭据来自环境、`.env` 或已存储的凭据；在终端中显示它的摘要和 `Install and enable?`。省略时，setup 在终端中询问 |
 | `--name`, `--avatar-id` | 新 bundle 的名称（默认 `avatar`）和 Avatar ID（默认与名称相同）；不能与 `BUNDLE` 同时使用 |
 | `--artifacts DIR\|URL` | 当前构建不是 release 时，其自身 wheel 所在的位置：CI 或本地构建的目录。不提供时，这类构建会在第一个问题之前被拒绝 |
-| `--plan` | 以 JSON 输出第一段的安装计划，即各部分：包、大小、SHA-256，以及 `local_inference_up_to_bytes`（第二段的本机推理依赖包最多再增加的下载量；两段都不含模型权重，权重由 runner 获取）；不安装也不写入任何内容。被拒绝时同样在那里输出 `{"error": {"diagnostic": …}}`，原因与报告中给出的一致 |
+| `--plan` | 以 JSON 输出第一段的安装计划，即各部分：包、大小、SHA-256，以及 `local_inference_up_to_bytes`（第二段的本机推理依赖包最多再增加的下载量；两段都不含模型权重，权重由 runner 获取）；不安装也不写入任何内容。这个版本没有的设置不影响要安装的内容：计划不考虑它，并在 `left_out` 中按位置列出，与升级时目标构建的规划方式相同；`setup` 本身会拒绝它。被拒绝时同样在那里输出 `{"error": …}`：`diagnostic` 是与报告中一致的原因，`configuration` 和 `origins` 的含义与 [`config check --json`](config-zh.md) 相同；本版本的 setup 不安装的部分属于配置问题，定位在选择它的那个设置上 |
 
 ## 询问：新 bundle
 

@@ -180,7 +180,15 @@ def test_error_output_never_echoes_rejected_values(
     if as_json:
         error = json.loads(output.out)["error"]
         assert error["type"] == "ValidationError" and error["fields"]
-        assert set(error) == {"type", "fields", "diagnostic", "problems", "action"}
+        assert set(error) == {
+            "type",
+            "fields",
+            "diagnostic",
+            "problems",
+            "action",
+            "configuration",
+            "origins",
+        }
     else:
         assert "fields: " in output.err
     assert sandbox == []

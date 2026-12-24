@@ -134,7 +134,7 @@ KEYED = {
     ),
     "persona task": (
         (*CHAT["persona"], "extra"),
-        "profiler.provider.gateway.tasks.persona.profile_delta",
+        "persona.init_config.profiler.provider.gateway.tasks.persona.profile_delta",
     ),
     "memory embeddings": (
         ("memory", "vdb_config", "embedding", "extra"),
@@ -421,7 +421,7 @@ def test_the_parts_plan_no_package_of_local_inference_nor_its_accelerators(tmp_p
     def planned(answered: dict) -> tuple[set[str], set[str]]:
         config = validated(inlined(offered(answered)), tmp_path / "home")
         needs, unserved = bundle_requirements(config.host, config.avatar, plugins)
-        assert unserved == ()
+        assert unserved == {}
         local = local_inference(needs, document["requirements"])
         stages = (
             plan_install(document, needs, base="base"),
@@ -497,7 +497,7 @@ def assert_plans_what_start_resolves(config) -> None:
     second = {found["requirement"] for found in requires(config.avatar)}
     resolved = {need.requirement for need in resolve_capabilities(config).needs}
     backends = {*plugins["provider.llm"].values(), *plugins["provider.embedding"].values()}
-    assert unserved == () and resolved <= {*needs, *second} and second <= resolved
+    assert unserved == {} and resolved <= {*needs, *second} and second <= resolved
     assert set(needs) - resolved <= backends
 
 
@@ -607,7 +607,7 @@ def test_what_setup_does_not_install_is_named_by_the_setting_that_selects_it(
     source = ConfigSource(paths.configs.bundles_dir / "rag.yaml", "rag", home=paths.root)
     config = load_application(source, ["tools.rag.plugin=default"])
     _, unserved = bundle_requirements(config.host, config.avatar, plugins)
-    assert unserved == ("tools.rag.plugin: tools.rag 'default'",)
+    assert unserved == {"tools.rag.plugin": "tools.rag 'default'"}
 
 
 BARE = """
@@ -664,7 +664,7 @@ def test_a_bare_base_plans_a_bundle_without_importing_any_plugin(tmp_path: Path)
     found = bare(paths.root, bundle, installed_plugins())
     config = load_application(ConfigSource(bundle, "reference", home=paths.root))
     needs, _ = bundle_requirements(config.host, config.avatar, installed_plugins())
-    assert (found["needs"], found["unserved"], found["plugins"]) == (sorted(needs), [], [])
+    assert (found["needs"], found["unserved"], found["plugins"]) == (sorted(needs), {}, [])
 
 
 def test_a_bare_base_plans_a_task_left_to_the_schemas_defaults(tmp_path: Path) -> None:
@@ -674,7 +674,7 @@ def test_a_bare_base_plans_a_task_left_to_the_schemas_defaults(tmp_path: Path) -
     plugins = installed_plugins()
     del plugins["provider.llm"]["langchain"]
     found = bare(source.home, source.path, plugins)
-    assert "loop.init_config.model: provider.llm 'langchain'" in found["unserved"]
+    assert found["unserved"]["loop.init_config.model"] == "provider.llm 'langchain'"
     assert found["plugins"] == []
 
 
@@ -716,7 +716,7 @@ def test_the_session_transport_is_a_part_its_catalog_offers_and_installs() -> No
     host = HostConfig.model_validate(given({"host.rtc.backend": "relay"})["host"])
     avatar = AvatarConfig.model_validate({"avatar": {"id": "relay"}})
     needs, unserved = bundle_requirements(host, avatar, plugins)
-    assert needs["alpha-avatar-relay"] == "host.rtc.backend" and unserved == ()
+    assert needs["alpha-avatar-relay"] == "host.rtc.backend" and unserved == {}
     assert "alpha-avatar-host[livekit]" not in needs
     with pytest.raises(ValueError, match="'relay'; no installed package declares it"):
         validate_session_config(host.rtc)

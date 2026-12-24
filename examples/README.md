@@ -14,11 +14,9 @@ ENV_FILE=.env.dev alphaavatar dev examples/agent_configs/mm/pipeline_openai_tool
 ```
 
 `defaults` contains YAML anchors only and is removed after aliases are resolved.
-Unknown runtime sections, including the removed `llm` section, are rejected rather
-than silently ignored. Native history is kept whole; the former
-`context.init_config.history_max_*` settings are accepted and ignored.
-Interruption is configured through `router.init_config.turn_taking.interruption`;
-the unused SDK-era `voice.allow_interruptions` setting is removed and rejected.
+Unknown runtime sections and settings are rejected rather than silently ignored.
+Native history is kept whole.
+Interruption is configured through `router.init_config.turn_taking.interruption`.
 
 ## Configuration layout
 

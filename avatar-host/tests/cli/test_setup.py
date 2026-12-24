@@ -215,6 +215,84 @@ def test_setup_needs_a_package_and_a_terminal_or_a_bundle(capsys: pytest.Capture
     assert home_files() == []
 
 
+def _voice(package: environment.Installation, old: str, new: str) -> tuple[str, Path, int]:
+    """Bundle reference's voice profile, ``old`` replaced with ``new``: the file, relative to
+    the home and its path, and the line ``old`` ends on."""
+    file = "configs/profiles/reference/plugins/foundation/voice.yaml"
+    path = Path.home() / ".local/share/alphaavatar" / file
+    text = path.read_text()
+    assert text.count(old) == 1
+    path.write_text(text.replace(old, new))
+    return file, path, text[: text.index(old) + len(old)].count("\n") + 1
+
+
+def test_a_plan_leaves_out_each_setting_this_version_does_not_have(
+    package: environment.Installation, capsys: pytest.CaptureFixture
+) -> None:
+    """As an upgrade's target plans: a setting the schema does not have decides nothing this
+    version installs, so the plan is the one without it, and names it; the file is as written.
+    Setting up refuses it, as every other command does."""
+    nothing = mock.Mock(side_effect=AssertionError("nothing installs"))
+    with setting_up(package, terminal=False, environ={}, install=nothing):
+        init(package, "reference")
+        capsys.readouterr()
+        assert main(["setup", "reference", "--plan"]) == 0
+        planned = json.loads(capsys.readouterr().out)
+        assert planned["left_out"] == []
+
+        file, path, _ = _voice(package, "stt:\n", "stt:\n  model: retired\n")
+        written = path.read_bytes()
+        capsys.readouterr()
+        assert main(["setup", "reference", "--plan"]) == 0
+        found = json.loads(capsys.readouterr().out)
+        assert found["left_out"] == ["voice.stt.model"]
+        assert found["requirements"] == planned["requirements"] and found["id"] == planned["id"]
+        assert path.read_bytes() == written
+
+        assert main(["setup", "reference"]) == 2
+        assert "voice.stt.model" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("fault", ["value", "selection"])
+def test_a_plan_refused_for_the_configuration_names_where_it_is_written(
+    package: environment.Installation, capsys: pytest.CaptureFixture, fault: str
+) -> None:
+    """As an upgrade's target reads it: a value it refuses of a setting it has, or a part this
+    release's setup installs nothing for, leaves what to install unknown, and refuses the plan
+    as the configuration's, each at the file and line it is written in, with the settings this
+    version does not have named too; the files stay as they were."""
+    nothing = mock.Mock(side_effect=AssertionError("nothing installs"))
+    with setting_up(package, terminal=False, environ={}, install=nothing):
+        home = Path.home() / ".local/share/alphaavatar"
+        init(package, "reference")
+        if fault == "value":
+            old, new, key = "plugin: openai_segment", "plugin: [openai_segment]", "stt.plugin"
+            file, path, line = _voice(package, old, new)
+            text = path.read_text()  # A setting it does not have beside: named too.
+            path.write_text(text.replace("stt:\n", "stt:\n  model: retired\n"))
+            section, line, others = "voice", line + 1, ["voice.stt.model"]
+        else:
+            file = "configs/profiles/reference/plugins/perception/character.yaml"
+            path = home / file
+            text = path.read_text()
+            old, key = "plugin: null", "plugin"
+            path.write_text(text.replace(old, "plugin: airi"))
+            line = text[: text.index(old) + len(old)].count("\n") + 1
+            section, others = "character", []
+        before = {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}
+        capsys.readouterr()
+
+        assert main(["setup", "reference", "--plan"]) in (1, 2)
+        error = json.loads(capsys.readouterr().out)["error"]
+        assert error["configuration"] is True
+        located = {o["location"]: o for o in error["origins"]}
+        found = located[f"{section}.{key}"]
+        assert (found["file"], found["key"], found["line"]) == (file, key, line)
+        assert (found["reference"], found["bundles"]) == (f"profiles.{section}", ["reference"])
+        assert [name for name in others if name in located] == others
+        assert {p: p.read_bytes() for p in home.rglob("*") if p.is_file()} == before
+
+
 def test_an_existing_bundle_is_planned_from_its_settings_and_refused_what_none_installs(
     package: environment.Installation, capsys: pytest.CaptureFixture
 ) -> None:

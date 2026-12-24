@@ -13,16 +13,17 @@
 # limitations under the License.
 from __future__ import annotations
 
+import copy
 import json
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from enum import Enum
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from alphaavatar.agents.workspace import WorkspacePaths
 from alphaavatar.host.service.application.host_config import HostConfig
@@ -35,6 +36,8 @@ from .paths import platform_application_root, resolve_application_paths
 from .schemas import ConfigSource
 
 if TYPE_CHECKING:
+    from pydantic_core import ErrorDetails
+
     from alphaavatar.agents.configs import AvatarConfig
 
     from .schemas import Settings
@@ -60,12 +63,108 @@ def _snapshot_scalar(value: Any) -> Any:
     raise ValueError("Application configuration contains a non-serializable value")
 
 
+def _refusal(title: str, items: Sequence[ErrorDetails]) -> ValidationError:
+    """One validation error refusing each of ``items``, as their own errors said them."""
+    from pydantic_core import PydanticCustomError
+
+    return ValidationError.from_exception_data(
+        title,
+        [
+            {
+                # The rendered message as context: braces in it are not a template.
+                "type": PydanticCustomError(item["type"], "{message}", {"message": item["msg"]}),
+                "loc": item["loc"],
+                "input": item["input"],
+            }
+            for item in items
+        ],
+    )
+
+
+def _located(error: ValidationError, *prefix: str) -> ValidationError:
+    """``error`` with each failure located under ``prefix``, where the configuration holds it."""
+    items = error.errors(include_url=False)
+    return _refusal(error.title, [item | {"loc": (*prefix, *item["loc"])} for item in items])
+
+
+def _left_out(data: Any, location: tuple[str | int, ...]) -> bool:
+    """The setting at ``location`` taken out of ``data``; False when ``data`` holds none there."""
+    *parents, key = location
+    for parent in parents:
+        try:
+            data = data[parent]
+        except (KeyError, IndexError, TypeError):
+            return False
+    if not isinstance(data, dict) or key not in data:
+        return False
+    del data[key]
+    return True
+
+
+def _leaving_out[Validated](
+    validate: Callable[[dict[str, Any]], Validated],
+    data: dict[str, Any],
+    unknown: list[ErrorDetails],
+) -> Validated:
+    """``validate`` of ``data`` with each setting this version does not have left out of a copy,
+    its refusal kept in ``unknown``: such a setting decides nothing this version does, so what
+    it plans from the rest is what it plans once that setting is repaired. A refusal of
+    anything else fails, naming those kept too; the settings validated later (a plugin's own,
+    once its section is) are reached the same way."""
+    data = copy.deepcopy(data)
+    while True:
+        try:
+            return validate(copy.deepcopy(data))
+        except ValidationError as error:
+            items = error.errors(include_url=False)
+            if not all(i["type"] == "extra_forbidden" and _left_out(data, i["loc"]) for i in items):
+                if unknown:
+                    raise _refusal(error.title, [*unknown, *items]) from None
+                raise
+            unknown += items
+
+
+def _strictly[Validated](
+    validate: Callable[[dict[str, Any]], Validated], data: dict[str, Any]
+) -> Validated:
+    """``validate`` of ``data``, each setting this version does not have refused, all of them at
+    once: loading goes on without each (``_leaving_out``), so the settings read later, a part's
+    own, are checked too, and one refusal names them all, with any value refused on the way.
+    Another failure met on the way (a package missing, say) gives way to them: the
+    configuration's own problems first."""
+    unknown: list[ErrorDetails] = []
+    try:
+        validated = _leaving_out(validate, data, unknown)
+    except ValidationError:
+        raise
+    except Exception:
+        if unknown:
+            raise _refusal("AvatarConfig", unknown) from None
+        raise
+    if unknown:
+        raise _refusal("AvatarConfig", unknown)
+    return validated
+
+
+def _host(data: Any, *, session: bool) -> HostConfig:
+    """The Host settings, validated, failing under ``host``; with ``session``, the selected
+    session backend's own settings too, failing under ``host.rtc.init_config``."""
+    try:
+        host = HostConfig.model_validate(data)
+    except ValidationError as error:
+        raise _located(error, "host") from None
+    if session:
+        try:
+            validate_session_config(host.rtc)
+        except ValidationError as error:
+            raise _located(error, "host", "rtc", "init_config") from None
+    return host
+
+
 def _avatar(data: dict[str, Any], *, snapshot: bool = False) -> AvatarConfig:
     """The Avatar settings, validated; a variable they read that holds no value, such as an MCP
     server's ``<NAME>``, named at the setting that reads it (``MissingVariables``). From a
     launch ``snapshot``, what the first validation read from the environment is kept."""
-    from pydantic import ValidationError
-
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.utils.env_utils import SNAPSHOT
 
@@ -109,8 +208,7 @@ def _validate(
         paths = ApplicationPaths.from_root(paths.root, cache_root=application["cache_root"])
 
     # HostConfig
-    host = HostConfig.model_validate(avatar_data.pop("host", {}))
-    validate_session_config(host.rtc)
+    host = _host(avatar_data.pop("host", {}), session=True)
 
     # AvatarConfig
     avatar = _avatar(avatar_data, snapshot=snapshot)
@@ -292,15 +390,21 @@ def load_selections(
     source: str | Path | ConfigSource,
     overrides: Sequence[str] = (),
     settings: Settings | None = None,
+    *,
+    unknown: list[ErrorDetails] | None = None,
 ) -> tuple[HostConfig, AvatarConfig]:
     """A configuration's Host and Avatar settings, validated without resolving its plugins:
     what setup plans a bundle's packages from before any of them is installed. With the
     ``settings`` loading read, the credentials it names are filled as ``load_application``
-    fills them."""
+    fills them; each setting this version does not have refused, all at once, or with
+    ``unknown`` left out, as ``load_application`` has them."""
     data, _ = _composed(source, overrides, settings)
     data.pop("application", None)
-    host = HostConfig.model_validate(data.pop("host", {}))
-    return host, _avatar(data)
+
+    def validate(data: dict[str, Any]) -> tuple[HostConfig, AvatarConfig]:
+        return _host(data.pop("host", {}), session=False), _avatar(data)
+
+    return _strictly(validate, data) if unknown is None else _leaving_out(validate, data, unknown)
 
 
 def load_application(
@@ -309,9 +413,14 @@ def load_application(
     settings: Settings | None = None,
     *,
     files: dict[Path, bytes] | None = None,
+    unknown: list[ErrorDetails] | None = None,
 ) -> ApplicationConfig:
     """Load a file, composing the profiles it references; overrides apply to the result.
     ``files`` keeps each file read, its bytes as read: what this configuration was loaded from.
+    Each setting this version does not have is refused, all of them at once, a part's own too
+    (``_strictly``). With ``unknown``, each is left out of what is validated instead, its
+    refusal kept there (``_leaving_out``): what an upgrade plans and checks an installation
+    from, the files as written; a refusal of anything else still fails.
 
     ``profiles.<section>=<name>`` overrides choose references; every other override applies
     after composition, as to a single file. With the ``settings`` ``load_environment`` read,
@@ -322,7 +431,14 @@ def load_application(
     data, paths = _composed(source, overrides, settings, files)
     if not isinstance(source, ConfigSource):
         source = ConfigSource(Path(source).expanduser().absolute())
-    config = validate_application(data, paths=paths, source=source)
+
+    def validate(data: dict[str, Any]) -> ApplicationConfig:
+        return validate_application(data, paths=paths, source=source)
+
+    if unknown is None:
+        config = _strictly(validate, data)
+    else:
+        config = _leaving_out(validate, data, unknown)
 
     raw_avatar = _mapping(data.get("avatar", {}))
     if raw_avatar.get("workspace_root") is None:

@@ -7,7 +7,7 @@ ENV_FILE=.env.dev alphaavatar config check examples/agent_configs/mm/pipeline_op
 ENV_FILE=.env.dev alphaavatar dev examples/agent_configs/mm/pipeline_openai_tools.yaml
 ```
 
-`defaults` 只包含 YAML 锚点，在别名解析之后被删除。未知的运行时部分（包括已移除的 `llm` 部分）会被拒绝，而不是被静默忽略。原生历史完整保留；以前的 `context.init_config.history_max_*` 设置仍被接受，但会被忽略。打断通过 `router.init_config.turn_taking.interruption` 配置；SDK 时代未使用的 `voice.allow_interruptions` 设置已移除，并会被拒绝。
+`defaults` 只包含 YAML 锚点，在别名解析之后被删除。未知的运行时部分和设置会被拒绝，而不是被静默忽略。原生历史完整保留。打断通过 `router.init_config.turn_taking.interruption` 配置。
 
 ## 配置布局
 

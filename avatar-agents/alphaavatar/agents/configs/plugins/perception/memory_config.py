@@ -13,7 +13,7 @@
 # limitations under the License.
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from alphaavatar.agents.configs.setup_marks import SELECTS
 from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
@@ -32,6 +32,8 @@ class MemoryStoreConfig(VectorStoreConfig):
 
 class MemoryConfig(BaseModel):
     """Configuration for the Memory plugin used in the agent."""
+
+    model_config = ConfigDict(extra="forbid")
 
     plugin: str = Field(
         default="default",

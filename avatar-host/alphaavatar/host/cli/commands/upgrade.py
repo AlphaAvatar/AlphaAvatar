@@ -19,7 +19,13 @@ handed to the target's own command (``--continue``): when setup made the environ
 runs, it plans the default bundle's environment, installs it beside the current one and checks
 it, then switches current once. The default bundle and its credentials are read under the
 installation's lock, by the target. A failure or signal before that leaves what a person uses
-as it was, and says what current runs on stderr. ``--recover`` is the target's command
+as it was, and says what current runs on stderr. The configuration is never written: once the
+target is installed and checked, it checks every bundle, and one it refuses stops nothing, the
+upgrade ending with its configuration to repair, each setting at fault named in the file it is
+written in. A configuration from which the target cannot tell what to install (a value it
+refuses of a setting it has, a selection it does not provide) leaves it all as it was, the
+target ready: the upgrade is pending until it is repaired and the same command runs again.
+``--recover`` is the target's command
 recovering a transaction its executor left, for an installer that holds the lock. Nothing here
 starts a session, runner or model, nor writes to the application home; ``alphaavatar cleanup``
 removes what the previous build leaves.
@@ -132,6 +138,54 @@ def _check(args: argparse.Namespace, installation, out: Report) -> int:
     return 0
 
 
+def _refusal(report: Report, error: dict[str, Any], version: str, indent: int) -> None:
+    """A configuration a build refuses as written: each setting at fault in the file it is
+    written in; where nothing told which, its diagnostic as the check said it."""
+    if error.get("origins"):
+        report.repairs(error["origins"], version=version, indent=indent)
+    else:
+        report.verbatim(error["diagnostic"], indent=indent)
+
+
+def _template(report: Report, target: str, command: str, bundle: str, indent: int) -> None:
+    """The target's own command writing each section as it takes it, into an empty
+    application home: the template to repair a configuration by."""
+    report.wrapped(
+        f"How AlphaAvatar {target} writes each section, by its own command into an empty "
+        "application home, this one left as it is; a part whose packages are not installed "
+        "has its own settings (init_config) left empty there:",
+        indent=indent,
+    )
+    report.command(
+        f'ALPHAAVATAR_HOME="$(mktemp -d)" {command} config init {bundle} --avatar-id {bundle}'
+    )
+
+
+def _pending(report: Report, error: dict[str, Any], installation, handover) -> None:
+    """Why the upgrade waits, under its status: the default bundle's configuration, from
+    which the target cannot tell what to install, its files in the application home; then the
+    next run, and the target's template."""
+    bundle, target = error.get("bundle"), handover.target
+    base = installation.prefix / "versions" / target
+    named = f"bundle {bundle}'s configuration" if bundle else "the configuration"
+    report.wrapped(
+        f"AlphaAvatar {target} is ready, in {home_relative(base)}, but cannot tell what to "
+        f"install from {named}, its files in {home_relative(handover.home)}:",
+        indent=STATUS,
+    )
+    report.write()
+    _refusal(report, error, f"AlphaAvatar {target}", STATUS)
+    report.write()
+    report.wrapped(
+        "Repair it, then run the same install or upgrade command again: it plans from the "
+        "configuration again before anything changes, and each part's own settings, read once "
+        "its packages are installed, may then name more.",
+        indent=STATUS,
+    )
+    command = shlex.quote(str(base / "bin" / "alphaavatar"))
+    _template(report, target, command, bundle or "settings", STATUS)
+
+
 def _apart(out: Report, started: int) -> None:
     """A blank line after what the steps printed, before the result on stderr."""
     if out.lines > started:
@@ -224,11 +278,18 @@ def _upgrade(args: argparse.Namespace) -> int:
         return 0
 
     out.write()
-    out.status(ReportStatus.OK, f"Upgraded to AlphaAvatar {result.current}")
+    if result.repair:
+        out.status(
+            ReportStatus.WARN, f"Updated to AlphaAvatar {result.current}; configuration to repair"
+        )
+    else:
+        out.status(ReportStatus.OK, f"Upgraded to AlphaAvatar {result.current}")
     bundle = result.bundle
     facts = {"Previous": result.previous, "Current": home_relative(result.path)}
     if bundle is not None:
         facts["Bundle"] = bundle
+    if result.repair:
+        facts["Repair"] = ", ".join(result.repair)
     column = out.column(list(facts))
     for key, value in facts.items():
         out.row(key, value, indent=STATUS, column=column)
@@ -237,7 +298,15 @@ def _upgrade(args: argparse.Namespace) -> int:
     removed = "them" if bundle is not None else "it"
     out.note(f"The previous {kept} until `alphaavatar cleanup` removes {removed}.", indent=STATUS)
 
+    if result.repair:
+        out.note(
+            "AlphaAvatar is updated; the bundles to repair do not start until their "
+            "configuration is: repair what is named above, then check each again.",
+            indent=STATUS,
+        )
     out.heading("Next")
+    for name in result.repair:
+        out.command(f"alphaavatar config check {name}")
     out.command(f"alphaavatar doctor {bundle}" if bundle is not None else "alphaavatar setup")
     out.write()
     return 0
@@ -250,14 +319,15 @@ def carried_out(installation, descriptor: int) -> int:
     the transaction made goes, this build's base last."""
     from alphaavatar.host.configs import application_paths, format_failure
     from alphaavatar.host.configs.credentials import load_env_file
-    from alphaavatar.host.tools.setup.environment import SetupError
+    from alphaavatar.host.tools.setup.environment import ConfigurationRefused, SetupError
     from alphaavatar.host.tools.setup.plan import PlanError
     from alphaavatar.host.tools.upgrade.executor import carry_out, finish
-    from alphaavatar.host.tools.upgrade.handover import MEMBER, received
+    from alphaavatar.host.tools.upgrade.handover import MEMBER, PENDING, received
     from alphaavatar.host.tools.upgrade.schemas import Handover
 
     out, errors = Report(), Report(sys.stderr)
     handover = None
+    repairs: list[tuple[str, dict[str, Any]]] = []  # The bundles refused once installed.
 
     def step(number: int, name: str, summary: str | None) -> None:
         if summary is None:
@@ -274,7 +344,7 @@ def carried_out(installation, descriptor: int) -> int:
         source = handover.source if handover is not None else None
         errors.status(status, f"{label}; {_outcome(installation, source)}")
 
-    succeeded = False
+    succeeded = ready = False
     try:
         handover = Handover.read(received(descriptor))
         # Each process this one starts is the transaction's: nothing of it is removed while
@@ -289,10 +359,27 @@ def carried_out(installation, descriptor: int) -> int:
             file=file,
             step=step,
             progress=progress,
+            repair=lambda bundle, error: repairs.append((bundle, error)),
         )
         handover.result.write_text(json.dumps(result.document()), encoding="utf-8")
         succeeded = True
+        if repairs:  # Switched: theirs to repair before they run, the installer says.
+            out.write()
+            out.heading("Configuration to repair")
+            for bundle, error in repairs:
+                out.group(f"Bundle {bundle}", indent=2)
+                _refusal(out, error, f"AlphaAvatar {handover.target}", 4)
+            out.write()
+            _template(out, handover.target, "alphaavatar", repairs[0][0], 2)
+            out.write()
         return 0
+    except ConfigurationRefused as refused:
+        # Nothing changed, and this build stays ready for the next run.
+        ready = True
+        failed("Upgrade pending", ReportStatus.WARN)
+        _pending(errors, refused.described, installation, handover)
+        errors.write()
+        return PENDING
     except (KeyboardInterrupt, SystemExit) as stop:
         stopped = "Interrupted" if isinstance(stop, KeyboardInterrupt) else "Stopped"
         failed(stopped, ReportStatus.WARN)
@@ -311,10 +398,11 @@ def carried_out(installation, descriptor: int) -> int:
         errors.write()
         return 2
     finally:
-        # The last step of a run that did not switch, however it ended: what it made goes.
+        # The last step of a run that did not switch, however it ended: what it made goes,
+        # this build's base but when it is ready for the next run.
         if handover is not None and not succeeded:
             try:
-                finish(installation, handover.transaction)
+                finish(installation, handover.transaction, ready=ready)
             except (OSError, SetupError, KeyboardInterrupt, SystemExit) as error:
                 why = str(error) or type(error).__name__
                 errors.verbatim(

@@ -22,8 +22,11 @@ target's command with the lock's descriptor inherited and the handover document 
 it wrote and closed: JSON (``Handover``, ``Recovery``), with no credential in it, nothing of it
 in argv. The target's executor plans, installs, checks and switches with its own code; the
 installer waits, passes a signal it alone was sent to the executor, and once it has ended says
-what its result file holds. A build declares the revision of this contract in its manifest
-(``handover``); an installer refuses a target that declares none, or another than its own.
+what its result file holds (``Upgraded``, with the bundles whose configuration is to repair).
+An executor that ends with ``PENDING`` changed nothing: it cannot tell what to install from the
+configuration until that is repaired, and the target's base stays for the next run. A build
+declares the revision of this contract in its manifest (``handover``); an installer refuses a
+target that declares none, or another than its own.
 
     <prefix>/.upgrades/<transaction>.json
 
@@ -60,7 +63,8 @@ from .schemas import Recovery, Transaction
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-HANDOVER = 1  # This contract's revision: what a manifest's ``handover`` declares.
+HANDOVER = 2  # This contract's revision: what a manifest's ``handover`` declares.
+PENDING = 3  # The executor's exit status when what to install waits for the configuration.
 TRANSACTIONS = ".upgrades"  # <prefix>/.upgrades/<transaction>.json
 MEMBER = "ALPHAAVATAR_UPGRADE_TRANSACTION"  # Held by each process an executor starts.
 _TRANSACTION = re.compile(r"[0-9a-f]{32}")

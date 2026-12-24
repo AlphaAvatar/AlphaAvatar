@@ -19,8 +19,13 @@ The request is JSON on stdin; the answer is JSON on stdout. Given a new bundle (
 ``avatar_id`` and ``given``, the settings chosen by section), it answers its profiles as they
 are written there, the capabilities it can switch, what the runners its settings start
 require, the models its settings choose with the providers each can take, and the credentials
-its parts read; given an existing bundle (``bundle``), the same but its texts. Nothing starts, connects or downloads. A
-failure answers ``{"error": {"diagnostic": ...}}``, exit 1.
+its parts read; given an existing bundle (``bundle``), the same but its texts. Nothing starts,
+connects or downloads. With ``left_out``, an existing bundle is read as an upgrade plans it:
+each setting this version does not have left out, and named (``left_out`` in the answer);
+with ``installed`` too, everything its settings select must be installed, and the answer
+counts the inference runners they plan (``runners``), as config check does. A failure answers
+``{"error": ...}`` as ``describe_error`` describes it, for an existing bundle with where its
+settings at fault are written; exit 1.
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ if TYPE_CHECKING:
 
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
+    from alphaavatar.host.configs import ConfigSource
     from alphaavatar.host.configs.application_config import ApplicationConfig
 
 
@@ -259,24 +265,49 @@ def needs(config: ApplicationConfig) -> list[dict[str, Any]]:
     ]
 
 
-def describe(request: dict[str, Any]) -> dict[str, Any]:
-    from alphaavatar.host.configs import ConfigSource, load_application
+def _source(request: dict[str, Any]) -> ConfigSource | None:
+    """The existing bundle a request names, in its home; None for a new one."""
+    from alphaavatar.host.configs import ConfigSource
     from alphaavatar.host.configs.bundles import bundle_path
-    from alphaavatar.host.configs.loader import validate_application
-    from alphaavatar.host.configs.template import bundle_settings, render_bundle
     from alphaavatar.host.workspace import ApplicationPaths
 
+    if "bundle" not in request:
+        return None
     home = Path(request["home"])
-    if "bundle" in request:
-        path = bundle_path(ApplicationPaths.from_root(home), request["bundle"])
-        config = load_application(ConfigSource(path, request["bundle"], home=home))
+    path = bundle_path(ApplicationPaths.from_root(home), request["bundle"])
+    return ConfigSource(path, request["bundle"], home=home)
+
+
+def describe(request: dict[str, Any], source: ConfigSource | None = None) -> dict[str, Any]:
+    """The answer to ``request``; an existing bundle's from ``source``, its file in its home."""
+    from alphaavatar.host.configs import (
+        check_application_paths,
+        check_capabilities,
+        describe_summary,
+        load_application,
+    )
+    from alphaavatar.host.configs.loader import validate_application
+    from alphaavatar.host.configs.problems import path
+    from alphaavatar.host.configs.template import bundle_settings, render_bundle
+
+    home = Path(request["home"])
+    if source is not None or (source := _source(request)) is not None:
+        unknown: list | None = [] if request.get("left_out") else None
+        config = load_application(source, unknown=unknown)
         avatar = config.avatar
-        return {
+        answer: dict[str, Any] = {
             "switches": switches(avatar),
             "requires": requires(avatar),
             "models": models(avatar),
             "needs": needs(config),
         }
+        if unknown is not None:
+            answer["left_out"] = [path(*item["loc"]) for item in unknown]
+            if request.get("installed"):
+                check_application_paths(config)
+                check_capabilities(config)
+                answer["runners"] = len(describe_summary(config, source)["inference"])
+        return answer
 
     name, avatar_id, given = request["name"], request["avatar_id"], request.get("given") or {}
     texts = render_bundle(name, avatar_id, given)
@@ -293,12 +324,15 @@ def describe(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> int:
-    from alphaavatar.host.configs import format_failure
+    from alphaavatar.host.configs import describe_error
 
+    source = None
     try:
-        print(json.dumps(describe(json.load(sys.stdin))))
+        request = json.load(sys.stdin)
+        source = _source(request)
+        print(json.dumps(describe(request, source)))
     except Exception as error:
-        print(json.dumps({"error": {"diagnostic": format_failure(error)}}))
+        print(json.dumps({"error": describe_error(error, source)}))
         return 1
     return 0
 

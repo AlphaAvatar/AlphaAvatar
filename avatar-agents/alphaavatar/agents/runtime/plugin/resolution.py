@@ -167,8 +167,8 @@ def resolve_plugins(config: AvatarConfig) -> PluginSelection:
     """Resolve each selected plugin, then the inference runners those plugins use: the one
     resolution loading, config check, Doctor and start all plan with.
 
-    Each resolved plugin's settings are validated with its own schema, failing located under
-    its section (``loop.init_config.model``), and the provider implementations resolve too:
+    Each resolved plugin's settings are validated with its own schema first, failing located
+    under its section (``loop.init_config.model``), and the provider implementations resolve too:
     each ProviderTaskConfig in the settings outside a part switched off, and each a planned
     runner names (``InferenceRunner.PROVIDERS``), those of their own runners in turn; their
     runners are planned with the rest.
@@ -201,8 +201,10 @@ def resolve_plugins(config: AvatarConfig) -> PluginSelection:
     for location, (module, name) in list(selection.selected.items()):
         resolve(location, module, name)
 
-    plan(dict(selection.plugins))
+    # Each plugin's settings are validated, located under its section, before its runners are
+    # planned: a plugin reads its own settings to plan them.
     tasks = _provider_tasks(config, selection)
+    plan(dict(selection.plugins))
     named: set[str] = set()
     while True:
         # The providers each planned runner names, each at a setting of its own; and theirs in

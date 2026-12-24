@@ -31,8 +31,6 @@ context:
 
 历史在整个会话期间保留完整的用户消息，保持 ContextBuilder 最初构建时的样子，包括其媒体的顺序和捕获的内容。捕获之后，管理器使用 ContextCompressor 在发出的请求中，把历史图像载荷在原位置替换为 `<image_not_replayed />`。当前 Turn 携带其完整的用户消息和自己的运行时上下文。
 
-仍设置 `history_max_turns`、`history_max_items` 或 `history_max_bytes` 的 profile 可以正常加载，这些值会被忽略。
-
 StateRuntime.global_behavior_rules 可能来自客户端元数据。它作为参考／偏好被捕获，不会提升为应用的系统指令。绑定 Memory／Persona 来源不会转移其所有权。
 
 ## 生命周期

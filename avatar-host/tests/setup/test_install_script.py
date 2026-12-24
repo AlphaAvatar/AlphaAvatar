@@ -40,6 +40,8 @@ from pathlib import Path
 
 import pytest
 
+from alphaavatar.host.tools.upgrade.handover import HANDOVER
+
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "packaging/linux/install.sh"
 ID, OTHER = "9.9.9-test", "9.9.9-other"
@@ -113,6 +115,8 @@ def layout(tmp_path: Path):
             input=piped,
             capture_output=True,
             text=True,
+            # Bash quotes a script cut short as it reads it: an end of file can show as 0xff.
+            errors="replace",
             timeout=120,
             env=env | (extra or {}),
             cwd="/",
@@ -1753,7 +1757,13 @@ def test_over_another_builds_setup_environment_the_packages_executor_upgrades_it
     assert list(dict.fromkeys(shown)) == steps, done.stdout
     assert logged(log) == [
         [action, second.id, previous]
-        for action in ("continue", "plan:avatar", "describe:avatar", "check:avatar")
+        for action in (
+            "continue",
+            "plan:avatar",
+            "describe:avatar",
+            "installed:avatar",
+            "check:avatar",
+        )
     ]
     now = os.readlink(prefix / "current")
     assert now.startswith("envs/") and now != previous
@@ -1783,7 +1793,51 @@ def test_a_handover_that_fails_leaves_current_and_removes_the_base_unpacked_for_
     assert sorted(prefix.rglob("*")) == before
 
 
-@pytest.mark.parametrize("declared", [None, 2], ids=["none", "another"])
+def test_a_handover_that_switches_names_each_bundle_to_repair(set_up, tmp_path: Path) -> None:
+    """B installed and checked, its config check refuses every bundle's configuration: install.sh
+    ends as its executor does, B current, and names each bundle once, to repair."""
+    from upgrade_samples import VERSION
+
+    installation, first, second, log, run, _ = set_up
+    bundles = tmp_path / "home/.local/share/alphaavatar/configs/bundles"
+    bundles.mkdir(parents=True)
+    for name in ("avatar", "second"):
+        (bundles / f"{name}.yaml").write_text(f"avatar: {{id: {name}}}\n")
+    done = run(second.package, UPGRADE_CHECK="repair")
+    assert done.returncode == 0, done.stderr
+    said = done.stdout + done.stderr
+    assert f"WARN  AlphaAvatar {VERSION} installed; configuration to repair\n" in said, said
+    assert "      Repair       avatar, second\n" in said, said
+    assert os.readlink(installation.prefix / "current").startswith("envs/")
+
+
+def test_a_handover_waiting_for_the_configuration_keeps_the_target_ready(set_up) -> None:
+    """B cannot tell what to install from the default bundle's configuration: install.sh ends as
+    its executor does, pending, with current as it was and B's base kept, ready; run again once
+    the configuration is repaired, it takes that base up and upgrades."""
+    from alphaavatar.host.tools.upgrade.handover import PENDING
+
+    installation, first, second, log, run, _ = set_up
+    prefix = installation.prefix
+    previous, before = os.readlink(prefix / "current"), sorted(prefix.rglob("*"))
+    waiting = run(second.package, UPGRADE_DESCRIBE="repair")
+    assert waiting.returncode == PENDING, waiting.stderr
+    said = [line for line in waiting.stderr.splitlines() if line.strip()]
+    assert said[0] == f"WARN  Upgrade pending; AlphaAvatar {first.id} stays current", said
+    target = prefix / "versions" / second.id
+    assert os.readlink(prefix / "current") == previous and target.is_dir()
+    assert [path for path in sorted(prefix.rglob("*")) if not path.is_relative_to(target)] == [
+        path for path in before if not path.is_relative_to(target)
+    ]
+
+    ready = target.stat().st_ino
+    done = run(second.package)
+    assert done.returncode == 0, done.stderr
+    assert "already installed" in done.stdout and target.stat().st_ino == ready
+    assert os.readlink(prefix / "current").startswith("envs/")
+
+
+@pytest.mark.parametrize("declared", [None, HANDOVER + 1], ids=["none", "another"])
 def test_a_package_taking_no_handover_of_this_revision_leaves_the_environment(
     set_up, tmp_path: Path, declared: int | None
 ) -> None:
@@ -1806,10 +1860,13 @@ def test_a_package_taking_no_handover_of_this_revision_leaves_the_environment(
 
 
 def test_install_sh_hands_over_by_the_revision_the_executor_takes() -> None:
-    from alphaavatar.host.tools.upgrade.handover import HANDOVER
+    from alphaavatar.host.tools.upgrade.handover import PENDING
 
-    declared = re.search(r"^HANDOVER=(\d+)", SCRIPT.read_text(), re.MULTILINE)
+    text = SCRIPT.read_text()
+    declared = re.search(r"^HANDOVER=(\d+)", text, re.MULTILINE)
+    pending = re.search(r"^PENDING=(\d+)", text, re.MULTILINE)
     assert declared is not None and int(declared[1]) == HANDOVER
+    assert pending is not None and int(pending[1]) == PENDING
 
 
 @pytest.mark.parametrize("whom", ["group", "installer-term", "installer-kill"])
@@ -1880,7 +1937,7 @@ def test_install_sh_has_an_unfinished_upgrade_recovered_before_anything_else(set
     (prefix / "versions/.unpacking").rmdir()
     (prefix / ".upgrades").mkdir()
     record = {
-        "revision": 1,
+        "revision": HANDOVER,
         "id": "2" * 32,
         "source": first.id,
         "target": second.id,

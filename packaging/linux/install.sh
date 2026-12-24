@@ -48,7 +48,9 @@ RELEASES="https://github.com/AlphaAvatar/AlphaAvatar/releases/download"
 LATEST="https://github.com/AlphaAvatar/AlphaAvatar/releases/latest/download"
 MANIFEST="alphaavatar-linux-x86_64.manifest.json"  # Beside a release's package (build.sh).
 VERSION='^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
-HANDOVER=1  # The revision of the upgrade handover this script hands over by (handover.py's).
+HANDOVER=2  # The revision of the upgrade handover this script hands over by (handover.py's).
+# Its executor's exit status when what to install waits for the configuration (handover.py's).
+PENDING=3
 
 # Reported as the Python CLI reports (host/cli/render.py): a title, numbered steps, a status
 # with the facts below it, then what to do next. Colors decorate a terminal only, as there:
@@ -496,7 +498,7 @@ if [[ "$(readlink "$entry" || true)" != "$link" ]]; then
   [[ -n "$made_entry" ]] \
     || die "$entry appeared meanwhile and runs $(readlink "$entry" || echo something else); choose another --bin-dir"
 fi
-switch="versions/$id" path_step=4 bundle=""
+switch="versions/$id" path_step=4 bundle="" repair=""
 if [[ -n "$handover" ]]; then
   # The upgrade is this package's executor's from here on: it switches current, or leaves it
   # as it is. The base this run unpacked is its transaction's once recorded; until then, and
@@ -552,11 +554,19 @@ print(json.dumps({
   fi
   if [[ "$code" -ne 0 ]]; then
     reported=1  # The executor said why.
+    # Pending, what to install waiting for the configuration: the target stays, ready.
+    [[ "$code" -ne "$PENDING" ]] || fresh=""
     exit "$code"
   fi
   switch="$(readlink "$prefix/current")" path_step=6
   pattern='"bundle": *"([^"]*)"'
   [[ "$(< "$stage/result.json")" =~ $pattern ]] && bundle="${BASH_REMATCH[1]}"
+  # The bundles whose configuration it refuses: names, as the executor listed them above.
+  pattern='"repair": *\[([^]]*)\]'
+  if [[ "$(< "$stage/result.json")" =~ $pattern ]]; then
+    repair="${BASH_REMATCH[1]//[\" ]/}"
+    repair="${repair//,/, }"
+  fi
 else
   # A setup environment over this very version stays current: its capabilities remain.
   [[ "$source" != "$id" ]] || switch="$previous"
@@ -693,11 +703,16 @@ fi
 step "$path_step" PATH "${told[@]}"
 
 echo
-status OK "AlphaAvatar $package_version installed"
+if [[ -n "$repair" ]]; then
+  status WARN "AlphaAvatar $package_version installed; configuration to repair"
+else
+  status OK "AlphaAvatar $package_version installed"
+fi
 row Build "$id"
 row Command "$(shown_path "$entry")"
 row Current "$(shown_path "$prefix/current") -> $switch"
 [[ -z "$bundle" ]] || row Bundle "$bundle"
+[[ -z "$repair" ]] || row Repair "$repair"
 [[ -z "$path_failed" ]] || status WARN "PATH: a startup file is not configured; add it yourself"
 
 # A first setup, offered in a terminal and run on that terminal, its input included: piped to

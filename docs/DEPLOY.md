@@ -191,7 +191,10 @@ target from the bundle's settings, checks them, and switches `current` once; a f
 the installation as it was. The target's own code carries out the upgrade once its package is
 checked ([handover](cli/upgrade.md#the-handover)); running the target's `install.sh` over a
 setup environment hands it over the same way, never leaving the bundle's capabilities for a
-new setup. The previous version
+new setup. The configuration is never rewritten: the program is updated first, and each setting
+the target refuses is named in its file, to repair; only a configuration from which the target
+cannot tell what to install keeps the upgrade pending, until it is repaired and the same command
+runs again ([refused](cli/upgrade.md#a-configuration-the-target-refuses)). The previous version
 and environment stay; with the service still stopped, [`alphaavatar cleanup`](cli/cleanup.md)
 removes them, `--dry-run` first to see what goes and what stays.
 

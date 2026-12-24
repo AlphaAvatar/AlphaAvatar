@@ -15,9 +15,11 @@
 
 `config check`, Doctor, setup and `start` describe such a failure through here: each setting at
 fault by its path, the variable or package it needs, why, and what fixes it, with the command
-for the bundle it came from; a file gets no command setup cannot run. Only fixed text, setting
-paths and validated names are shown, never a value as written, a validation message or an
-exception's own text: any of them may hold a credential.
+for the bundle it came from; a file gets no command setup cannot run. A failure of the
+configuration as written, not of what is installed, is located in the file each setting was
+read from (``origins``). Only fixed text, setting paths and validated names are shown, never a
+value as written, a validation message or an exception's own text: any of them may hold a
+credential.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from .bundles import ConfigReferenceError, format_failure
 from .schemas import Problem
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
     from .schemas import ConfigSource
 
@@ -227,11 +229,61 @@ def next_step(error: BaseException, source: ConfigSource | None = None) -> str:
     return "Fix the reported field or reference, then check again"
 
 
-def describe_error(error: BaseException, source: ConfigSource | None = None) -> dict[str, Any]:
+def _wrong(kind: str) -> str:
+    """What a validation failure of ``kind`` says of its setting, in fixed text: the current
+    schema's verdict, never where else it might belong."""
+    if kind == "extra_forbidden":
+        return "is not a setting of this version"
+    if kind == "missing":
+        return "is required and not set"
+    if kind.endswith(("_type", "_parsing")):
+        return "is not of the type it takes"
+    if kind in ("literal_error", "enum"):
+        return "is not one of the values it takes"
+    if kind.startswith(("greater_than", "less_than", "too_short", "too_long", "multiple_of")):
+        return "is out of the range it takes"
+    if kind == "string_pattern_mismatch":
+        return "does not have the form it takes"
+    return "is not accepted by its check"
+
+
+def configuration_at_fault(error: BaseException) -> bool:
+    """Whether a failure is the configuration's as written, which its owner repairs: a setting,
+    a reference, a variable it reads or a selection; not a package missing from what is
+    installed."""
+    from pydantic import ValidationError
+
+    from .capabilities import MissingCapabilities
+
+    return isinstance(error, ValidationError | ConfigReferenceError) and not isinstance(
+        error, MissingCapabilities
+    )
+
+
+def failures(error: BaseException) -> list[tuple[str, str]]:
+    """Each setting a failure names, with what is wrong with it, in fixed text: every one, as
+    the diagnostic's bounded list of fields is not."""
+    from pydantic import ValidationError
+
+    if isinstance(error, ConfigProblems):
+        return [(item.location, item.problem) for item in error.items]
+    if not isinstance(error, ValidationError):
+        return []
+    rows = error.errors(include_url=False, include_context=False, include_input=False)
+    return [(path(*row["loc"]), _wrong(row["type"])) for row in rows]
+
+
+def describe_error(
+    error: BaseException, source: ConfigSource | None = None, overrides: Sequence[str] = ()
+) -> dict[str, Any]:
     """Structured failure metadata: the type, the settings at fault, the bounded diagnostic and
-    the next step; each problem with its parts, for a tool to show as it likes."""
+    the next step; each problem with its parts, for a tool to show as it likes. Whether the
+    configuration as written is at fault, and then, for one read from ``source`` (with
+    ``overrides``), the file each setting at fault was read from (``origins``)."""
     from alphaavatar.core.log import error_fields
     from alphaavatar.core.log.records import Redactor
+
+    from .origins import locate
 
     items = error.items if isinstance(error, ConfigProblems) else ()
     redact = Redactor()  # As the diagnostic text: environment secrets never pass.
@@ -240,10 +292,17 @@ def describe_error(error: BaseException, source: ConfigSource | None = None) -> 
         for item in items
     ]
     fields = [problem["location"] for problem in problems] or list(error_fields(error))
+    configuration = configuration_at_fault(error)
+    found = locate(source, failures(error), overrides) if configuration and source else ()
     return {
         "type": type(error).__name__,
         "fields": fields,
         "diagnostic": format_failure(error),
         "problems": problems,
         "action": redact(next_step(error, source), limit=None),  # It may name the bundle.
+        "configuration": configuration,
+        "origins": [
+            {k: redact(v, limit=None) if isinstance(v, str) else v for k, v in asdict(o).items()}
+            for o in found
+        ],
     }

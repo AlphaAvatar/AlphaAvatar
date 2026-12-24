@@ -138,8 +138,9 @@ def check(target: str | None, overrides: Sequence[str], *, as_json: bool) -> int
         check_capabilities(config)
         summary = describe_summary(config, source)
     except Exception as error:
+        described = describe_error(error, source, overrides)
         if as_json:
-            print(json.dumps({"valid": False, "error": describe_error(error, source)}, indent=2))
+            print(json.dumps({"valid": False, "error": described}, indent=2))
             return 2
 
         report = Report(sys.stderr)
@@ -154,6 +155,11 @@ def check(target: str | None, overrides: Sequence[str], *, as_json: bool) -> int
             report.missing(error.items, indent=6)
         else:
             report.verbatim(format_failure(error))  # The failing fields stay whole.
+        if described["origins"]:  # The configuration as written: where to repair it.
+            from alphaavatar.host.version import __version__
+
+            report.write()
+            report.repairs(described["origins"], version=f"AlphaAvatar {__version__}", indent=2)
         report.write()
         return 2
 
