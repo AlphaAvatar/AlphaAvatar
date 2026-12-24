@@ -2039,3 +2039,92 @@ Host 都是真实进程。用例：
 **Roadmap。** CFG-05 保持 in-progress。说明改为：§18.21 的修复已提交为 b443c1d6，以及它的实际 CI（Docs site 和 Linux 包通过；Quality 的测试都通过，但因字节码失败；macOS bundle 没有分配到 runner）；复审发现的清理问题和字节码问题已修复、尚未提交（本节）。未完成：这些修复的复审，以及包含它们的提交 CI 通过；单元 2 尚未开始。
 
 **下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布。用户推送后，按那个提交自己的 SHA 核对 CI；运行中、排队和分配不到 runner 的都如实记录。复审和对应的必要 CI 通过后，继续 upgrade 单元 2。
+
+### 18.23 2a71693c 的收尾：`host locate` 的说明、证据与清理、CI（2026-12-24）
+
+基线是 2a71693c（用户提交并推送的 §18.22，即 origin/dev/v0.7.0）。复审通过，清理的 P2 关闭。用户的要求：修正 `host locate` 的说明（不改返回码、重试逻辑和运行时契约）；先保留证据，再清理本轮遗留；按 2a71693c 的完整 SHA 核对 CI；收尾完成、必要 CI 通过后直接开始 upgrade 单元 2。改动留在工作区，停在 review。
+
+**`host locate` 的说明。** 只改说明：`commands/host.py` 中 `locate()` 的文档字符串，以及 `docs/cli/host.md`、`host-zh.md` 的那一段。现在写明：
+- 能确定是否有 Host 为该主目录运行时，以 0 退出并输出 JSON；
+- 有 Host 持有该主目录的锁、但运行文件暂时读不到有效内容时，不输出 JSON，在标准错误中说明，以 1 退出；
+- 这种情况出现在 Host 启动或停止期间，不表示没有 Host，调用方应稍后再试。
+
+依据：`running_host(paths, wait=0)` 在持锁而无有效运行文件时抛出 `HostUnavailable`，CLI 的入口把它报为「The Host does not answer: …」并返回 `NO_HOST`（1）。启动时 Host 先拿锁、后写运行文件；停止时（`service.py` 的 `_close`）先删运行文件、最后才释放锁，所以两个阶段都有这个窗口。CLI 的帮助文字没有改：它没有说退出码，改了还要重新录制 CLI 面板。
+
+**证据。** 放在仓库外的 `/home/ecs-user/alphaavatar-ci-evidence/2026-12-24-verify-clean/`（776 KB，只有日志、脚本、差异和说明，不含克隆、虚拟环境或凭据），目录中的 README 逐项说明。主要内容：
+- b443c1d6 和 2a71693c 各 run 的记录，以及 Quality、macOS bundle 作业的完整日志；
+- 修复前（b443c1d6 的 verify.sh）的两次完整运行；
+- 变异的脚本，每项变异的差异和每次运行的完整输出（本轮为保存完整日志又跑了一轮，结论不变）；
+- 字节码问题：在 b443c1d6 和修复后的克隆中各重跑一次完整输出（前者新增 55 个 `__pycache__`，后者 checkout 不变）；
+- `host locate` 启动窗口的复现脚本和输出；
+- 本节下面那个不稳定测试的证据。
+
+两处无法补全，如实说明：
+- 修复后克隆的第一次运行（1 项失败）当时只保留了最后一行。
+- 它的 pytest 临时目录之后被轮换删除，内容只在 §18.22 的文字记录中。
+
+**清理。**
+- **checkout 中的 `__pycache__`：** 共 56 个目录、191 个文件，逐个确认是生成的缓存：都被 git 忽略且没有被跟踪；里面只有 `*.cpython-313.pyc`，每个都在上一级有同名的 `.py`。
+  - 其中 55 个就是克隆中复现出的那 55 个（测试经 `-I` 写入）。
+  - 多出的 1 个是 `scripts/docs/__pycache__/cli_preview.cpython-313.pyc`，08:47:52 UTC 由我运行 `check_docs.py` 时写入：那次没有设 `PYTHONDONTWRITEBYTECODE`，也没有加 `-B`。之后运行它都加了 `-B`。
+  - 这 56 个按逐个列出的绝对路径删除，之后 checkout 中为 0。
+- **scratchpad：**
+  - 删除 `scratchpad/bytecode`：两个核对用的克隆、它们的虚拟环境、竞态实验的临时主目录，以及已复制进证据目录的结果文件。克隆中的 b443c1d6 一份 8.9 GB。
+  - 本轮其余遗留也按绝对路径删除：pytest 保留的失败用例目录 pytest-583 至 585（保存完整日志那轮变异留下的，含测试 Host 的主目录）、修复前取证用的副本、变异副本、竞态实验目录。
+- **保留：** 更早日期的 pytest 目录（不是本轮的）、文档站构建用的 `siteclone`、真实的应用主目录 `~/.local/share/alphaavatar` 和其他仓库都没有动。
+- **进程：** 清理之后没有本轮遗留的进程。`pgrep` 匹配到的是另一个项目（AlphaAvatar-distill）的进程，与本轮无关，没有动。
+
+**2a71693c 的实际 CI**（各 run 都是第 1 次尝试，没有重跑）
+
+| 工作流 | run | 结果 |
+| --- | --- | --- |
+| Docs site | 51555719933 | 通过 |
+| Linux package | 51555719065 | 通过 |
+| macOS bundle | 51555719227 | **通过**。这次分配到了 GitHub 托管的 macOS runner（macOS 15.8.3 arm64，Swift 6.1.2），09:33:44–09:37:06 UTC。verify.sh 第一次在 macOS 上实际运行：install（摘要与 manifest 核对、自检）、realhost（RealHostTests 2 项通过）、open（打开、App 自行连接、退出、再打开）、clean 都通过。clean 输出两次「Removed …/Application Support/AlphaAvatar」：macOS 上 Host 的默认主目录就是 Application Support，状态中的 support 和 home 是同一路径，第二次删除不起作用；只是观察，没有修改。这仍是托管 runner，不是发布用的 Mac |
+| Quality | 51555719014 | **失败**。lint、build、app 通过；install 作业的离线测试 1 项失败、1845 项通过（1062.88 秒）。测试失败后步骤即退出，**测试前后 checkout 的比较没有执行**，所以 §18.22 的字节码修复在 CI 中尚未得到验证 |
+| macOS native、iOS App | — | 没有触发：2a71693c 改动的文件不在它们的路径过滤之内，不算通过 |
+
+**Quality 的失败：一个测试的竞态。**
+- **失败的测试：** `avatar-host/tests/execution/test_transcription_order.py::test_transcripts_that_end_out_of_order_reach_the_turn_and_the_model_in_speech_order`。它与 2a71693c 的改动无关，在 2443b44c 和 b443c1d6 的 Quality 中都通过过。
+- **原因：** 两段语音的转写任务进入同一个先进先出队列，由几个并发的消费者取出，各自经 httpx 建立连接后发出，产品不保证第一段的请求先到达服务端。测试却在「第二段已有回答」的那一刻断言第一段已经到达（`transcriber.arrived[1].is_set()`）。CI 的 runner 上第二段的请求先到达并被回答，断言失败。
+- **证据：**
+  - 本地在所有 CPU 被占满时运行 40 次都通过，没有重现。
+  - 让第一段请求晚 1 秒到达替身服务（临时测试，跑完即删除）：修复前的写法以与 CI 相同的断言失败，修复后的写法通过。
+- **修复（只改测试）：** 先等到「第一段已到达」且「第二段已回答」两个条件同时成立，再断言第一段仍未回答。要证明的内容不变：两段请求都已发出，后一段先结束，前一段被挡住、尚未回答。
+- **变异：** 把 openai_segment 的请求消费者改为 1 个（一次只转写一段），修复后的测试失败（「the first never arrived or the second was never answered」），仍能发现缺少并发。第一次做这项变异时，我的替换脚本没有找到要改的那一行，什么都没改、测试照常通过，这次不计；改为精确替换后重做，得到上面的结果。
+- 这项修复属于新的测试代码改动，需要复审。
+
+**其他验证（本地）。**
+- 修改的测试、`cli/test_host.py` 和 `avatar-host/tests/packaging`：80 项通过。
+- ruff check、ruff format、`git diff --check` 都通过；check_docs 108 份，0 问题。
+- 文档站从克隆构建：76 项站点测试通过，858 个地址都可达；`host locate` 的新说明在中英两版页面中都已生成。
+- 之后 checkout 中仍没有 `__pycache__`。
+
+**单元 2 没有开始。** 用户的条件是「收尾完成、对应必要 CI 通过后」。2a71693c 的 Quality 没有通过，修复需要复审，而且下一次提交前工作区里不应混入一半的单元 2，所以停在这里。为单元 2 做的准备（只读，没有改代码）：
+- 在新的 bwrap 沙箱（`upg/u2v069`）中安装 v0.6.9 正式版，用它自己的 `config init` 生成未经改写的默认配置。§18.16 用的 `configs-069` 是改写过的，不能代表原配置。
+- 用当前代码校验这份原配置，并逐步排除，得到全部被拒绝的字段：
+  - voice 的全部平铺字段（含 STT 的 `delay`）；
+  - `status.enabled`、`tools.mcp.enabled`；
+  - `router.init_config.audio_activity.enabled`、`memory.init_config.retrieval.enabled`。
+
+  改掉这些之后能通过；打开 RAG、DeepResearch、MCP 后也能通过（`rag.init_config.doc_parser` 仍然有效）。
+- 在 v0.6.9 沙箱中用它自己的 Python 导出 `AvatarConfig`、`HostConfig` 全部字段的路径和默认值，与当前代码比较。默认值改变的有：
+  - voice 三个 `plugin`（`None` 改为默认开启）；
+  - `vision.enabled`（false 改为 true）、`vision.input_mode`（text 改为 vlm）；
+  - `memory.maximum_memory_num`（10 改为 28）；
+  - `avatar.name`、`avatar.introduction`；
+  - memory、persona、MCP 的 `vdb_config` 从自由的字典改为有结构的模型。
+
+  Host 部分没有删除的字段。
+- 需要注意的语义：
+  - v0.6.9 的 MCP 是 `enabled: false` 加 `plugin: default`。只删除 `enabled` 会把 MCP 打开，迁移必须把 `false` 改写为 `plugin: null`。
+  - router 和 memory 的这两个开关已不能关闭，值为 `false` 时要指名报出，不能替用户决定。
+  - 这些都留到单元 2 按所属模块声明。
+
+**我在这一轮的问题。**
+- 不稳定测试的变异第一次没有生效（见上）。
+- 保存证据时 pytest-572 已被轮换删除，修复后克隆那次失败的现场没有保住。
+
+**Roadmap。** CFG-05 保持 in-progress，说明补上 2a71693c 的实际 CI 和本轮未提交的两处修复；单元 2 尚未开始。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布。用户推送后，按那个提交的 SHA 核对 CI：Quality 要测试通过，也要通过 checkout 未变化的比较。本轮改了 `commands/host.py`，下一次提交会触发 macOS bundle 和 iOS App。通过之后开始单元 2。

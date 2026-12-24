@@ -45,9 +45,13 @@ async def test_transcripts_that_end_out_of_order_reach_the_turn_and_the_model_in
         try:
             chain.say("segment-1", voice=1)
             chain.say("segment-2", voice=2)
-            # The second request went out and was answered while the first was unanswered.
-            await wait_until(lambda: 2 in transcriber.answered, "the second was never answered")
-            assert transcriber.arrived[1].is_set() and 1 not in transcriber.answered
+            # Both requests went out, in whichever order their connections deliver them, and the
+            # second was answered while the first was unanswered.
+            await wait_until(
+                lambda: transcriber.arrived[1].is_set() and 2 in transcriber.answered,
+                "the first never arrived or the second was never answered",
+            )
+            assert 1 not in transcriber.answered
             trace = chain.execution.runtime.perception.input_trace
             first, second = trace.identity("segment-1"), trace.identity("segment-2")
             await wait_until(

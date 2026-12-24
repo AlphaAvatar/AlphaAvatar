@@ -327,7 +327,10 @@ def locate() -> int:
     application): the application home, chosen as ``host start`` chooses it; this CLI's own
     release version and protocol revision, which every request to a Host carries; and the Host
     running for it, as its run file names it (its socket, local entry, process, version), or
-    null. Exits 0 either way; nothing is asked of the Host."""
+    null. Nothing is asked of the Host. Exits 0 with that JSON whenever whether a Host runs is
+    known. A Host holding the home's lock while its run file cannot be read, as one starting
+    or stopping does, raises ``HostUnavailable`` (no JSON, exit 1, said on stderr): not "no
+    Host", but a question to ask again shortly."""
     from alphaavatar.host.service.management.api.contract import protocol
     from alphaavatar.host.service.management.client import running_host
     from alphaavatar.host.version import __version__

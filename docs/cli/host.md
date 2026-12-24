@@ -149,8 +149,11 @@ can start it with them blocked).
 `host locate` prints JSON for a tool that manages the Host, as the macOS desktop application does:
 the application home, chosen as `host start` chooses it; this CLI's release version and protocol
 revision, which its requests to a Host carry; and the Host running for that home, as its run file
-names it (its socket, local entry, process, version), or null. It asks the Host nothing and exits
-0 either way.
+names it (its socket, local entry, process, version), or null. It asks the Host nothing.
+Whenever it can tell whether a Host runs for the home, it exits 0 with that JSON. While a Host
+holds the home's lock but its run file cannot be read, as when the Host is starting or stopping,
+it prints no JSON, says so on stderr and exits 1: that does not mean no Host runs, and a tool
+asks again a moment later.
 
 ## The Host's identity
 
