@@ -208,9 +208,37 @@ cd avatar-app && pnpm protocol                        # src/protocol/generated.t
 
 构建 iOS 版本需要一台 Mac，装有 App 所用 Expo SDK 支持的 Xcode（SDK 58：Xcode 26.4 或更新）、CocoaPods、Node 和 pnpm。`pnpm ios` 根据 `app.config.ts` 生成原生工程（`ios/` 不提交，其中包括 App 自己的模块 `modules/alphaavatar-transport`，即它的 Host 传输层）并运行开发构建；Expo Go 无法加载它。可以用 Personal Team 或付费的 Apple Developer 账号签名。在真机上，要打开开发者模式；开发构建从 Mac 上的 Metro 加载代码，所以 iPhone 要与 Mac 在同一网络，再经同一网络或安全的远程地址（`alphaavatar host pair --url`）访问 Host。扫码需要真机的相机：模拟器没有相机，App 在那里改为提供邀请链接、地址和配对码。模拟器也没有本地网络隐私设置（TN3179）：首次使用时的提示、允许和不允许，都要在 iPhone 上验证。
 
-原生模块（`modules/alphaavatar-transport`）的 Swift 代码按使用方分在两处。`apple/` 是 iOS App 与 macOS 桌面应用共用的部分：证书公钥固定的传输层、SPKI 公钥指纹、身份签名验证和网络路径。`ios/` 只属于 iOS 模块：Expo 模块注册（包括共用传输层所用的记录类型）和本地网络检查。在 iOS 上，模块根目录的 podspec（`AlphaAvatarTransport.podspec`，由 `expo-module.config.json` 的 `podspecPath` 指定）同时编译两处。在 macOS 上，`packaging/macos/AlphaAvatar`（SwiftPM）通过 `Sources/AlphaAvatar/Shared` 编译 `apple/`，它是指向该目录的链接：只有一份代码，没有复制。只有两端都用到的文件才放进 `apple/`，放进去后两端都会编译它。`apple/` 变化时运行 macOS 工作流；App 的任何变化都会运行 iOS 工作流。
+原生模块（`modules/alphaavatar-transport`）的 Swift 代码按使用方分在两处。`apple/` 是 iOS App 与 macOS 桌面应用共用的部分：证书公钥固定的传输层、SPKI 公钥指纹、身份签名验证和网络路径。`ios/` 只属于 iOS 模块：Expo 模块注册（包括共用传输层所用的记录类型）和本地网络检查。在 iOS 上，模块根目录的 podspec（`AlphaAvatarTransport.podspec`，由 `expo-module.config.json` 的 `podspecPath` 指定）同时编译两处。在 macOS 上，`packaging/macos/AlphaAvatar`（SwiftPM）通过 `Sources/AlphaAvatar/Shared` 编译 `apple/`，它是指向该目录的链接：只有一份代码，没有复制。只有两端都用到的文件才放进 `apple/`，放进去后两端都会编译它。两者的改动会触发哪些检查，见 [CI 检查](#ci-检查)。
 
-iOS App 工作流（`.github/workflows/ios-app.yml`）在 `macos-26` 上运行，按路径选定 Xcode 26.6 并核对其版本，从不依赖镜像的默认版本。它生成原生工程（`expo prebuild`），核对它声明的内容（相机和本地网络的用途说明、没有麦克风、`alphaavatar` 链接方案），不签名地为 iOS 模拟器编译；prebuild、CocoaPods 和 `xcodebuild` 的日志完整保留，连同构建的结果包（`build.xcresult`），不论构建成功与否都作为 `ios-ci` 产物上传，失败时列出其中的错误。随后它在运行器的回环地址上从本源码启动一个 Host，把 App 安装到与 SDK 运行时一致的模拟器中，并分别在 App 运行时和冷启动时打开 Host 生成的邀请链接。这台模拟器在选定 Xcode 之后立即启动，让它首次启动的后台工作与 App 的编译同时进行；冒烟测试使用同一台模拟器（`SIMULATOR_UDID`），App 在编译完成后才安装和首次启动。每项屏幕检查的耗时用单调时钟计算，截图和文字识别都计入其中，并且每次都只给剩余的时间；App 生命周期命令最多一分钟。iOS 在用其他 App 的链接方案打开 App 之前会先询问（"Open in AlphaAvatar?"），用户点过一次"打开"后，它会把这个回答记为该方案的许可：工作流事先为 `alphaavatar` 写入这项许可（`simctl spawn … defaults write com.apple.launchservices.schemeapproval`，Apple 没有公开说明这项设置），App 显示的内容从屏幕上识别出来（macOS 的文字识别），由 `avatar-app/scripts/ios-smoke-screen.sh` 判断，先看这个询问：只要它还在，不论屏幕上还有什么，检查都失败，并保留截图和识别出的文字（`tests/ci` 用录下的和编写的屏幕文字，按工作流自己的方式运行这项检查）。然后逐项核对：各条路线都无应答时，页面说明无法访问 Host；第二条路线是 Host 的链接，会进入发送任何请求之前的确认页（说明没有路线被丢弃），之后 Host 上没有任何请求。某项检查失败时会被记录，其余检查继续执行，所以不论前面结果如何，冷启动和 Host 上的请求都会被检查；作业在最后失败。截图或文字识别失败时，不论它输出了什么，这项检查都失败，错误信息被保留。App 的生命周期命令（启动、打开链接、终止）失败时，会和它所服务的检查一起记录，这项检查记为受阻，绝不算通过：终止失败后的"冷启动"不会被当作冷启动。为了诊断失败，还保留以下证据：构建时设置 `ALPHAAVATAR_DIAGNOSTICS=1`（Info.plist 中的 `AlphaAvatarDiagnostics`），App 会把每次路线尝试（类型、路线、预算、开始和结束）和每个原生请求（URLSession 的会话和任务、`resume`、`cancel`、完成回调和 `URLSessionTaskMetrics`）记入系统日志，用编号彼此关联；Host 以 `ALPHAAVATAR_HOST_ACCESS_LOG=1` 运行；抓取到 Host 网络入口的连接（不含内容）；并保留各项检查的时间线、运行器负载和模拟器的网络日志。所有时间都用墙上时钟（自纪元起的毫秒数），因为不同进程的单调时钟无法比较；其中都不含链接的查询参数、配对码或凭据。截图、识别出的文字和 App 的日志只作为证据保留。它不签名，也不上传：TestFlight 需要 Apple 团队、已注册的 Bundle ID 及其签名和 App Store Connect 记录，验收需要真实的 iPhone（它的相机和本地网络隐私设置）。
+iOS App 工作流（`.github/workflows/ios-app.yml`）在 `macos-26` 上运行，按路径选定 Xcode 26.6 并核对其版本，从不依赖镜像的默认版本。它生成原生工程（`expo prebuild`），核对它声明的内容（相机和本地网络的用途说明、没有麦克风、`alphaavatar` 链接方案），不签名地为 iOS 模拟器编译；prebuild、CocoaPods 和 `xcodebuild` 的日志完整保留，连同构建的结果包（`build.xcresult`），不论构建成功与否都作为 `ios-ci` 产物上传，失败时列出其中的错误。随后它在运行器的回环地址上从本源码启动一个 Host，把 App 安装到与 SDK 运行时一致的模拟器中，并分别在 App 运行时和冷启动时打开 Host 生成的邀请链接。这台模拟器在选定 Xcode 之后立即启动，让它首次启动的后台工作与 App 的编译同时进行；冒烟测试使用同一台模拟器（`SIMULATOR_UDID`），App 在编译完成后才安装和首次启动。每项屏幕检查的耗时用单调时钟计算，截图和文字识别都计入其中，并且每次都只给剩余的时间；App 生命周期命令最多一分钟。iOS 在用其他 App 的链接方案打开 App 之前会先询问（"Open in AlphaAvatar?"），用户点过一次"打开"后，它会把这个回答记为该方案的许可：工作流事先为 `alphaavatar` 写入这项许可（`simctl spawn … defaults write com.apple.launchservices.schemeapproval`，Apple 没有公开说明这项设置），App 显示的内容从屏幕上识别出来（macOS 的文字识别），由 `avatar-app/scripts/ios-smoke-screen.sh` 判断，先看这个询问：只要它还在，不论屏幕上还有什么，检查都失败，并保留截图和识别出的文字（`tests/ci` 用录下的和编写的屏幕文字，按工作流自己的方式运行这项检查）。然后逐项核对：各条路线都无应答时，页面说明无法访问 Host；第二条路线是 Host 的链接，会进入发送任何请求之前的确认页（说明没有路线被丢弃），之后 Host 上没有任何请求。某项检查失败时会被记录，其余检查继续执行，所以不论前面结果如何，冷启动和 Host 上的请求都会被检查；作业在最后失败。截图或文字识别失败时，不论它输出了什么，这项检查都失败，错误信息被保留。App 的生命周期命令（启动、打开链接、终止）失败时，会和它所服务的检查一起记录，这项检查记为受阻，绝不算通过：终止失败后的"冷启动"不会被当作冷启动。为了诊断失败，还保留以下证据：构建时设置 `ALPHAAVATAR_DIAGNOSTICS=1`（Info.plist 中的 `AlphaAvatarDiagnostics`），App 会把每次路线尝试（类型、路线、预算、开始和结束）和每个原生请求（URLSession 的会话和任务、`resume`、`cancel`、完成回调和 `URLSessionTaskMetrics`）记入系统日志，用编号彼此关联；Host 以 `ALPHAAVATAR_HOST_ACCESS_LOG=1` 运行；抓取到 Host 网络入口的连接（不含内容）；并保留各项检查的时间线、运行器负载和模拟器的网络日志。所有时间都用墙上时钟（自纪元起的毫秒数），因为不同进程的单调时钟无法比较；其中都不含链接的查询参数、配对码或凭据。截图、识别出的文字和 App 的日志只作为证据保留。它不签名，也不上传：为 iPhone 归档和上传 TestFlight 属于 [iOS 发布](#ios-发布)；验收需要真实的 iPhone（它的相机和本地网络隐私设置）。
+
+## CI 检查
+
+每次推送都会在 GitHub 的 Ubuntu runner 上运行 Quality：lint 和格式检查、各发行包的构建、整个工作区的离线测试，以及 App 的协议检查、类型检查、lint、测试和 Web 构建。
+其他检查只在需要时运行，按各自依赖的内容触发：
+
+| 工作流 | Runner | 触发条件 |
+| --- | --- | --- |
+| Quality（`quality.yml`） | GitHub，Ubuntu | 每次推送和 pull request；每次发布 |
+| Linux package（`linux-package.yml`） | GitHub，Ubuntu | 安装包包含或用来构建它的内容；每次发布 |
+| macOS native（`macos-native.yml`） | GitHub，macOS | 桌面应用的 Swift（`packaging/macos/AlphaAvatar`），以及它与 iOS 共用的传输层（`modules/alphaavatar-transport/apple`） |
+| macOS bundle（`macos-bundle.yml`） | GitHub，macOS | 应用包的打包逻辑和 Swift、运行时的包和锁文件、App 的平台桥接（`src/platform`）、协议和原生配置，以及运行中的应用加载的 Host 模块 |
+| iOS App（`ios-app.yml`） | GitHub，macOS | 原生模块、App 的平台桥接、协议、原生配置、依赖和资源、冒烟检查的脚本，以及运行中的 Host 加载的 Host 模块 |
+| Docs site（`docs-site.yml`） | AlphaAvatar-docs | 文档站发布的文档 |
+
+macOS native 编译并测试 Swift：HostCore 的测试，以及共用传输层经中继、按名称的连接。
+macOS bundle 构建开发版应用包（ad hoc 签名），并用 `packaging/macos/verify.sh` 按用户使用的方式检查：安装后自检，其运行时能运行真实的 Host；打开后，窗口中的 App 自行连接本机的 Host；退出再打开，Host 和记录不变。
+iOS App 检查见上文。
+两个 Apple 检查所列的 Host 模块是测量得到的，不是推测：`avatar-host/tests/packaging/test_ci_workflows.py` 按 macOS 应用和 iOS 检查的方式启动 Host，发出它们的请求，取得它加载的每个模块；任一工作流漏列时，Quality 失败。它还按 GitHub 的规则，用代表性的改动核对各工作流的路径过滤。
+只改 App 的页面和逻辑，或 Host、Agents、插件的其他部分，不会触发任何 Apple 检查，由 Quality 在 Ubuntu 上检查。
+日常检查不使用 Developer ID 签名、不公证、不上传构建，也不需要发布用的 Mac：正式发布的构建属于 [Release 工作流](#-发布流程)。
+
+Quality 的离线测试有 30 分钟，在整个作业的 45 分钟之内。
+每个测试的开始和结束都会即时写出（`ALPHAAVATAR_TEST_PROGRESS`，由 `conftest.py` 读取）：即使运行被中途结束，也能看出进行到哪里、当时在哪个测试，以及耗时最长的测试文件（`scripts/quality/test_progress.py`，写在作业摘要中；文件本身是 `pytest-progress-<sha>` 产物）。
+测试运行超过 300 秒时，会输出所有线程的调用栈。
+正常结束的运行会列出最慢的十个测试（`--durations=10`）。
+
+等待 runner 却一直没有分配到，或者被取消的检查，并没有运行，不算通过。
 
 ## 代码约定
 
@@ -257,27 +285,39 @@ commit hook `sync-version`（[与其他 hook 一起安装](#安装本地-commit-
 
 ## 🧩 发布流程
 
-一次发布就是一个带有 Linux 安装包的 GitHub Release。
+一次发布就是一个带有 Linux 安装包和 macOS 版 AlphaAvatar 的 GitHub Release。
 AlphaAvatar 的 Python 包不再发布到包索引；之前已发布到 PyPI 的保持原样。
+iOS App 单独手动发布（[iOS 发布](#ios-发布)），GitHub Release 不等待它。
+所有发布，包括 iOS App，都从 `main` 进行。
 推送 `vX.Y.Z` 标签会运行以下流水线：
 
 ```text
 push v* tag
     ↓
+The tag is on main
+    ↓
 Quality checks (lint, build, install)
-    ↓                                    ↓
-Linux package                            Generate Release Notes
-  built in manylinux_2_28 for the tag,     docs/releases/vX.Y.Z.md
-  installed and set up on a clean          + GitHub's PR changelog
-  Ubuntu 24.04
-    ↓                                    ↓
-Create GitHub Release (after both)
-  a draft with the notes → attach the package files → download them from the
+    ↓                          ↓                             ↓
+Linux package                  macOS package                 Generate Release Notes
+  built in manylinux_2_28,       on the release Mac:           docs/releases/vX.Y.Z.md
+  installed and set up on a      HostCore's tests; built,      + GitHub's PR changelog
+  clean Ubuntu 24.04             Developer ID signed,
+                                 notarized; installed, opened,
+                                 replaced and upgraded
+    ↓                          ↓                             ↓
+Create GitHub Release (after all three)
+  a draft with the notes → attach both packages' files → download them from the
   draft and check names, sizes and SHA-256s → publish
 ```
 
-Quality 拒绝不是 `v` + `VERSION` 的标签，也拒绝没有全部带上 `VERSION` 的包；只有当标签指向正在构建的提交时，Linux 包作业才会构建。
+标签所在的提交不在 `main` 上时，什么都不会构建：第一个作业做这项核对，其余作业都等它通过。
+Quality 拒绝不是 `v` + `VERSION` 的标签，也拒绝没有全部带上 `VERSION` 的包；只有当标签指向正在构建的提交时，Linux 包作业才会构建，macOS 作业在构建前也做同样的核对。
+两个安装包都通过之前，不会公开任何内容：这时才创建草稿，草稿中的文件核对通过后才发布。
+macOS 安装包只在[发布用的 Mac](#发布用的-mac)上运行。这台 Mac 离线，或者缺少签名身份、公证凭据或正式的 Bundle ID，macOS 作业都会失败，发布保持未公开状态：不会为了发布而跳过任何步骤。
+问题解决后，重新运行失败的作业：同一个提交和标签，已经构建好的安装包保留（产物保留 30 天）。
 已发布的 Release 会保留其文件：一旦公开，重新运行不会改变任何内容。
+
+Release 的文件包括 Linux 安装包的（`install.sh`、包及其 `.sha256`、清单、wheel 和 `SHA256SUMS`）和 macOS 安装包的（`AlphaAvatar-<id>-macos-arm64.zip`、`alphaavatar-macos-arm64.manifest.json`，以及它的校验和文件 `alphaavatar-macos-arm64.SHA256SUMS`）。
 
 ### 1. 在 `main` 上准备发布
 
@@ -297,7 +337,7 @@ git commit -m "release: prepare v0.7.0"
 make release
 ```
 
-`make release` 发布 `VERSION` 中的版本。它先检查：每个包都带有这个版本，且 `v0.7.0` 在本地和 `origin` 上都不存在；然后推送分支和标签。之后 GitHub Actions 运行上图所示的质量、Linux 包、发布说明和 Release 阶段。
+`make release` 发布 `VERSION` 中的版本。它先检查：每个包都带有这个版本，且 `v0.7.0` 在本地和 `origin` 上都不存在；然后推送分支和标签。之后 GitHub Actions 运行上图所示的各阶段：核对标签在 `main` 上、质量检查、Linux 包、macOS 包、发布说明和 Release。
 `make release` 本身既不修改版本，也不构建任何内容。
 也可以在确认现有的本地 `vX.Y.Z` 标签指向预期的源码提交后推送该标签。
 工作流会把 `docs/releases/vX.Y.Z.md`（如果存在）与 GitHub 配置的 PR 变更日志（`.github/release.yml`）合并。
@@ -305,7 +345,36 @@ make release
 
 ### 2. 验证结果
 
-确认 GitHub Actions 完成了四个发布阶段，并且 `https://github.com/AlphaAvatar/AlphaAvatar/releases/tag/vX.Y.Z` 包含预期的人工撰写说明和生成的说明，以及 Linux 包文件（`install.sh`、包及其 `.sha256`、清单、wheel 和 `SHA256SUMS`），并且清单的 `version` 和 `release` 指向这次发布。
+确认 GitHub Actions 完成了六个发布阶段，并且 `https://github.com/AlphaAvatar/AlphaAvatar/releases/tag/vX.Y.Z` 包含预期的人工撰写说明和生成的说明，以及两个安装包的文件，并且每个清单的 `version` 和 `release` 都指向这次发布。
+macOS 作业的摘要会说明这台 Mac 检查了什么：已公证并装订、被更新构建替换，以及从最近一个带 macOS 构建的早先版本升级（或者说明还没有这样的版本）。
 
 在 `main` 上修改 `.github/workflows/release.yml` 不会追溯修复旧的、由标签触发且已失败的运行。
 之前创建的 GitHub Release 仍会保留。
+
+### 发布用的 Mac
+
+正式发布的 macOS 安装包在项目自己的一台 Mac 上构建、签名、公证和检查，这台 Mac 是 self-hosted runner（`.github/workflows/macos-release.yml`）。
+只有 Release 工作流会用到它，日常检查不需要它在线。
+第一次发布前需要准备：
+
+- 一台 Apple 芯片的 Mac，装有 Xcode 命令行工具（`swift`、`codesign`、`ditto`、`notarytool`、`stapler`）、`git` 和 `python3`；Node 和 uv 由工作流自己准备。
+- 给 runner 单独使用的 macOS 用户账户，并保持登录：检查会把 AlphaAvatar 安装到它的 `~/Applications`，在它的会话中打开，使用它的 Application Support，并在运行期间把一个钥匙串加入它的搜索列表。AlphaAvatar 或其数据已经存在时，作业拒绝开始；无论以何种方式结束，都会删除本次安装的内容和加入的钥匙串。
+- 为本仓库注册的 self-hosted runner（Settings → Actions → Runners），以该账户运行（`./svc.sh install`，作为该会话的 LaunchAgent），标签为 `self-hosted`、`macOS`、`ARM64` 和 `alphaavatar-release`。不要把这些标签用在由 pull request 触发的工作流中。
+- 仓库 secrets：`MACOS_DEVELOPER_ID_P12`（Developer ID Application 证书及其私钥，base64 编码的 `.p12`）、`MACOS_DEVELOPER_ID_PASSWORD`、`MACOS_DEVELOPER_ID_NAME`（`Developer ID Application: …`），以及用于公证服务的 App Store Connect API 密钥：`MACOS_NOTARY_KEY_P8`（`.p8` 文件的内容）、`MACOS_NOTARY_KEY_ID`、`MACOS_NOTARY_ISSUER`。仓库变量 `MACOS_BUNDLE_ID`：正式发布的 Bundle ID，不能是开发用的 `ai.alphaavatar.app.dev`。
+
+不需要事先手动构建一次：第一次发布的作业会先检查这台 Mac、标签和凭据，再做其他事，并列出缺少的内容。
+
+### iOS 发布
+
+iOS App 手动发布，在 Actions → iOS release → Run workflow 中启动（`.github/workflows/ios-release.yml`；该文件进入默认分支后才会出现在这里）。
+与所有发布一样，它从 `main` 进行：必须从 `main` 启动运行，所选提交也必须在 `main` 上；否则什么都不会构建。
+输入包括提交的完整 SHA、它带的版本（即它的 `VERSION`，App 的 `package.json` 必须一致）、build number（大于该版本之前上传过的任何构建），以及是否上传。
+各阶段彼此分开：
+
+1. **模拟器**：对该提交运行 iOS App 检查，不签名。
+2. **真机归档**：为 iPhone 归档（Release），由 Xcode 用 App Store Connect API 密钥为 App Store 分发签名，导出为 `.ipa`，并按输入核对（版本、build number、Bundle ID、分发签名，且没有开启诊断），作为本次运行的产物保留。
+3. **TestFlight**，只在选择时进行：把 `.ipa` 上传到 App Store Connect，在 `testflight` environment 中进行，可以要求人工批准。
+
+提交 App Store 审核和正式上架仍在 App Store Connect 中完成。
+第一次发布前需要：仓库 secrets `APP_STORE_CONNECT_KEY_P8`、`APP_STORE_CONNECT_KEY_ID` 和 `APP_STORE_CONNECT_ISSUER_ID`（该密钥的角色要允许 Xcode 管理分发签名）；仓库变量 `IOS_BUNDLE_ID`（已为团队注册，并在 App Store Connect 中有对应的 App，不能是开发用的 `io.alphaavatar.app.dev`）和 `IOS_TEAM_ID`；以及 `testflight` environment。
+缺少任何一项，运行都会在构建前失败；不会跳过任何步骤。

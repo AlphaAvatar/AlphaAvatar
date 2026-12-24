@@ -192,14 +192,33 @@ jobs:
               print(f"Lifecycle contract verified: {module}.{name}")
           PYCODE
       - name: Run deterministic offline tests
-        timeout-minutes: 20
+        timeout-minutes: 30
         env:
           PYTHONDONTWRITEBYTECODE: "1"
+          # Each test's start and end, written as they happen (conftest.py): a run this step's
+          # limit cuts short still shows how far it got and which test had not ended.
+          ALPHAAVATAR_TEST_PROGRESS: ${{ runner.temp }}/pytest-progress.log
         run: |
           git status --porcelain --ignored > "$RUNNER_TEMP/checkout-before.txt"
-          uv run --no-sync pytest -p no:cacheprovider --basetemp="$RUNNER_TEMP/pytest" --durations=10
+          # A test still running after 300 s has every thread's stack written out: where it waits.
+          uv run --no-sync pytest -p no:cacheprovider --basetemp="$RUNNER_TEMP/pytest" --durations=10 \
+            -o faulthandler_timeout=300
           git status --porcelain --ignored > "$RUNNER_TEMP/checkout-after.txt"
           diff -u "$RUNNER_TEMP/checkout-before.txt" "$RUNNER_TEMP/checkout-after.txt"
+      - name: How far the offline tests got
+        if: always()
+        run: |
+          progress="$RUNNER_TEMP/pytest-progress.log"
+          if [[ ! -s "$progress" ]]; then echo "No progress recorded: the tests did not begin"; exit 0; fi
+          python3 -I scripts/quality/test_progress.py "$progress" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pytest-progress-${{ github.sha }}
+          path: ${{ runner.temp }}/pytest-progress.log
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true  # A re-run's progress replaces the attempt before it.
       - name: Verify lightweight public entrypoint
         run: |
           uv run --no-sync alphaavatar --help

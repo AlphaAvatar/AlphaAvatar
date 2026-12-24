@@ -1,0 +1,167 @@
+name: macOS bundle
+
+# AlphaAvatar for macOS on Apple silicon, built as a development bundle (packaging/macos/build.sh,
+# signed ad hoc) on a GitHub-hosted macOS runner and checked as a person would use it
+# (packaging/macos/verify.sh): installed into Applications, it checks itself and its runtime runs
+# a real Host; opened, it starts the management service it owns and the App in its window
+# connects this computer's Host by itself (no browser, no command, no pairing); quit, the
+# service stops; opened again, the same Host and the App's same record of it. Nothing is signed
+# with a Developer ID, notarized or uploaded: a release's build, its signing, notarization and
+# replacement checks run on the release Mac (macos-release.yml).
+#
+# Run when what the bundle holds or does could change: its packaging and Swift, the runtime's
+# packages, the App's platform bridges and the protocol it speaks, and the Host modules the
+# running application loads (its management service, as `host start` runs it and the App's
+# requests reach it; avatar-host/tests/packaging/test_ci_workflows.py measures them and checks
+# they are listed here). A change elsewhere in the Host, the App's pages or the plugins is checked on
+# Ubuntu by Quality.
+on:
+  push:
+    branches: ["main", "dev/**"]
+    paths:
+      - ".github/workflows/macos-bundle.yml"
+      - "VERSION"
+      - "scripts/maintenance/version.py"
+      - "uv.lock"
+      - "pyproject.toml"
+      - "avatar-core/pyproject.toml"
+      - "avatar-agents/pyproject.toml"
+      - "avatar-host/pyproject.toml"
+      - "packaging/macos/**"
+      - "packaging/linux/catalog.py"
+      - "packaging/linux/base.txt"
+      - "avatar-app/modules/alphaavatar-transport/apple/**"
+      - "avatar-app/src/platform/**"
+      - "avatar-app/src/protocol/**"
+      - "avatar-app/app.config.ts"
+      - "avatar-app/package.json"
+      - "avatar-app/pnpm-lock.yaml"
+      # The Host modules the running application loads, as measured (each loaded file, or its whole directory).
+      - "avatar-agents/alphaavatar/agents/__init__.py"
+      - "avatar-agents/alphaavatar/agents/configs/__init__.py"
+      - "avatar-agents/alphaavatar/agents/configs/setup_marks.py"
+      - "avatar-agents/alphaavatar/agents/utils/__init__.py"
+      - "avatar-agents/alphaavatar/agents/utils/device_utils.py"
+      - "avatar-agents/alphaavatar/agents/utils/env_utils.py"
+      - "avatar-agents/alphaavatar/agents/utils/files/__init__.py"
+      - "avatar-agents/alphaavatar/agents/utils/files/atomic.py"
+      - "avatar-agents/alphaavatar/agents/utils/hash_utils.py"
+      - "avatar-agents/alphaavatar/agents/utils/id_utils.py"
+      - "avatar-agents/alphaavatar/agents/utils/loop_thread.py"
+      - "avatar-agents/alphaavatar/agents/version.py"
+      - "avatar-agents/alphaavatar/agents/workspace/**"
+      - "avatar-core/alphaavatar/core/__init__.py"
+      - "avatar-core/alphaavatar/core/cleanup.py"
+      - "avatar-core/alphaavatar/core/ipc.py"
+      - "avatar-core/alphaavatar/core/log/__init__.py"
+      - "avatar-core/alphaavatar/core/log/client.py"
+      - "avatar-core/alphaavatar/core/log/diagnostics.py"
+      - "avatar-core/alphaavatar/core/log/events.py"
+      - "avatar-core/alphaavatar/core/log/records.py"
+      - "avatar-host/alphaavatar/host/__init__.py"
+      - "avatar-host/alphaavatar/host/cli/__init__.py"
+      - "avatar-host/alphaavatar/host/cli/app.py"
+      - "avatar-host/alphaavatar/host/cli/commands/__init__.py"
+      - "avatar-host/alphaavatar/host/cli/commands/host.py"
+      - "avatar-host/alphaavatar/host/cli/enums/**"
+      - "avatar-host/alphaavatar/host/cli/render.py"
+      - "avatar-host/alphaavatar/host/cli/schemas/**"
+      - "avatar-host/alphaavatar/host/configs/**"
+      - "avatar-host/alphaavatar/host/log/__init__.py"
+      - "avatar-host/alphaavatar/host/log/banner.py"
+      - "avatar-host/alphaavatar/host/log/enums/**"
+      - "avatar-host/alphaavatar/host/log/format.py"
+      - "avatar-host/alphaavatar/host/log/log_config.py"
+      - "avatar-host/alphaavatar/host/log/runtime.py"
+      - "avatar-host/alphaavatar/host/main.py"
+      - "avatar-host/alphaavatar/host/service/__init__.py"
+      - "avatar-host/alphaavatar/host/service/application/__init__.py"
+      - "avatar-host/alphaavatar/host/service/application/host_config.py"
+      - "avatar-host/alphaavatar/host/service/application/signals.py"
+      - "avatar-host/alphaavatar/host/service/execution/__init__.py"
+      - "avatar-host/alphaavatar/host/service/execution/enums/**"
+      - "avatar-host/alphaavatar/host/service/execution/execution_config.py"
+      - "avatar-host/alphaavatar/host/service/management/**"
+      - "avatar-host/alphaavatar/host/service/processes/__init__.py"
+      - "avatar-host/alphaavatar/host/service/processes/process_config.py"
+      - "avatar-host/alphaavatar/host/service/sessions/__init__.py"
+      - "avatar-host/alphaavatar/host/service/sessions/factory.py"
+      - "avatar-host/alphaavatar/host/service/sessions/session_config.py"
+      - "avatar-host/alphaavatar/host/tools/__init__.py"
+      - "avatar-host/alphaavatar/host/tools/doctor/__init__.py"
+      - "avatar-host/alphaavatar/host/tools/doctor/doctor.py"
+      - "avatar-host/alphaavatar/host/tools/doctor/doctor_config.py"
+      - "avatar-host/alphaavatar/host/tools/doctor/enums/**"
+      - "avatar-host/alphaavatar/host/tools/doctor/schemas/**"
+      - "avatar-host/alphaavatar/host/tools/setup/__init__.py"
+      - "avatar-host/alphaavatar/host/tools/setup/environment.py"
+      - "avatar-host/alphaavatar/host/version.py"
+      - "avatar-host/alphaavatar/host/workspace/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-bundle-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  bundle:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      PYTHONDONTWRITEBYTECODE: "1"
+      ALPHAAVATAR_MODEL_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The machine
+        run: |
+          [[ "$(uname -m)" == arm64 ]]
+          sw_vers
+          swift --version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: The App's Web export
+        working-directory: avatar-app
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm build:web
+      - name: uv
+        run: |
+          python3 -m pip install --user --break-system-packages uv==0.14.0
+          echo "$(python3 -m site --user-base)/bin" >> "$GITHUB_PATH"
+      - name: Build the development bundle, signed ad hoc
+        run: packaging/macos/build.sh --app avatar-app/dist --out dist/macos
+      - name: Installed into Applications, it checks itself and its runtime runs the Host
+        timeout-minutes: 10 # A hang fails here, its last step shown, never the whole job's hour
+        env:
+          ALPHAAVATAR_TEST_PROGRESS: ${{ runner.temp }}/realhost-progress.log
+        run: |
+          packaging/macos/verify.sh install dist/macos
+          packaging/macos/verify.sh realhost
+      - name: The real-Host tests' last progress
+        if: always()
+        run: |
+          progress="$RUNNER_TEMP/realhost-progress.log"
+          if [[ -s "$progress" ]]; then tail -n 5 "$progress"; else echo "No progress recorded: the real-Host tests did not begin"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: realhost-progress-${{ github.sha }}
+          path: ${{ runner.temp }}/realhost-progress.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Opened, the App connects this computer's Host by itself; quit, its service stops; again, the same Host
+        timeout-minutes: 10 # A hang fails here, its last step shown, never the whole job's hour
+        run: packaging/macos/verify.sh open dist/macos
+      - name: What the checks installed, removed
+        if: always()
+        timeout-minutes: 3
+        run: packaging/macos/verify.sh clean

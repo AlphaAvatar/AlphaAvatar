@@ -588,13 +588,15 @@ App is for Linux developers and demos.
 - **Its data:** the App's records in `~/Library/Application Support/AlphaAvatar`, its secrets in
   the Keychain (this device only), never a browser's storage. The Host's home is the same
   application home the CLI uses, outside the bundle: replacing the application (an upgrade) keeps
-  the Host's identity, its devices, their keys and its data. CI checks an install replacement: a
-  build of the same source with a build number one higher put in the installed one's place opens
-  as that build, the same Host, the App's record of it kept and nothing paired again. That is not
-  an upgrade between released versions, which is not checked yet.
+  the Host's identity, its devices, their keys and its data. A release checks it on the release
+  Mac: a build of the same source with a build number one higher put in the installed one's
+  place opens as that build, the same Host, the App's record of it kept and nothing paired again;
+  and the upgrade from the latest earlier release that carries a macOS build, checked the same
+  way once a release carries one (none does yet).
 
 A build is installable for a person only once signed with a Developer ID and notarized
-(`build.sh --identity`, `notarize.sh`); without them CI makes an ad hoc signed development build.
+(`build.sh --identity`, `notarize.sh`), as a release's are, on the release Mac; the daily check
+builds a development bundle signed ad hoc, never delivered.
 
 ## The management API
 

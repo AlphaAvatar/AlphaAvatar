@@ -31,8 +31,10 @@ import re
 import shutil
 import socket
 import tempfile
+import time
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from typing import TextIO
 
 import pytest
 
@@ -46,6 +48,11 @@ _SCRUBBED = re.compile(
 )
 _IGNORED_ENVIRONMENT = frozenset({"PYTEST_CURRENT_TEST"})
 _LOOPBACK = frozenset({"127.0.0.1", "::1"})
+# A file each test's start and end are written to as they happen, read once before any test
+# scrubs the variable: a run cut short still shows how far it got and which test had not ended.
+_PROGRESS = "ALPHAAVATAR_TEST_PROGRESS"
+_progress: TextIO | None = None
+_began = 0.0
 
 
 def _stress_seconds(value: str) -> float:
@@ -64,10 +71,41 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
 
+def _progressed(event: str, nodeid: str) -> None:
+    """A line, written at once: seconds since the session began, the event, the test."""
+    if _progress is not None:
+        _progress.write(f"{time.monotonic() - _began:.3f}\t{event}\t{nodeid}\n")
+
+
 def pytest_configure(config: pytest.Config) -> None:
+    global _began, _progress
+
     # pytest-asyncio asks for the current loop before each async test. With none ever set,
     # asyncio would create one there that nothing closes; with "none" set, it creates none.
     asyncio.set_event_loop(None)
+
+    if (path := os.environ.get(_PROGRESS)) and _progress is None:
+        _progress = open(path, "a", buffering=1, encoding="utf-8")  # noqa: SIM115
+        _began = time.monotonic()
+        began = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        _progressed("session", f"began {began}, pid {os.getpid()}")
+
+
+def pytest_runtest_logstart(nodeid: str, location: tuple[str, int | None, str]) -> None:
+    _progressed("start", nodeid)
+
+
+def pytest_runtest_logfinish(nodeid: str, location: tuple[str, int | None, str]) -> None:
+    _progressed("end", nodeid)
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    global _progress
+
+    if _progress is not None:
+        _progressed("session", "ended")
+        _progress.close()
+        _progress = None
 
 
 @pytest.fixture

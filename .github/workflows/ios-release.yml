@@ -1,0 +1,226 @@
+name: iOS release
+
+# The App for iPhone, released by hand and never by a tag: a person names the commit, the version
+# it carries and the build number, and chooses whether the build goes on to TestFlight. Nothing
+# here waits for or holds up a GitHub Release (release.yml), and it waits for none. Like every
+# release it is made from main: run from main, of a commit main holds.
+#
+# 1. The inputs: this run is main's, the commit is on main, its VERSION and the App's
+#    package.json are the version named, and the build number is one App Store Connect takes
+#    (CFBundleVersion: up to three integers).
+# 2. Simulator: ios-app.yml for that commit, as the daily check runs it (unsigned).
+# 3. Device archive: the same source archived for iPhones (Release), signed for App Store
+#    distribution by Xcode with the App Store Connect API key, and exported as an .ipa, checked
+#    against the inputs (version, build number, bundle ID, distribution signature, no diagnostics)
+#    and kept as this run's artifact. Missing credentials fail it; nothing is skipped.
+# 4. TestFlight, only when chosen: the .ipa uploaded to App Store Connect, behind the testflight
+#    environment (where a person can be required to approve). Submitting the build for App Store
+#    review, and releasing it, stay in App Store Connect.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "The full SHA of the commit to build"
+        required: true
+        type: string
+      version:
+        description: "The version it carries, X.Y.Z (its VERSION)"
+        required: true
+        type: string
+      build_number:
+        description: "Its build number, higher than any build of this version uploaded before"
+        required: true
+        type: string
+      upload:
+        description: "After the archive: nothing, or upload it for TestFlight"
+        required: true
+        type: choice
+        options: [none, testflight]
+        default: none
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-release-${{ inputs.commit }}
+  cancel-in-progress: false
+
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The commit, its version and the build number
+        env:
+          COMMIT: ${{ inputs.commit }}
+          VERSION: ${{ inputs.version }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]] \
+            || { echo "Run the iOS release from main, not $GITHUB_REF" >&2; exit 1; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "commit: a full 40-character SHA" >&2; exit 1; }
+          git cat-file -e "$COMMIT^{commit}" || { echo "No commit $COMMIT here" >&2; exit 1; }
+          git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/main \
+            || { echo "$COMMIT is not on main: release from main" >&2; exit 1; }
+          [[ "$(git show "$COMMIT:VERSION")" == "$VERSION" ]] \
+            || { echo "$COMMIT carries VERSION $(git show "$COMMIT:VERSION"), not $VERSION" >&2; exit 1; }
+          app="$(git show "$COMMIT:avatar-app/package.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')"
+          [[ "$app" == "$VERSION" ]] || { echo "The App at $COMMIT is $app, not $VERSION" >&2; exit 1; }
+          [[ "$BUILD_NUMBER" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] \
+            || { echo "build_number: one to three period-separated integers" >&2; exit 1; }
+          echo "Commit $COMMIT on main, version $VERSION, build $BUILD_NUMBER" >> "$GITHUB_STEP_SUMMARY"
+
+  simulator:
+    needs: inputs
+    uses: ./.github/workflows/ios-app.yml
+    with:
+      ref: ${{ inputs.commit }}
+    permissions:
+      contents: read
+
+  archive:
+    needs: simulator
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      XCODE_APP: /Applications/Xcode_26.6.app
+      XCODE_VERSION: "26.6"
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEV_BUNDLE_ID: io.alphaavatar.app.dev  # app.config.ts's own, never a release's
+      ALPHAAVATAR_IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
+      ALPHAAVATAR_IOS_BUILD_NUMBER: ${{ inputs.build_number }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: The credentials
+        env:
+          KEY: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          TEAM: ${{ vars.IOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          # Names only, never values.
+          missing=()
+          for name in KEY KEY_ID ISSUER TEAM ALPHAAVATAR_IOS_BUNDLE_ID; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::An iOS release needs the App Store Connect API key, the team and the bundle ID; missing: ${missing[*]} (CONTRIBUTING.md, \"The iOS release\")"
+            exit 1
+          fi
+          [[ "$ALPHAAVATAR_IOS_BUNDLE_ID" != "$DEV_BUNDLE_ID" ]] || { echo "IOS_BUNDLE_ID is the development one" >&2; exit 1; }
+          printf '%s' "$KEY" > "$RUNNER_TEMP/AuthKey.p8"
+      - name: Xcode, selected and checked
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s "$XCODE_APP"
+          version=$(xcodebuild -version)
+          echo "$version"
+          [[ "$(awk 'NR == 1 {print $2}' <<< "$version")" == "$XCODE_VERSION" ]]
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Its native iOS project
+        working-directory: avatar-app
+        run: |
+          set -euo pipefail
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm exec expo prebuild --platform ios --clean --no-install
+          cd ios && pod install
+      - name: Archived for iPhones and exported for App Store distribution
+        working-directory: avatar-app/ios
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          TEAM: ${{ vars.IOS_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ios-release"
+          mkdir -p "$out"
+          auth=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8"
+            -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
+          xcodebuild -workspace AlphaAvatar.xcworkspace -scheme AlphaAvatar -configuration Release \
+            -destination "generic/platform=iOS" -archivePath "$out/AlphaAvatar.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic "${auth[@]}" archive 2>&1 | tee "$out/archive.log"
+          cat > "$out/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$out/AlphaAvatar.xcarchive" -exportPath "$out/export" \
+            -exportOptionsPlist "$out/export.plist" "${auth[@]}" 2>&1 | tee "$out/export.log"
+      - name: The .ipa is the build asked for
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ios-release"
+          ipa="$out/export/AlphaAvatar.ipa"
+          rm -rf "$out/check" && mkdir "$out/check" && ditto -x -k "$ipa" "$out/check"
+          app="$out/check/Payload/AlphaAvatar.app"
+          [[ "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" == "$VERSION" ]]
+          [[ "$(plutil -extract CFBundleVersion raw "$app/Info.plist")" == "$ALPHAAVATAR_IOS_BUILD_NUMBER" ]]
+          [[ "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" == "$ALPHAAVATAR_IOS_BUNDLE_ID" ]]
+          if plutil -extract AlphaAvatarDiagnostics raw "$app/Info.plist" > /dev/null 2>&1; then
+            echo "A release build with diagnostics on" >&2; exit 1
+          fi
+          codesign --verify --deep --strict "$app"
+          codesign -dvv "$app" 2>&1 | grep -q "^Authority=Apple Distribution"
+          echo "Archived and exported: $ALPHAAVATAR_IOS_BUNDLE_ID $VERSION ($ALPHAAVATAR_IOS_BUILD_NUMBER)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alphaavatar-ios-${{ inputs.version }}-${{ inputs.build_number }}
+          path: |
+            ${{ runner.temp }}/ios-release/export/
+            ${{ runner.temp }}/ios-release/*.log
+          if-no-files-found: error
+          retention-days: 30
+      - name: The API key removed
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+
+  testflight:
+    needs: archive
+    if: inputs.upload == 'testflight'
+    runs-on: macos-26
+    timeout-minutes: 30
+    environment: testflight
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: alphaavatar-ios-${{ inputs.version }}-${{ inputs.build_number }}
+          path: ios-release
+      - name: Uploaded to App Store Connect for TestFlight
+        env:
+          KEY: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          BUILD_NUMBER: ${{ inputs.build_number }}
+        run: |
+          set -euo pipefail
+          # altool reads the key from where App Store Connect keys are kept.
+          keys="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$keys"
+          trap 'rm -f "$keys/AuthKey_$KEY_ID.p8"' EXIT
+          printf '%s' "$KEY" > "$keys/AuthKey_$KEY_ID.p8"
+          xcrun altool --upload-app --type ios --file ios-release/export/AlphaAvatar.ipa \
+            --apiKey "$KEY_ID" --apiIssuer "$ISSUER"
+          echo "Uploaded build $BUILD_NUMBER for TestFlight; App Store review and release stay in App Store Connect" >> "$GITHUB_STEP_SUMMARY"

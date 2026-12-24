@@ -1,0 +1,256 @@
+name: macOS release
+
+# A release's AlphaAvatar for macOS on Apple silicon, made and checked on the release Mac (a
+# self-hosted runner labelled alphaavatar-release; CONTRIBUTING.md, "The release Mac"), for
+# release.yml alone, which publishes nothing until this has passed:
+#
+# - The Mac, the tag and the credentials first: the tag points at this commit, the bundle ID is a
+#   release's, and the Developer ID identity and notary credentials are all there. Anything
+#   missing fails here; nothing is skipped.
+# - HostCore's tests, then the bundle (packaging/macos/build.sh --release), signed with the
+#   Developer ID, notarized and stapled (notarize.sh), and checked as Gatekeeper checks it; a
+#   second build of the same source, its build number one higher, for the replacement below.
+# - packaging/macos/verify.sh: installed into Applications, it checks itself and its runtime runs a
+#   real Host; opened, quit and opened again, the same Host and record; replaced by the later
+#   build, the same. Then the upgrade from the latest earlier release that carries a macOS build:
+#   installed and opened, then this build in its place, the same Host and record; the summary
+#   says when no earlier release carries one.
+# - The build uploaded as alphaavatar-macos-arm64-<sha>, and `verified` set, last.
+#
+# What the checks install, and the keychain the signing adds, are removed whatever happens. A
+# re-run builds and checks again from the same commit and tag.
+on:
+  workflow_call:
+    inputs:
+      release:
+        description: "The vX.Y.Z tag being released"
+        type: string
+        required: true
+    outputs:
+      verified:
+        description: "true once the build is signed, notarized, checked and uploaded"
+        value: ${{ jobs.build.outputs.verified }}
+
+permissions:
+  contents: read
+
+jobs:
+  previous:
+    # The latest earlier release's macOS build, when one carries it, for the upgrade check.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      found: ${{ steps.download.outputs.found }}
+      tag: ${{ steps.download.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          found=false
+          tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "${RELEASE}^" 2>/dev/null || true)"
+          while [[ -n "$tag" ]]; do
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null \
+                | grep -qx 'alphaavatar-macos-arm64.manifest.json'; then
+              gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir previous \
+                --pattern 'AlphaAvatar-*-macos-arm64.zip' --pattern 'alphaavatar-macos-arm64.*'
+              found=true
+              break
+            fi
+            tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "${tag}^" 2>/dev/null || true)"
+          done
+          echo "found=$found" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "The earlier release with a macOS build: ${tag:-none}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: steps.download.outputs.found == 'true'
+        with:
+          name: alphaavatar-macos-previous-${{ github.sha }}
+          path: previous/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  build:
+    needs: previous
+    runs-on: [self-hosted, macOS, ARM64, alphaavatar-release]
+    timeout-minutes: 120
+    outputs:
+      verified: ${{ steps.verified.outputs.verified }}
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      PYTHONDONTWRITEBYTECODE: "1"
+      ALPHAAVATAR_MODEL_OFFLINE: "1"
+      RELEASE: ${{ inputs.release }}
+      DEV_BUNDLE_ID: ai.alphaavatar.app.dev  # build.sh's own, never a release's
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The release Mac, the tag and the credentials
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_DEVELOPER_ID_P12 }}
+          PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_PASSWORD }}
+          NAME: ${{ secrets.MACOS_DEVELOPER_ID_NAME }}
+          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+          BUNDLE_ID: ${{ vars.MACOS_BUNDLE_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$(uname -s) $(uname -m)" == "Darwin arm64" ]] || { echo "Not a Mac on Apple silicon" >&2; exit 1; }
+          sw_vers
+          for tool in git python3 swift xcrun codesign ditto spctl security shasum; do
+            command -v "$tool" > /dev/null || { echo "The release Mac lacks $tool" >&2; exit 1; }
+          done
+          xcrun --find notarytool > /dev/null && xcrun --find stapler > /dev/null
+          [[ "$(git rev-parse "refs/tags/$RELEASE^{commit}")" == "$(git rev-parse HEAD)" ]] \
+            || { echo "$RELEASE does not point at the commit being built" >&2; exit 1; }
+          # Names only, never values.
+          missing=()
+          for name in CERTIFICATE PASSWORD NAME NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER BUNDLE_ID; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::A release needs the Developer ID identity, notary credentials and the release bundle ID; missing: ${missing[*]} (CONTRIBUTING.md, \"The release Mac\")"
+            exit 1
+          fi
+          [[ "$BUNDLE_ID" != "$DEV_BUNDLE_ID" ]] || { echo "MACOS_BUNDLE_ID is the development one" >&2; exit 1; }
+          # The checks install the application and open it: never over a person's own.
+          for path in "$HOME/Applications/AlphaAvatar.app" "$HOME/Library/Application Support/AlphaAvatar"; do
+            [[ ! -e "$path" ]] || { echo "$path is there already: run the release Mac's runner as an account of its own" >&2; exit 1; }
+          done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: The App's Web export
+        working-directory: avatar-app
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm build:web
+      - name: uv, in this run's own directory
+        run: |
+          python3 -m venv "$RUNNER_TEMP/uv"
+          "$RUNNER_TEMP/uv/bin/python" -m pip install --quiet uv==0.14.0
+          echo "$RUNNER_TEMP/uv/bin" >> "$GITHUB_PATH"
+      - name: HostCore's tests
+        run: swift test --package-path packaging/macos/AlphaAvatar
+      - name: The Developer ID identity, in a keychain of this run's
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_DEVELOPER_ID_P12 }}
+          PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          # The search list as it was, one path a line, for the cleanup to put back.
+          security list-keychains -d user | tr -d '"' | sed 's/^ *//' > "$RUNNER_TEMP/keychains.txt"
+          security create-keychain -p "" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "" "$keychain"
+          echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/id.p12"
+          security import "$RUNNER_TEMP/id.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/id.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain" > /dev/null
+          kept=()
+          while IFS= read -r line; do [[ -z "$line" ]] || kept+=("$line"); done < "$RUNNER_TEMP/keychains.txt"
+          security list-keychains -d user -s "$keychain" ${kept[@]+"${kept[@]}"}
+      - name: Build the release's bundle, and a later build of the same source
+        env:
+          IDENTITY: ${{ secrets.MACOS_DEVELOPER_ID_NAME }}
+          BUNDLE_ID: ${{ vars.MACOS_BUNDLE_ID }}
+        run: |
+          set -euo pipefail
+          packaging/macos/build.sh --app avatar-app/dist --out dist/macos --release "$RELEASE" \
+            --identity "$IDENTITY" --bundle-id "$BUNDLE_ID"
+          # Its build number one higher, for the replacement check; never uploaded or notarized.
+          build="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["build_number"])' dist/macos/alphaavatar-macos-arm64.manifest.json)"
+          packaging/macos/build.sh --app avatar-app/dist --out dist/macos-later --release "$RELEASE" \
+            --build-number "$((build + 1))" --identity "$IDENTITY" --bundle-id "$BUNDLE_ID"
+      - name: Notarized and stapled, as Gatekeeper checks it
+        env:
+          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+        run: |
+          set -euo pipefail
+          export NOTARY_KEY_PATH="$RUNNER_TEMP/notary.p8" NOTARY_KEY_ID NOTARY_ISSUER
+          printf '%s' "$NOTARY_KEY" > "$NOTARY_KEY_PATH"
+          packaging/macos/notarize.sh dist/macos
+          rm "$NOTARY_KEY_PATH"
+          # notarize.sh does nothing without credentials: the archive itself must show it is done.
+          check="$RUNNER_TEMP/notarized"
+          ditto -x -k dist/macos/AlphaAvatar-*-macos-arm64.zip "$check"
+          xcrun stapler validate "$check/AlphaAvatar.app"
+          spctl --assess --type execute --verbose=2 "$check/AlphaAvatar.app" 2>&1 | tee "$RUNNER_TEMP/spctl.txt"
+          grep -q "source=Notarized Developer ID" "$RUNNER_TEMP/spctl.txt"
+          echo "Notarized and stapled: $(basename dist/macos/AlphaAvatar-*-macos-arm64.zip)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Installed into Applications, it checks itself and its runtime runs the Host
+        timeout-minutes: 10
+        env:
+          ALPHAAVATAR_TEST_PROGRESS: ${{ runner.temp }}/realhost-progress.log
+        run: |
+          packaging/macos/verify.sh install dist/macos
+          packaging/macos/verify.sh realhost
+      - name: The real-Host tests' last progress
+        if: always()
+        run: |
+          progress="$RUNNER_TEMP/realhost-progress.log"
+          if [[ -s "$progress" ]]; then tail -n 5 "$progress"; else echo "No progress recorded: the real-Host tests did not begin"; fi
+      - name: Opened, quit and opened again, the same Host; the later build in its place, the same Host
+        timeout-minutes: 10
+        run: packaging/macos/verify.sh open dist/macos dist/macos-later
+      - name: The checks' installation removed
+        timeout-minutes: 3
+        run: packaging/macos/verify.sh clean
+      - uses: actions/download-artifact@v4
+        if: needs.previous.outputs.found == 'true'
+        with:
+          name: alphaavatar-macos-previous-${{ github.sha }}
+          path: ${{ runner.temp }}/previous
+      - name: The upgrade from the latest earlier release with a macOS build
+        timeout-minutes: 15
+        env:
+          FOUND: ${{ needs.previous.outputs.found }}
+          PREVIOUS: ${{ needs.previous.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$FOUND" != true ]]; then
+            echo "No earlier release carries a macOS build: there is no upgrade from one to check; the replacement by a later build was checked above" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          packaging/macos/verify.sh install "$RUNNER_TEMP/previous"
+          packaging/macos/verify.sh open "$RUNNER_TEMP/previous" dist/macos
+          packaging/macos/verify.sh clean
+          echo "Upgraded from $PREVIOUS's macOS build to this one: the same Host and record" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alphaavatar-macos-arm64-${{ github.sha }}
+          path: dist/macos/
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true  # Re-running builds again: this attempt's files replace it.
+      - id: verified
+        name: Signed, notarized, checked and uploaded
+        run: echo "verified=true" >> "$GITHUB_OUTPUT"
+      - name: What this run added to the Mac, removed
+        if: always()
+        timeout-minutes: 3
+        run: |
+          set -uo pipefail
+          packaging/macos/verify.sh clean || echo "::warning::The checks' installation could not all be removed"
+          if [[ -f "$RUNNER_TEMP/keychains.txt" ]]; then
+            kept=()
+            while IFS= read -r line; do [[ -z "$line" ]] || kept+=("$line"); done < "$RUNNER_TEMP/keychains.txt"
+            security list-keychains -d user -s ${kept[@]+"${kept[@]}"} \
+              || echo "::warning::The keychain search list could not be put back"
+          fi
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/id.p12"

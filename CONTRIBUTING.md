@@ -244,8 +244,8 @@ registration (with the records the shared transport takes) and the Local Network
 the podspec at the module's root (`AlphaAvatarTransport.podspec`, which `expo-module.config.json`
 names by `podspecPath`) compiles both. On macOS, `packaging/macos/AlphaAvatar` (SwiftPM) compiles
 `apple/` through `Sources/AlphaAvatar/Shared`, a link to that directory: one copy, nothing copied.
-A file goes in `apple/` only when both use it, and then both compile it. The macOS workflow runs
-when `apple/` changes; the iOS workflow runs on any change of the App.
+A file goes in `apple/` only when both use it, and then both compile it. [CI checks](#ci-checks)
+says which checks a change of either starts.
 
 The iOS App workflow (`.github/workflows/ios-app.yml`) runs on `macos-26` with Xcode 26.6
 selected by its path and its version checked, never the image's default. It generates the native
@@ -282,9 +282,46 @@ and `URLSessionTaskMetrics`) in the system log, by IDs that tie them together; t
 `ALPHAAVATAR_HOST_ACCESS_LOG=1`; the connections to its network entry are captured (no payload);
 and a timeline of each check, the runner's load and the simulator's network logs are kept. All
 are timed by the wall clock (ms since the epoch), as the processes' monotonic clocks cannot be
-compared, and none holds a link's query, a code or a credential. It signs nothing and uploads nothing: TestFlight needs the
-Apple team, a registered bundle ID, its signing and an App Store Connect record, and acceptance
-needs a real iPhone (its camera and its Local Network privacy).
+compared, and none holds a link's query, a code or a credential. It signs nothing and uploads
+nothing: archiving for iPhones and TestFlight are [the iOS release](#the-ios-release)'s, and
+acceptance needs a real iPhone (its camera and its Local Network privacy).
+
+## CI checks
+
+Every push runs Quality on GitHub's Ubuntu runners: lint and formatting, the distributions'
+build, the complete workspace's offline tests, and the App's protocol check, type check, lint,
+tests and Web build. Each other check runs where it is needed, on what it depends on:
+
+| Workflow | Runner | Started by |
+| --- | --- | --- |
+| Quality (`quality.yml`) | GitHub, Ubuntu | every push and pull request; every release |
+| Linux package (`linux-package.yml`) | GitHub, Ubuntu | what the package holds or is made from; every release |
+| macOS native (`macos-native.yml`) | GitHub, macOS | the desktop application's Swift (`packaging/macos/AlphaAvatar`) and the transport it shares with iOS (`modules/alphaavatar-transport/apple`) |
+| macOS bundle (`macos-bundle.yml`) | GitHub, macOS | the bundle's packaging and Swift, the runtime's packages and lock, the App's platform bridges (`src/platform`), protocol and native configuration, and the Host modules the running application loads |
+| iOS App (`ios-app.yml`) | GitHub, macOS | the native modules, the App's platform bridges, protocol, native configuration, dependencies and assets, the smoke check's script, and the Host modules a running Host loads |
+| Docs site (`docs-site.yml`) | AlphaAvatar-docs | the documentation the site publishes |
+
+macOS native compiles and tests the Swift: HostCore's tests and the shared transport through a
+relay and by name. macOS bundle builds a development bundle (signed ad hoc) and checks it as a
+person uses it, with `packaging/macos/verify.sh`: installed, it checks itself and its runtime runs
+a real Host; opened, the App in its window connects this computer's Host by itself; quit and
+opened again, the same Host and record. The iOS App check is described above. The Host modules
+both Apple checks list are measured, not guessed: `avatar-host/tests/packaging/test_ci_workflows.py`
+starts a Host as the macOS application and the iOS check start it, makes their requests, takes
+every module it loads, and fails Quality when either workflow does not list one; it also matches
+each workflow's filters, as GitHub does, against representative changes. A change to the App's
+pages and logic, or to the rest of the Host, Agents or the plugins, starts no Apple check: Quality
+checks it on Ubuntu. No daily check signs with a Developer ID, notarizes, uploads a build or needs
+the release Mac: a release's builds are the [Release workflow](#-release-process)'s.
+
+Quality's offline tests have 30 minutes, within the job's 45. Each test's start and end are
+written as they happen (`ALPHAAVATAR_TEST_PROGRESS`, read by `conftest.py`), so a run cut short
+still says how far it got, the test it was in and the test files that took longest
+(`scripts/quality/test_progress.py`, in the job's summary; the file itself is the
+`pytest-progress-<sha>` artifact); a test still running after 300 s has every thread's stack
+written out. A run that ends lists its ten slowest tests (`--durations=10`).
+
+A check that waits for a runner it is never given, or is cancelled, has not run: it is no pass.
 
 ## Code conventions
 
@@ -348,28 +385,46 @@ commit stops so that you add what it wrote and commit again.
 
 ## 🧩 Release Process
 
-A release is a GitHub Release carrying the Linux package. AlphaAvatar's Python packages
-are not published to a package index; those published to PyPI before stay as they were.
+A release is a GitHub Release carrying the Linux package and AlphaAvatar for macOS. AlphaAvatar's
+Python packages are not published to a package index; those published to PyPI before stay as
+they were. The iOS App is released apart, by hand ([The iOS release](#the-ios-release)): no
+GitHub Release waits for it. Every release, the iOS App's included, is made from `main`.
 Pushing a `vX.Y.Z` tag runs this pipeline:
 
 ```text
 push v* tag
     ↓
+The tag is on main
+    ↓
 Quality checks (lint, build, install)
-    ↓                                    ↓
-Linux package                            Generate Release Notes
-  built in manylinux_2_28 for the tag,     docs/releases/vX.Y.Z.md
-  installed and set up on a clean          + GitHub's PR changelog
-  Ubuntu 24.04
-    ↓                                    ↓
-Create GitHub Release (after both)
-  a draft with the notes → attach the package files → download them from the
+    ↓                          ↓                             ↓
+Linux package                  macOS package                 Generate Release Notes
+  built in manylinux_2_28,       on the release Mac:           docs/releases/vX.Y.Z.md
+  installed and set up on a      HostCore's tests; built,      + GitHub's PR changelog
+  clean Ubuntu 24.04             Developer ID signed,
+                                 notarized; installed, opened,
+                                 replaced and upgraded
+    ↓                          ↓                             ↓
+Create GitHub Release (after all three)
+  a draft with the notes → attach both packages' files → download them from the
   draft and check names, sizes and SHA-256s → publish
 ```
 
-Quality refuses a tag other than `v` + `VERSION`, or packages that do not all carry
-`VERSION`; the Linux package job builds only a tag that points at the commit being built. A
-published Release keeps its files: a re-run changes nothing once it is public.
+A tag on a commit `main` does not hold builds nothing: the first job checks it, and every
+other waits for it. Quality refuses a tag other than `v` + `VERSION`, or packages that do not
+all carry `VERSION`; the Linux package job builds only a tag that points at the commit being
+built, and the macOS job checks the same before it builds. Nothing is public until both packages have
+passed: the draft is made only then, and published once its files are checked. The macOS
+package runs only on [the release Mac](#the-release-mac). That Mac offline, or a signing
+identity, notary credential or release bundle ID missing, fails it, and the release stays
+unpublished: no step is skipped to publish without it. Once that is fixed, re-run the failed
+jobs: the same commit and tag, the packages already built kept (their artifacts stay 30 days).
+A published Release keeps its files: a re-run changes nothing once it is public.
+
+The Release's files are the Linux package's (`install.sh`, the package and its `.sha256`, the
+manifest, the wheels and `SHA256SUMS`) and the macOS package's
+(`AlphaAvatar-<id>-macos-arm64.zip`, `alphaavatar-macos-arm64.manifest.json`, and its sums as
+`alphaavatar-macos-arm64.SHA256SUMS`).
 
 ### 1. Prepare the release on `main`
 
@@ -391,7 +446,8 @@ make release
 
 `make release` releases `VERSION`'s version: it checks that every package carries it and
 that `v0.7.0` exists neither locally nor on `origin`, then pushes the branch and the tag;
-GitHub Actions runs the quality, Linux package, notes, and Release stages shown above.
+GitHub Actions runs the stages shown above: the tag on `main`, Quality, the Linux package, the
+macOS package, the notes and the Release.
 `make release` neither changes versions nor builds anything itself. Alternatively, push an
 existing local `vX.Y.Z` tag after checking that it points to the intended source commit.
 The workflow combines `docs/releases/vX.Y.Z.md` (if present) with GitHub's
@@ -400,11 +456,62 @@ will preserve an existing GitHub Release rather than overwrite its notes.
 
 ### 2. Verify the result
 
-Verify that GitHub Actions completed the four release stages and that
+Verify that GitHub Actions completed the six release stages and that
 `https://github.com/AlphaAvatar/AlphaAvatar/releases/tag/vX.Y.Z` contains
-the expected manual and generated notes and the Linux package files
-(`install.sh`, the package and its `.sha256`, the manifest, the wheels and
-`SHA256SUMS`), and that the manifest's `version` and `release` name this release.
+the expected manual and generated notes and both packages' files, and that each manifest's
+`version` and `release` name this release. The macOS job's summary says what its Mac checked:
+notarized and stapled, the replacement by a later build, and the upgrade from the latest
+earlier release that carries a macOS build (or that none does yet).
 
 Changing `.github/workflows/release.yml` on `main` does not retroactively fix
 old failed tag-triggered runs. A previously created GitHub Release remains in place.
+
+### The release Mac
+
+A release's macOS package is built, signed, notarized and checked on a Mac of the project's own,
+a self-hosted runner (`.github/workflows/macos-release.yml`). Only the Release workflow reaches
+it: no daily check needs it online. Before the first release:
+
+- A Mac with Apple silicon, Xcode's command line tools (`swift`, `codesign`, `ditto`,
+  `notarytool`, `stapler`), `git` and `python3`; the workflow sets up Node and uv itself.
+- A macOS user account of its own for the runner, logged in: the checks install AlphaAvatar into
+  its `~/Applications`, open it in its session, use its Application Support and add a keychain
+  to its search list for the run. The job refuses to start where AlphaAvatar or its data is
+  there already, and removes what it installed and the keychain it added however it ends.
+- A self-hosted runner for this repository (Settings → Actions → Runners), running as that
+  account (`./svc.sh install`, a LaunchAgent of its session), with the labels `self-hosted`,
+  `macOS`, `ARM64` and `alphaavatar-release`. Never give those labels to a workflow a pull
+  request starts.
+- Repository secrets: `MACOS_DEVELOPER_ID_P12` (the Developer ID Application certificate with
+  its key, a `.p12` in base64), `MACOS_DEVELOPER_ID_PASSWORD`, `MACOS_DEVELOPER_ID_NAME`
+  (`Developer ID Application: …`), and an App Store Connect API key for the notary service:
+  `MACOS_NOTARY_KEY_P8` (the `.p8` file's contents), `MACOS_NOTARY_KEY_ID`,
+  `MACOS_NOTARY_ISSUER`. A repository variable, `MACOS_BUNDLE_ID`: the release's bundle ID,
+  never the development one (`ai.alphaavatar.app.dev`).
+
+No build by hand is needed first: the first release's job checks the Mac, the tag and the
+credentials before anything else, and names whatever is missing.
+
+### The iOS release
+
+The iOS App is released by hand, from Actions → iOS release → Run workflow
+(`.github/workflows/ios-release.yml`; it appears there once the file is on the default branch).
+Like every release it is made from `main`: the run is started from `main` and the commit must be
+one `main` holds; either otherwise, it builds nothing. Its inputs are the commit's full SHA, the version it carries (its `VERSION`, which the App's
+`package.json` must agree with) and the build number (higher than any build of that version
+uploaded before), and whether to upload. Its stages stay apart:
+
+1. **Simulator**: the iOS App check for that commit, unsigned.
+2. **Device archive**: archived for iPhones (Release), signed for App Store distribution by Xcode
+   with the App Store Connect API key, exported as an `.ipa` and checked against the inputs (its
+   version, build number, bundle ID, distribution signature, and no diagnostics), kept as the
+   run's artifact.
+3. **TestFlight**, only when chosen: the `.ipa` uploaded to App Store Connect, in the
+   `testflight` environment, which can require a person's approval.
+
+Submitting a build for App Store review and releasing it stay in App Store Connect. Before the
+first: repository secrets `APP_STORE_CONNECT_KEY_P8`, `APP_STORE_CONNECT_KEY_ID` and
+`APP_STORE_CONNECT_ISSUER_ID` (a key whose role lets Xcode manage distribution signing);
+repository variables `IOS_BUNDLE_ID` (registered for the team, with its app in App Store Connect,
+never the development `io.alphaavatar.app.dev`) and `IOS_TEAM_ID`; and the `testflight`
+environment. A missing one fails the run before it builds; nothing is skipped.

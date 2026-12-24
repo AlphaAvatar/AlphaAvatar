@@ -1661,3 +1661,169 @@ alphaavatar upgrade --file /srv/<目标>/alphaavatar-<id>-linux-x86_64.tar.gz
 **Roadmap。** CFG-05 保持 `in-progress`。说明里写明 c124a59b 复审的三个问题已在源码中修复、c124a59b 的 CI 未通过，未完成的是这些修复的复审、对应提交的 CI 和单元 2。中文 CFG-04 一处多余的「尚」字已删除。
 
 **下一步。** 停在 review。这三项的复审通过、对应提交的 CI 也通过后，才开始单元 2。
+
+### 18.19 d0027f54 的 CI、耗时分析的更正与 CI 调整（2026-12-24）
+
+用户把 §18.18 提交并推送为 d0027f54。本轮开始时 HEAD 与 origin/dev/v0.7.0 都是 d0027f54，工作区干净。本轮只调整 CI 与发布流程、更正耗时分析，不涉及 upgrade 单元 2；改动未提交。
+
+**d0027f54 的 CI（各运行都是第 1 次尝试，分别记录）。**
+- Docs site 51384393011：通过。Linux package 51384392058：通过。
+- Quality 51384392140：失败。lint、build、app 三个作业通过；install 作业的 `Run deterministic offline tests` 在 16:44:27 UTC 开始，17:04:40 被 20 分钟的步骤上限终止。收集了 1798 项，日志进度到约 85%，已出现的测试全部通过；没有完整结果，也就没有最终的统计行和 `--durations` 输出。
+- macOS package 51384391932 和 iOS App 51384392206：16:55 UTC 被取消，原因是「not acquired by Runner」，没有执行，不计为通过。
+- 我没有重跑这些运行。之后如果重跑 d0027f54，它仍按旧的 20 分钟上限执行，结果要与新提交的 CI 分开记录。
+
+**耗时分析的更正（追加，原记录不改）。** 我在交付 d0027f54 时的对话报告里写过两句话（本日志此前没有记录 d0027f54 的 CI）：
+- 一是「主要原因是这次的 runner 整体变慢」，依据是 `doctor/test_session.py`「8m27s → 12m34s」、`version/test_release_version.py`「25s → 1m25s」；
+- 二是「即使不加新测试，也要约 19.8 分钟」。
+
+独立复审核对原始日志后指出这两项归因是错的。我用同样的原始日志复算：两次 Quality 运行的 install 作业完整日志，每个文件的区间取它最后一行进度的时间戳减去前一个文件最后一行的时间戳。结果与复审一致：
+
+| 文件 | c124a59b 近似文件耗时 | d0027f54 近似文件耗时 |
+| --- | ---: | ---: |
+| `doctor/test_session.py` | 3 分 47.87 秒 | 4 分 49.10 秒 |
+| `upgrade/test_upgrade.py` | 1 分 13.18 秒 | 2 分 40.61 秒 |
+| `setup/test_install_script.py` | 51.75 秒 | 94.08 秒 |
+| `version/test_release_version.py` | 0.28 秒 | 0.42 秒 |
+
+- 这些数字是包括续行、setup/teardown 和日志间隔在内的近似文件区间，不是逐项测试的精确计时。
+- 我原先引用的「8m27s → 12m34s」是从收集开始到该文件结束的累计时间，不是这个文件的耗时；version 的「25s → 85s」主要是前一个 upgrade 文件续行的间隔。
+- **撤回**「主要原因确定是 runner 变慢」和「没有新增测试也需要 19.8 分钟」这两个确定的说法。现有证据只能说明部分已有测试的区间变慢了，同时新增了 21 项测试，两者各自的贡献无法精确拆分。
+- **原始结果保持原样：**
+  - c124a59b：完整运行 820.32 秒，1776 通过、1 失败（`test_install_sh_stopped_while_the_executor_works[installer-kill]`）；
+  - d0027f54：收集 1798 项，约 85% 时被 20 分钟上限终止，没有完整结果；
+  - 本地（§18.18）：1797 通过、1 失败，失败项单独复跑通过，这不能改写成首次全量通过。
+- **证据来源**：Quality 运行 51360574357（c124a59b）和 51384392140（d0027f54）的 install 作业日志。复算脚本放在 scratchpad，不入库。
+- 以后的逐项计时由下面新增的进度文件提供。
+
+**CI 调整（按用户确认的方案）。**
+- **Quality 超时与证据**（`quality.yml`、根目录 `conftest.py`、新脚本 `scripts/quality/test_progress.py`）：
+  - 离线测试这一步的上限从 20 分钟改为 30 分钟；install 作业 45 分钟的总上限、`--durations=10` 和所有断言保持不变。
+  - 新增 `-o faulthandler_timeout=300`：单个测试运行超过 300 秒，输出所有线程的调用栈。
+  - `ALPHAAVATAR_TEST_PROGRESS`：`conftest.py` 在配置阶段读取它（每个测试开始前，环境变量会被清掉），每个测试开始和结束时即时写一行（相对时间、事件、测试 ID）。
+  - 测试步骤之后，一个无论成败都会运行的步骤用 `test_progress.py` 汇总：最后一个事件、开始了但没有结束的测试，以及按测试自身耗时之和排序的前十个文件。汇总写入作业摘要，原文件作为 `pytest-progress-<sha>` 产物上传。
+- **日常 Apple 原生检查**（GitHub 托管的 macOS runner，按依赖触发；删除 `macos-package.yml`）：
+  - `macos-native.yml`：只在 Swift（`packaging/macos/AlphaAvatar/**`）或共用传输层（`modules/alphaavatar-transport/apple/**`）变化时运行 HostCore 测试和传输层测试（原工作流的步骤原样移过来）。
+  - `macos-bundle.yml`：构建 ad hoc 签名的开发版应用包，用 `packaging/macos/verify.sh` 检查安装、自检、RealHostTests，以及打开、退出、再次打开。它不签名、不公证、不做替换检查，也不上传应用包。
+  - `ios-app.yml`：收窄触发范围；新增 `workflow_call`（输入是提交），供 iOS 发布使用。
+  - 两者的 Host 部分由测量得出：按 macOS 应用和 iOS 检查的方式启动 Host（不带网络入口和带回环网络入口各一次），发出它们的请求，再运行 `host locate`、`host stop`，用 `-X importtime` 取得加载的全部模块，共 190 个文件，整理成 60 条路径（整个目录都被加载的写 `目录/**`，其余逐个文件列出）。
+  - 新测试 `avatar-host/tests/packaging/test_ci_workflows.py` 每次都重新测量，任一工作流漏列时 Quality 失败。
+- **`packaging/macos/verify.sh`**：原工作流里内联的安装和运行检查移到这里，日常和发布共用。命令有 install、realhost、open（可以跟后续构建，用于替换或升级）、clean。
+  - 新增：应用或 `~/Library/Application Support/AlphaAvatar` 已经存在，或已有 Host 在运行时，拒绝开始。
+  - clean 只删除本次运行创建的内容；状态目录只用 `RUNNER_TEMP`，或者显式给出的 `VERIFY_STATE`，避免把别人留下的状态当成自己的。
+- **macOS 正式发布**（`macos-release.yml`，只能由 `release.yml` 调用，运行在标签为 `self-hosted, macOS, ARM64, alphaavatar-release` 的 runner 上）：
+  - 先核对：机器（Apple 芯片、所需工具），标签指向当前提交，Developer ID 和公证凭据齐全，Bundle ID 不是开发用的那个，账户中没有已安装的 AlphaAvatar 或其数据。缺什么就列出名称并失败，不会跳过。
+  - 然后：HostCore 测试；带 `--release` 的签名构建，以及构建号加一的第二个构建；`notarize.sh`。因为它在没有凭据时直接返回 0，之后再用 `stapler validate` 和 `spctl`（要求「Notarized Developer ID」）独立核对。
+  - 接着：安装、RealHostTests、打开/退出/再打开、被后一个构建替换；从最近一个带 macOS 构建的早先版本升级（由一个 Ubuntu 作业下载那个版本；目前没有这样的版本，摘要如实写明）。
+  - 最后：上传产物，最后一步才设置 `verified=true`。
+  - 无论以何种方式结束，都会删除本次安装的内容和临时钥匙串，并恢复钥匙串搜索列表。
+- **`release.yml`**：
+  - `macos_package` 与 Linux 并行，都在 Quality 之后；`github_release` 需要 notes、Linux 和 macOS 三者都完成，并要求 `verified == true`。
+  - Linux 原有的核对全部保留：`SHA256SUMS`、`.tar.gz.sha256`、草稿重新下载后的比对。
+  - 新增 macOS 的校验和核对；macOS 的 `SHA256SUMS` 以 `alphaavatar-macos-arm64.SHA256SUMS` 附加，不与 Linux 的同名文件冲突；任一文件名重复则失败。
+  - 草稿、已发布就保持不变、重跑失败作业时保留已成功的产物，这些机制沿用原有的。
+- **iOS 发布**（`ios-release.yml`，只有 `workflow_dispatch`）：
+  - 输入是完整 SHA、版本、build number 和是否上传。
+  - 阶段分开：核对输入；模拟器（调用 `ios-app.yml`）；真机归档（Xcode 使用 App Store Connect API 密钥自动签名，导出 `.ipa` 后核对版本、build number、Bundle ID 和分发签名，且没有开启诊断）；TestFlight（只有选择时才运行，在 `testflight` environment 中进行）。
+  - 不参与 `v*` 的 Release，也不被它等待。本轮没有运行。
+- **不变**：Linux package、Docs site 的工作流和 Makefile（`make release` 仍然推送版本标签）。
+- **文档**：CONTRIBUTING 中英两版新增「CI 检查」，重写「发布流程」，加入发布用 Mac 和 iOS 发布的配置清单；Host 指南中英两版改写了替换与签名的说明；`build.sh` 中指向旧工作流的注释已更新。AGENTS.md 只做导航，没有改。
+
+**验证（本地，不是 CI 结果）。**
+- `test_ci_workflows.py`：29 项通过，测量约 5.5 秒。
+  - 按 GitHub 的规则匹配路径过滤，覆盖 22 个代表性改动：Host 的升级、Setup 规划、清理、其他命令、测试、插件、Agents 引擎、App 页面、Linux 的 install.sh 和文档都不触发 Apple 检查；Swift、共用和 iOS 专属的原生模块、打包、`base.txt`、平台桥接、协议、原生配置、锁文件、管理 API 和 `host` 命令则分别触发对应的检查。
+  - 测量覆盖：前面提到的 190 个文件。
+  - 只有 `macos-release.build` 在 self-hosted runner 上运行，它只由 Release 在 Quality 之后调用。
+  - 发布要等两个安装包都通过且 `verified` 为 true 才会公开。
+  - iOS 发布只能手动启动，没有工作流调用它，Release 也不使用 iOS 工作流。
+  - 日常 Apple 检查不引用 secrets、`notarize.sh` 和 `--identity`。
+  - Quality 的上限和证据配置：30 分钟、45 分钟、durations、faulthandler、进度文件。
+  - 子进程 pytest 写出的进度在被截断时，能指出没有结束的测试。
+- **变异**：19 项全部被拦下。
+  1. 打包检查对任意 Host 改动都触发；
+  2. 打包检查漏列一个加载的 Host 模块；
+  3. iOS 漏列一个加载的 Host 模块；
+  4. native 漏列共用传输层；
+  5. iOS 漏列原生模块；
+  6. 日常检查跑到发布用的 Mac 上；
+  7. 发布用的 Mac 的作业可以由推送触发；
+  8. macOS 不等 Quality；
+  9. 发布不等 macOS；
+  10. 发布不检查 `verified`；
+  11. `verified` 无论成败都设置；
+  12. iOS 发布由标签触发；
+  13. Release 等待 iOS；
+  14. TestFlight 总是运行；
+  15. 日常打包使用签名身份；
+  16. 恢复 20 分钟上限；
+  17. 去掉调用栈输出；
+  18. 不写进度；
+  19. 汇总漏报没有结束的测试。
+- **触发范围的前后对比**：用同一套路径匹配，算最近 25 个提交各自改动的文件会触发哪些 Apple 检查。
+  - 调整前：其中 23 个提交都会同时触发完整的 macOS package（含两次构建、替换检查和上传）和 iOS App。
+  - 调整后：15 个提交触发 macOS bundle 和 iOS App，每个都因为改了运行中的 Host 真正加载的文件或运行时依赖，例如 d0027f54 和 c124a59b 的 `tools/setup/environment.py`、`cli/app.py`，以及管理服务、配置、协议、`pyproject.toml`；8 个提交不触发任何 Apple 检查；这 25 个提交都没有改 Swift，所以没有一个触发 macOS native；日常检查不再签名、公证或上传。
+  - 按依赖划分后，Host 的大批改动仍然经常需要打包检查，这是依赖关系本身决定的。
+- **发布步骤的本地模拟**：从 `release.yml` 取出发布脚本，配一个把 Release 存在目录里的假 `gh`，跑了 6 种情况。
+  - 新发布：两个安装包共 9 个文件，`SHA256SUMS` 是 Linux 的，macOS 的校验和以单独的文件名附加；核对后发布。
+  - 重跑时已有旧草稿：多余的旧文件删除，全部重新上传、核对后发布。
+  - 已发布：保持不变。
+  - macOS 未验证、macOS 包被篡改、两个包有同名文件：都在调用任何 `gh` 之前失败，不会创建草稿。
+- **进度与调用栈**：
+  - 用 SIGKILL 中途结束 pytest 后，汇总指出「没有结束的会话」和正在运行的测试；
+  - 超过时限的测试会输出它的文件和行号。
+- **静态检查**：actionlint 1.7.7（配置了 `macos-26` 和 `alphaavatar-release` 两个标签）和 shellcheck 0.10.0 只报告 `ios-app.yml` 冒烟步骤中原有的 SC2024（以 runner 用户身份写 tcpdump 的输出，本轮没有改）；`verify.sh` 没有问题。两个工具都下载到 scratchpad，不入库。
+- App 中读取 iOS 工作流的测试（`tests/ci`，jest）：25 项通过。
+- 离线全量测试在最终代码上首次运行即全部通过：1827 项（1798 项加本轮新增的 29 项），用时 800.34 秒；运行时这台机器没有其他负载。
+  - 这次运行同时写了进度文件，按测试自身的耗时之和排序：`doctor/test_session.py` 205.9 秒、`upgrade/test_upgrade.py` 92.9 秒、`setup/test_install_script.py` 64.5 秒。
+- ruff check 和 format（995 个文件）、`git diff --check`、`uv lock --check`、工作区检查、版本检查都通过；协议导出未变（`fab2da925a7c3ae6`）；`bash -n` 检查了四个脚本；check_docs 108 份，0 问题。
+- 文档站：从克隆构建，站点测试 76 项通过，check-export 858 个地址都可达；新增的锚点（`#ci-checks`、`#the-release-mac`、`#the-ios-release`、`#ci-检查`、`#发布用的-mac`、`#ios-发布`）在生成的页面中都存在；alphaavatar-docs 的目录没有改动。
+
+**没有执行的部分。**
+- 这台机器不是 macOS：`macos-native`、`macos-bundle`、`macos-release`、`ios-app`、`ios-release` 的 macOS 步骤都没有运行过。
+- `verify.sh` 中移过来的逻辑与原工作流相同，原工作流在 4f2b993c 上通过过；新增的保护和清理，以及发布流程、iOS 归档和上传，第一次真正执行要等托管 macOS runner 分配到机器，或者发布用的 Mac 配置完成。
+- iOS 归档用的是 Xcode 通过 API 密钥自动签名，在 CocoaPods 工程上是否需要按 target 调整，要到第一次运行才知道。
+
+**发布前待配置**（CONTRIBUTING 的「The release Mac」和「The iOS release」中有完整说明）：
+- 一台 Apple 芯片的 Mac，给 runner 单独使用一个保持登录的账户，runner 以 LaunchAgent 方式运行，标签为 `self-hosted, macOS, ARM64, alphaavatar-release`；
+- secrets：`MACOS_DEVELOPER_ID_P12`、`MACOS_DEVELOPER_ID_PASSWORD`、`MACOS_DEVELOPER_ID_NAME`、`MACOS_NOTARY_KEY_P8`、`MACOS_NOTARY_KEY_ID`、`MACOS_NOTARY_ISSUER`；变量 `MACOS_BUNDLE_ID`；
+- iOS 的 secrets：`APP_STORE_CONNECT_KEY_P8`、`APP_STORE_CONNECT_KEY_ID`、`APP_STORE_CONNECT_ISSUER_ID`；变量 `IOS_BUNDLE_ID`、`IOS_TEAM_ID`；`testflight` environment。
+- `ios-release.yml` 进入默认分支后，才会出现在 Actions 的手动入口中。
+
+**我的疏漏。**
+- 第 18.18 节交付后，我在对话报告里用累计时间当作文件耗时，得出了「主要是 runner 变慢」和「19.8 分钟」这两个结论（见上面的更正）。
+- 本轮中途发现并改正：
+  - 起初把 `runner.temp` 写进了作业级 `env`，那里拿不到这个上下文；
+  - 钥匙串列表起初用 `xargs` 处理，路径带空格时会被拆开，在 bash 3.2 下空数组也会报错；
+  - 升级检查起初会用新源码的 RealHostTests 去测旧版本的 Host；
+  - iOS 发布的结构测试起初误把注释中的文字当作调用；
+  - 发布模拟用的假 `gh` 起初有两处解析错误；
+  - Host 路径起初按目录粗略列出，会把未加载的文件也算进去，后来改为由测量结果生成。
+
+**Roadmap。** CFG-05 保持 `in-progress`。补充了 d0027f54 的 CI 结果，并说明本次 CI 调整属于 CI 工作、尚未提交，不是本事项的一部分。未完成的是：修复的复审、包含修复的提交 CI 通过，以及单元 2。
+
+**下一步。** 停在 review。用户提交并推送后，我核对那个提交自己的 CI；不重跑 d0027f54 来代替。
+
+### 18.20 用户决定：所有发布都从 main 进行，包括 iOS（2026-12-24）
+
+§18.19 交付时，iOS 发布只要求所选提交存在。`make release` 虽然在本地要求当前分支是 main，但 Release 工作流本身不核对标签在哪里。用户决定：所有发布都必须在 main 上，iOS 也一样。改动未提交。
+
+**改动。**
+- **`release.yml`**：新增第一个作业「The tag is on main」：用完整历史核对标签所在的提交是 `origin/main` 的祖先，否则失败。Quality 改为等它通过，其余作业又都等 Quality，所以标签不在 main 上时什么都不会构建。
+- **`ios-release.yml`**：输入核对一步新增两条：
+  - 本次运行必须从 main 启动（`GITHUB_REF` 为 `refs/heads/main`），这样工作流文件本身也是 main 上的版本；
+  - 所选提交必须是 `origin/main` 的祖先。
+  - 摘要中原来列出包含该提交的分支，现改为写明「on main」。
+- **文档**：CONTRIBUTING 中英两版写明所有发布都从 main 进行；流水线图加上「The tag is on main」；发布阶段从五个改为六个；iOS 发布写明要从 main 启动、提交要在 main 上。
+
+**验证（本地）。**
+- 新增的测试直接运行从工作流中取出的核对脚本：在临时 git 仓库里建一个 main 上的提交和一个侧分支上的提交，`refs/remotes/origin/main` 指向前者。
+  - Release：main 上的提交通过，侧分支上的提交失败；同时确认其余每个作业都直接或间接等待这项核对。
+  - iOS：从 main 启动且提交在 main 上，通过；提交不在 main 上，失败；从 dev 分支启动，失败；同时确认其余作业都等待输入核对。
+- `test_ci_workflows.py` 共 34 项通过。
+- 变异 4 项都被拦下：去掉 Release 的祖先核对；Quality 不再等待这项核对；去掉 iOS 的「从 main 启动」核对；去掉 iOS 的提交祖先核对。这些变异实际上就是修改前的状态：不在 main 上的标签或提交照样可以通过。
+- 修改后：
+  - 离线全量测试首次运行即全部通过，1832 项（§18.19 的 1827 项加这里新增的 5 项），用时 798.16 秒；
+  - actionlint 和 shellcheck 只报告 `ios-app.yml` 中原有的 SC2024；
+  - ruff、`git diff --check`、check_docs（108 份，0 问题）都通过；
+  - 文档站从克隆构建：站点测试 76 项通过，check-export 858 个地址都可达，alphaavatar-docs 的目录没有改动。
+
+**下一步。** 停在 review。

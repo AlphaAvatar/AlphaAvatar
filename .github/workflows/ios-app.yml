@@ -20,19 +20,101 @@ name: iOS App
 #   and their metrics), the Host's access lines, the connections to its network entry, the
 #   simulator's network logs, the runner's load and a timeline, all timed by the wall clock.
 # - Not run: a simulator has no camera and no Local Network privacy (TN3179); signing, archiving
-#   and TestFlight need the Apple team's identity; acceptance needs a real iPhone.
+#   and TestFlight are the iOS release's (ios-release.yml, started by hand, which runs this first
+#   for the commit it is given); acceptance needs a real iPhone.
+# - Run when what the iOS build holds or what it is checked against could change: the native
+#   modules, the App's platform bridges and the protocol it speaks, its native configuration and
+#   dependencies, this check's own script, and the Host modules a running Host loads
+#   (avatar-host/tests/packaging/test_ci_workflows.py measures them and checks they are listed
+#   here). The App's pages and logic, and the rest of the Host, are checked on Ubuntu by Quality.
 on:
   push:
     branches: ["main", "dev/**"]
     paths:
       - ".github/workflows/ios-app.yml"
       - "VERSION"
-      - "avatar-app/**"
-      - "avatar-host/**"
-      - "avatar-agents/**"
-      - "avatar-core/**"
+      - ".python-version"
       - "uv.lock"
+      - "pyproject.toml"
+      - "avatar-core/pyproject.toml"
+      - "avatar-agents/pyproject.toml"
+      - "avatar-host/pyproject.toml"
+      - "avatar-app/modules/**"
+      - "avatar-app/src/platform/**"
+      - "avatar-app/src/protocol/**"
+      - "avatar-app/app.config.ts"
+      - "avatar-app/package.json"
+      - "avatar-app/pnpm-lock.yaml"
+      - "avatar-app/assets/**"
+      - "avatar-app/scripts/ios-smoke-screen.sh"
+      # The Host modules a running Host loads, as measured (each loaded file, or its whole directory).
+      - "avatar-agents/alphaavatar/agents/__init__.py"
+      - "avatar-agents/alphaavatar/agents/configs/__init__.py"
+      - "avatar-agents/alphaavatar/agents/configs/setup_marks.py"
+      - "avatar-agents/alphaavatar/agents/utils/__init__.py"
+      - "avatar-agents/alphaavatar/agents/utils/device_utils.py"
+      - "avatar-agents/alphaavatar/agents/utils/env_utils.py"
+      - "avatar-agents/alphaavatar/agents/utils/files/__init__.py"
+      - "avatar-agents/alphaavatar/agents/utils/files/atomic.py"
+      - "avatar-agents/alphaavatar/agents/utils/hash_utils.py"
+      - "avatar-agents/alphaavatar/agents/utils/id_utils.py"
+      - "avatar-agents/alphaavatar/agents/utils/loop_thread.py"
+      - "avatar-agents/alphaavatar/agents/version.py"
+      - "avatar-agents/alphaavatar/agents/workspace/**"
+      - "avatar-core/alphaavatar/core/__init__.py"
+      - "avatar-core/alphaavatar/core/cleanup.py"
+      - "avatar-core/alphaavatar/core/ipc.py"
+      - "avatar-core/alphaavatar/core/log/__init__.py"
+      - "avatar-core/alphaavatar/core/log/client.py"
+      - "avatar-core/alphaavatar/core/log/diagnostics.py"
+      - "avatar-core/alphaavatar/core/log/events.py"
+      - "avatar-core/alphaavatar/core/log/records.py"
+      - "avatar-host/alphaavatar/host/__init__.py"
+      - "avatar-host/alphaavatar/host/cli/__init__.py"
+      - "avatar-host/alphaavatar/host/cli/app.py"
+      - "avatar-host/alphaavatar/host/cli/commands/__init__.py"
+      - "avatar-host/alphaavatar/host/cli/commands/host.py"
+      - "avatar-host/alphaavatar/host/cli/enums/**"
+      - "avatar-host/alphaavatar/host/cli/render.py"
+      - "avatar-host/alphaavatar/host/cli/schemas/**"
+      - "avatar-host/alphaavatar/host/configs/**"
+      - "avatar-host/alphaavatar/host/log/__init__.py"
+      - "avatar-host/alphaavatar/host/log/banner.py"
+      - "avatar-host/alphaavatar/host/log/enums/**"
+      - "avatar-host/alphaavatar/host/log/format.py"
+      - "avatar-host/alphaavatar/host/log/log_config.py"
+      - "avatar-host/alphaavatar/host/log/runtime.py"
+      - "avatar-host/alphaavatar/host/main.py"
+      - "avatar-host/alphaavatar/host/service/__init__.py"
+      - "avatar-host/alphaavatar/host/service/application/__init__.py"
+      - "avatar-host/alphaavatar/host/service/application/host_config.py"
+      - "avatar-host/alphaavatar/host/service/application/signals.py"
+      - "avatar-host/alphaavatar/host/service/execution/__init__.py"
+      - "avatar-host/alphaavatar/host/service/execution/enums/**"
+      - "avatar-host/alphaavatar/host/service/execution/execution_config.py"
+      - "avatar-host/alphaavatar/host/service/management/**"
+      - "avatar-host/alphaavatar/host/service/processes/__init__.py"
+      - "avatar-host/alphaavatar/host/service/processes/process_config.py"
+      - "avatar-host/alphaavatar/host/service/sessions/__init__.py"
+      - "avatar-host/alphaavatar/host/service/sessions/factory.py"
+      - "avatar-host/alphaavatar/host/service/sessions/session_config.py"
+      - "avatar-host/alphaavatar/host/tools/__init__.py"
+      - "avatar-host/alphaavatar/host/tools/doctor/__init__.py"
+      - "avatar-host/alphaavatar/host/tools/doctor/doctor.py"
+      - "avatar-host/alphaavatar/host/tools/doctor/doctor_config.py"
+      - "avatar-host/alphaavatar/host/tools/doctor/enums/**"
+      - "avatar-host/alphaavatar/host/tools/doctor/schemas/**"
+      - "avatar-host/alphaavatar/host/tools/setup/__init__.py"
+      - "avatar-host/alphaavatar/host/tools/setup/environment.py"
+      - "avatar-host/alphaavatar/host/version.py"
+      - "avatar-host/alphaavatar/host/workspace/**"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: "The commit to build and check"
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -59,6 +141,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - name: Xcode, selected and checked
         run: |

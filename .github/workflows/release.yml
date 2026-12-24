@@ -13,8 +13,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  main:
+    name: The tag is on main
+    # Every release is made from main: a tag on a commit main does not hold builds nothing.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag's commit is on main
+        run: |
+          set -euo pipefail
+          git rev-parse --verify --quiet refs/remotes/origin/main > /dev/null \
+            || { echo "main was not fetched" >&2; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main \
+            || { echo "$GITHUB_REF_NAME is on $GITHUB_SHA, which main does not hold: release from main" >&2; exit 1; }
+
   checks:
     name: Quality checks
+    needs: main
     uses: ./.github/workflows/quality.yml
     permissions:
       contents: read
@@ -25,6 +44,17 @@ jobs:
     uses: ./.github/workflows/linux-package.yml
     with:
       release: ${{ github.ref_name }}
+    permissions:
+      contents: read
+
+  macos_package:
+    name: macOS package
+    needs: checks
+    # On the release Mac (self-hosted): signed, notarized, installed and upgraded there.
+    uses: ./.github/workflows/macos-release.yml
+    with:
+      release: ${{ github.ref_name }}
+    secrets: inherit
     permissions:
       contents: read
 
@@ -100,7 +130,8 @@ jobs:
 
   github_release:
     name: Create GitHub Release
-    needs: [notes, linux_package]
+    # Every required build first: none is public until both packages have passed.
+    needs: [notes, linux_package, macos_package]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -116,17 +147,40 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: alphaavatar-linux-x86_64-${{ github.sha }}
-          path: package
+          path: linux
 
-      - name: Publish the release with exactly this build's files
+      - name: Retrieve the macOS package
+        uses: actions/download-artifact@v4
+        with:
+          name: alphaavatar-macos-arm64-${{ github.sha }}
+          path: macos
+
+      - name: Publish the release with exactly these builds' files
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          MACOS_VERIFIED: ${{ needs.macos_package.outputs.verified }}
         run: |
           set -euo pipefail
           TAG="$GITHUB_REF_NAME"
           test -s body.md
-          (cd package && sha256sum -c --quiet SHA256SUMS)
+          # The macOS build was signed, notarized, installed and upgraded on the release Mac.
+          [[ "$MACOS_VERIFIED" == true ]] || { echo "The macOS package was not verified" >&2; exit 1; }
+          (cd linux && sha256sum -c --quiet SHA256SUMS)
+          (cd macos && sha256sum -c --quiet SHA256SUMS)
+          [[ -n "$(find macos -maxdepth 1 -name 'AlphaAvatar-*-macos-arm64.zip')" \
+            && -f macos/alphaavatar-macos-arm64.manifest.json ]] \
+            || { echo "The macOS package lacks its archive or manifest" >&2; exit 1; }
+          # The release's files: the Linux package's as they are, the macOS package's beside them,
+          # its sums named for it (SHA256SUMS is the Linux package's). No name twice.
+          mkdir package
+          cp linux/* package/
+          for file in macos/*; do
+            name="${file##*/}"
+            [[ "$name" != SHA256SUMS ]] || name=alphaavatar-macos-arm64.SHA256SUMS
+            [[ ! -e "package/$name" ]] || { echo "Two packages hold $name" >&2; exit 1; }
+            cp "$file" "package/$name"
+          done
           state="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft \
             --jq '.isDraft' 2>/dev/null || echo absent)"
           if [[ "$state" == "false" ]]; then
@@ -138,7 +192,7 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
               --title "AlphaAvatar $TAG" --notes-file body.md
           fi
-          # A draft is not public: its files are this build's, whatever an earlier attempt left.
+          # A draft is not public: its files are these builds', whatever an earlier attempt left.
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' \
             | while read -r asset; do
                 [[ -f "package/$asset" ]] \
@@ -149,12 +203,14 @@ jobs:
           attached="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
             --jq '.assets[] | "\(.name) \(.size)"' | sort)"
           [[ "$attached" == "$expected" ]] || { echo "The draft's files differ" >&2; exit 1; }
-          # The draft's own bytes: its archive matches its .sha256 and every file SHA256SUMS,
-          # this build's, however many attempts uploaded before.
+          # The draft's own bytes: the Linux archive matches its .sha256 and every file of each
+          # package its sums, these builds', however many attempts uploaded before.
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir draft
-          cmp draft/SHA256SUMS package/SHA256SUMS
+          cmp draft/SHA256SUMS linux/SHA256SUMS
           (cd draft && sha256sum -c --quiet SHA256SUMS)
           for sum in draft/*.tar.gz.sha256; do
             (cd draft && sha256sum -c --quiet "${sum##*/}")
           done
+          cmp draft/alphaavatar-macos-arm64.SHA256SUMS macos/SHA256SUMS
+          (cd draft && sha256sum -c --quiet alphaavatar-macos-arm64.SHA256SUMS)
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

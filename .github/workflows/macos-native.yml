@@ -1,0 +1,146 @@
+name: macOS native
+
+# The macOS desktop application's Swift and the transport it shares with the iOS App
+# (avatar-app/modules/alphaavatar-transport/apple), compiled and tested on a GitHub-hosted macOS
+# runner whenever either changes: HostCore's and ResponseReading's tests, then the shared
+# transport's connections through a relay and by name. Nothing is bundled, signed or notarized
+# here (macos-bundle.yml checks the bundle; macos-release.yml builds a release's).
+on:
+  push:
+    branches: ["main", "dev/**"]
+    paths:
+      - ".github/workflows/macos-native.yml"
+      - "packaging/macos/AlphaAvatar/**"
+      - "avatar-app/modules/alphaavatar-transport/apple/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-native-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  swift:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The machine
+        run: |
+          [[ "$(uname -m)" == arm64 ]]
+          sw_vers
+          swift --version
+      - name: HostCore's tests
+        run: swift test --package-path packaging/macos/AlphaAvatar
+      # The shared transport's connections as the App makes them, through a relay (KD-63, K2) and
+      # by a direct route whose address is a name (KD-64): the probe run from application
+      # bundles carrying the App's Info.plist (and the one it had before), over TLS on loopback
+      # to relay_servers.py. For the run, the relay's authority is trusted by this system, and a
+      # name (host.alphaavatar.test, RFC 6761's .test) points at 127.0.0.1 in /etc/hosts; each
+      # verified before the tests, and every case required (ALPHAAVATAR_TRANSPORT_TESTS_REQUIRED):
+      # one that cannot run fails, never skips. Every security and sudo call is bounded
+      # (bounded.pl: SIGKILL past its limit), and only what was done is undone, by the markers it
+      # leaves (trusted, right-changed, hosts-entry).
+      - name: The shared transport through a relay and by name, under the App's App Transport Security
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          # The command that failed, said in the log and as an annotation.
+          trap 'echo "::error::The relay step failed at line $LINENO: $BASH_COMMAND"' ERR
+          dir="$RUNNER_TEMP/relay-test"
+          tests="$PWD/packaging/macos/AlphaAvatar/Tests/TransportTests"
+          bounded() { perl "$tests/bounded.pl" "$@"; }
+          as_root() { bounded 40 sudo -n perl "$tests/bounded.pl" 30 "$@"; }
+          trust() { as_root security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$dir/ca.pem"; }
+
+          name=host.alphaavatar.test
+          mark="# alphaavatar-transport-test"
+
+          echo "::group::The test certificates ($(openssl version))"
+          "$tests/relay_certificates.sh" "$dir"
+          echo "::endgroup::"
+
+          echo "::group::$name pointed at 127.0.0.1 for the run"
+          if grep -q "$mark" /etc/hosts; then
+            echo "::error::/etc/hosts already has an entry marked $mark: not this run's to change"
+            exit 1
+          fi
+          as_root sh -c "printf '127.0.0.1 %s %s\\n' '$name' '$mark' >> /etc/hosts"
+          touch "$dir/hosts-entry"
+          resolved=$(bounded 20 python3 -I -c 'import socket, sys; print(socket.gethostbyname(sys.argv[1]))' "$name")
+          if [[ "$resolved" != 127.0.0.1 ]]; then
+            echo "::error::$name resolves to '$resolved', not 127.0.0.1: the named-route cases cannot run"
+            exit 1
+          fi
+          echo "$name resolves to 127.0.0.1 for this run: the named-route cases run" >> "$GITHUB_STEP_SUMMARY"
+          echo "::endgroup::"
+
+          echo "::group::The relay authority trusted for the run, where it can be"
+          set -x
+          if trust; then
+            touch "$dir/trusted"
+          elif as_root security authorizationdb read com.apple.trust-settings.admin > "$dir/trust-right.plist" \
+            && as_root security authorizationdb write com.apple.trust-settings.admin allow; then
+            touch "$dir/right-changed"
+            if trust; then touch "$dir/trusted"; fi
+            if as_root security authorizationdb write com.apple.trust-settings.admin < "$dir/trust-right.plist"; then
+              rm "$dir/right-changed"
+            else
+              echo "::warning::The admin trust-settings right could not be put back here; the cleanup step tries again"
+            fi
+          fi
+          trusted=0
+          if [[ -f "$dir/trusted" ]] && bounded 30 security verify-cert -c "$dir/relay.pem" -p ssl -s localhost; then
+            trusted=1
+            echo "The relay test's authority is trusted for this run: every relay case runs" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The relay test's authority could not be trusted here: the cases needing a trusted relay fail (required)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          set +x
+          echo "::endgroup::"
+
+          status=0
+          ALPHAAVATAR_RELAY_TEST_DIR="$dir" ALPHAAVATAR_RELAY_TEST_TRUSTED="$trusted" \
+            ALPHAAVATAR_NAMED_TEST_HOST="$name" ALPHAAVATAR_TRANSPORT_TESTS_REQUIRED=1 \
+            swift test --package-path packaging/macos/AlphaAvatar --filter "RelayTransportTests|NamedRouteTests" 2>&1 \
+            | tee "$RUNNER_TEMP/relay-tests.log" || status=$?
+          grep -E "Test Case .* (passed|failed|skipped)" "$RUNNER_TEMP/relay-tests.log" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$status"
+      - name: The transport tests' authority and name taken back
+        if: always()
+        timeout-minutes: 3
+        run: |
+          set -uo pipefail
+          dir="$RUNNER_TEMP/relay-test"
+          tests="$PWD/packaging/macos/AlphaAvatar/Tests/TransportTests"
+          as_root() { perl "$tests/bounded.pl" 40 sudo -n perl "$tests/bounded.pl" 30 "$@"; }
+          if [[ -f "$dir/hosts-entry" ]]; then
+            as_root sed -i '' '/# alphaavatar-transport-test$/d' /etc/hosts \
+              && rm "$dir/hosts-entry" || echo "::warning::The test name could not be taken out of /etc/hosts"
+          fi
+          if [[ -f "$dir/right-changed" ]]; then
+            as_root security authorizationdb write com.apple.trust-settings.admin < "$dir/trust-right.plist" \
+              && rm "$dir/right-changed" || echo "::warning::The admin trust-settings right could not be put back"
+          fi
+          if [[ ! -f "$dir/trusted" ]]; then
+            echo "The relay test's authority was never trusted: nothing to undo"
+            exit 0
+          fi
+          as_root security remove-trusted-cert -d "$dir/ca.pem" || echo "::warning::Its trust could not be removed"
+          sha1=$(openssl x509 -noout -fingerprint -sha1 -in "$dir/ca.pem" | cut -d= -f2 | tr -d :)
+          as_root security delete-certificate -Z "$sha1" /Library/Keychains/System.keychain \
+            || echo "::warning::It could not be deleted from the System keychain"
+          rm -f "$dir/trusted"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: relay-transport-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/relay-tests.log
+            ${{ runner.temp }}/relay-test/runs
+          if-no-files-found: ignore
+          retention-days: 14
