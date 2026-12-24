@@ -358,7 +358,7 @@ macOS 作业的摘要会说明这台 Mac 检查了什么：已公证并装订、
 第一次发布前需要准备：
 
 - 一台 Apple 芯片的 Mac，装有 Xcode 命令行工具（`swift`、`codesign`、`ditto`、`notarytool`、`stapler`）、`git` 和 `python3`；Node 和 uv 由工作流自己准备。
-- 给 runner 单独使用的 macOS 用户账户，并保持登录：检查会把 AlphaAvatar 安装到它的 `~/Applications`，在它的会话中打开，使用它的 Application Support，并在运行期间把一个钥匙串加入它的搜索列表。应用、它的 Application Support 或 Host 的主目录已经存在时（主目录以 `host locate` 给出的为准，由 `ALPHAAVATAR_HOME` 或 `ENV_FILE` 指定的 `.env` 文件选择，检查随后把它交给应用），有 Host 正在为这个主目录运行，或者有 AlphaAvatar 应用正在运行时，作业拒绝开始。无论以何种方式结束，都会删除本次创建的内容和加入的钥匙串；只停止为本次创建的主目录运行的 Host，从不停止其他 Host。
+- 给 runner 单独使用的 macOS 用户账户，并保持登录：检查会把 AlphaAvatar 安装到它的 `~/Applications`，在它的会话中打开，使用它的 Application Support，并在运行期间把一个钥匙串加入它的搜索列表。应用、它的 Application Support 或 Host 的主目录已经存在时（主目录以 `host locate` 给出的为准，由 `ALPHAAVATAR_HOME` 或 `ENV_FILE` 指定的 `.env` 文件选择，检查随后把它交给应用），有 Host 正在为这个主目录运行，或者有 AlphaAvatar 应用正在运行时，作业拒绝开始。无论以何种方式结束，都会删除本次创建的内容和加入的钥匙串；只停止为本次创建的主目录运行的 Host，从不停止其他 Host。本次的进程仍在运行，或无法读出是否有进程在运行时，应用、它的 Application Support 和这个主目录一项都不删除，并给出警告；这些内容删除之前，下一次运行会拒绝开始。
 - 为本仓库注册的 self-hosted runner（Settings → Actions → Runners），以该账户运行（`./svc.sh install`，作为该会话的 LaunchAgent），标签为 `self-hosted`、`macOS`、`ARM64` 和 `alphaavatar-release`。不要把这些标签用在由 pull request 触发的工作流中。
 - 仓库 secrets：`MACOS_DEVELOPER_ID_P12`（Developer ID Application 证书及其私钥，base64 编码的 `.p12`）、`MACOS_DEVELOPER_ID_PASSWORD`、`MACOS_DEVELOPER_ID_NAME`（`Developer ID Application: …`），以及用于公证服务的 App Store Connect API 密钥：`MACOS_NOTARY_KEY_P8`（`.p8` 文件的内容）、`MACOS_NOTARY_KEY_ID`、`MACOS_NOTARY_ISSUER`。仓库变量 `MACOS_BUNDLE_ID`：正式发布的 Bundle ID，不能是开发用的 `ai.alphaavatar.app.dev`。
 

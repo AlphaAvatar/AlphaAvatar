@@ -483,7 +483,9 @@ it: no daily check needs it online. Before the first release:
   `ALPHAAVATAR_HOME` or the `.env` file `ENV_FILE` names chooses it, which the checks then give
   the application), where a Host runs for that home or where an AlphaAvatar application runs.
   However it ends, it removes what it made and the keychain it added, and stops only a Host
-  running for the home it made, never another.
+  running for the home it made, never another. While a process of its own still runs, or
+  whether one runs cannot be read, it removes none of the application, its Application Support
+  or that home and says so in a warning: the next run then refuses to start until they are gone.
 - A self-hosted runner for this repository (Settings → Actions → Runners), running as that
   account (`./svc.sh install`, a LaunchAgent of its session), with the labels `self-hosted`,
   `macOS`, `ARM64` and `alphaavatar-release`. Never give those labels to a workflow a pull

@@ -25,7 +25,8 @@
 # clean: what this run made goes, and nothing else: the application it installed quit, a Host
 #   still running for the home it found empty stopped (never another Host), then the
 #   application, its Application Support and that home removed. Any Host or application process
-#   of this run's still running fails it, and nothing is removed.
+#   of this run's still running, or a home whose Host cannot be read, fails it: nothing is
+#   removed, what it owns stays noted, and clean can be run again.
 #
 # A DIR holds one AlphaAvatar-*-macos-arm64.zip, its manifest (alphaavatar-macos-arm64.manifest.json)
 # and its sums (SHA256SUMS, or alphaavatar-macos-arm64.SHA256SUMS as a release names them).
@@ -194,10 +195,18 @@ clean() {
     for _ in $(seq 1 150); do pgrep -f "$executable" > /dev/null || break; sleep 0.2; done
   fi
 
-  # A Host still running for the home this run found empty is this run's; no other is stopped.
-  if owns home && [[ -x "$executable" && -n "$(running)" ]]; then
-    cli stop || true
-    for _ in $(seq 1 150); do [[ -z "$(running)" ]] && break; sleep 0.2; done
+  # A Host running for the home this run found empty is this run's; no other is stopped. Its
+  # process is noted with those opened() saw (an opening cut short may not have noted it), so it
+  # must end before anything is removed, and a later clean checks it again. A run file is in
+  # that home: where it is not, no Host runs for it.
+  if owns home && [[ -e "$(cat "$state/home")" ]]; then
+    pid="$(cli locate | found | cut -d " " -f 2)" \
+      || die "whether a Host runs for $(cat "$state/home") could not be read, so nothing was removed"
+    if [[ -n "$pid" ]]; then
+      echo "$pid" >> "$state/hosts"
+      cli stop || true
+      for _ in $(seq 1 150); do kill -0 "$pid" 2> /dev/null || break; sleep 0.2; done
+    fi
   fi
 
   # Nothing of this run's still running, before anything it used is removed.

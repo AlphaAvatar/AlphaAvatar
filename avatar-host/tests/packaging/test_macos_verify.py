@@ -17,8 +17,9 @@ the session's environment, never the caller's. The application stands in too: it
 this checkout's Python, and opened it starts a real Host, or uses one running, and saves it as
 the App window does. What this shows is the script's own: the home it finds and gives the
 application (ALPHAAVATAR_HOME or the .env file ENV_FILE names, inherited, or the platform's),
-what it refuses, and that cleaning removes and stops what the run made and nothing else. The
-application itself is checked on macOS."""
+what it refuses, and that cleaning removes and stops what the run made and nothing else, and
+removes nothing while a Host of its own is not seen to end. The application itself is checked
+on macOS."""
 
 from __future__ import annotations
 
@@ -40,7 +41,8 @@ INFO = ROOT / "packaging/macos/bundle_info.py"
 TEMPLATE = ROOT / "packaging/macos/Info.plist"
 NAME = "AlphaAvatar-0.7.0-test-macos-arm64.zip"
 MANIFEST = "alphaavatar-macos-arm64.manifest.json"
-HOST = [sys.executable, "-I", "-m", "alphaavatar.host.main", "host"]
+# -I ignores PYTHONDONTWRITEBYTECODE: -B keeps this checkout's sources free of bytecode.
+HOST = [sys.executable, "-B", "-I", "-m", "alphaavatar.host.main", "host"]
 LOOPBACK = ["--bind", "127.0.0.1", "--port", "0", "--local-port", "0"]
 
 DITTO = f"""#!{sys.executable}
@@ -103,6 +105,16 @@ if [[ -n "$id" && ! -f "$records" ]]; then
 fi
 while true; do sleep 0.2 & wait $!; done
 """
+# The application's runtime: this checkout's Python, never writing bytecode (verify.sh runs it
+# isolated, -I). STAND_IN_REFUSE=COMMAND: that Host command fails, as one the runtime cannot carry
+# out.
+RUNTIME = f"""#!/bin/sh
+if [ -n "${{STAND_IN_REFUSE:-}}" ] && [ "$4 $5" = "host $STAND_IN_REFUSE" ]; then
+  echo "host $5: refused" >&2
+  exit 1
+fi
+exec {sys.executable} -B "$@"
+"""
 
 
 def tool(path: Path, text: str) -> None:
@@ -117,10 +129,7 @@ def build(directory: Path) -> None:
     staging = directory.parent / f"{directory.name}-staging"
     contents = staging / "AlphaAvatar.app" / "Contents"
     tool(contents / "MacOS" / "AlphaAvatar", APPLICATION)
-    tool(
-        contents / "Resources/runtime/python/bin/python3",
-        f'#!/bin/sh\nexec {sys.executable} "$@"\n',
-    )
+    tool(contents / "Resources/runtime/python/bin/python3", RUNTIME)
     plist = [sys.executable, "-I", str(INFO), "plist", str(TEMPLATE), str(contents / "Info.plist")]
     values = [
         "--bundle-id",
@@ -256,6 +265,24 @@ def located(mac: Mac, home: Path) -> dict | None:
     return json.loads(run.stdout)["running"]
 
 
+def came_up(mac: Mac, home: Path) -> dict:
+    """The Host running for home, once its run file names it: a Host starting holds its lock
+    before it writes that file, and until then locate fails, so it is asked again."""
+    for _ in range(300):
+        run = subprocess.run(
+            [*HOST, "locate"],
+            env={**mac.base, "ALPHAAVATAR_HOME": str(home)},
+            capture_output=True,
+            text=True,
+        )
+        if run.returncode != 0:
+            assert "holds this home's lock but names no socket" in run.stderr, run.stderr
+        elif (running := json.loads(run.stdout)["running"]) is not None:
+            return running
+        time.sleep(0.1)
+    raise AssertionError(f"no Host came up for {home}")
+
+
 @pytest.mark.parametrize("how", ["ALPHAAVATAR_HOME", "ENV_FILE"])
 def test_a_host_running_for_the_home_chosen_here_is_refused_and_keeps_running(
     mac: Mac, how: str
@@ -266,11 +293,8 @@ def test_a_host_running_for_the_home_chosen_here_is_refused_and_keeps_running(
         [*HOST, "start", *LOOPBACK], env=environment, stdout=subprocess.DEVNULL
     )
     try:
-        for _ in range(300):
-            if (running := located(mac, home)) is not None:
-                break
-            time.sleep(0.1)
-        assert running is not None and running["pid"] == theirs.pid
+        running = came_up(mac, home)
+        assert running["pid"] == theirs.pid
 
         refused = mac.verify("install", str(mac.dist), **inherited)
         cleaned = mac.verify("clean", **inherited)
@@ -327,3 +351,80 @@ def test_a_check_that_passes_leaves_nothing_of_its_own(mac: Mac, how: str) -> No
     summary = (mac.root / "summary.md").read_text()
     assert f"the Host's home {home}, none there before" in summary
     assert "opened, quit and opened again" in summary
+
+
+def cut_short(mac: Mac, home: Path) -> int:
+    """An opening cut short once the application started its Host, before opened() noted it,
+    then the application crashed: its Host is left running for this run's home, noted nowhere.
+    The Host's pid."""
+    mac.session(STAND_IN_QUIT="crash")
+    application = mac.home / "Applications/AlphaAvatar.app"
+    opening = [str(mac.tools / "open"), "--env", f"ALPHAAVATAR_HOME={home}", str(application)]
+    subprocess.run(
+        opening, env={**mac.base, "STAND_IN_SESSION": str(mac.root / "session")}, check=True
+    )
+    running = came_up(mac, home)
+    records = mac.home / "Library/Application Support/AlphaAvatar/records.json"
+    for _ in range(300):
+        if records.exists():
+            break
+        time.sleep(0.1)
+    opened = int((mac.log / "applications").read_text())
+    os.kill(opened, signal.SIGTERM)
+    for _ in range(300):
+        if not alive(opened):
+            break
+        time.sleep(0.1)
+
+    assert records.exists() and alive(running["pid"]) and not alive(opened)
+    assert not (mac.root / "state/hosts").exists()
+    return running["pid"]
+
+
+def test_a_host_an_opening_cut_short_left_unnoted_is_stopped_before_anything_goes(mac: Mac) -> None:
+    home, inherited = chosen(mac, "ALPHAAVATAR_HOME")
+
+    installed = mac.verify("install", str(mac.dist), **inherited)
+    host = cut_short(mac, home)
+    cleaned = mac.verify("clean", **inherited)
+
+    assert installed.returncode == 0 and cleaned.returncode == 0, cleaned.stderr
+    assert not alive(host) and not [pid for pid in mac.started() if alive(pid)]
+    assert not home.exists() and mac.files() == []
+    assert not list((mac.root / "state").iterdir())
+
+
+@pytest.mark.parametrize("refused", ["stop", "locate"])
+def test_a_host_not_seen_to_end_keeps_everything_for_a_later_clean(mac: Mac, refused: str) -> None:
+    home, inherited = chosen(mac, "ALPHAAVATAR_HOME")
+    state = mac.root / "state"
+    # Its waits are counted, not timed: a sleep that returns at once runs them out at once.
+    tool(mac.root / "counted/sleep", "#!/bin/sh\n")
+    counted = f"{mac.root / 'counted'}:{mac.tools}:{os.environ['PATH']}"
+
+    installed = mac.verify("install", str(mac.dist), **inherited)
+    host = cut_short(mac, home)
+    before = mac.files()
+    failed = mac.verify("clean", PATH=counted, STAND_IN_REFUSE=refused, **inherited)
+    runs = alive(host) and (located(mac, home) or {}).get("pid") == host
+    kept = mac.files() == before and (home / "settings").is_dir()
+    noted = {path.name: path.read_text().splitlines() for path in state.iterdir()}
+    again = mac.verify("clean", **inherited)
+
+    # Its Host still running, nothing removed and what the run owns still noted, the Host's pid
+    # with it once found; cleaned again, the Host stopped, all goes.
+    assert installed.returncode == 0 and failed.returncode != 0, failed.stderr
+    assert runs and kept
+    assert noted == {
+        "app": [str(mac.home / "Applications/AlphaAvatar.app")],
+        "support": [str(mac.home / "Library/Application Support/AlphaAvatar")],
+        "home": [str(home)],
+        **({"hosts": [str(host)]} if refused == "stop" else {}),
+    }
+    assert again.returncode == 0, again.stderr
+    assert not alive(host) and not [pid for pid in mac.started() if alive(pid)]
+    assert not home.exists() and mac.files() == [] and not list(state.iterdir())
+    if refused == "stop":
+        assert f"still running, so nothing was removed: Host process {host}" in failed.stderr
+    else:
+        assert f"whether a Host runs for {home} could not be read" in failed.stderr

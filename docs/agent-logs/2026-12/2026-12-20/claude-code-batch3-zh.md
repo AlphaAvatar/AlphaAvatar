@@ -1955,3 +1955,87 @@ Host 都是真实进程。用例：
 - 第 8 步之后加了一段，列出发布前必须处理的上面两项问题和那个暂不实施的方案。
 
 **下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布。用户推送后，按那个提交自己的 SHA 核对 CI；分配不到 runner 的检查记为未执行。upgrade 单元 2 要等复审通过、对应的 CI 通过之后。
+
+### 18.22 b443c1d6 复审：verify.sh 清理漏掉未记下的 Host（2026-12-24）
+
+基线是 b443c1d6（用户提交并推送的 §18.21，即 origin/dev/v0.7.0），开始时工作区干净。复审结论：历史 macOS Release 查询的 P2 通过，关闭；剩下 `packaging/macos/verify.sh` 中 `clean()` 的一个 P2。范围只限这一项：最小修复，不增加新的管理框架。核对 b443c1d6 的 CI 时又发现，Quality 因测试在 checkout 中写入字节码而失败，原因在 b443c1d6 新增的测试中；这是必要的 CI 收尾，一并修复（只改测试），在下面单独记录。改动留在工作区，停在 review；upgrade 单元 2 不开始。发布仓库、secrets、Environment、签名公证和 Mac runner 的配置继续延期（§18.21 的延期事项不变）。
+
+**b443c1d6 的实际 CI**（各 run 都是第 1 次尝试，没有重跑）
+
+| 工作流 | run | 结果 |
+| --- | --- | --- |
+| Docs site | 51543782385 | 通过 |
+| Linux package | 51543782020 | 通过 |
+| Quality | 51543781908 | **失败**，是真实失败。lint、build、app 三个作业通过；install 作业中，离线测试 1843 项全部通过（995.10 秒，16:35；进度摘要「Ended tests: 1843; last event at 995.2 s: session ended」）。但测试步骤最后比较测试前后的 `git status --porcelain --ignored`，多出 48 个 `__pycache__` 目录，`diff` 以 1 退出，步骤因此失败。原因见下文「Quality 失败」 |
+| macOS bundle | 51543781865 | **未执行**。run 的结论显示为 failure，但唯一的作业从未分配到 runner：08:16:47 排队，08:31:48 被取消，0 个步骤，runner 为空；注释与 2443b44c 那次相同（「The job was not acquired by Runner of type hosted even after multiple attempts」「Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times」）。不是代码失败，也不能算通过；b443c1d6 的 verify.sh 因此仍没有在 macOS 上运行过 |
+| macOS native、iOS App | — | 没有触发：b443c1d6 改动的文件不在它们的路径过滤之内。不算通过，也不能用 2443b44c 的结果代替 |
+
+**问题。** 打开流程可能在应用已经启动、`opened()` 还没把 Host 的 PID 写进状态文件 `hosts` 时被中断（例如作业被取消，随后 `if: always()` 的清理步骤运行）。如果应用随后崩溃并留下它的 Host，旧的 `clean()` 虽然能通过 `host locate` 发现这个 Host，但 `cli stop || true` 忽略了停止失败，等待 30 秒结束后也不要求它必须已经退出。最后的检查只看 `hosts` 中记下的 PID，于是会删掉仍在运行的 Host 所用的应用和主目录，并以 0 退出。另外，`host locate` 本身失败时，`running` 的输出为空，被当作「没有 Host」，同样会删除。复审已用原脚本和隔离的替身进程复现：PID 未记下且停止失败时返回 0、删除文件、进程仍在；同一 PID 已记下时返回 1、保留文件。那只是脚本控制流的复现，不是 macOS 真机验证。
+
+**修复**（只改 `clean()` 中停止 Host 的一段，以及文件开头对 clean 的说明）。
+- 条件由「应用的可执行文件在」改为「本次拥有主目录，且主目录存在」。Host 的运行文件在主目录中，主目录不存在时不可能有 Host 为它运行。
+- 用 `cli locate` 读出为本次主目录运行的 Host 的 PID。读不出（命令失败或输出无法解析）时，报「whether a Host runs for … could not be read, so nothing was removed」，以非零退出，什么都不删，状态保留。
+- 发现的 PID 先追加到状态文件 `hosts`，与 `opened()` 记下的放在一起，再执行 `cli stop`；之后等待这个 PID 结束（最多 150 × 0.2 秒）。
+- 原有的最后检查不变：应用仍在运行，或 `hosts` 中任何 PID 仍在运行，就以非零退出、什么都不删。因为发现的 PID 已在 `hosts` 中，停止失败或等待耗尽都会落到这里；状态文件（包括新记下的 PID）保留，之后可以再次执行 clean。
+- 边界不变：只停止为本次创建的主目录运行的 Host，不碰其他 Host；只删除记为本次所有的路径。
+- CONTRIBUTING 中英两版补了一句：本次的进程仍在运行或无法确认时，应用、Application Support 和主目录都不删除并给出警告；这些内容删除之前，下一次运行会拒绝开始（发布工作流最后的清理步骤失败时只给警告）。
+
+**测试**（`avatar-host/tests/packaging/test_macos_verify.py`，新增 3 项，共 9 项）。
+- 运行时替身增加 `STAND_IN_REFUSE=命令`：该 Host 命令以 1 退出，模拟运行时无法执行它。只在清理那次调用的环境中设置，应用和它的 Host 不受影响。
+- `cut_short`：安装之后，按 `opened()` 的方式（`open --env ALPHAAVATAR_HOME=…`）打开应用，等它的 Host 运行、App 记录写好，然后让应用崩溃并留下 Host。此时 `hosts` 不存在，Host 的 PID 没有记在任何地方。这与「打开被中断后应用崩溃」得到的状态相同；用直接构造代替真正中断 verify.sh，避免依赖时机。
+- 未记下 PID、停止成功：清理以 0 退出，Host 已结束，没有残留进程，应用、记录和主目录都已删除，状态为空。
+- 未记下 PID、无法确认结束（参数化）：
+  - `stop`：`host stop` 被拒绝，等待耗尽；
+  - `locate`：`host locate` 被拒绝，无法读出是否有 Host。
+
+  断言：清理以非零退出；Host 仍在运行，仍是同一个 PID；`$HOME` 下的文件与清理前完全相同，主目录还在；状态文件逐项保留（`stop` 时 `hosts` 中记下了发现的 PID）。之后不加拒绝再执行一次 clean：以 0 退出，Host 已停止，全部删除，状态为空。最后才比对报错措辞。
+- 「等待耗尽」用替身 `sleep`（立即返回）模拟：clean 的等待按次数计，不按时间计，所以不用真的等 30 秒。这个替身只放在被拒绝那次清理的 PATH 中。
+- 原有 6 项（已有 Host 不受影响、中途失败、正常完成）不变，继续通过。
+
+**修复前**（b443c1d6 的 `packaging/macos` 目录原样，同样的测试）：2 项失败，7 项通过。
+- `stop`：旧的 clean 以 0 退出，输出「Removed …, this run's」，删除了应用、Application Support 和主目录，而 Host 仍在运行。这正是复审指出的缺陷。
+- `locate`：旧的 clean 把读不出当作没有 Host，同样以 0 退出并删除。
+- 通过的 7 项包括「未记下 PID、停止成功」：旧代码在 `cli stop` 成功时同样能清理干净。这一项用来防止修复后过度拒绝，不用来证明缺陷。
+- 修复前运行结束后，测试夹具按 PID 结束了留下的 Host，没有残留进程。
+
+**变异**（在副本中改，单独运行指定的测试）：5 项全部被拦下，失败原因都与所改的内容一致。
+- 不把发现的 PID 记入 `hosts`：`stop` 一项中旧行为重现，以 0 退出。
+- 读不出时当作没有 Host（`|| pid=""`）：`locate` 一项以 0 退出。
+- 最后检查失败时先删掉状态文件：`stop` 一项中状态为空。
+- 清理按继承的环境停 Host（§18.21 的 V1，按新代码重写）：已有 Host 的用例中对方的 Host 被停掉。
+- 清理时不停 Host（§18.21 的 V7，按新代码重写）：「中途失败、应用崩溃留下 Host」和「未记下 PID、停止成功」两项都报「still running」。
+
+#### Quality 失败：测试在 checkout 中写入字节码
+
+**原因。** 多出的 `__pycache__` 都在 Host CLI 会导入的模块下（`avatar-host/alphaavatar/host/` 下的 cli、configs、log、service/management、tools、workspace 等）。b443c1d6 新增的 `test_macos_verify.py` 用 `sys.executable -I -m alphaavatar.host.main host …` 运行 Host，运行时替身也是用 `-I` 执行 Python（verify.sh 本身就以 `-I` 调用运行时）。`-I` 会忽略包括 `PYTHONDONTWRITEBYTECODE` 在内的所有 `PYTHON*` 环境变量，而工作区以可编辑方式安装，于是字节码写进了源码目录。2443b44c 的 Quality 没有这个问题，因为当时还没有这个测试文件。
+
+**证据。** 在临时克隆中按 Quality 的方式核对：克隆、`uv sync --all-packages --locked`，记录 `git status --porcelain --ignored`，在 `PYTHONDONTWRITEBYTECODE=1` 下运行 b443c1d6 新增或改动的两个测试文件（`test_macos_verify.py`、`test_ci_workflows.py`），再记录一次并比较。
+- b443c1d6 原样：45 项通过，checkout 多出 55 个 `__pycache__`（avatar-host 48 个，avatar-agents 5 个，avatar-core 2 个），没有其他文件。CI 中只多出 48 个，其余在测试之前就已由导入检查步骤生成。
+- 加上本轮改动（最终版测试文件）：连续三次各 48 项通过（86.89 秒、85.83 秒；第三次所有 CPU 都被占满，148.64 秒），每次之后 checkout 都与测试前相同，源码目录中没有 `__pycache__`。
+
+**修复**（只改测试，不改 verify.sh）。测试直接调用的 Host 命令加 `-B`；运行时替身执行 Python 时加 `-B`，经 verify.sh、替身应用和它启动的 Host 的调用都由它进入。`-B` 不受 `-I` 影响。生产脚本不为测试增加任何参数。代价：没有字节码缓存，每次启动 Python 都要编译模块，`test_macos_verify.py` 在干净的克隆中约 80 秒（有缓存时约 45 秒）。据此估计 CI 中会多出约 35 秒，尚未在 CI 中实测。
+
+**由此暴露的测试竞态。** 修复后的克隆第一次运行时（当时文档站构建在并行），48 项中 1 项失败：`test_a_host_running_for_the_home_chosen_here_is_refused_and_keeps_running[ALPHAAVATAR_HOME]`，失败在调用 verify.sh 之前（临时目录中没有状态目录和摘要）。原因：`host locate` 用 `running_host(paths, wait=0)`，Host 已拿到锁、还没写出运行文件时，它抛出 `HostUnavailable`，命令以 1 退出，报「The Host does not answer: A Host holds this home's lock but names no socket」；测试等待对方 Host 启动时用的 `located()` 带 `check=True`，正好在这个窗口调用就失败。这个竞态在 b443c1d6 的测试中已经存在；`-B` 使每次启动变慢、窗口变宽，才暴露出来。
+- 证据：Host 刚创建锁文件就用 SIGSTOP 暂停它，再执行 `host locate`，5 轮都以 1 退出、报上面那句；同样暂停时，旧的等待方式（`located()`）抛出 `CalledProcessError`，新的 `came_up()` 一直等到 Host 继续，3.3 秒后返回的正是对方的 PID。
+- 修复（只改测试）：新增 `came_up()`，等待某个主目录的 Host 起来；`locate` 失败且报的正是「holds this home's lock but names no socket」时再问一次，其他失败照常报出。对方 Host 的等待和 `cut_short` 都改用它。
+- verify.sh 不需要为此修改：`opened()` 的等待把读不出当作还没起来；修复后的 `clean()` 在这个窗口读不出时以非零退出、什么都不删，可以重试，是安全的方向。
+- 只报告、不修改：`host locate` 的文档字符串写着「Exits 0 either way」，而 Host 启动的这个窗口中它以 1 退出。macOS 应用也调用它：`Service.swift` 的 `locate()` 在非零退出时抛出 `TransportError.malformed`；它的调用方如何对待这个窗口，本轮没有核查。是否改 CLI 或它的说明，由用户决定。
+
+**我在这一轮的问题。** 上一轮（§18.21）我写「除本日志外，checkout 没有变化」，依据的是 `git status --short`，它不显示被忽略的文件，所以没有发现这些字节码。本地 checkout 中现在有 55 个这样的 `__pycache__` 目录，是生成的缓存、已被忽略；我没有删除它们，是否清理由用户决定。之后核对 checkout 改用 `git status --porcelain --ignored`，与 Quality 一致。
+
+第一次在修复后的克隆中运行时，我只保留了 pytest 的最后一行输出，失败的是哪一项，是从 pytest 保留的失败用例临时目录中找出的；之后的运行都保留了完整输出。
+
+第一次取修复前证据时，只把旧的 verify.sh 单独放进临时目录，没有放它旁边的 `bundle_info.py`，所有用例都在安装时失败。这是我的测试布置错误，不是修复前的行为；已改为取 b443c1d6 的整个 `packaging/macos`，上面记的是重跑的结果。
+
+**其他验证（本地）。**
+- `avatar-host/tests/packaging` 全部（最终版）：69 项通过，用时 54.21 秒。修复前证据和变异都用最终版测试文件重跑过，结果与上面相同（修复前 2 项失败、7 项通过；变异 5 项全部被拦下）。没有留下 Host 进程。checkout 中是否留下字节码，在本地看不出（checkout 中已有之前留下的 `__pycache__`），改在克隆中核对，见「Quality 失败」。
+- ruff check、ruff format、`uv lock --check`、check_workspace、`git diff --check` 都通过；shellcheck 和 `bash -n` 检查 verify.sh 通过。
+- check_docs：108 份，0 问题。文档站从克隆构建：站点测试 76 项通过，check-export 的 858 个地址都可达；中英两版 Roadmap 和 CONTRIBUTING 的新文字都已生成；alphaavatar-docs 的目录没有改动。
+
+**尚未执行的平台验证。**
+- 这里没有 Mac。修复只用 Linux 上的替身检查了脚本控制流，不代表 macOS 通过；verify.sh 至今没有在 macOS 上运行过（2443b44c 和 b443c1d6 的 macOS bundle 都没有分配到 runner）。这次改动在 `packaging/macos/**` 之下，下一次提交会再次触发 macOS bundle；前提是分配到 runner。
+- 修复依赖 `kill -0` 判断同一用户的进程是否已经结束，并依赖孤儿进程由系统回收（macOS 上是 launchd）。这些在 Linux 上成立，在 Mac 上没有实际验证。
+
+**Roadmap。** CFG-05 保持 in-progress。说明改为：§18.21 的修复已提交为 b443c1d6，以及它的实际 CI（Docs site 和 Linux 包通过；Quality 的测试都通过，但因字节码失败；macOS bundle 没有分配到 runner）；复审发现的清理问题和字节码问题已修复、尚未提交（本节）。未完成：这些修复的复审，以及包含它们的提交 CI 通过；单元 2 尚未开始。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布。用户推送后，按那个提交自己的 SHA 核对 CI；运行中、排队和分配不到 runner 的都如实记录。复审和对应的必要 CI 通过后，继续 upgrade 单元 2。
