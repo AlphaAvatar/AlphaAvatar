@@ -299,8 +299,9 @@ def test_a_plan_refused_for_the_configuration_names_where_it_is_written(
         ("stt: [\n", "is not valid YAML"),
         ("stt: {}\ninvalid_date: 2026-13-01\n", "has a value its YAML type cannot hold"),
         ("stt: {}\nold_number: !!int test-placeholder\n", "has a value its YAML type cannot hold"),
+        ("stt: {}\nname: test-placeholder\x0b\n", "is not valid YAML"),
     ],
-    ids=["not-yaml", "not-a-date", "not-an-int"],
+    ids=["not-yaml", "not-a-date", "not-an-int", "a-vertical-tab"],
 )
 @pytest.mark.parametrize("where", ["bundle", "profile"])
 def test_a_plan_refused_for_a_file_that_is_not_yaml_names_the_file(

@@ -136,9 +136,15 @@ def _document(
         except ValueError:  # An integer longer than Python converts.
             raise failed("has a number too long to read") from None
 
-    loader = _yaml_loader()(text)
+    loader = None
     try:
+        loader = _yaml_loader()(text)  # Its reader refuses a character YAML does not allow.
         return loader.get_single_data()
+    except yaml.reader.ReaderError as error:  # Placed by the character's index, not a mark.
+        at = error.position
+        raise failed(
+            "is not valid YAML", text.count("\n", 0, at) + 1, at - text.rfind("\n", 0, at)
+        ) from None
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None) or getattr(error, "context_mark", None)
         raise marked("is not valid YAML", mark) from None
@@ -146,10 +152,11 @@ def _document(
         raise failed("nests too deeply to read") from None
     except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError):
         # Raised by the constructor of a value's type, as its node named: the scalar it read.
-        node = loader.failed
+        node = getattr(loader, "failed", None)
         raise marked("has a value its YAML type cannot hold", node and node.start_mark) from None
     finally:
-        loader.dispose()
+        if loader is not None:
+            loader.dispose()
 
 
 def read_config(

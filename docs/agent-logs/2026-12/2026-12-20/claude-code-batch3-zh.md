@@ -2585,3 +2585,57 @@ Host 都是真实进程。用例：
 **证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-25-upgrade-unit2-p3/`，README 逐项说明。本轮用完的沙箱、构建和克隆都已删除。
 
 **下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布。用户推送后，按那个提交的 SHA 核对 CI。
+
+### 18.30 45fdc13f 复审：YAML 不允许的字符绕过了解析边界（2026-12-25）
+
+**来由。** 用户让我把 §18.29 提交并推送，提交为 45fdc13f。复审结论：覆盖值来源的 P2 可以关闭；日期、`!!int` 和非法覆盖值的原复现都已修复。但解析边界新增了一项 P2，本轮只做小范围修复，不开始下一单元。管理 API 等已报告的既有边界（§18.29）继续登记，留给后续 Setup/API 单元处理。Setup 的图形化编辑和 YAML 无损保存仍是已规划、未实现。
+
+**45fdc13f 的 CI**（按这个提交自己的 SHA 核对，各 run 都是第 1 次尝试）
+
+| 工作流 | 结果 |
+|---|---|
+| Docs site、Linux package | 通过 |
+| macOS bundle | 通过，实际在 macOS runner（macos-15-arm64）上执行：构建开发 bundle 并临时签名，装进 Applications 后自检，运行时启动 Host（真实 Host 测试 2 项通过）；打开后 App 自己连上本机 Host，退出后服务停止，再次打开仍是同一个 Host；最后清理了检查安装的内容 |
+| Quality | 通过：1921 项全部通过（15 分 28 秒），同一步骤中测试前后的 checkout 比较通过 |
+| iOS App | 通过：作业在 runner（macos-26-arm64，Xcode 26.6）上执行；为 iOS 模拟器编译（Release，未签名，约 38 分钟），从源码启动真实 Host，在模拟器（iPhone 17 Pro）中分别在 App 运行时和冷启动时打开邀请链接，并收集了网络日志 |
+
+本地的 1921 项结果（§18.29）不代替这里的 CI 结果。
+
+**P2：SafeLoader 在初始化时就会拒绝 YAML 不允许的字符，绕过了解析边界。**
+- 原因：`configs/bundles.py` 的 `_document()` 在 `try` 之外创建 loader。PyYAML 的读取器在初始化时检查整段文本，合法的 UTF-8 文本中含 YAML 不允许的字符（NUL `\x00`、垂直制表符 `\x0b`、`\x7f` 等）时，直接抛出 `yaml.reader.ReaderError`，没有转成 `ConfigFileError`。00a4e569 用 `yaml.safe_load` 时整个调用都在 `try` 内，所以是对的；45fdc13f 拆开写时漏掉了。
+- 复现（45fdc13f）：`_document()` 对这三种字符都抛出普通的 `ReaderError`；真实安装包上见下文 H1pre–H3pre。
+- 修复：loader 的创建移进同一个 `try`，`dispose()` 只在实例创建成功后调用。`ReaderError` 不带 mark，只有字符的位置，就由这个位置换算出行和列，报为固定文字 "is not valid YAML"，绝不显示文件内容。没有扩大捕获的范围：仍只是这一次解析调用内的 YAML 错误和类型构造错误。
+
+**测试**（离线）。
+- 新增 7 个用例：
+  - `tests/configs/test_origins.py`：文件问题增加"含 NUL"和"含垂直制表符"两种（各带占位凭据），分别作为非默认 bundle 和它引用的 profile（4 个用例）。结果是配置问题，定位到第 2 行，不泄露值，文件不变。相邻坏 bundle 的测试按坏的方式参数化为 `!!int` 和 NUL，NUL 一种是新增的（1）。
+  - `tests/cli/test_setup.py`：默认 bundle 的文件或它的 profile 含垂直制表符时，`setup --plan` 按配置拒绝，定位到第 2 行（2）。这是升级目标读取默认 bundle 的方式。
+- 修复前（克隆，生产代码为 45fdc13f，测试为本轮）：恰好新增的 7 个用例失败；同一批中 40 个原有用例通过，包括日期、`!!int`、覆盖值读取和覆盖值来源的用例。
+- 变异（克隆，逐项改代码，只运行指定测试）：3 项全部被拦下：
+  - loader 改回在 `try` 之外创建，也就是 45fdc13f 的写法（4 个测试）；
+  - 不给出字符所在的行；
+  - 不论实例是否创建成功都调用 `dispose()`。
+- Host 的全部测试（`avatar-host/tests`）：1331 项全部通过（871 秒），测试前后 `git status --porcelain --ignored` 没有差异，checkout 中没有 `__pycache__`。改动只在 Host 的配置读取中，Agents、插件和 Core 不导入它，所以没有重跑这些部分的测试。
+
+**真实安装包验证**（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据，可以联网）。
+- 构建：A11 `0.6.9-45fdc13fb168`（45fdc13f 的干净克隆）；B11pre `…-dirty.20261225102245`（同一克隆，根目录多一个不进任何包的标记文件，代码仍是 45fdc13f）；B11 `…-dirty.20261225102118`（工作区，`bundles.py` 与工作区逐字节相同；构建前后 checkout 不变）。
+- 基础环境：与 §18.29 相同，A11 安装，`reference`（默认）和 `second`，`setup reference`。每个场景复制一份，都用 `alphaavatar upgrade`。
+- 修复前（目标 B11pre）：
+  - H1pre：默认 bundle 末尾加一行含垂直制表符：退出 1，`FAIL  Upgrade failed`，原因 `ReaderError at yaml.reader:143 in check_printable`，目标被清理掉。
+  - H2pre：`second` 末尾加一行含 NUL：退出 0，`second` 列为未检查（`ReaderError`）。
+  - H3pre：`broken`（复制 `second` 并加一行含 NUL），同时 `second` 的 voice profile 中有目标版本没有的 `stt.model_size`：`broken` 未检查；`second` 的检查"ended with 1, without its answer"，同样只能列为未检查。
+- 修复后（目标 B11）：
+  - H1：第一次退出 3，`WARN  Upgrade pending`，定位为 `configs/bundles/reference.yaml` 第 38 行"the file is not valid YAML"；目标保留在 `versions/` 中，current 不变，文件逐字节不变。改回原文件后，同一条命令复用已解包的目标完成升级（PASS · 8 runners）。
+  - H2：退出 0，`WARN  Updated …; configuration to repair`，`Repair  second`，定位到第 38 行，没有列为未检查。
+  - H3：退出 0，`Repair  broken, second`。`broken` 定位到第 38 行；`second` 定位到 voice profile 第 6 行，注明"profiles.voice of bundle second"。之后两个 bundle 的 `config check` 都退出 2，并给出同样的定位。
+- 每次运行前后，应用主目录都逐字节相同；任何输出中都没有出现占位值。
+
+**平台验证。** 本轮改动只在 Host 的配置读取中，没有重跑平台或发布流程；本机无法执行 macOS/iOS 验证。修复所在提交的 CI 由用户推送后按它自己的 SHA 核对。
+
+**文档。** 配置指南和升级指南中"不是 YAML"已经包括这类字符，没有改。Roadmap CFG-05（中英）补上 45fdc13f 的 CI 和本轮的问题与修复。
+
+**其他验证（本地）。** ruff check、ruff format（999 个文件）、`git diff --check` 都通过；check_docs：108 个文档，0 个问题；Roadmap 是对外发布的文档，从克隆构建了文档站：站点测试 76 项通过，check-export 的 858 个地址都可访问，CFG-05 的新文字在中英页面中都已生成，alphaavatar-docs 的受跟踪文件没有改动。
+
+**证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-25-upgrade-unit2-p4/`，README 逐项说明。本轮用完的沙箱、构建和克隆都已删除。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始下一单元。用户推送修复后，按新提交的 SHA 核对 CI。

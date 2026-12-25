@@ -231,6 +231,17 @@ UNREADABLE = {
         VALUE,
         2,
     ),
+    # UTF-8 text holding a character YAML does not allow, refused before the parser starts.
+    "a NUL": (
+        f"avatar: {{id: alpha}}\nname: {SECRETS['vdb']}\x00\n".encode(),
+        "is not valid YAML",
+        2,
+    ),
+    "a vertical tab": (
+        f"avatar: {{id: alpha}}\nname: {SECRETS['vdb']}\x0b\n".encode(),
+        "is not valid YAML",
+        2,
+    ),
     "not UTF-8": (b"avatar:\n  id: \xff\n", "is not UTF-8 text", None),
     "not a mapping": (b"- avatar\n", "must be a mapping", None),
     "unreadable": (b"avatar: {id: alpha}\n", "cannot be read (Permission denied)", None),
@@ -351,8 +362,9 @@ def test_an_override_that_does_not_read_is_named_by_its_place(
     assert contents(bundles) == before
 
 
+@pytest.mark.parametrize("unread", ["!!int {}", "{}\x00"], ids=["not-an-int", "a-nul"])
 def test_a_bundle_that_does_not_read_leaves_the_others_located(
-    bundles: Path, capsys: pytest.CaptureFixture
+    bundles: Path, capsys: pytest.CaptureFixture, unread: str
 ) -> None:
     """Another bundle of the home that does not read: the setting at fault is still located in
     the profile, with the bundles naming it that do read; that one named by its own check."""
@@ -360,7 +372,7 @@ def test_a_bundle_that_does_not_read_leaves_the_others_located(
     broken = bundles / "configs/bundles/broken.yaml"
     broken.write_text(
         f"avatar: {{id: broken}}\nprofiles: {{voice: alpha/{LAYOUT['voice']}}}\n"
-        f"old_number: !!int {SECRETS['vdb']}\n"
+        f"old_number: {unread.format(SECRETS['vdb'])}\n"
     )
     before = contents(bundles)
     assert main(["config", "check", "alpha", "--json"]) == 2
