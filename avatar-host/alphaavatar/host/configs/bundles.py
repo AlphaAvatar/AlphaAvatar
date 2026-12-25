@@ -88,20 +88,78 @@ class ConfigFileError(ConfigReferenceError):
         super().__init__(f"{placed}{path} {problem}{at}")
 
 
-def read_config(
-    path: Path, *, reference: str | None = None, origin: str | None = None
-) -> tuple[bytes, Any]:
-    """``path``'s bytes as read and its document, JSON by its suffix, YAML otherwise; a file
-    that cannot be read as one fails as ``ConfigFileError``, said where the parser stopped."""
+@cache
+def _yaml_loader() -> type:
+    """``yaml.SafeLoader``, keeping the node whose value did not construct: it fills a mapping
+    or a sequence after making it, so a failure is under way in that one node's construction."""
+    import yaml
+
+    class Loader(yaml.SafeLoader):
+        failed: Any = None
+
+        def construct_object(self, node: Any, deep: bool = False) -> Any:
+            try:
+                return super().construct_object(node, deep=deep)
+            except Exception:
+                self.failed = node
+                raise
+
+    return Loader
+
+
+def _document(
+    path: Path, text: str, *, reference: str | None = None, origin: str | None = None
+) -> Any:
+    """``text``, read from ``path``, as a document: JSON by its suffix, YAML otherwise. What
+    does not read as one fails as ``ConfigFileError``, where the parser stopped when it says;
+    in YAML, a value its type cannot hold too, a 13th month or ``!!int`` on a word, at that
+    value. Never in the parser's words: they quote what they read, a credential among it."""
     import json
 
     import yaml
 
-    def failed(problem: str, mark: Any = None) -> ConfigFileError:
-        line, column = (mark.line + 1, mark.column + 1) if mark is not None else (None, None)
+    def failed(problem: str, line: int | None = None, column: int | None = None) -> ConfigFileError:
         return ConfigFileError(
             path, problem, line=line, column=column, reference=reference, origin=origin
         )
+
+    def marked(problem: str, mark: Any) -> ConfigFileError:
+        return failed(problem, mark.line + 1, mark.column + 1) if mark else failed(problem)
+
+    if path.suffix.lower() == ".json":
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError as error:  # Its own message names a position only.
+            raise failed("is not valid JSON", error.lineno, error.colno) from None
+        except RecursionError:
+            raise failed("nests too deeply to read") from None
+        except ValueError:  # An integer longer than Python converts.
+            raise failed("has a number too long to read") from None
+
+    loader = _yaml_loader()(text)
+    try:
+        return loader.get_single_data()
+    except yaml.YAMLError as error:
+        mark = getattr(error, "problem_mark", None) or getattr(error, "context_mark", None)
+        raise marked("is not valid YAML", mark) from None
+    except RecursionError:
+        raise failed("nests too deeply to read") from None
+    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError):
+        # Raised by the constructor of a value's type, as its node named: the scalar it read.
+        node = loader.failed
+        raise marked("has a value its YAML type cannot hold", node and node.start_mark) from None
+    finally:
+        loader.dispose()
+
+
+def read_config(
+    path: Path, *, reference: str | None = None, origin: str | None = None
+) -> tuple[bytes, Any]:
+    """``path``'s bytes as read and its document (``_document``); a file that cannot be read
+    as one fails as ``ConfigFileError``."""
+
+    def failed(problem: str) -> ConfigFileError:
+        return ConfigFileError(path, problem, reference=reference, origin=origin)
 
     try:
         data = path.read_bytes()
@@ -111,26 +169,43 @@ def read_config(
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         raise failed("is not UTF-8 text") from None
+    return data, _document(path, text, reference=reference, origin=origin)
 
-    if path.suffix.lower() == ".json":
+
+def read_overrides(overrides: Sequence[str]) -> Any:
+    """The overrides as loading reads them: an OmegaConf dotlist, each value YAML. One that
+    does not read fails as ``ConfigReferenceError``, by its place among them, the setting it
+    sets and where in its value the parser stopped; never its value, which may be a
+    credential, or the parser's words, which quote it."""
+    import yaml
+    from omegaconf import OmegaConf
+    from omegaconf.errors import OmegaConfBaseException
+
+    from .problems import path
+
+    changes = OmegaConf.create()
+    for number, override in enumerate(overrides, 1):
         try:
-            return data, json.loads(text)
-        except json.JSONDecodeError as error:
-            # Its message names a position only; the document's own text stays out.
-            raise ConfigFileError(
-                path,
-                "is not valid JSON",
-                line=error.lineno,
-                column=error.colno,
-                reference=reference,
-                origin=origin,
-            ) from None
-    try:
-        return data, yaml.safe_load(text)
-    except yaml.YAMLError as error:
-        # The parser's own message would quote the line, which may hold a credential.
-        mark = getattr(error, "problem_mark", None) or getattr(error, "context_mark", None)
-        raise failed("is not valid YAML", mark) from None
+            changes.merge_with_dotlist([override])
+        except (
+            OmegaConfBaseException,
+            yaml.YAMLError,
+            RecursionError,
+            ArithmeticError,
+            AttributeError,
+            LookupError,
+            TypeError,
+            ValueError,
+        ) as error:
+            setting = path(*override.partition("=")[0].split("."))
+            named = f"Override {number}" + (f" ({setting})" if "?" not in setting else "")
+            message = f"{named} is not KEY=VALUE as the configuration reads it"
+            mark = getattr(error, "problem_mark", None) or getattr(error, "context_mark", None)
+            if mark is not None:  # One line, unless the shell passed it more.
+                where = f"line {mark.line + 1}, " if mark.line else ""
+                message += f": its value stops at {where}column {mark.column + 1}"
+            raise ConfigReferenceError(message) from None
+    return changes
 
 
 def format_failure(error: BaseException, *, details: bool = False) -> str:
@@ -193,8 +268,9 @@ def application_paths(overrides: Sequence[str] = ()) -> ApplicationPaths:
     from omegaconf import OmegaConf
     from omegaconf.errors import OmegaConfBaseException
 
+    changes = read_overrides(overrides)
     try:
-        home = OmegaConf.select(OmegaConf.from_dotlist(list(overrides)), "application.home")
+        home = OmegaConf.select(changes, "application.home")
     except OmegaConfBaseException:
         raise ValueError("Invalid YAML, configuration override, or interpolation") from None
 
@@ -215,8 +291,6 @@ def read_regular(path: Path) -> str:
 
 def read_settings(paths: ApplicationPaths) -> dict[str, Any]:
     """User application settings; only ``default_bundle`` is interpreted here."""
-    import yaml
-
     try:
         text = read_regular(paths.settings_file)
     except FileNotFoundError:
@@ -230,9 +304,12 @@ def read_settings(paths: ApplicationPaths) -> dict[str, Any]:
         ) from None
 
     try:
-        settings = yaml.safe_load(text)
-    except yaml.YAMLError:
-        raise ConfigReferenceError(f"Settings are not valid YAML: {paths.settings_file}") from None
+        settings = _document(paths.settings_file, text)
+    except ConfigFileError as error:
+        at = "" if error.line is None else f" at line {error.line}"
+        raise ConfigReferenceError(
+            f"Settings are not valid YAML: {paths.settings_file}{at}"
+        ) from None
     settings = {} if settings is None else settings
     if not isinstance(settings, dict) or not all(isinstance(key, str) for key in settings):
         raise ConfigReferenceError(f"Settings must be a mapping: {paths.settings_file}")

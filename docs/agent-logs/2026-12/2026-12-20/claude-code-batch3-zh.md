@@ -2500,3 +2500,88 @@ Host 都是真实进程。用例：
 **证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-25-upgrade-unit2-p2/`（README 逐项说明）。本轮用完的沙箱、构建和克隆都已删除。
 
 **下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布。用户推送后，按那个提交的 SHA 核对 CI；本单元的改动会触发 macOS bundle 和 iOS App，能否执行取决于是否分配到 runner。
+
+### 18.29 00a4e569 复审的两项 P2：配置解析错误的分类与诊断边界、覆盖值来源按实际合并关系（2026-12-25）
+
+**来由。** 用户把 §18.28 提交为 00a4e569 并推送。复审确认原来的具体复现（`avatar: [`）已修复，unchecked 分支也不会误报通过，但还有两项 P2 边界。本轮只处理这两项，不开始 App 页面对齐或其他单元。
+
+**00a4e569 的 CI**（按这个提交自己的 SHA 核对，各 run 都是第 1 次尝试）
+
+| 工作流 | 结果 |
+|---|---|
+| Docs site、Linux package | 通过 |
+| Quality（push） | 通过：1903 项全部通过（18 分 43 秒），同一步骤中测试前后的 checkout 比较通过 |
+| Quality（pull_request，来自用户测试用、已关闭的 PR #19） | 同一 SHA 又跑了一次，也通过：1903 项（15 分 51 秒） |
+| macOS bundle、iOS App | **未执行**：作业都没有分配到 runner，0 个步骤，15 分钟后被取消；run 显示 failure，不算通过，也不能用上一提交的结果代替 |
+
+**P2-1：配置解析错误的分类和诊断边界不完整。**
+- 动态复现（00a4e569，源码，`config check --json`）：
+  - 默认 bundle 末尾加 `invalid_date: 2026-13-01`：`type` 为 `ValueError`，`configuration` 为 false，没有定位（PyYAML 构造时间戳时抛出 `ValueError`，不属于 `yaml.YAMLError`）。真实安装包上，这让默认 bundle 的规划失败、升级按失败处理（见下文 G1pre）。
+  - 非默认 bundle 加 `old_number: !!int test-placeholder`：同样是 `ValueError`、不是配置问题、没有定位；升级时这个 bundle 只能列为未检查（G2pre）。
+  - 另一个 bundle 含这种值、当前 bundle 的共用 profile 中有一个目标版本没有的设置：`config check` 在定位时扫描引用 profile 的 bundle，`referencing()` 抛出 `ValueError`，命令以 traceback 退出 1，没有 JSON，而且 traceback 带出了那个值（`'test-placeholder'`）。
+  - 覆盖值 `voice.stt.init_config.model=[`：`type` 为 `ParserError`，`configuration` 为 false（OmegaConf 解析覆盖值时抛出 `yaml.ParserError`，不属于 `OmegaConfBaseException`）。
+  - `settings.yaml` 中的 `2026-13-01` 同样是未分类的 `ValueError`（同一文件中的同一个解析边界，一并修复）。
+- 修复（`configs/bundles.py`，在具体解析处处理，没有把业务中的 `ValueError` 一概当作配置问题）：
+  - YAML 用 `SafeLoader` 的子类解析，它记下构造失败的那个节点。`yaml.YAMLError` 仍是"is not valid YAML"附解析停下的行列；构造某个值时类型构造器抛出的错误（`ValueError`、`KeyError`、`AttributeError`、`TypeError`、`ArithmeticError`，只在这一次解析调用内捕获）为"has a value its YAML type cannot hold"，附那个值所在的行列；嵌套过深的 `RecursionError` 为"nests too deeply to read"。JSON 另有过深嵌套和超过 Python 转换上限的整数（"has a number too long to read"）。都用固定文字，绝不带解析器自己的信息，因为它会引用读到的内容。
+  - 读 bundle、profile 和给出的配置文件都经过 `read_config`，`settings.yaml` 经过同一个解析函数，保留原来的"Settings are not valid YAML"并附行号。
+  - 覆盖值由新的 `read_overrides` 逐个读取：OmegaConf 自己的错误、YAML 语法错误、值的类型构造错误和过深嵌套，都成为 `ConfigReferenceError`，按它在覆盖项中的序号、它设置的设置项（只在路径的每一段都是合法键名时显示）和值停下的列指出，例如 `Override 1 (voice.stt.init_config.model) is not KEY=VALUE as the configuration reads it: its value stops at column 2`，绝不显示值。选择应用主目录（`application_paths`）、加载（`_composed`）和 `profile_references` 都改用它。
+  - `origins.referencing()` 用 `read_config` 读其他 bundle，读不了的跳过，由它自己的检查指出；`locate` 读主文件也用 `read_config`。
+
+**P2-2：覆盖值来源没有按实际合并关系判断。**
+- 动态复现（00a4e569）：profile 中 `stt.plugin: openai_segment`，覆盖值 `voice.stt.plugin={}`、`voice.stt.plugin={bad: x}`、`voice.stt.plugin.bad=x` 都把字符串换成映射，当前 schema 的错误都在 `voice.stt.plugin`，但定位仍指向 profile 第 7 行（`_overridden()` 对空映射不记录，对非空映射只记录子叶）。
+- 修复（`configs/origins.py`）：先按加载的方式得到放入 profile 之后、应用覆盖值之前的配置，再沿覆盖值逐层对照：两边都是映射时按键合并、继续向下；覆盖值不是映射，或文件中该处不是映射（字符串、空值、不存在）时，整个节点由覆盖值放入。失败在这样的节点上或其下，才归于覆盖值。"覆盖 TTS 字段不影响 STT 错误来源"的行为保留（`voice.tts.init_config.speaker=ash` 时，`voice.stt.model_size` 仍定位到 profile 第 6 行）。`locate` 没有要定位的失败时直接返回，不再读取 profile。
+
+**测试**（离线）。
+- 新增或扩展（新增 18 个用例，另扩展 1 个已有测试）：
+  - `tests/configs/test_origins.py`：无法作为配置读取的文件增加"不是日期的日期"和"`!!int` 标在占位凭据上"，分别作为非默认 bundle 和 bundle 引用的 profile（4 个用例），定位到值所在的行、不泄露值、文件不变；覆盖值整体替换节点扩展为标量、空映射、非空映射、点号路径四种（新增 3 个），其上的失败归覆盖值，同一 section 中旁边的失败仍归 profile；无法读取的覆盖值按位置指出，以 bundle 名称和文件路径为目标各一次（2）；相邻坏 bundle 不影响当前 bundle 的定位，引用 profile 的 bundle 只列出能读取的（1）；给出的文件嵌套过深（YAML、JSON）或数字过长（3）。
+  - `tests/cli/test_setup.py`：默认 bundle 的文件或它的 profile 含有类型无法表示的值时，`setup --plan` 按配置拒绝并定位到第 2 行（新增 4 个），这是升级目标读取默认 bundle 的方式。
+  - `tests/configs/test_loading.py`：加载自己读取覆盖值，不依赖调用方先读：无法读取的覆盖值是配置的问题（1）。
+  - `tests/configs/test_bundles.py`（扩展已有的设置读取测试）：`settings.yaml` 含 `!!int` 标在占位凭据上时，按设置无法读取指出并附行号，不泄露值。
+- 修复前（克隆，生产代码为 00a4e569，测试为本轮）：新增的 18 个用例和扩展的 1 个测试全部失败；同一批中 12 个原有用例作为守护通过（原来 4 种文件问题的 8 个用例、标量替换、覆盖另一个字段、`setup --plan` 对不是 YAML 的两个用例）。
+- 变异（克隆，逐项改代码，只运行指定测试）：15 项，每项都被至少一个指定测试拦下（23 次运行中 22 次失败）。第一次运行中有两项没被拦下，已经处理：
+  - V3：原来只记录最内层节点，改成每层都记录。`SafeLoader` 先建容器、后填内容，构造不会嵌套，两种写法等价，所以把代码改成更简单的写法，变异改为"不记录失败的节点"，这次拦下了。
+  - R2：把加载中的覆盖值读取改回旧写法。CLI 测试没有拦下，因为 CLI 在选择应用主目录时已经先读取了覆盖值；补了直接调用加载器的测试，拦下了。
+- 受影响目录（`avatar-host/tests/configs`、`cli`、`setup`、`upgrade`、`management`）：1050 项全部通过（9 分 9 秒）。
+- 离线全量测试：1921 项全部通过（824 秒），即 00a4e569 的 1903 项加本轮新增的 18 项；按 Quality 的方式比较测试前后的 `git status --porcelain --ignored`，没有差异；checkout 中没有 `__pycache__`，没有遗留进程。
+
+**真实安装包验证**（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据，可以联网）。
+- 构建：
+  - A10 `0.6.9-00a4e5694861`（00a4e569 的干净克隆）。
+  - B10pre `0.6.9-00a4e5694861-dirty.20261225092802`：同一克隆，根目录多一个不进任何包的未跟踪标记文件，用来得到不同的 Build ID，代码仍是 00a4e569；两次干净构建的 Build ID 相同，无法互相升级。
+  - B10 `0.6.9-00a4e5694861-dirty.20261225092949`：从工作区构建，其中本轮改动的 3 个模块与工作区逐字节相同。
+  - 构建前后工作区 checkout 不变。
+- 基础环境：按用户的方式安装 A10，`config init reference`（默认）和 `second`（`second` 引用 reference 的 memory profile），`setup reference`；每个场景复制一份。
+- 修复前（目标 B10pre）：
+  - G1pre：默认 bundle 末尾加 `invalid_date: 2026-13-01`，执行 `alphaavatar upgrade`：退出 1，`FAIL  Upgrade failed`，原因 `ValueError at yaml.constructor:330 in construct_yaml_timestamp`；目标从 `versions/` 中清理掉。复审所说的问题在真实安装包上复现。
+  - G2pre：`second` 末尾加 `old_number: !!int test-placeholder`：退出 0，`second` 列为未检查（`ValueError`），没有文件定位。
+  - G3pre：`broken`（复制 `second`，引用 second 的各 profile，并加 `!!int`），同时 `second` 的 voice profile 加一个目标版本没有的 `stt.model_size`：退出 0，`broken` 列为未检查（`ValueError`）；`second` 的检查"ended with 1, without its answer"，因为定位时扫描 bundle 失败，也只能列为未检查。
+- 修复后（目标 B10）：
+  - G1：同样的默认 bundle，第一次退出 3，`WARN  Upgrade pending`，定位为 `configs/bundles/reference.yaml` 第 38 行"the file has a value its YAML type cannot hold"；目标保留在 `versions/` 中，current 不变，文件逐字节不变。改回原文件后，同一条命令复用已解包的目标，完成升级（219 个包，PASS · 8 runners）。
+  - G2：同样的 `second`，经 B10 的 install.sh：退出 0，`WARN  AlphaAvatar 0.6.9 installed; configuration to repair`，`Repair  second`，定位到第 38 行，文件逐字节不变。之后 `config check second` 退出 2 并给出同一定位；改回后退出 0。
+  - G3：同样的 `broken` 和 `second`，执行 `alphaavatar upgrade`：退出 0，`WARN  Updated …; configuration to repair`，`Repair  broken, second`。`broken` 定位到第 38 行；`second` 定位到它的 voice profile 第 6 行 `stt.model_size is not a setting of this version`，并注明"profiles.voice of bundle second"（`broken` 读不了，不计入）。两个文件都逐字节不变。
+  - V：兼容配置，退出 0，`OK    Upgraded`。
+- 每次运行前后，应用主目录逐字节相同。`~/.cache` 中只多出 huggingface_hub 的 xet 日志文件，由验证步骤写入，不含模型权重，基础环境中已有一份。任何输出中都没有出现 `test-placeholder`，只有保存下来的输入副本中有。
+- 本轮的改动不涉及下载、取消、中断和回滚的路径，这些场景沿用 §18.26 的结果，没有重跑。
+
+**平台验证（未执行）。** macOS bundle 和 iOS App 在 00a4e569 上都没有分配到 runner，未执行；本机无法执行 macOS/iOS 验证。本轮改动只在 Host 的配置读取中，修复所在提交的 CI 仍按它自己的 SHA 核对。
+
+**Setup 的手改 YAML 与图形化编辑往返**：仍为已规划、未实现（§18.27、§18.28、Roadmap CFG-01），不属于本轮交付。
+
+**本轮未处理、只报告的问题**（同类问题，但不在本轮指定的边界内）：
+- 管理 API 写配置文件前的文本检查（`service/management/components/configuration/files.py` 的 `_check_text`）只捕获 `yaml.YAMLError`。提交含 `2026-13-01` 的文本时会抛出 `ValueError`，被中间件变成 500 `internal`，而不是 `invalid_config_text`。管理 API 读取 Host 设置时（`service/management/layout.py`），以及写设置时的比较（`configs/settings.py`），也只捕获 `yaml.YAMLError`。建议后续让它们共用本轮的解析边界。
+- `application_paths` 中，覆盖的 `application.home` 无法解析时（例如引用未设置的环境变量），仍是普通 `ValueError`。这不属于本轮的解析问题，没有改。
+- `locate` 读取 profile 时，如果它恰好变得无法读取（与加载之间的竞态），按空映射处理。这只影响覆盖值来源判断的精度；没有测试。
+- 覆盖项的设置项中含 `[0]` 这种下标时，只显示覆盖项的序号，不显示设置项。
+
+**文档。**
+- 配置指南（中英）：覆盖值的合并方式；无法读取的覆盖值按序号、设置项和列指出；无法作为配置读取的文件，补上类型无法表示的值和嵌套过深；无法读取的其他 bundle 不计入引用 profile 的 bundle。
+- 升级指南（中英）：待完成的条件补上这两种文件问题。
+- Roadmap CFG-05（中英）：补上 00a4e569 的 CI（含未执行的平台），以及本轮复审的两项问题与修复。
+
+**其他验证（本地）。**
+- ruff check、ruff format（999 个文件）、`uv lock --check`、check_workspace、`version.py check`、`git diff --check` 都通过；check_docs：108 个文档，0 个问题。
+- 文档站从克隆构建：站点测试 76 项通过，check-export 的 858 个地址都可访问；新文字在中英页面中都已生成；alphaavatar-docs 的受跟踪文件没有改动。
+
+**证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-25-upgrade-unit2-p3/`，README 逐项说明。本轮用完的沙箱、构建和克隆都已删除。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布。用户推送后，按那个提交的 SHA 核对 CI。

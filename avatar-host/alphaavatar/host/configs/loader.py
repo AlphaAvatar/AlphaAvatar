@@ -31,7 +31,13 @@ from alphaavatar.host.service.sessions.factory import validate_session_config
 from alphaavatar.host.workspace import ApplicationPaths
 
 from .application_config import ApplicationConfig
-from .bundles import ConfigFileError, ConfigReferenceError, compose_profiles, read_config
+from .bundles import (
+    ConfigFileError,
+    ConfigReferenceError,
+    compose_profiles,
+    read_config,
+    read_overrides,
+)
 from .paths import platform_application_root, resolve_application_paths
 from .schemas import ConfigSource
 
@@ -336,13 +342,8 @@ def _composed(
         raise ConfigFileError(named, "must have string keys")
     data = dict(document)
 
+    changes = read_overrides(overrides)
     # These exceptions may render the original text, an inline credential among it.
-    try:
-        changes = OmegaConf.from_dotlist(list(overrides))
-    except OmegaConfBaseException:
-        raise ConfigReferenceError(
-            "An override is not KEY=VALUE as the configuration reads it"
-        ) from None
     try:
         data = _with_profiles(data, changes)
         home = OmegaConf.select(OmegaConf.merge(data, changes), "application.home")
@@ -394,9 +395,7 @@ def profile_references(
 ) -> dict[str, Any]:
     """The profile each section of a configuration file names, its ``profiles.<section>=<name>``
     overrides read as loading reads them (quoted values included)."""
-    from omegaconf import OmegaConf
-
-    changes = OmegaConf.from_dotlist(list(overrides))
+    changes = read_overrides(overrides)
     return dict(_with_profiles(_mapping(document), changes).get("profiles") or {})
 
 

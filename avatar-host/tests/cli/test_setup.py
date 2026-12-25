@@ -293,13 +293,27 @@ def test_a_plan_refused_for_the_configuration_names_where_it_is_written(
         assert {p: p.read_bytes() for p in home.rglob("*") if p.is_file()} == before
 
 
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("stt: [\n", "is not valid YAML"),
+        ("stt: {}\ninvalid_date: 2026-13-01\n", "has a value its YAML type cannot hold"),
+        ("stt: {}\nold_number: !!int test-placeholder\n", "has a value its YAML type cannot hold"),
+    ],
+    ids=["not-yaml", "not-a-date", "not-an-int"],
+)
 @pytest.mark.parametrize("where", ["bundle", "profile"])
 def test_a_plan_refused_for_a_file_that_is_not_yaml_names_the_file(
-    package: environment.Installation, capsys: pytest.CaptureFixture, where: str
+    package: environment.Installation,
+    capsys: pytest.CaptureFixture,
+    where: str,
+    text: str,
+    problem: str,
 ) -> None:
-    """As an upgrade's target reads the default bundle: a file of it that is not YAML, the
-    bundle's own or a profile it places, leaves what to install unknown; the plan is refused
-    as the configuration's, the file named with the line the parser stopped at."""
+    """As an upgrade's target reads the default bundle: a file of it that is not YAML, or holds
+    a value its YAML type cannot, the bundle's own or a profile it places, leaves what to
+    install unknown; the plan is refused as the configuration's, the file named with the line
+    the parser stopped at."""
     nothing = mock.Mock(side_effect=AssertionError("nothing installs"))
     with setting_up(package, terminal=False, environ={}, install=nothing):
         init(package, "reference")
@@ -309,14 +323,14 @@ def test_a_plan_refused_for_a_file_that_is_not_yaml_names_the_file(
             else "configs/profiles/reference/plugins/foundation/voice.yaml"
         )
         path = Path.home() / ".local/share/alphaavatar" / file
-        path.write_text("stt: [\n")
+        path.write_text(text)
         capsys.readouterr()
 
         assert main(["setup", "reference", "--plan"]) in (1, 2)
         error = json.loads(capsys.readouterr().out)["error"]
         assert error["configuration"] is True
         (found,) = error["origins"]
-        assert (found["file"], found["line"], found["problem"]) == (file, 2, "is not valid YAML")
+        assert (found["file"], found["line"], found["problem"]) == (file, 2, problem)
 
 
 def test_an_existing_bundle_is_planned_from_its_settings_and_refused_what_none_installs(

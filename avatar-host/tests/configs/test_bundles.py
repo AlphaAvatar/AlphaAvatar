@@ -310,6 +310,10 @@ def test_without_a_default_bundle_selection_fails_clearly_and_settings_never_cho
         ),
         (b"- a list\n", "Settings must be a mapping"),
         (f"default_bundle: [{SECRETS['vdb']}\n".encode(), "Settings are not valid YAML"),
+        (
+            f"default_bundle: alpha\nold: !!int {SECRETS['vdb']}\n".encode(),
+            f"Settings are not valid YAML: {settings} at line 2",
+        ),
         (f"default_bundle: {SECRETS['vdb']}".encode() + b"\xff\n", "Settings are not UTF-8 text"),
         (None, "Settings cannot be read"),
     ):

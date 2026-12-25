@@ -14,10 +14,11 @@
 """Where each setting at fault was read: the file loading took it from, as it composes them.
 
 A bundle places a profile under a section through its ``profiles``; any other section is in
-the bundle itself, and an override applies over both. A setting is located in the file of its
-section, at the keys after the section for a profile, with the line of its key, or of the
-nearest key written when it is not; the part's title is its schema's. Only keys, names and
-lines are read: no value is kept, so nothing here can show a credential. Reading is pure.
+the bundle itself, and an override merges over both, a mapping into a mapping key by key and
+any other value in place of its node. A setting is located in the file of its section, at the
+keys after the section for a profile, with the line of its key, or of the nearest key written
+when it is not; the part's title is its schema's. Only keys, names, lines and which nodes are
+mappings are kept: no value, so nothing here can show a credential. Reading is pure.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .bundles import NAME, PROFILE, ConfigFileError, profile_path
+from .bundles import NAME, PROFILE, ConfigFileError, profile_path, read_config, read_overrides
 from .paths import platform_application_root, resolve_application_paths
 from .schemas.origin import Origin
 
@@ -99,15 +100,13 @@ def _part(section: str | None) -> str | None:
 def referencing(paths: ApplicationPaths) -> dict[str, tuple[str, ...]]:
     """Each profile name with the bundles of the home that name it, by their ``profiles``; a
     bundle that does not read as a mapping names none."""
-    import yaml
-
     found: dict[str, list[str]] = {}
     for path in sorted(paths.configs.bundles_dir.glob("*.yaml")):
-        if not NAME.fullmatch(path.stem) or (text := _text(path)) is None:
+        if not NAME.fullmatch(path.stem):
             continue
         try:
-            document = yaml.safe_load(text)
-        except yaml.YAMLError:
+            _, document = read_config(path)
+        except ConfigFileError:  # Its own check names it; this one goes on without it.
             continue
         references = document.get("profiles") if isinstance(document, dict) else None
         for name in references.values() if isinstance(references, dict) else ():
@@ -116,22 +115,32 @@ def referencing(paths: ApplicationPaths) -> dict[str, tuple[str, ...]]:
     return {name: tuple(bundles) for name, bundles in found.items()}
 
 
-def _overridden(overrides: Sequence[str]) -> list[tuple[str, ...]]:
-    """The paths the overrides set, as loading merges them: a mapping's keys one by one into
-    the node it overrides, any other value in place of the whole node it is given at."""
-    from omegaconf import OmegaConf
+def _overridden(
+    changes: Any, composed: Any, path: tuple[str, ...] = ()
+) -> Iterator[tuple[str, ...]]:
+    """The nodes the overrides (``changes``) put in place as loading merges them over the
+    configuration ``composed`` from its files: a mapping into a mapping key by key; any other
+    value, or a mapping where the files hold none, whole, at the path it is given at."""
+    if isinstance(changes, dict) and isinstance(composed, dict):
+        for key, change in changes.items():
+            yield from _overridden(change, composed.get(key), (*path, str(key)))
+    else:
+        yield path
 
-    leaves: list[tuple[str, ...]] = []
 
-    def walk(node: Any, path: tuple[str, ...]) -> None:
-        if isinstance(node, dict):
-            for key, value in node.items():
-                walk(value, (*path, str(key)))
-        else:
-            leaves.append(path)
-
-    walk(OmegaConf.to_container(OmegaConf.from_dotlist(list(overrides))), ())
-    return leaves
+def _from_files(
+    document: dict[str, Any], references: dict[str, Any], paths: ApplicationPaths
+) -> dict[str, Any]:
+    """``document`` as loading composes it before the overrides: each section a profile fills
+    as that profile holds it, or empty where it does not read as a mapping."""
+    composed = {key: value for key, value in document.items() if key != "profiles"}
+    for section, name in references.items():
+        if isinstance(name, str) and PROFILE.fullmatch(name):
+            body = None
+            with suppress(ConfigFileError):
+                body = read_config(profile_path(paths, name))[1]
+            composed[section] = body if isinstance(body, dict) else {}
+    return composed
 
 
 def _paths(source: ConfigSource, document: dict[str, Any]) -> ApplicationPaths:
@@ -160,26 +169,29 @@ def locate(
     source: ConfigSource, failures: Sequence[tuple[str, str]], overrides: Sequence[str] = ()
 ) -> tuple[Origin, ...]:
     """Each failure, a setting's location and what is wrong with it, with the file it was
-    read from as loading composes ``source`` with ``overrides``: a setting no override sets is
-    in its section's profile when the bundle places one there, else in the file itself."""
-    import yaml
+    read from as loading composes ``source`` with ``overrides``: a setting at or under a node an
+    override puts in place is the override's; any other is in its section's profile when the
+    bundle places one there, else in the file itself."""
+    from omegaconf import OmegaConf
     from omegaconf.errors import OmegaConfBaseException
 
     from .loader import profile_references
 
-    text = _text(source.path)
+    if not failures:
+        return ()
     try:
-        document = yaml.safe_load(text) if text is not None else None
-    except yaml.YAMLError:
+        _, document = read_config(source.path)
+    except ConfigFileError:
         document = None
     document = document if isinstance(document, dict) else {}
     try:
-        overridden = _overridden(overrides)
+        changes = OmegaConf.to_container(read_overrides(overrides))
         references = profile_references(document, overrides)
     except (OmegaConfBaseException, ValueError, TypeError):  # Read as loading could not.
-        overridden, references = [], {}
+        changes, references = {}, {}
 
     paths = _paths(source, document)
+    overridden = [*_overridden(changes, _from_files(document, references, paths))]
     named = referencing(paths) if references else {}
 
     origins = []
@@ -188,8 +200,8 @@ def locate(
         keys = location.split(".") if location and location != "<root>" else []
         section = keys[0] if keys else None
         part = _part(section)
-        # Set by an override: at a path it sets, or under a node it puts a whole value in place of.
-        if any(tuple(keys[: len(leaf)]) == leaf for leaf in overridden if leaf):
+        # Set by an override: at or under a node it puts in place.
+        if any(tuple(keys[: len(node)]) == node for node in overridden):
             origins.append(Origin(location, problem, section, part))
             continue
 

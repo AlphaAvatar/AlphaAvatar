@@ -32,6 +32,7 @@ import alphaavatar.plugins.mcp  # noqa: F401
 import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.agents.runtime.inference import snapshot_inference_config
 from alphaavatar.host.configs import paths as application_paths
+from alphaavatar.host.configs.bundles import ConfigReferenceError
 from alphaavatar.host.configs.loader import load_application, restore_application
 
 EMBEDDING = {"provider": "openai", "model": "text-embedding-3-small"}
@@ -300,6 +301,15 @@ def test_a_server_without_a_key_at_load_keeps_none_through_restore_and_runners(
     assert json.loads(restored.payload) == json.loads(loaded.payload)
     assert snapshot_inference_config(restored.avatar) == snapshot
     assert keys == [None, None]
+
+
+def test_an_override_that_does_not_read_fails_loading_as_the_configurations(tmp_path: Path) -> None:
+    """Loading reads its overrides itself, whoever chose the file: one whose value is not YAML
+    is the configuration's, named by its place, never the parser's own error."""
+    path = tmp_path / "avatar.yaml"
+    path.write_text(yaml.safe_dump(avatar("alpha")))
+    with pytest.raises(ConfigReferenceError, match=r"^Override 1 \(voice\.stt\.model\) is not"):
+        load_application(path, ["voice.stt.model=["])
 
 
 def test_an_interpolation_failing_in_a_list_is_named_once_by_its_path() -> None:

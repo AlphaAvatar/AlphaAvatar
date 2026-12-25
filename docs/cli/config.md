@@ -69,7 +69,11 @@ profiles:
 - `KEY=VALUE` arguments are always overrides, so `alphaavatar config check voice.tts.init_config.speed=1.2`
   checks the default bundle.
 - `profiles.<section>=<name>` chooses another profile. Every other override applies to the
-  composed configuration, after profiles are placed.
+  composed configuration, after profiles are placed: a mapping merges into a mapping key by key,
+  and any other value, or a mapping where the files hold none, replaces the node it is given at.
+- An override that does not read (its value not YAML, or a value its YAML type cannot hold) is
+  the configuration's problem, named by its place among the overrides, the setting it sets and
+  the column where its value stops; never its value.
 - After loading, the Host and its sessions use the accepted snapshot; later edits to profiles
   take effect at the next start.
 
@@ -302,11 +306,13 @@ When the configuration as written is at fault, each setting at fault is also nam
 read it, under the part it configures (its section's title, else its name): the bundle's own
 file, or the profile its `profiles` places under the section, with every bundle of the home
 naming that profile; there, the line of its key, or of the nearest key written when it is not
-(`near line`). One an override sets, at the path it gives or under a node it puts a whole
-value in place of, is in no file; the rest of that section is still where its file holds it.
-A file loading cannot read as configuration (unreadable, not UTF-8 text, not YAML, not a
-mapping) is named itself, the bundle's own or a profile with the bundles naming it, at the line
-the parser stopped at; never a line of it. What is wrong is the current schema's
+(`near line`). One at or under a node an override puts in place is in no file; the rest of that
+section is still where its file holds it. A file loading cannot read as configuration
+(unreadable, not UTF-8 text, not YAML, holding a value its YAML type cannot hold such as a 13th
+month or `!!int` on a word, nested too deeply to read, not a mapping) is named itself, the
+bundle's own or a profile with the bundles naming it, at the line the parser stopped at, or of
+the value; never a line of it. Another bundle of the home that does not read is left out of the
+bundles naming a profile; its own check names it. What is wrong is the current schema's
 verdict in fixed text: `is not a setting of this version` says only that the key is none of the
 section's, never where else it might belong. Every setting this version does not have is named
 at once, a section's and each part's own (its `init_config`, read by the part's installed

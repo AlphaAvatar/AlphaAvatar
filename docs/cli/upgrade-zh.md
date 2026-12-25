@@ -106,7 +106,7 @@ FAIL  Upgrade failed; AlphaAvatar 0.6.9-0600b13e01d0 stays current
 | `OK  Upgraded to …`，退出码 0 | 主目录中的每个 bundle 都检查通过 | `current` 是目标构建 |
 | `WARN  Updated to …; configuration to repair`，退出码 0 | 安装并检查通过后，目标构建拒绝某个 bundle 的配置，默认 bundle 或其他 bundle | `current` 是目标构建；列出的每个 bundle 附有要修复的内容，检查通过之前无法启动 |
 | `WARN  Updated to …; bundles not checked`，退出码 0 | 安装并检查通过后，某个 bundle 的检查没有给出结论：不是配置本身的错误（例如它所选的包没有安装）、非零退出或没有给出结论，或检查没能运行 | `current` 是目标构建；列出的每个 bundle 附有检查为何结束，检查通过之前不能确定它能否启动 |
-| `WARN  Upgrade pending; … stays current`，退出码 3 | 目标构建无法从默认 bundle 的配置确定要安装什么：拒绝了某个它有的设置的值（规划时的各 section，或各部分安装之后某个部分自己的设置）、所选的部分它不提供，或某个文件无法作为配置读取（无法读取、不是 UTF-8 文本、不是 YAML、不是映射） | 一切保持原样，应用主目录逐字节不变；目标构建的基础包保留在 `<prefix>/versions/<target>/`，已准备好 |
+| `WARN  Upgrade pending; … stays current`，退出码 3 | 目标构建无法从默认 bundle 的配置确定要安装什么：拒绝了某个它有的设置的值（规划时的各 section，或各部分安装之后某个部分自己的设置）、所选的部分它不提供，或某个文件无法作为配置读取（无法读取、不是 UTF-8 文本、不是 YAML、含有它的 YAML 类型无法表示的值、嵌套过深无法读取、不是映射） | 一切保持原样，应用主目录逐字节不变；目标构建的基础包保留在 `<prefix>/versions/<target>/`，已准备好 |
 | `FAIL  Upgrade failed; … stays current`，退出码 1 或 2 | 下载、SHA-256、包、机器、安装，或对已安装内容的检查失败 | 一切保持原样；本次运行创建的内容已删除 |
 
 在配置未经改动的 v0.6.9 安装上运行 `install.sh`，文件保持原样：

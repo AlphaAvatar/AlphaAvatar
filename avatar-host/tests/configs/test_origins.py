@@ -222,8 +222,15 @@ def test_every_setting_this_version_does_not_have_is_named_at_once(
 
 # A file loading cannot read as configuration: what goes in it, the problem said of it, and the
 # line the parser stopped at (None: no line to name). A secret on the broken line is never said.
+VALUE = "has a value its YAML type cannot hold"
 UNREADABLE = {
     "not YAML": (f"avatar: [ {SECRETS['vdb']}\n".encode(), "is not valid YAML", 2),
+    "not a date": (b"avatar: {id: alpha}\ninvalid_date: 2026-13-01\n", VALUE, 2),
+    "not an int": (
+        f"avatar: {{id: alpha}}\nold_number: !!int {SECRETS['vdb']}\n".encode(),
+        VALUE,
+        2,
+    ),
     "not UTF-8": (b"avatar:\n  id: \xff\n", "is not UTF-8 text", None),
     "not a mapping": (b"- avatar\n", "must be a mapping", None),
     "unreadable": (b"avatar: {id: alpha}\n", "cannot be read (Permission denied)", None),
@@ -286,22 +293,87 @@ def test_an_override_of_another_setting_leaves_the_file_where_it_is(
     assert (found["reference"], found["bundles"]) == ("profiles.voice", ["alpha", "beta"])
 
 
+@pytest.mark.parametrize(
+    ("override", "location"),
+    [
+        ("voice.tts.init_config=5", "voice.tts.init_config"),
+        ("voice.stt.plugin={}", "voice.stt.plugin"),
+        ("voice.stt.plugin={bad: x}", "voice.stt.plugin"),
+        ("voice.stt.plugin.bad=x", "voice.stt.plugin"),
+    ],
+    ids=["scalar", "empty-mapping", "mapping", "dotted"],
+)
 def test_an_override_replacing_a_node_holds_what_fails_under_it(
-    bundles: Path, capsys: pytest.CaptureFixture
+    bundles: Path, capsys: pytest.CaptureFixture, override: str, location: str
 ) -> None:
-    """A value an override puts in place of a whole node: a failure at it is the override's,
-    in no file; one beside it is still the file's."""
-    line = inserted(bundles, profile("voice"), "stt:", "  model: retired")
-    assert main(["config", "check", "alpha", "voice.tts.init_config=5", "--json"]) == 2
+    """A value an override puts in place of a whole node, a mapping where the profile holds
+    none included: a failure at it is the override's, in no file; one beside it is still the
+    file's."""
+    line = inserted(bundles, profile("voice"), "tts:", "  retired: 1")
+    assert main(["config", "check", "alpha", override, "--json"]) == 2
     found = {o["location"]: o for o in json.loads(capsys.readouterr().out)["error"]["origins"]}
-    assert (found["voice.tts.init_config"]["file"], found["voice.tts.init_config"]["line"]) == (
-        None,
-        None,
-    )
-    assert (found["voice.stt.model"]["file"], found["voice.stt.model"]["line"]) == (
+    assert (found[location]["file"], found[location]["line"]) == (None, None)
+    assert (found["voice.tts.retired"]["file"], found["voice.tts.retired"]["line"]) == (
         profile("voice"),
         line,
     )
+
+
+@pytest.mark.parametrize("target", ["bundle", "file"])
+def test_an_override_that_does_not_read_is_named_by_its_place(
+    bundles: Path, capsys: pytest.CaptureFixture, target: str
+) -> None:
+    """An override whose value is not YAML, or not one its type can hold: the configuration's,
+    named by its place among the overrides, its setting and where its value stops; never the
+    value. Every file as it was."""
+    given = "alpha" if target == "bundle" else str(bundles / BUNDLE)
+    before = contents(bundles)
+    for overrides, message in (
+        (
+            ["voice.stt.init_config.model=["],
+            "Override 1 (voice.stt.init_config.model) is not KEY=VALUE as the configuration "
+            "reads it: its value stops at column 2",
+        ),
+        (
+            [
+                "voice.tts.init_config.speed=1.2",
+                f"voice.stt.init_config.model=!!int {SECRETS['vdb']}",
+            ],
+            "Override 2 (voice.stt.init_config.model) is not KEY=VALUE as the configuration "
+            "reads it",
+        ),
+    ):
+        assert main(["config", "check", given, *overrides, "--json"]) == 2
+        error = json.loads(capsys.readouterr().out)["error"]
+        assert (error["type"], error["configuration"]) == ("ConfigReferenceError", True)
+        assert error["diagnostic"].endswith(f"\n    {message}"), error["diagnostic"]
+        assert SECRETS["vdb"] not in json.dumps(error)
+    assert contents(bundles) == before
+
+
+def test_a_bundle_that_does_not_read_leaves_the_others_located(
+    bundles: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """Another bundle of the home that does not read: the setting at fault is still located in
+    the profile, with the bundles naming it that do read; that one named by its own check."""
+    line = inserted(bundles, profile("voice"), "stt:", "  model_size: large")
+    broken = bundles / "configs/bundles/broken.yaml"
+    broken.write_text(
+        f"avatar: {{id: broken}}\nprofiles: {{voice: alpha/{LAYOUT['voice']}}}\n"
+        f"old_number: !!int {SECRETS['vdb']}\n"
+    )
+    before = contents(bundles)
+    assert main(["config", "check", "alpha", "--json"]) == 2
+    error = json.loads(capsys.readouterr().out)["error"]
+    (found,) = error["origins"]
+    assert (found["location"], found["file"], found["line"]) == (
+        "voice.stt.model_size",
+        profile("voice"),
+        line,
+    )
+    assert found["bundles"] == ["alpha", "beta"]
+    assert SECRETS["vdb"] not in json.dumps(error)
+    assert contents(bundles) == before
 
 
 def test_an_override_choosing_another_profile_locates_in_that_profile(
@@ -317,6 +389,29 @@ def test_an_override_choosing_another_profile_locates_in_that_profile(
     (found,) = json.loads(capsys.readouterr().out)["error"]["origins"]
     assert (found["file"], found["line"]) == ("configs/profiles/other/voice.yaml", line)
     assert (found["reference"], found["bundles"]) == ("profiles.voice", [])
+
+
+@pytest.mark.parametrize(
+    ("suffix", "text", "problem"),
+    [
+        (".yaml", "a: " + "[" * 5000 + "]" * 5000 + "\n", "nests too deeply to read"),
+        (".json", "[" * 200000 + "]" * 200000, "nests too deeply to read"),
+        (".json", '{"a": ' + "1" * 5000 + "}", "has a number too long to read"),
+    ],
+    ids=["yaml-deep", "json-deep", "json-number"],
+)
+def test_a_file_given_its_parser_cannot_read_is_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture, suffix: str, text: str, problem: str
+) -> None:
+    """A configuration file given by its path that its parser gives up on, past what it can
+    hold rather than at a place in it: the configuration's to repair, the file named."""
+    path = tmp_path / f"avatar{suffix}"
+    path.write_text(text)
+    assert main(["config", "check", str(path), "--json"]) == 2
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert error["configuration"] is True
+    (found,) = error["origins"]
+    assert (found["file"], found["line"], found["problem"]) == (str(path), None, problem)
 
 
 def test_a_file_given_that_is_not_there_is_named(

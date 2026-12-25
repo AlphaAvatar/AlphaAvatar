@@ -49,7 +49,8 @@ profiles:
 - 由参数的写法决定。bundle 不存在是错误，绝不会回退到名称相近的文件，反之亦然。
 - 没有参数也没有默认 bundle 时，命令失败，并说明如何创建 bundle。
 - `KEY=VALUE` 参数始终是覆盖项，因此 `alphaavatar config check voice.tts.init_config.speed=1.2` 检查的是默认 bundle。
-- `profiles.<section>=<name>` 选择另一个 profile。其他所有覆盖项都在放入 profile 之后，应用于组合后的配置。
+- `profiles.<section>=<name>` 选择另一个 profile。其他所有覆盖项都在放入 profile 之后，应用于组合后的配置：映射按键逐个合并进映射；其他值，或文件中该处不是映射时给出的映射，整体替换所在的节点。
+- 无法读取的覆盖项（值不是 YAML，或值不是它的 YAML 类型能表示的）属于配置本身的问题，按它在覆盖项中的位置、它设置的设置项和值停下的列指出，绝不显示它的值。
 - 加载后，Host 及其会话使用已接受的快照；之后对 profile 的修改在下次启动时生效。
 
 ## 凭据
@@ -192,7 +193,7 @@ ERROR Configuration and read-only path checks failed
     fields: avatar.timezone
 ```
 
-配置本身写的内容有问题时，每个出错的设置还会按加载时实际读取的位置列出，归在它所配置的部分之下（section 的 title，没有 title 时用 section 名）：bundle 自己的文件，或它的 `profiles` 放在该 section 下的 profile，并列出主目录中引用这个 profile 的所有 bundle；以及该文件中这个键所在的行，键没有写出时给出最近一个已写出的键所在的行（`near line`）。由覆盖项设置的（覆盖项给出的路径本身，或覆盖项整体替换的节点之下），不在任何文件中；该 section 的其余设置仍在文件中原来的位置。无法作为配置读取的文件（无法读取、不是 UTF-8 文本、不是 YAML、不是映射）本身会被指出：bundle 自己的文件，或某个 profile（并列出引用它的 bundle），以及解析停下的行；绝不显示文件中的任何一行。出错原因是当前 schema 的结论，用固定文字给出：`is not a setting of this version` 只说明这个键不属于该 section，绝不推测它应该放到别处。这个版本没有的设置会一次全部列出，包括各 section 的和各部分自己的设置（`init_config`，由该部分已安装的包读取）：加载会略过每一个，继续往下读。被拒绝的值会让它所在部分的读取停在那里，所以修复后再检查可能会发现更多问题。缺少安装的包不属于配置问题，不会为它列出要修复的文件；加载途中遇到的这个版本没有的设置会先列出。
+配置本身写的内容有问题时，每个出错的设置还会按加载时实际读取的位置列出，归在它所配置的部分之下（section 的 title，没有 title 时用 section 名）：bundle 自己的文件，或它的 `profiles` 放在该 section 下的 profile，并列出主目录中引用这个 profile 的所有 bundle；以及该文件中这个键所在的行，键没有写出时给出最近一个已写出的键所在的行（`near line`）。在覆盖项放入的节点上或其下的，不在任何文件中；该 section 的其余设置仍在文件中原来的位置。无法作为配置读取的文件（无法读取、不是 UTF-8 文本、不是 YAML、含有它的 YAML 类型无法表示的值（如 13 月、`!!int` 标在单词上）、嵌套过深无法读取、不是映射）本身会被指出：bundle 自己的文件，或某个 profile（并列出引用它的 bundle），以及解析停下的行或那个值所在的行；绝不显示文件中的任何一行。主目录中另一个无法读取的 bundle 不计入引用某个 profile 的 bundle，由它自己的检查指出。出错原因是当前 schema 的结论，用固定文字给出：`is not a setting of this version` 只说明这个键不属于该 section，绝不推测它应该放到别处。这个版本没有的设置会一次全部列出，包括各 section 的和各部分自己的设置（`init_config`，由该部分已安装的包读取）：加载会略过每一个，继续往下读。被拒绝的值会让它所在部分的读取停在那里，所以修复后再检查可能会发现更多问题。缺少安装的包不属于配置问题，不会为它列出要修复的文件；加载途中遇到的这个版本没有的设置会先列出。
 
 ```text
 AlphaAvatar / Config check
