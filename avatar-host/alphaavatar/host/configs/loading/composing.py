@@ -20,6 +20,7 @@ from ..files.names import NAMING, PROFILE, check_inside, profile_path
 from ..files.reading import ConfigFileError, ConfigReferenceError, read_config
 
 if TYPE_CHECKING:
+    from collections.abc import Collection, Mapping
     from pathlib import Path
 
     from alphaavatar.host.workspace import ApplicationPaths
@@ -46,6 +47,46 @@ def layers() -> dict[str, str]:
 def profile_sections() -> frozenset[str]:
     """Sections a profile may fill: the Host, the Agent runtime and every Avatar plugin."""
     return frozenset(layers())
+
+
+@cache
+def _section_settings() -> dict[str, frozenset[str]]:
+    """The settings each section a profile may fill has at its top level, as its schema names
+    them, in the order of ``layers``."""
+    from alphaavatar.agents.configs import AvatarConfig
+
+    from ..host_config import HostConfig
+
+    models = {"host": HostConfig} | {n: f.annotation for n, f in AvatarConfig.model_fields.items()}
+    return {section: frozenset(models[section].model_fields) for section in layers()}
+
+
+def claimed_sections(
+    body: Mapping[str, Any], implementations: Mapping[str, Collection[str | None]]
+) -> list[str]:
+    """The sections a profile's ``body`` says it fills, by what it writes at their top level, as
+    their schemas declare them: a setting only that section has (the Host's ``log``, the
+    runtime's ``engine``, the voice's ``stt``), or the setting selecting its implementation
+    (``plugin``) naming one of the type it selects, installed or offered, or none where it may
+    be off (``implementations``, by that setting's location: ``loop.plugin``; None, Off). Each
+    section a profile may fill takes an empty one by its defaults, so that it loads says
+    nothing of which it is for: a profile writing nothing, or only what several sections have
+    without such a selection (``init_config``), says none; one naming an implementation of
+    several types (``default``) says each."""
+    from alphaavatar.agents.configs import AvatarConfig
+
+    settings, selecting = _section_settings(), AvatarConfig.selections()
+    claimed = []
+    for section, own in settings.items():
+        shared = frozenset().union(*(keys for other, keys in settings.items() if other != section))
+        for key, value in body.items():
+            at = f"{section}.{key}"
+            offered = implementations.get(at, ())
+            named = (value is None or isinstance(value, str)) and value in offered
+            if key in own and (key not in shared or (at in selecting and named)):
+                claimed.append(section)
+                break
+    return claimed
 
 
 def compose_profiles(

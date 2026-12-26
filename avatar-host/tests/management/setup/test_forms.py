@@ -433,3 +433,239 @@ async def test_a_file_shared_through_links_names_who_a_change_and_who_a_save_by_
     assert not (bundles / "beta.yaml").is_symlink()
     assert (bundles / "alpha.yaml").read_bytes() == changed
     assert (bundles / "gamma.yaml").read_text().endswith("# Beta's\n")
+
+
+# Profiles beside the bundle's own, and the sections each fits (None: it says none).
+OTHERS = {
+    "bare": (
+        "plugin: default\n",
+        [(s, "loads") for s in ("context", "status", "router", "memory", "persona")],
+    ),
+    "host": ("log:\n  level: DEBUG\n", [("host", "loads")]),
+    "empty": ("", None),
+    "shared": ("init_config: {}\n", None),
+}
+
+
+def _choices(form: dict) -> dict[str, dict]:
+    return {choice["name"]: choice for choice in form["profiles"]}
+
+
+def _fits(choice: dict) -> list[tuple[str, str]]:
+    return [(fit["section"], fit["state"]) for fit in choice["fits"]]
+
+
+async def test_each_profile_is_a_choice_for_the_sections_it_says_it_fills_and_loads_in(paths):
+    """Every profile of the home, at its revision, with the bundles reading it: each of a
+    bundle's own fits its section alone, though another section's validates there too; one
+    selecting an implementation several types have fits each it loads in; one writing nothing,
+    or only what several sections have, which every one of them would take, fits none. The
+    bundle's sections stay where they are; nothing is changed, no value answered."""
+    files.update_credentials(paths, {"OPENAI_API_KEY": SECRET}, [])
+    (paths.configs.profiles_dir / "other").mkdir()
+    for name, (text, _) in OTHERS.items():
+        (paths.configs.profiles_dir / f"other/{name}.yaml").write_text(text)
+    create_bundle(paths, "beta", avatar_id="beta")
+    context = "plugins/foundation/context"
+    _edited(paths.configs.bundles_dir / "beta.yaml", f"beta/{context}", f"alpha/{context}")
+    before = _state(paths.root)
+
+    form = await _setup(paths).form(OWNER, "alpha")
+    SetupForm.model_validate(form)
+    choices = _choices(form)
+    listed = files.list_configs(paths)["profiles"]
+    assert {name: choice["revision"] for name, choice in choices.items()} == {
+        f"profiles/{profile['name']}": profile["revision"] for profile in listed
+    }
+
+    current = {s["file"]: s["section"] for s in form["sections"] if s["section"] != "avatar"}
+    assert len(current) == 12 and all(file.startswith("profiles/alpha/") for file in current)
+    for name, choice in choices.items():
+        if name.startswith(("profiles/alpha/", "profiles/beta/")):
+            own = current[name.replace("profiles/beta/", "profiles/alpha/")]
+            assert (_fits(choice), choice["refused"], choice["problem"]) == (
+                [(own, "loads")],
+                [],
+                None,
+            )
+    assert choices[f"profiles/alpha/{context}"]["bundles"] == ["alpha", "beta"]
+    assert choices[f"profiles/beta/{context}"]["bundles"] == []
+    for name, (_, fits) in OTHERS.items():
+        choice = choices[f"profiles/other/{name}"]
+        assert (choice["bundles"], choice["link"], choice["refused"]) == ([], None, [])
+        if fits is None:
+            assert (choice["fits"], choice["problem"]["kind"]) == ([], "undetermined")
+        else:
+            assert (_fits(choice), choice["problem"]) == (fits, None)
+    assert SECRET not in json.dumps(form)
+    assert _state(paths.root) == before
+
+
+async def test_a_profile_written_or_changed_by_hand_is_judged_by_what_it_holds_now(paths):
+    """A profile made or edited by hand is judged again by what it holds, at that revision: a
+    copy of the loop's fits the loop; a key the loop's implementation does not read refuses it
+    there, located by its file and line, with no other section to fit; rewritten with Host
+    settings, it fits the Host alone."""
+    loop = paths.configs.profiles_dir / "alpha/plugins/foundation/loop.yaml"
+    mine = paths.configs.profiles_dir / "mine/loop.yaml"
+    mine.parent.mkdir()
+    mine.write_bytes(loop.read_bytes())
+
+    async def judged() -> dict:
+        form = await _setup(paths).form(OWNER, "alpha")
+        SetupForm.model_validate(form)
+        choice = _choices(form)["profiles/mine/loop"]
+        assert choice["revision"] == files.revision(mine.read_bytes())
+        return choice
+
+    assert _fits(await judged()) == [("loop", "loads")]
+
+    _edited(mine, "  trace:\n", "  unknown_key: 1\n  trace:\n")
+    line = mine.read_text().splitlines().index("  unknown_key: 1") + 1
+    choice = await judged()
+    assert (choice["fits"], choice["problem"]) == ([], None)
+    assert choice["refused"] == [
+        {
+            "section": "loop",
+            "problems": [
+                {
+                    "location": "loop.init_config.unknown_key",
+                    "problem": "is not a setting of this version",
+                    "file": "configs/profiles/mine/loop.yaml",
+                    "line": line,
+                }
+            ],
+        }
+    ]
+
+    mine.write_text("log:\n  level: DEBUG\n")
+    assert _fits(await judged()) == [("host", "loads")]
+
+
+# Profiles not read as one, by their names under bad/, and why each is no section's choice.
+PROBLEMS = {
+    "yaml": {"kind": "unreadable", "detail": "is not valid YAML", "line": 2},
+    "list": {"kind": "unreadable", "detail": "must be a mapping", "line": None},
+    "nested": {"kind": "unreadable", "detail": "names profiles; only bundles do", "line": None},
+    "locked": {"kind": "unreadable", "detail": "cannot be read (Permission denied)", "line": None},
+    "away": {"kind": "outside", "detail": None, "line": None},
+}
+
+
+async def test_a_profile_not_read_as_one_or_leading_outside_is_named_and_spoils_no_other(
+    paths, tmp_path
+):
+    """Each profile not read as one is named with why, the others read all the same: not YAML
+    (at its line), not a mapping, naming profiles itself, not readable (no revision); one
+    linked outside the home's profiles is named so, never read, where it leads not answered;
+    one linked inside is read, its link said; a selection no installed package serves fits,
+    but not installed, its own settings unread."""
+    profiles = paths.configs.profiles_dir
+    bad = profiles / "bad"
+    bad.mkdir()
+    (bad / "yaml.yaml").write_text("plugin: [unclosed\n")
+    (bad / "list.yaml").write_text("- plugin: default\n")
+    (bad / "nested.yaml").write_text("profiles:\n  loop: alpha/plugins/foundation/loop\n")
+    (bad / "locked.yaml").write_text("plugin: default\n")
+    (bad / "locked.yaml").chmod(0)
+    assert not os.access(bad / "locked.yaml", os.R_OK)  # Not as root, which reads it anyway.
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("log:\n  level: DEBUG\n")
+    (bad / "away.yaml").symlink_to(outside)
+    (bad / "near.yaml").symlink_to(profiles / "alpha/plugins/foundation/loop.yaml")
+    (bad / "voice.yaml").write_text("tts:\n  plugin: elsewhere\n")
+
+    form = await _setup(paths).form(OWNER, "alpha")
+    SetupForm.model_validate(form)
+    choices = _choices(form)
+    problems = {name: choices[f"profiles/bad/{name}"]["problem"] for name in PROBLEMS}
+    assert problems == PROBLEMS
+    assert all(choices[f"profiles/bad/{name}"]["fits"] == [] for name in PROBLEMS)
+    assert choices["profiles/bad/locked"]["revision"] is None
+    assert str(outside) not in json.dumps(form)
+
+    near = choices["profiles/bad/near"]
+    assert (_fits(near), near["bundles"]) == ([("loop", "loads")], ["alpha"])
+    assert near["link"] == {"target": "profiles/alpha/plugins/foundation/loop", "bundles": []}
+    voice = choices["profiles/bad/voice"]
+    assert _fits(voice) == [("voice", "not_installed")]
+    (fit,) = voice["fits"]
+    assert fit["selects"] == {"voice.tts.plugin": "elsewhere"}
+    (unavailable,) = fit["unavailable"]
+    assert (unavailable["location"], unavailable["implementation"]) == (
+        "voice.tts.plugin",
+        "elsewhere",
+    )
+    assert unavailable["missing"] is True
+    assert all(need["location"].startswith("voice.") for need in fit["dependencies"])
+    assert _fits(choices["profiles/alpha/plugins/foundation/loop"]) == [("loop", "loads")]
+
+
+async def test_a_section_the_bundle_writes_itself_stays_so_and_a_profile_is_checked_in_it(paths):
+    """A section written in the bundle itself stays its source; a profile is checked in its
+    place, as in place of a referenced one: the loop's profile fits there. Another section's
+    selection no installed package serves is that section's alone: the loop's still loads;
+    the character's own profile, naming an implementation nothing here knows of, says no
+    section it fills, and stays the character's source all the same."""
+    bundle = paths.configs.bundles_dir / "alpha.yaml"
+    _edited(bundle, "  loop: alpha/plugins/foundation/loop\n", "")
+    _edited(bundle, "\navatar:\n", "\nloop:\n  plugin: realtime\n\navatar:\n")
+    character = paths.configs.profiles_dir / "alpha/plugins/perception/character.yaml"
+    _edited(character, "plugin: null\n", "plugin: elsewhere\n")
+
+    form = await _setup(paths).form(OWNER, "alpha")
+    SetupForm.model_validate(form)
+    sections = {s["section"]: s["file"] for s in form["sections"]}
+    assert sections["loop"] == "bundles/alpha"
+    assert sections["character"] == "profiles/alpha/plugins/perception/character"
+    assert [part["location"] for part in form["unavailable"]] == ["character.plugin"]
+    choices = _choices(form)
+    loop = choices["profiles/alpha/plugins/foundation/loop"]
+    assert (_fits(loop), loop["bundles"]) == ([("loop", "loads")], [])
+    character = choices["profiles/alpha/plugins/perception/character"]
+    assert (character["fits"], character["problem"]["kind"]) == ([], "undetermined")
+
+
+async def test_a_profile_reading_a_credential_is_checked_with_it_never_answering_it(paths):
+    """A tools profile whose MCP server reads a stored credential fits; one reading a variable
+    nothing holds is refused at the header reading it, by the variable's name; no value is
+    answered."""
+    files.update_credentials(paths, {"GITHUB_PAT": SECRET}, [])
+    tools = (paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml").read_text()
+    (paths.configs.profiles_dir / "mcp").mkdir()
+    for name, variable in (("held", "GITHUB_PAT"), ("unheld", "NOWHERE_PAT")):
+        server = f"    docs:\n      url: https://mcp.invalid/\n      headers:\n        X-Token: <{variable}>\n"
+        text = tools.replace("  servers: {}\n", f"  servers:\n{server}")
+        (paths.configs.profiles_dir / f"mcp/{name}.yaml").write_text(text)
+
+    form = await _setup(paths).form(OWNER, "alpha")
+    SetupForm.model_validate(form)
+    choices = _choices(form)
+    assert _fits(choices["profiles/mcp/held"]) == [("tools", "loads")]
+    unheld = choices["profiles/mcp/unheld"]
+    assert unheld["fits"] == []
+    ((section, problems),) = [(r["section"], r["problems"]) for r in unheld["refused"]]
+    assert section == "tools"
+    assert [p["location"] for p in problems] == ["tools.mcp.servers.docs.headers.X-Token"]
+    assert "NOWHERE_PAT" in problems[0]["problem"]
+    assert SECRET not in json.dumps(form)
+
+
+async def test_a_profile_saved_as_the_form_is_read_refuses_the_form(paths, monkeypatch):
+    """A profile the bundle does not read, saved meanwhile, refuses the form too: which revision
+    was judged as a choice is not known."""
+    other = paths.configs.profiles_dir / "other/loop.yaml"
+    other.parent.mkdir()
+    other.write_text("plugin: realtime\n")
+    reading = setup_service.run_command
+
+    async def saved_meanwhile(*arguments, **options):
+        answer = await reading(*arguments, **options)
+        other.write_text("plugin: realtime\n# Saved meanwhile.\n")
+        return answer
+
+    monkeypatch.setattr(setup_service, "run_command", saved_meanwhile)
+    with pytest.raises(ManagementError) as refused:
+        await _setup(paths).form(OWNER, "alpha")
+    assert refused.value.code == "config_changed"
+    assert refused.value.result["profiles/other/loop"] == files.revision(other.read_bytes())

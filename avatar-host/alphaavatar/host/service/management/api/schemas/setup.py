@@ -229,6 +229,69 @@ class Dependency(Answer):
     missing: list[str]
 
 
+class LocatedProblem(Answer):
+    """A setting at fault, as config check locates it: where it is in the configuration, what is
+    wrong, and the file and line holding it (null: not known); never its value."""
+
+    location: str
+    problem: str
+    file: str | None
+    line: int | None
+
+
+class ProfileFit(Answer):
+    """A section a profile fills, checked as start would load this bundle with it there in place
+    of what the bundle writes: ``loads``; ``not_installed``, loading only by keeping a selection
+    no installed package serves (``unavailable``), its own settings not checked; ``unchecked``,
+    the check failing otherwise (``detail``: the failure's type), so whether it loads is not
+    known. What it selects there, by the setting selecting it (null: Off), and what those
+    selections need installed, with what this environment misses of it (``dependencies``)."""
+
+    section: str
+    state: Literal["loads", "not_installed", "unchecked"]
+    selects: dict[str, str | None]
+    unavailable: list[UnservedPart]
+    dependencies: list[Dependency]
+    detail: str | None
+
+
+class ProfileRefusal(Answer):
+    """A section a profile says it fills, refusing it: the settings at fault."""
+
+    section: str
+    problems: list[LocatedProblem]
+
+
+class ProfileProblem(Answer):
+    """Why a profile is no section's choice: ``outside``, it leads outside the home's profiles;
+    ``unreadable``, it is not read as a profile (``detail``, at ``line`` where known);
+    ``undetermined``, it writes nothing that says which section it fills."""
+
+    kind: Literal["outside", "unreadable", "undetermined"]
+    detail: str | None
+    line: int | None
+
+
+class ProfileChoice(Answer):
+    """A profile of the home as a choice for this bundle's sections, by its name in the home
+    (``profiles/<name>``), at the revision read (null: not readable), with who shares it, as a
+    ``FormFile``. The sections it says it fills by what it writes there, as their schemas
+    declare them (a setting only that section has, or the setting selecting its
+    implementation naming one of that type, installed or offered, or Off where it may be off;
+    that it validates says nothing, an empty profile validating as every section): ``fits``,
+    those it loads in, or is not known not to; where it fits none, each refusing it
+    (``refused``). Where it says none or is not read as one, why (``problem``). A bundle's
+    current profile is listed as any other, ``sections`` saying which it is."""
+
+    name: str
+    revision: str | None
+    bundles: list[str]
+    link: FileLink | None
+    fits: list[ProfileFit]
+    refused: list[ProfileRefusal]
+    problem: ProfileProblem | None
+
+
 class SetupForm(Answer):
     """A bundle as a form shows and edits it, read as start reads it."""
 
@@ -247,3 +310,4 @@ class SetupForm(Answer):
     models: list[TaskModel | AskedSetting | ServerSetting]
     needs: list[NeededCredential]
     dependencies: list[Dependency]
+    profiles: list[ProfileChoice]

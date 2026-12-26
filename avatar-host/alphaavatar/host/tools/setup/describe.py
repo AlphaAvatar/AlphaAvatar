@@ -350,6 +350,150 @@ def _file(paths: ApplicationPaths, name: str) -> Path:
     return bundle_path(paths, rest) if kind == "bundles" else profile_path(paths, rest)
 
 
+def _selected(section: str, body: Mapping[str, Any]) -> dict[str, str | None]:
+    """Each implementation a profile's ``body`` writes as ``section``, by the setting selecting
+    it (``voice.stt.plugin``; null: Off)."""
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.host.configs.host_config import HostConfig
+
+    found: dict[str, str | None] = {}
+    for location in (*HostConfig.selections(), *AvatarConfig.selections()):
+        head, *keys = location.split(".")
+        node: Any = body
+        for key in keys:
+            node = node[key] if isinstance(node, dict) and key in node else ...  # Not written.
+        if head == section and (node is None or isinstance(node, str)):
+            found[location] = node
+    return found
+
+
+def _checked(
+    source: ConfigSource, settings: Settings, name: str, section: str, body: Mapping[str, Any]
+) -> dict[str, Any]:
+    """``section`` filled by the profile ``name`` (``body`` as read), as start would load the
+    bundle with it there in place of what the bundle writes (``placed``): ``loads``;
+    ``not_installed``, loading only by keeping a selection of it no installed package serves
+    (``unavailable``), its own settings unread; ``refused``, by the configuration (``error``,
+    for ``_refusal`` to locate); or ``unchecked``, loading failing otherwise (``detail``, the
+    failure's type). What it selects (``_selected``), and what its selections need installed,
+    with what this environment misses of it (``dependencies``)."""
+    from dataclasses import replace
+
+    from alphaavatar.host.configs import load_application
+    from alphaavatar.host.configs.diagnosis.capabilities import (
+        missing_requirements,
+        resolve_capabilities,
+        unserved_parts,
+    )
+    from alphaavatar.host.configs.diagnosis.problems import configuration_at_fault
+
+    def under(location: str) -> bool:
+        return location == section or location.startswith(f"{section}.")
+
+    checked: dict[str, Any] = {"section": section, "selects": _selected(section, body)}
+    checked |= {"unavailable": [], "dependencies": [], "detail": None}
+    unserved: list[Unserved] = []
+    try:
+        loaded = load_application(source, (), settings, unserved=unserved, placed={section: name})
+        capabilities = resolve_capabilities(loaded)
+    except Exception as error:  # Its own: the other profiles are read all the same.
+        if configuration_at_fault(error):
+            return checked | {"state": "refused", "error": error}
+        return checked | {"state": "unchecked", "detail": type(error).__name__}
+
+    own = [part for part in unserved if under(part.location)]
+    needs = tuple(need for need in capabilities.needs if under(need.location))
+    missing = missing_requirements(replace(capabilities, needs=needs))
+    return checked | {
+        "state": "not_installed" if own else "loads",
+        "unavailable": unserved_parts(own),
+        "dependencies": [
+            {
+                "location": need.location,
+                "requirement": need.requirement,
+                "missing": missing.get(need, []),
+            }
+            for need in needs
+        ],
+    }
+
+
+def _refusal(source: ConfigSource, name: str, checked: dict[str, Any]) -> dict[str, Any]:
+    """A section refusing the profile ``name``, with the settings at fault located as config
+    check locates them (``describe_error``), the profile read in its place: never a value."""
+    from alphaavatar.host.configs.diagnosis.problems import describe_error
+
+    section = checked["section"]
+    described = describe_error(checked["error"], source, (f"profiles.{section}={name}",))
+    return {
+        "section": section,
+        "problems": [
+            {key: found.get(key) for key in ("location", "problem", "file", "line")}
+            for found in described["origins"] or described["problems"]
+        ],
+    }
+
+
+def _profiles(
+    config: ApplicationConfig,
+    source: ConfigSource,
+    settings: Settings,
+    implementations: Mapping[str, Collection[str | None]],
+    read: Sequence[tuple[str, Path]],
+) -> list[dict[str, Any]]:
+    """Each profile of the home (``profile_files``), by its name in it (``profiles/<name>``), as
+    a section's choice: who shares it, as ``files`` says (``sharing``, from the files the
+    bundles ``read``); each section it says it fills (``claimed_sections``, by what it writes
+    and the ``implementations`` each setting can select) in which, checked as start would load
+    this bundle with it there (``_checked``), it loads, loads but for a selection no installed
+    package serves, or could not be checked (``fits``); where it fits none, each it says it
+    fills, refusing it (``refused``, ``_refusal``); and where it says none or is not read as a
+    profile, why (``problem``): it leads outside the home's profiles (``outside``), it is not
+    one (``unreadable``: a file loading cannot read, not a mapping, or naming profiles itself),
+    or it writes nothing saying which section it fills (``undetermined``). Each is only read,
+    never changed; a bundle's current one as any other, ``sections`` saying where it is."""
+    from alphaavatar.host.configs.files.names import check_inside, profile_files
+    from alphaavatar.host.configs.files.reading import (
+        ConfigFileError,
+        ConfigReferenceError,
+        read_config,
+    )
+    from alphaavatar.host.configs.loading.composing import claimed_sections
+    from alphaavatar.host.configs.loading.origins import sharing
+
+    paths = config.paths
+    found = []
+    for name, path in profile_files(paths):
+        choice = {"name": f"profiles/{name}", **sharing(paths, path, read)}
+        choice |= {"fits": [], "refused": [], "problem": None}
+        found.append(choice)
+        try:
+            check_inside(paths, path, paths.configs.profiles_dir, name)
+            _, body = read_config(path)
+        except ConfigFileError as error:
+            choice["problem"] = {"kind": "unreadable", "detail": error.problem, "line": error.line}
+            continue
+        except ConfigReferenceError:  # Its text names where it leads: not answered.
+            choice["problem"] = {"kind": "outside", "detail": None, "line": None}
+            continue
+        body = {} if body is None else body
+        if not isinstance(body, dict) or "profiles" in body:  # As loading refuses each.
+            detail = (
+                "names profiles; only bundles do" if isinstance(body, dict) else "must be a mapping"
+            )
+            choice["problem"] = {"kind": "unreadable", "detail": detail, "line": None}
+            continue
+        if not (claimed := claimed_sections(body, implementations)):
+            choice["problem"] = {"kind": "undetermined", "detail": None, "line": None}
+            continue
+
+        checked = [_checked(source, settings, name, section, body) for section in claimed]
+        choice["fits"] = [each for each in checked if each["state"] != "refused"]
+        if not choice["fits"]:
+            choice["refused"] = [_refusal(source, name, each) for each in checked]
+    return found
+
+
 def form(
     config: ApplicationConfig,
     source: ConfigSource,
@@ -373,8 +517,9 @@ def form(
     where start reads its value from and whether that holds one, as the load ``reading`` says
     (the environment the process began with, and the settings ``load_environment`` read:
     ``credential_source``), and whether it is stored: a variable once for each source and state
-    its reads found, with the purposes of those reads; and what the selections need installed,
-    with what this environment misses of it."""
+    its reads found, with the purposes of those reads; what the selections need installed,
+    with what this environment misses of it; and each profile of the home as a section's
+    choice, for this bundle (``profiles``: ``_profiles``)."""
     from pydantic import TypeAdapter
 
     from alphaavatar.agents.configs import AvatarConfig
@@ -400,6 +545,7 @@ def form(
     unread: list[str] = []
     read = references(config.paths, unread)
     catalog = offered()  # None outside an installed package: nothing to install from.
+    selectable = parts(catalog)
     capabilities = resolve_capabilities(config)
     missing = missing_requirements(capabilities)
     started, settings = reading
@@ -415,6 +561,15 @@ def form(
         for (_, source, state), found in readings.items()
         for n in merged_needs(found)
     ]
+    # After the needs: checking a profile fills the credentials it names, as loading does.
+    offers = {
+        part["location"]: {
+            *(o["name"] for o in part["offered"]),
+            *((None,) if part["optional"] else ()),
+        }
+        for part in selectable
+    }
+    profiles = _profiles(config, source, settings, offers, read)
 
     layer = layers()
     fields = AvatarConfig.model_fields
@@ -434,7 +589,7 @@ def form(
             for file in dict.fromkeys(sections.values())
         ],
         "unread_bundles": unread,
-        "parts": [part | {"value": _at(view, part["location"])} for part in parts(catalog)],
+        "parts": [part | {"value": _at(view, part["location"])} for part in selectable],
         "values": view,
         "schemas": {
             "host": HostConfig.model_json_schema(),
@@ -466,6 +621,7 @@ def form(
         "switches": switches(avatar),
         "models": models(avatar),
         "needs": listed,
+        "profiles": profiles,
         "dependencies": [
             {
                 "location": need.location,

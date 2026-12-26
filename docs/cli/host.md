@@ -744,11 +744,31 @@ hash of all of it.
   gives it, through links too, and a change of that file reaches them all; a name that is itself
   a link also says what it leads to and which bundles read through it (`link`), as a save by that
   name replaces the link and reaches those alone. For a bundle that cannot be read
-  (`unread_bundles`), whether it reads a profile is not known. Which other profiles could fill a
-  section is not part of the answer: `sections` gives the file each one is written in now. A file
-  saved meanwhile refuses the form (`config_changed`, 409, the revisions now in `details`), as
-  either could have been read; a bundle that does not load is refused with its settings at fault
-  located (`config_refused`, 422, as `config check --json` gives them).
+  (`unread_bundles`), whether it reads a profile is not known. Every profile of the home is
+  listed as a choice for this bundle's sections (`profiles`), by its name in the home, at the
+  revision read (null: one that cannot be read), with who shares it as `files` says (`bundles`,
+  `link`). The sections it can fill are those it says it fills by what it writes there, as their
+  schemas declare them: a setting only that section has (the Host's `log`, the runtime's
+  `engine`, the voice's `stt`), or the setting selecting its implementation (`plugin`) naming one
+  of that type, installed or offered, or null (Off) where the section may be off. That it
+  validates says nothing, as every section takes an empty profile by its defaults. Each is then
+  checked as start would load this bundle with it in that section's place, whether the bundle
+  writes the section itself or names another profile: `fits` lists the sections it loads in
+  (`loads`), loads in but for a selection no installed package serves (`not_installed`, with
+  `unavailable`; its own settings unchecked) or could not be checked in (`unchecked`), each
+  with what it selects there (`selects`) and what that needs installed (`dependencies`). A
+  profile naming an implementation several types have, such as `plugin: default`, fits each
+  section it loads in. Where it fits none, each section it says it fills refuses it, with the
+  settings at fault located as `config check` locates them (`refused`). A profile that says no
+  section (empty, or writing only what several sections have), is not read as one (not YAML, not
+  a mapping, naming profiles itself, not readable) or leads outside the home's profiles by a link
+  is listed with why (`problem`: `undetermined`, `unreadable` with its line where known,
+  `outside`), and the others are read all the same. Reading changes no file and answers no
+  value; the bundle's own profiles are listed as any other, `sections` keeping where each
+  section is written, whether or not its profile says it fills it. A file saved meanwhile, any
+  profile of the home included, refuses the form (`config_changed`, 409, the revisions now in
+  `details`), as either could have been read; a bundle that does not load is refused with its
+  settings at fault located (`config_refused`, 422, as `config check --json` gives them).
 - **Credentials** are never answered: a name, where its value comes from (`environment`,
   `env_file` or `stored`, in that order, as loading reads them), and when the stored ones changed.
   A file that holds a credential's value (written in it under a key such as `api_key`, or one this

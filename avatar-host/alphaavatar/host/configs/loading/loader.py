@@ -332,6 +332,7 @@ def _composed(
     settings: Settings | None,
     files: dict[Path, bytes] | None = None,
     credentials: list[tuple[CredentialNeed, str | None]] | None = None,
+    placed: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, Any], ApplicationPaths]:
     """The file with its profiles in place and the overrides applied, interpolated; and the
     home it belongs to. With the ``settings`` loading read, the credentials it names are filled
@@ -339,7 +340,9 @@ def _composed(
     an MCP it creates sends that then holds no value, empty or blank too, is refused at its
     setting. ``credentials`` keeps each read of a credential the settings marked as reading them
     name, as written (``setting_credentials``), with the value it reads, when it reads it: an
-    interpolation's as the configuration is interpolated, a placeholder's once it is filled."""
+    interpolation's as the configuration is interpolated, a placeholder's once it is filled.
+    ``placed`` puts the profile named under each section given, in place of what the file
+    writes there, inline or by reference."""
     from omegaconf import OmegaConf
     from omegaconf.errors import OmegaConfBaseException
 
@@ -397,6 +400,10 @@ def _composed(
         os.environ, default_root=platform_application_root(os.environ, Path.home()), home=home
     )
 
+    if placed:
+        named = data.get("profiles")
+        data = {key: value for key, value in data.items() if key not in placed}
+        data["profiles"] = {**(named if isinstance(named, dict) else {}), **placed}
     data = compose_profiles(data, paths, source.origin, files)
     try:
         merged = OmegaConf.merge(data, changes)
@@ -467,6 +474,7 @@ def load_application(
     unknown: list[ErrorDetails] | None = None,
     unserved: list[Unserved] | None = None,
     credentials: list[tuple[CredentialNeed, str | None]] | None = None,
+    placed: Mapping[str, str] | None = None,
 ) -> ApplicationConfig:
     """Load a file, composing the profiles it references; overrides apply to the result.
     ``files`` keeps each file read, its bytes as read: what this configuration was loaded from.
@@ -485,9 +493,10 @@ def load_application(
     package serves, an Avatar part's or the session backend's, is kept there rather than
     refused, its own settings unread; and
     ``credentials`` keeps each read of a credential its settings name, with the value it reads
-    (``_composed``). Start passes neither.
+    (``_composed``); and ``placed`` names a profile to fill a section in place of what the file
+    writes there, as the form checks one. Start passes none of these.
     """
-    data, paths = _composed(source, overrides, settings, files, credentials)
+    data, paths = _composed(source, overrides, settings, files, credentials, placed)
     if not isinstance(source, ConfigSource):
         source = ConfigSource(Path(source).expanduser().absolute())
 

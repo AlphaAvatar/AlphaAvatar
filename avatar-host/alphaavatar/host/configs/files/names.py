@@ -51,6 +51,22 @@ def profile_path(paths: ApplicationPaths, name: str) -> Path:
     return paths.configs.profiles_dir.joinpath(*directories, f"{leaf}.yaml")
 
 
+def profile_files(paths: ApplicationPaths) -> list[tuple[str, Path]]:
+    """Every profile of the home, by its name, in order: each ``.yaml`` file under its profiles
+    directory, a link to one too, whose name is a profile's (``PROFILE``); a linked directory is
+    not entered. Where a link leads is checked where the file is read (``check_inside``)."""
+    directory = paths.configs.profiles_dir
+    if not directory.is_dir():
+        return []
+
+    found = []
+    for path in sorted(directory.rglob("*.yaml")):
+        name = path.relative_to(directory).with_suffix("").as_posix()
+        if PROFILE.fullmatch(name) and path.is_file():
+            found.append((name, path))
+    return found
+
+
 def check_inside(paths: ApplicationPaths, path: Path, directory: Path, label: str) -> None:
     """A named file's real location stays in its directory, itself in the real home.
 

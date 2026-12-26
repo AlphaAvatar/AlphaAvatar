@@ -1,12 +1,12 @@
 {
   "method": "GET",
-  "path": "/api/operations/requests/pVFkV-1JuGYqYTg7JmecOA",
+  "path": "/api/operations/requests/C68ygkzZ8Z3rF8n_lh7nyg",
   "status": 200,
   "body": {
-    "key": "pVFkV-1JuGYqYTg7JmecOA",
+    "key": "C68ygkzZ8Z3rF8n_lh7nyg",
     "found": "operation",
     "operation": {
-      "id": "e3e1837fb0d3e6e0",
+      "id": "7a0219a661d10959",
       "kind": "config.check",
       "target": {
         "target": "missing",
@@ -17,14 +17,14 @@
       "progress": null,
       "cancellable": false,
       "error": null,
-      "key": "pVFkV-1JuGYqYTg7JmecOA",
+      "key": "C68ygkzZ8Z3rF8n_lh7nyg",
       "requested_by": {
         "kind": "device",
-        "device": "2578bd257f325f18"
+        "device": "a723bc099db2a611"
       },
-      "created_at": "2026-12-26T15:10:28.008291+00:00",
-      "started_at": "2026-12-26T15:10:28.009393+00:00",
-      "ended_at": "2026-12-26T15:10:30.463247+00:00",
+      "created_at": "2026-12-26T17:21:15.617873+00:00",
+      "started_at": "2026-12-26T17:21:15.619073+00:00",
+      "ended_at": "2026-12-26T17:21:18.060465+00:00",
       "revision": 3,
       "result": {
         "exit_code": 2,
@@ -46,7 +46,7 @@
     },
     "ended": null,
     "journal": {
-      "epoch": "1f9cceea56309ee6",
+      "epoch": "47fae434b79af24f",
       "sequence": 1,
       "forgotten_through": 0
     }

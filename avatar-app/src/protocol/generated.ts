@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "965e244416b69200";
+export const PROTOCOL = "5f464d05f5575b20";
 export const SEMANTIC_REVISION = 11;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -512,6 +512,14 @@ export const localStateSchema = z.strictObject({
 });
 export type LocalState = z.infer<typeof localStateSchema>;
 
+export const locatedProblemSchema = z.strictObject({
+  file: z.string().nullable(),
+  line: z.number().int().nullable(),
+  location: z.string(),
+  problem: z.string(),
+});
+export type LocatedProblem = z.infer<typeof locatedProblemSchema>;
+
 export const nearbyReasonSchema = z.enum(["no_responder", "responder_failed"]);
 export type NearbyReason = z.infer<typeof nearbyReasonSchema>;
 
@@ -631,6 +639,51 @@ export const partSettingsSchema = z.strictObject({
   schema: z.record(z.string(), z.unknown()).nullable(),
 });
 export type PartSettings = z.infer<typeof partSettingsSchema>;
+
+export const unservedPartSchema = z.strictObject({
+  implementation: z.string(),
+  installs: z.boolean(),
+  location: z.string(),
+  missing: z.boolean(),
+  module: z.string(),
+  package: z.string().nullable(),
+  problem: z.string(),
+});
+export type UnservedPart = z.infer<typeof unservedPartSchema>;
+
+export const profileFitSchema = z.strictObject({
+  dependencies: z.array(dependencySchema),
+  detail: z.string().nullable(),
+  section: z.string(),
+  selects: z.record(z.string(), z.string().nullable()),
+  state: z.enum(["loads", "not_installed", "unchecked"]),
+  unavailable: z.array(unservedPartSchema),
+});
+export type ProfileFit = z.infer<typeof profileFitSchema>;
+
+export const profileProblemSchema = z.strictObject({
+  detail: z.string().nullable(),
+  kind: z.enum(["outside", "unreadable", "undetermined"]),
+  line: z.number().int().nullable(),
+});
+export type ProfileProblem = z.infer<typeof profileProblemSchema>;
+
+export const profileRefusalSchema = z.strictObject({
+  problems: z.array(locatedProblemSchema),
+  section: z.string(),
+});
+export type ProfileRefusal = z.infer<typeof profileRefusalSchema>;
+
+export const profileChoiceSchema = z.strictObject({
+  bundles: z.array(z.string()),
+  fits: z.array(profileFitSchema),
+  link: fileLinkSchema.nullable(),
+  name: z.string(),
+  problem: profileProblemSchema.nullable(),
+  refused: z.array(profileRefusalSchema),
+  revision: z.string().nullable(),
+});
+export type ProfileChoice = z.infer<typeof profileChoiceSchema>;
 
 export const protocolSchema = z.enum(["pcp", "nat-pmp", "upnp-igd"]);
 export type Protocol = z.infer<typeof protocolSchema>;
@@ -830,17 +883,6 @@ export const taskModelSchema = z.strictObject({
 });
 export type TaskModel = z.infer<typeof taskModelSchema>;
 
-export const unservedPartSchema = z.strictObject({
-  implementation: z.string(),
-  installs: z.boolean(),
-  location: z.string(),
-  missing: z.boolean(),
-  module: z.string(),
-  package: z.string().nullable(),
-  problem: z.string(),
-});
-export type UnservedPart = z.infer<typeof unservedPartSchema>;
-
 export const writtenKeySchema = z.strictObject({
   expression: z.boolean(),
   line: z.number().int(),
@@ -856,6 +898,7 @@ export const setupFormSchema = z.strictObject({
   models: z.array(z.union([taskModelSchema, askedSettingSchema, serverSettingSchema])),
   needs: z.array(neededCredentialSchema),
   parts: z.array(formPartSchema),
+  profiles: z.array(profileChoiceSchema),
   schemas: z.record(z.string(), z.unknown()),
   sections: z.array(formSectionSchema),
   settings: z.array(partSettingsSchema),

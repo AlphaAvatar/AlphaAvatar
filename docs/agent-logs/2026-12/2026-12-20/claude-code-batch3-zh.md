@@ -3216,3 +3216,118 @@ Host 都是真实进程。用例：
 **证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-26-setup-unit-a-review5/`（README 逐项说明）。
 
 **下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始 profile 候选契约、单元 B 或 C。用户推送后，按那个提交的 SHA 核对 CI，与 0f917b3d 的结果分开记录。
+
+**提交、CI 与单元 A 收尾（2026-12-27）。** 用户推送本节为 107e642b，复审通过。按 107e642b 自己的 SHA 核对 CI（证据 `/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-profile-candidates/ci/`）：
+- Docs site（51976691762）、Linux package（51976691308）：第 1 次即通过。
+- macOS bundle（51976691329）：第 1 次即在 macos-15-arm64 上通过（16:44:14–16:48:24）。
+- Quality（51976691333）：第 1 次即通过。app（App 的测试 1514 项）、lint、build 通过；install 的离线测试 1989 项通过（25 分 47 秒），checkout 比较通过。
+- iOS App（51976691305）：第 1 次和我重跑的第 2 次都没有分配到 hosted runner（GitHub 提示 macOS arm64 runner 容量不足），作业没有执行；第 3 次（我重跑）在 macos-26-arm64（Xcode 26.6）上通过（17:24:06–18:01:47）：为模拟器构建，启动真实 Host，App 运行中和冷启动时打开邀请链接。
+- 五项都按 107e642b 自己的 SHA 通过。
+
+单元 A（Host 为表单读取配置）至此完成，提交依次为 03e84ddb（§19.1）、a0e00fe5（§19.3–§19.4）、1d40b994（§19.5）、4208e8d7（§19.6）、0f917b3d（§19.7）、107e642b（本节）。完成的范围：
+- `GET /api/setup/parts`：每个部分在这台 Host 上可选的实现、是否已安装、由哪个包安装。
+- `GET /api/setup/bundles/{name}`：按 start 的方式读取一个 bundle 供表单使用：先读取这台 Host 主目录的 .env 文件和已存凭据，按 start 的方式选择 bundle，再严格加载。答复包括：
+  - 每个设置选择的实现；没有已安装的包提供的选择列出（附能提供它的包），不让表单被拒绝；
+  - 每个所选部分自己读取的设置及其 JSON Schema（包括 Host 会话后端的设置和 MCP 的服务器）；
+  - 加载后的配置（凭据已遮蔽）、每个写下的键及其行号；Setup 询问的能力、模型和服务器；
+  - 各部分读取和设置中引用的凭据，每处读取的来源和状态；所选内容需要安装和缺少的包；
+  - 每个部分写在哪个文件、每个文件的版本号、读取它的全部 bundle 和链接的影响范围；读取期间文件被保存时拒绝（`config_changed`），无法加载的 bundle 被拒绝并定位出错设置（`config_refused`）。
+- 不属于单元 A：profile 候选（§19.9，独立的小单元）；草稿与保存（单元 B）；App 的页面（单元 C）。
+- 已登记、本轮没有关闭的问题照旧保留：
+  - App 集成测试期望 `construct Host`，Host 报 `check the credentials`（§19.1）；
+  - a0e00fe5 的 macOS bundle 第一次超时，发生在测试收尾阶段，根因未定位（§19.5、§19.6）；
+  - 管理 API 自己读取配置 YAML 时仍只把语法错误当作文本问题，留给单元 B（§18.31）；
+  - start 和 `config check` 对未安装的 RTC 后端只报 `PluginError` 及其代码位置，不定位设置、不给提示（§19.6）；
+  - O-37（`consolidation.item_ops` 在运行时不起作用）。
+
+### 19.9 profile 候选契约（2026-12-27）
+
+**来由。** 用户在 107e642b 上的复审通过，要求先收尾单元 A（§19.8），再推进 profile 候选契约这个独立小单元，完成验证后停在 review。
+- 现在接口能给出每个部分当前引用哪个 profile，但回答不了“这个部分还能换成哪些已有的 profile”。本轮只补这项能力。
+- 适用要求由配置所属的模块声明，优先复用现有的 schema、标记和模块声明；Host 依据声明和实际文件计算候选，给出文件身份、修订、适用信息和必要说明；App 以后只负责显示和选择，不按目录名、文件名或插件名猜测。
+- 模块不维护 profile 文件名清单，Host 中不设按模块、服务商或字段写死的候选表；不能只凭“能通过 schema 校验”判定适用。一个 profile 合法适用于多个部分时，可以分别作为候选。
+- 读取边界：当前来源照实际引用显示，不因筛选消失或被替换；不可读、内容非法、信息不足、实现未安装各有明确的处理规则，不把不确定当作确定适用，一个坏文件不拖垮整个列表；文件路径、符号链接和主目录边界复用现有规则；修订和共用影响复用已有能力；答复不含凭据值。
+- 只提供选择所需的读取契约，不做切换后的保存、冲突恢复或 App 页面。
+
+**现有声明能提供什么。**
+- `profile(layer)` 标记：哪 12 个部分可以由 profile 填写，以及各自的层；它不说明一个文件属于哪个部分。
+- 各部分的 schema 都是严格的（`extra=forbid`），所以每个部分能写的顶层设置都有声明。其中一些只有该部分才有（Host 的 `rtc`、`log` 等，运行时的 `engine` 等，语音的 `stt`、`tts`、`vad`，工具的 `deepresearch`、`rag`、`mcp`，视觉的 `enabled` 等，Memory 的 `maximum_memory_num`，Status 的 `action_topic`）；另一些多个部分都有（`plugin`、`init_config`、`vdb_config`）。
+- `SELECTS` 标记和 `selections()`：哪个设置选择哪种能力类型的实现；`parts()` 给出每种类型在这里已安装和目录可安装的实现，以及能否关闭。
+- 只看校验不够：12 个部分都接受空 profile；`context`、`loop`、`router`、`character` 的顶层设置完全相同（`plugin`、`init_config`）。实现名 `default` 同时属于 8 种类型。
+- 结论：不需要新增声明，规则可以完全由上面这些现有声明给出。
+
+**适用规则。**
+- 第一步，看它写了什么（`configs.loading.composing.claimed_sections`）：profile 在某个部分的顶层写了只有该部分才有的设置，或者写了该部分选择实现的设置，且值是该类型已安装或可安装的实现（该部分可以关闭时也可以是 null），就表示它要填这个部分。
+  - 空的、只写多个部分共有的设置的、或在共有设置下选择了这里不认识的实现的，不表示任何部分（`undetermined`）。
+  - 写了多个类型共有的实现名（`plugin: default`）的，表示每个这样的部分。
+- 第二步，按 start 的方式检查：对它表示的每个部分，把它放在这个 bundle 的该部分再加载。加载器为此新增只供表单使用的 `placed` 参数：不论 bundle 原来把这个部分直接写在自己文件中，还是引用了别的 profile，都换成这个 profile；start 不传，加载规则不变。
+  - 结果：`loads`；`not_installed`（除了没有已安装的包提供的选择外都能加载，附 `unavailable`，它自己的设置未检查）；`unchecked`（加载因配置以外的原因失败，附失败类型）；这三种列入 `fits`。
+  - `refused`（配置本身被拒绝）不算选项；一个部分都不能加载时，在 `refused` 中列出每个部分的拒绝，出错的设置按 `config check` 的方式定位到文件和行。
+  - 每个 fit 附它在那里选择的实现（`selects`）和这些实现需要安装的包（`dependencies`，只算这个部分的）。
+- 不能作为 profile 读取的（`unreadable`：无法读取、不是 UTF-8 或 YAML、不是映射、自己又引用 profile；能确定时附行号），以及通过链接指向主目录 profiles 目录之外的（`outside`：不读取，也不答复它指向哪里），各自标出原因，不影响其他 profile。
+- 默认 bundle 的效果：源码中 `config init` 写出的 12 个 profile 各自只适用于自己的部分，包括写了 `plugin: default` 的 5 个，它们的其余设置只在自己的部分能加载；只写了 `plugin: default` 的 profile 在这 5 个部分中都能加载，分别作为候选。
+
+**接口。** `GET /api/setup/bundles/{name}` 的答复新增 `profiles`，每项为一个 profile：
+- `name`（`profiles/<name>`）、`revision`（服务读取前后核对的版本号；无法读取的为空）、`bundles` 和 `link`（与 `files` 相同的共用情况）；
+- `fits`：`section`、`state`、`selects`、`unavailable`、`dependencies`、`detail`；
+- `refused`：`section`、`problems`（`location`、`problem`、`file`、`line`）；
+- `problem`：`kind`（`outside`、`unreadable`、`undetermined`）、`detail`、`line`。
+- 示例（真实安装包中的一项，节选）：`{"name": "profiles/mine/loop", "revision": "sha256:d430…", "bundles": [], "link": null, "fits": [{"section": "loop", "state": "loads", "selects": {"loop.plugin": "realtime"}, "unavailable": [], "dependencies": [{"location": "loop.plugin", "requirement": "alpha-avatar-plugins-loop", "missing": []}, …], "detail": null}], "refused": [], "problem": null}`。
+- 服务在启动读取子进程前后各读一次主目录中所有 profile 的版本号，读取期间任何 profile 被保存都按现有规则拒绝表单（`config_changed`）；每项的 `revision` 取读取前的值。
+- 契约：协议修订由 965e244416b69200 变为 5f464d05f5575b20；`contract.json` 重新导出，App 的 `generated.ts` 重新生成，契约答复从真实 Host 重新录制（13 个文件，只有协议修订和每次录制都会变的值）。App 目前没有读取 Setup 表单。
+
+**实现。**
+- `configs/files/names.py`：新增 `profile_files()`，列出主目录中的所有 profile（与 `GET /api/configs` 同一规则：profiles 目录下名称合规的 `.yaml` 文件或指向文件的链接，不进入链接的目录）；管理服务列 profile 时也改用它。
+- `configs/loading/composing.py`：`claimed_sections()`，以及缓存各部分顶层设置的 `_section_settings()`。
+- `configs/loading/loader.py`：`placed` 参数。
+- `tools/setup/describe.py`：`_selected()`、`_checked()`、`_refusal()`（只在一个部分都不能加载时才定位拒绝原因）、`_profiles()`；表单在算出凭据需求之后再检查 profile，因为检查时加载会补上配置引用的凭据。
+- `service/management/components/configuration/files.py`：`profile_revisions()`；`setup/service.py`：读取前后核对版本号，给每项填上 `revision`。
+- API：`LocatedProblem`、`ProfileFit`、`ProfileRefusal`、`ProfileProblem`、`ProfileChoice`，`SetupForm.profiles`。
+- 文档：Host 指南（中英）的 Setup 表单一条；Roadmap CFG-01（中英）。
+
+**测试**（离线）。
+- `tests/configs/loading/test_profiles.py`：规则的 13 种情况：空的；只写多个部分共有的设置；共有设置下选择了不认识的实现；只有一个部分能关闭时写为 null；一种类型的实现；多种类型共有的实现；Host、运行时、视觉、语音、Memory 各自独有的设置；同时写了两个部分的设置；没有任何部分有的设置。
+- `tests/management/setup/test_forms.py` 新增 6 个用例（真实子进程）：
+  - 每个 profile 都按其版本号列出，与 `GET /api/configs` 一致；默认 bundle 的 12 个 profile 各自只适用于自己的部分；另一个 bundle 共用的 profile 列出两个 bundle；只写 `plugin: default` 的在 5 个部分都能加载；空的和只写共有设置的为 `undetermined`；`sections` 不变；答复中没有凭据值；读取前后文件逐字节相同。
+  - 手工新建、修改的 profile 按当前内容重新判断：复制的 loop profile 适用于 loop；加入 loop 的实现不认识的键后被 loop 拒绝，定位到文件和行；改写成 Host 的设置后只适用于 Host；每次的版本号都是当时的。
+  - 坏文件和链接：不是 YAML（附行号）、不是映射、自己引用 profile、无法读取（版本号为空）都是 `unreadable`；链接到主目录之外的是 `outside`，答复中没有它指向的路径；链接到主目录内的照常读取并给出链接；选择了没有安装的 TTS 实现的语音 profile 为 `not_installed`，依赖只列语音部分的；其余 profile 照常列出。
+  - bundle 直接写在自己文件中的部分仍以 bundle 为来源，loop profile 放进去检查能加载；另一个部分（character）选择了没有包提供的实现时，loop 的候选仍为 `loads`；character 自己当前的 profile 看不出要填哪个部分（`undetermined`），`sections` 仍给出它是当前来源。
+  - 引用凭据的 MCP profile：已存的凭据能加载；读取一个哪里都没有值的变量时被 tools 拒绝，定位到读取它的请求头，只给变量名；答复中没有任何值。
+  - 读取期间保存了一个 bundle 没有引用的 profile：表单被拒绝（`config_changed`），`details` 中给出它现在的版本号。
+- 我自己的测试先错了几处，都已改正：两条断言（`sections` 中还有 `avatar`；答复中本来就有主目录的路径，应检查的是外部文件的路径），以及 character 的预期（它选择的实现这里不认识，按规则应为 `undetermined`，不是 `not_installed`）。
+- 修复前（生产文件按 107e642b，测试为最终版本）：`test_profiles.py` 因 `claimed_sections` 不存在而无法导入；表单用例 6 项失败、35 项通过，其中 5 项为 `KeyError: 'profiles'`，1 项为读取期间保存 profile 时没有拒绝。
+- 变异：14 项全部被拦下：
+  - 规则：校验通过就算适用；共有设置也算表明；任何选择都算表明；从不把 null 当作选择；
+  - 检查：忽略 `placed`；放入 profile 时保留 bundle 中直接写的部分；把被拒绝的部分当作选项；把其他部分没有安装的选择算到候选头上；把其他部分的依赖算到候选头上；一个 profile 的拒绝让整个表单失败；
+  - 读取：把无法读取的文件当作链接到外部；不检查链接；不给版本号；读取期间保存 profile 不拒绝。
+
+**其他验证（本地）。**
+- 整个工作区的离线测试：2008 项通过（19 分 22 秒），即 107e642b 的 1989 项加新增的 19 项；测试前后 `git status --porcelain --ignored` 完全相同。
+- 静态检查：ruff check、ruff format（1013 个文件）、`uv lock --check`、check_workspace、`version.py check`、协议导出检查（5f464d05f5575b20）、`git diff --check`、App 的 `pnpm protocol --check` 都通过；check_docs：108 个文档，0 个问题。
+- App：`pnpm typecheck`、`pnpm lint` 通过；测试 1514 项通过。重新录制时集成测试 87 项通过、1 项失败，就是 §19.1 登记的那一项。
+- 源码中默认主目录的 19 个 profile（39 次检查）读取一次表单约 3–4 秒。
+- 文档站从克隆构建：站点测试 76 项通过，858 个地址；Host 指南和 Roadmap 的新内容在中英页面中都已生成；alphaavatar-docs 的受跟踪文件没有改动；克隆已删除。
+
+**真实安装包验证**（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据）。
+- 构建：`0.6.9-107e642bb306-dirty.20261226174233`，由最终工作区构建；构建前后 checkout 相同；App 的 Web 导出用完已删除。
+- 场景：`config init reference` 和 `alphaavatar setup reference` 之后，在 profiles 下加入：复制的 loop profile、只写 `plugin: default` 的、空的、不是 YAML 的、链接到主目录之外的、把 TTS 换成 `voiceai` 的语音 profile、读取 `<SANDBOX_PAT>` 的 MCP profile；启动 Host，经 API 存入 `SANDBOX_PAT`，读取 `GET /api/configs` 和表单（协议 5f464d05f5575b20）。
+- 结果（表单 200，3.56 秒）：
+  - 每项的版本号与文件的 SHA-256、`GET /api/configs` 一致；`sections` 仍是 reference 自己的 12 个 profile；读取前后配置文件的内容和链接都相同。
+  - 复制的 loop profile 适用于 loop；`voiceai` 的语音 profile 适用于语音；只写 `plugin: default` 的在 5 个部分都能加载，persona 中附 `alpha-avatar-plugins-persona[face]` 缺少 `insightface`（该 profile 用 persona 的默认设置，人脸识别是打开的）。
+  - MCP profile 为 `not_installed`：setup 没有安装 MCP，`unavailable` 给出 `alpha-avatar-plugins-mcp`，且这台 Host 的 Setup 能安装它。
+  - 空的为 `undetermined`，不是 YAML 的为 `unreadable`（第 2 行），链接到外部的为 `outside`，答复中没有它指向的路径。
+  - 存入的凭据值只出现在 Host 的私有凭据文件中，答复、Host 日志和沙箱 HOME 中其他文件都没有。
+  - 与源码不同的一点：安装包中 `config init` 在 setup 安装插件之前运行，写出的 context 和 router profile 只有 `plugin: default` 和 `init_config: {}`，所以它们在 5 个有 `default` 实现的部分中都能加载，分别作为这 5 个部分的候选；status、memory、persona 的 profile 写了各自独有的设置，只适用于自己。这符合规则（内容在这几个部分中的含义相同），但 App 显示时会看到 router 的选项中有 context 的 profile。是否需要调整，见“剩余限制”。
+- 沙箱和安装包用完已删除。
+
+**剩余限制，以及留给单元 B、C 的部分。**
+- 只看顶层设置：只写了嵌套设置、没写区分部分的顶层设置的 profile（例如没有 `plugin` 的 loop profile）为 `undetermined`，补上 `plugin` 即可。
+- 共有设置下选择了这里不认识的实现（既没有安装，目录也不提供）时，判为 `undetermined`，不归到任何部分。
+- 只写多种类型共有的实现名、其余为默认值的 profile（如安装包中 `config init` 写出的 context 和 router profile）在每个这样的部分都是候选。若要区分，需要模块给出更多声明（例如各类型的实现不重名，或 `config init` 在插件安装后写出实现自己的设置），需要用户决定，本轮没有做。
+- 检查针对的是这个 bundle：一个 profile 在别的 bundle 中能加载、在这里因跨部分的约束被拒绝，是可能的。
+- 每个被表明的部分都完整加载一次 bundle：默认主目录约 3–4 秒；profile 越多，时间大致按比例增加。
+- 本轮只读：选定 profile 后写回 bundle 的 `profiles` 引用、保存、修订冲突和恢复属于单元 B（保存时用什么形式接收所选的 profile，由单元 B 决定）；App 中显示候选、选择和说明属于单元 C；相应的设计画框由设计 agent 修订。
+
+**证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-profile-candidates/`（README 逐项说明）。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B、C，不做桌面或真机核验。用户推送后，按那个提交的 SHA 核对 CI，与 107e642b 的结果分开记录。

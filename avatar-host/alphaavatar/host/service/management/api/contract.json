@@ -2079,7 +2079,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "965e244416b69200",
+  "protocol": "5f464d05f5575b20",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -3854,6 +3854,44 @@
       ],
       "type": "object"
     },
+    "LocatedProblem": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "location": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "location",
+        "problem",
+        "file",
+        "line"
+      ],
+      "type": "object"
+    },
     "Management": {
       "additionalProperties": false,
       "properties": {
@@ -4697,6 +4735,190 @@
       ],
       "type": "object"
     },
+    "ProfileChoice": {
+      "additionalProperties": false,
+      "properties": {
+        "bundles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fits": {
+          "items": {
+            "$ref": "#/schemas/ProfileFit"
+          },
+          "type": "array"
+        },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/FileLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "problem": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/ProfileProblem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "refused": {
+          "items": {
+            "$ref": "#/schemas/ProfileRefusal"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "revision",
+        "bundles",
+        "link",
+        "fits",
+        "refused",
+        "problem"
+      ],
+      "type": "object"
+    },
+    "ProfileFit": {
+      "additionalProperties": false,
+      "properties": {
+        "dependencies": {
+          "items": {
+            "$ref": "#/schemas/Dependency"
+          },
+          "type": "array"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "section": {
+          "type": "string"
+        },
+        "selects": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": "object"
+        },
+        "state": {
+          "enum": [
+            "loads",
+            "not_installed",
+            "unchecked"
+          ],
+          "type": "string"
+        },
+        "unavailable": {
+          "items": {
+            "$ref": "#/schemas/UnservedPart"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "section",
+        "state",
+        "selects",
+        "unavailable",
+        "dependencies",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "ProfileProblem": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "outside",
+            "unreadable",
+            "undetermined"
+          ],
+          "type": "string"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "detail",
+        "line"
+      ],
+      "type": "object"
+    },
+    "ProfileRefusal": {
+      "additionalProperties": false,
+      "properties": {
+        "problems": {
+          "items": {
+            "$ref": "#/schemas/LocatedProblem"
+          },
+          "type": "array"
+        },
+        "section": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "section",
+        "problems"
+      ],
+      "type": "object"
+    },
     "Progress": {
       "additionalProperties": false,
       "properties": {
@@ -5520,6 +5742,12 @@
           },
           "type": "array"
         },
+        "profiles": {
+          "items": {
+            "$ref": "#/schemas/ProfileChoice"
+          },
+          "type": "array"
+        },
         "schemas": {
           "additionalProperties": true,
           "type": "object"
@@ -5580,7 +5808,8 @@
         "switches",
         "models",
         "needs",
-        "dependencies"
+        "dependencies",
+        "profiles"
       ],
       "type": "object"
     },

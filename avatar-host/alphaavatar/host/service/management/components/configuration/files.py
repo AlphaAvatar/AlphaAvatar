@@ -41,6 +41,7 @@ from alphaavatar.host.configs.files.names import (
     bundle_path,
     check_bundle_name,
     check_inside,
+    profile_files,
     profile_path,
 )
 from alphaavatar.host.configs.files.reading import ConfigReferenceError
@@ -86,15 +87,17 @@ def _path(paths: ApplicationPaths, kind: str, name: str) -> Path:
 
 
 def _names(paths: ApplicationPaths, kind: str) -> list[tuple[str, Path]]:
+    if kind == "profiles":
+        return profile_files(paths)
+
     directory = _directory(paths, kind)
     if not directory.is_dir():
         return []
 
     found = []
-    files = directory.rglob("*.yaml") if kind == "profiles" else directory.glob("*.yaml")
-    for path in sorted(files):
+    for path in sorted(directory.glob("*.yaml")):
         name = path.relative_to(directory).with_suffix("").as_posix()
-        if (PROFILE if kind == "profiles" else NAME).fullmatch(name) and path.is_file():
+        if NAME.fullmatch(name) and path.is_file():
             found.append((name, path))
     return found
 
@@ -242,6 +245,18 @@ def snapshot(
             except OSError:
                 files[f"profiles/{profile}"] = "missing"
     return files
+
+
+def profile_revisions(paths: ApplicationPaths) -> dict[str, str | None]:
+    """The revision of every profile of the home now, by its name in it (``profiles/<name>``),
+    as ``profile_files`` lists them; None for one that cannot be read."""
+    found: dict[str, str | None] = {}
+    for name, path in profile_files(paths):
+        try:
+            found[f"profiles/{name}"] = revision(_read(path))
+        except OSError:
+            found[f"profiles/{name}"] = None
+    return found
 
 
 def current_files(paths: ApplicationPaths, files: Mapping[str, str]) -> dict[str, str]:
