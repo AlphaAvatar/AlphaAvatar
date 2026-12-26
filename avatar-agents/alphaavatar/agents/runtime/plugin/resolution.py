@@ -121,39 +121,38 @@ def settings_tasks(
             for index, item in enumerate(value):
                 yield from walk(item, (*path, str(index)))
 
-    for section, settings in selection.settings.items():
-        yield from walk(settings, (*section.split("."), "init_config"))
+    for keys, settings in selection.settings.items():
+        yield from walk(settings, keys)
 
 
 def _provider_tasks(
     config: AvatarConfig, selection: PluginSelection
 ) -> dict[tuple[AvatarModule, str], str]:
-    """The provider backends the resolved plugins' settings select, each by its first setting."""
+    """The provider backends the resolved plugins' settings select, each by its first setting;
+    those settings, each a plugin reads itself (``settings``), validated and kept in
+    ``selection``, every refusal located under its section at once."""
     from pydantic import ValidationError
     from pydantic_core import PydanticCustomError
 
     errors: list[Any] = []
     for location, plugin in selection.plugins.items():
-        section = location.rpartition(".")[0]
-        if (init_config := getattr(config.section(location), "init_config", None)) is None:
-            continue
-        try:
-            settings = plugin.factory.settings(init_config)
-        except ValidationError as error:
-            errors += [
-                {
-                    # The rendered message as context: braces in it are not a template.
-                    "type": PydanticCustomError(
-                        item["type"], "{message}", {"message": item["msg"]}
-                    ),
-                    "loc": (*section.split("."), "init_config", *item["loc"]),
-                    "input": item["input"],
-                }
-                for item in error.errors(include_url=False)
-            ]
-            continue
-        if settings is not None:
-            selection.settings[section] = settings
+        section = config.section(location)
+        for key in plugin.factory.settings():
+            keys = (*location.split(".")[:-1], key)
+            try:
+                selection.settings[keys] = plugin.factory.read(key, getattr(section, key))
+            except ValidationError as error:
+                errors += [
+                    {
+                        # The rendered message as context: braces in it are not a template.
+                        "type": PydanticCustomError(
+                            item["type"], "{message}", {"message": item["msg"]}
+                        ),
+                        "loc": (*keys, *item["loc"]),
+                        "input": None,  # A setting may hold a credential: never shown.
+                    }
+                    for item in error.errors(include_url=False)
+                ]
     if errors:
         raise ValidationError.from_exception_data("PluginSettings", errors)
 
@@ -167,8 +166,9 @@ def resolve_plugins(config: AvatarConfig) -> PluginSelection:
     """Resolve each selected plugin, then the inference runners those plugins use: the one
     resolution loading, config check, Doctor and start all plan with.
 
-    Each resolved plugin's settings are validated with its own schema first, failing located
-    under its section (``loop.init_config.model``), and the provider implementations resolve too:
+    Each setting a resolved plugin reads itself is validated as it declares it first, failing
+    located under its section (``loop.init_config.model``, ``tools.mcp.servers.docs.url``), and
+    the provider implementations resolve too:
     each ProviderTaskConfig in the settings outside a part switched off, and each a planned
     runner names (``InferenceRunner.PROVIDERS``), those of their own runners in turn; their
     runners are planned with the rest.

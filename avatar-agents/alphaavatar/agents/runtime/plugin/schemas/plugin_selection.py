@@ -14,11 +14,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from pydantic import BaseModel
-
     from alphaavatar.agents.runtime.inference import InferenceRunner
 
     from ..module import AvatarModule
@@ -33,8 +31,9 @@ class PluginSelection:
     selected: dict[str, tuple[AvatarModule, str]]
     plugins: dict[str, ResolvedPlugin] = field(default_factory=dict)
     problems: dict[str, PluginError] = field(default_factory=dict)
-    # Resolved plugins' validated settings by section (``loop``), resolved with providers.
-    settings: dict[str, BaseModel] = field(default_factory=dict)
+    # Each setting a resolved plugin reads itself, validated, by the keys leading to it
+    # (``loop``, ``init_config``; ``tools``, ``mcp``, ``servers``), resolved with providers.
+    settings: dict[tuple[str, ...], Any] = field(default_factory=dict)
     # By method: the setting whose plugin uses the runner, and the runner.
     runners: dict[str, tuple[str, type[InferenceRunner]]] = field(default_factory=dict)
 

@@ -47,18 +47,18 @@ class OpenAITTSPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__(__name__, __version__, __package__, logger)
 
-    def settings(self, init_config: dict[str, Any]) -> OpenAITTSConfig:
-        return OpenAITTSConfig.model_validate(init_config)
+    def settings(self) -> dict[str, Any]:
+        return {"init_config": OpenAITTSConfig}
 
     def credentials(self, section: Any) -> tuple[CredentialNeed, ...]:
         from .openai import OpenAITTS
 
-        return _credentials(self.settings(section.init_config), OpenAITTS, "OpenAI")
+        return _credentials(self.read("init_config", section.init_config), OpenAITTS, "OpenAI")
 
     def get_plugin(self, *, init_config: dict[str, Any]) -> OpenAITTS:
         from .openai import OpenAITTS
 
-        settings = self.settings(init_config)
+        settings = self.read("init_config", init_config)
         return OpenAITTS(
             model=settings.model,
             speaker=settings.speaker,
@@ -73,18 +73,18 @@ class VoiceAITTSPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__(__name__, __version__, __package__, logger)
 
-    def settings(self, init_config: dict[str, Any]) -> VoiceAITTSConfig:
-        return VoiceAITTSConfig.model_validate(init_config)
+    def settings(self) -> dict[str, Any]:
+        return {"init_config": VoiceAITTSConfig}
 
     def credentials(self, section: Any) -> tuple[CredentialNeed, ...]:
         from .voiceai import VoiceAITTS
 
-        return _credentials(self.settings(section.init_config), VoiceAITTS, "Voice.ai")
+        return _credentials(self.read("init_config", section.init_config), VoiceAITTS, "Voice.ai")
 
     def get_plugin(self, *, init_config: dict[str, Any]) -> VoiceAITTS:
         from .voiceai import VoiceAITTS
 
-        settings = self.settings(init_config)
+        settings = self.read("init_config", init_config)
         return VoiceAITTS(
             model=settings.model,
             speaker=settings.voice_id,

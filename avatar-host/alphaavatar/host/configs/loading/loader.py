@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from pydantic_core import ErrorDetails
 
     from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.runtime.plugin import CredentialNeed, UnavailablePlugins
 
     from ..schemas import Settings
 
@@ -188,6 +189,7 @@ def _validate(
     paths: ApplicationPaths | None = None,
     source: ConfigSource | None = None,
     snapshot: bool = False,
+    unserved: list[UnavailablePlugins] | None = None,
 ) -> ApplicationConfig:
     from alphaavatar.agents.runtime.inference import plan_inference_runners
     from alphaavatar.agents.runtime.plugin import UnavailablePlugins
@@ -221,7 +223,11 @@ def _validate(
     try:
         plan_inference_runners(avatar)
     except UnavailablePlugins as error:
-        raise unavailable(error, source) from None
+        if unserved is None:
+            raise unavailable(error, source) from None
+        # Kept, not refused: those parts' own settings, and runtime.inference, which names the
+        # runners of every part, are not checked.
+        unserved.append(error)
 
     # WorkspacePaths
     workspace = (
@@ -250,10 +256,16 @@ def _validate(
 
 
 def validate_application(
-    value: Any, *, paths: ApplicationPaths | None = None, source: ConfigSource | None = None
+    value: Any,
+    *,
+    paths: ApplicationPaths | None = None,
+    source: ConfigSource | None = None,
+    unserved: list[UnavailablePlugins] | None = None,
 ) -> ApplicationConfig:
-    """``value`` validated as a configuration; ``source``, if given, is where it was read."""
-    return _validate(value, paths=paths, source=source)
+    """``value`` validated as a configuration; ``source``, if given, is where it was read. With
+    ``unserved``, a selection no installed package serves is kept there rather than refused
+    (``_validate``)."""
+    return _validate(value, paths=paths, source=source, unserved=unserved)
 
 
 def restore_application(payload: str) -> ApplicationConfig:
@@ -274,12 +286,13 @@ def check_application_paths(config: ApplicationConfig) -> None:
 
 
 def validate_plugin_settings(config: ApplicationConfig) -> dict[str, Any]:
-    """The selected plugins' settings, each validated with its own plugin's schema, by section.
+    """The settings each selected plugin reads itself, validated as it declares them
+    (``settings``), by the keys leading to each (``loop``, ``init_config``).
 
     Pure: it reads only the accepted configuration, resolving the plugins and the provider
     backends their settings name as loading did. Settings a plugin would reject fail,
-    located under their section (``loop.init_config.model``); a plugin without a schema has
-    none here.
+    located under their section (``loop.init_config.model``); a plugin reading none has none
+    here.
     """
     from alphaavatar.agents.runtime.plugin import UnavailablePlugins, resolve_plugins
 
@@ -306,16 +319,22 @@ def _composed(
     overrides: Sequence[str],
     settings: Settings | None,
     files: dict[Path, bytes] | None = None,
+    credentials: list[CredentialNeed] | None = None,
 ) -> tuple[dict[str, Any], ApplicationPaths]:
     """The file with its profiles in place and the overrides applied, interpolated; and the
     home it belongs to. With the ``settings`` loading read, the credentials it names are filled
     and hidden from logs: those it interpolates before, the others once it is interpolated. One
     an MCP it creates sends that then holds no value, empty or blank too, is refused at its
-    setting."""
+    setting. ``credentials`` keeps the credentials the settings marked as reading them name, as
+    written (``setting_credentials``)."""
     from omegaconf import OmegaConf
     from omegaconf.errors import OmegaConfBaseException
 
-    from ..credentials.needs import configured_credentials, interpolated_credentials
+    from ..credentials.needs import (
+        configured_credentials,
+        interpolated_credentials,
+        setting_credentials,
+    )
     from ..credentials.sources import fill_configured
     from ..diagnosis.problems import unresolved, unset_credentials
 
@@ -374,6 +393,8 @@ def _composed(
             f"{source.origin}: the overrides do not fit the configuration"
         ) from None
 
+    if credentials is not None:
+        credentials.extend(setting_credentials(written))
     if settings is not None:  # Before interpolation: a value still says what it reads.
         fill_configured(interpolated_credentials(written), settings)
     try:
@@ -426,6 +447,8 @@ def load_application(
     *,
     files: dict[Path, bytes] | None = None,
     unknown: list[ErrorDetails] | None = None,
+    unserved: list[UnavailablePlugins] | None = None,
+    credentials: list[CredentialNeed] | None = None,
 ) -> ApplicationConfig:
     """Load a file, composing the profiles it references; overrides apply to the result.
     ``files`` keeps each file read, its bytes as read: what this configuration was loaded from.
@@ -439,13 +462,18 @@ def load_application(
     the credentials the composed file names (each ``api_key_env``, as interpolated; in MCP
     servers, ``<NAME>`` placeholders and ``${oc.env:NAME}`` in ``Authorization``) are filled
     first from the .env file, then the stored ones, and hidden from logs.
+
+    For a form, which reads what can be read: with ``unserved``, a selection no installed
+    package serves is kept there rather than refused, its part's own settings unread; and
+    ``credentials`` keeps the credentials its settings name (``_composed``). Start passes
+    neither.
     """
-    data, paths = _composed(source, overrides, settings, files)
+    data, paths = _composed(source, overrides, settings, files, credentials)
     if not isinstance(source, ConfigSource):
         source = ConfigSource(Path(source).expanduser().absolute())
 
     def validate(data: dict[str, Any]) -> ApplicationConfig:
-        return validate_application(data, paths=paths, source=source)
+        return validate_application(data, paths=paths, source=source, unserved=unserved)
 
     if unknown is None:
         config = _strictly(validate, data)

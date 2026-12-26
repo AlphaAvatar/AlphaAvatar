@@ -461,3 +461,60 @@ def test_a_profile_reached_through_a_linked_directory_names_every_bundle_reading
         assert main(["config", "check", target, "--json"]) == 2
         (found,) = json.loads(capsys.readouterr().out)["error"]["origins"]
         assert found["bundles"] == ["alpha", "beta"], target
+
+
+def test_a_server_its_implementation_refuses_is_refused_where_it_is_written(
+    bundles: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """MCP's servers, each as its implementation reads one (its ``settings``): one it refuses,
+    here a URL holding a user and password, is refused as the configuration loads, before
+    anything starts, located where it is written; neither its URL nor its header shown."""
+    tools = bundles / profile("tools")
+    text = tools.read_text()
+    assert text.count("  servers: {}\n") == 1
+    tools.write_text(
+        text.replace(
+            "  servers: {}\n",
+            "  servers:\n    docs:\n"
+            f"      url: https://user:{SECRETS['vdb']}@mcp.invalid/x\n"
+            f"      headers: {{X-Signature: {SECRETS['MCP_DOCS_TOKEN']}}}\n",
+        )
+    )
+    line = tools.read_text().splitlines().index("    docs:") + 1
+
+    assert main(["config", "check", "alpha", "--json"]) == 2
+    error = json.loads(capsys.readouterr().out)["error"]
+    (found,) = error["origins"]
+    assert (found["location"], found["file"], found["line"]) == (
+        "tools.mcp.servers.docs",
+        profile("tools"),
+        line,
+    )
+    assert found["problem"] == "is not accepted by its check"
+    assert not any(SECRETS[name] in json.dumps(error) for name in ("vdb", "MCP_DOCS_TOKEN"))
+
+
+def test_an_init_config_its_implementation_takes_none_of_is_refused_as_the_bundle_loads(
+    bundles: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """MCP's implementation reads no ``init_config`` option, as its settings declare: with a
+    server, so that MCP is created, one written is refused as the configuration loads, at its
+    key, not once MCP is created."""
+    tools = bundles / profile("tools")
+    text = tools.read_text()
+    mcp = text.index("\nmcp:\n")
+    at = text.index("  init_config: {}\n", mcp)
+    servers = "  servers: {}\n"
+    assert text.count(servers) == 1
+    text = f"{text[:at]}  init_config: {{depth: 1}}\n{text[at + len('  init_config: {}') + 1 :]}"
+    tools.write_text(text.replace(servers, "  servers: {docs: {url: 'https://mcp.invalid/'}}\n"))
+    line = tools.read_text()[: at + 1].count("\n") + 1
+
+    assert main(["config", "check", "alpha", "--json"]) == 2
+    (found,) = json.loads(capsys.readouterr().out)["error"]["origins"]
+    assert (found["location"], found["file"], found["line"]) == (
+        "tools.mcp.init_config.depth",
+        profile("tools"),
+        line,
+    )
+    assert found["problem"] == "is not a setting of this version"

@@ -709,29 +709,39 @@ hash of all of it.
   meanwhile, as the command may have read either.
 - **Saved is not running.** Saving a file checks only that it is a YAML mapping; whether it is
   valid is the check's answer, and a running Avatar keeps what it loaded until it starts again.
-- **Setup's form** reads a bundle as start reads it, in a process of its
-  own with this Host's packages, for a form to fill in and edit; it saves nothing. In this Host's
-  application home, the .env file and the credentials stored there are read first, then the bundle
-  is chosen as start chooses it: one that is not there is refused as `not_found` (404), one that
-  cannot be read as `unreadable` (500), and one whose file, through a link, is outside the home's
-  bundles as `invalid_name` (400). What it asks and how is what the modules declare: the
-  implementation each setting selects (`parts`, the value written, offered or not; each
-  implementation installed or not, with the package that installs it where this Host's Setup
-  installs packages, `installs`), each selected part's own settings, the Host's session backend's
-  among them, with their JSON Schema (`settings`) and the Host's and the Avatar's (`schemas`), the capabilities,
-  models and servers Setup asks (`switches`, `models`), the credentials the parts read with where
-  each would be read from (`needs`), and what the selections need installed, with what this
-  environment misses of it (`dependencies`). `values` is the configuration as loaded, credentials
-  masked; each key written in the files is listed with its line, and marked where it is an
-  interpolation, which loading resolves (`written`): a setting no key is written for holds its
-  schema's default. Where each section is written (`sections`), and each file's revision as read
-  with every bundle reading that file (`files`), whatever name each gives it, through a linked
-  directory too, say what a change affects: a profile several bundles read is theirs too; for a
-  bundle that cannot be read (`unread_bundles`), whether it reads one is not known. Which other
-  profiles could fill a section is not part of the answer: `sections` gives the file each one is
-  written in now. A file saved meanwhile refuses the form (`config_changed`, 409, the revisions now in
-  `details`), as either could have been read; a bundle that does not load is refused with its
-  settings at fault located (`config_refused`, 422, as `config check --json` gives them).
+- **Setup's form** reads a bundle as start reads it, in a process of its own with this Host's
+  packages, for a form to fill in and edit; it saves nothing. In this Host's application home, the
+  .env file and the credentials stored there are read first, then the bundle is chosen as start
+  chooses it: one that is not there is refused as `not_found` (404), one that cannot be read as
+  `unreadable` (500), and one whose file, through a link, is outside the home's bundles as
+  `invalid_name` (400). What it asks and how is what the modules declare: the implementation each
+  setting selects (`parts`, the value written, offered or not; each implementation installed or
+  not, with the package that installs it where this Host's Setup installs packages, `installs`),
+  each setting a selected part's implementation reads itself, as it declares it (its `init_config`;
+  a mapping whose entries it reads, such as MCP's servers, each by its server schema), the Host's
+  session backend's among them, with its JSON Schema (`settings`), and the Host's and the Avatar's
+  (`schemas`), the capabilities, models and servers Setup asks (`switches`, `models`), the credentials the parts
+  read and those their settings name, such as a server's header, with where each would be read
+  from (`needs`), and what the selections need installed, with what this environment misses of it
+  (`dependencies`). A selection no installed package serves, such as one edited by hand to an
+  implementation not installed yet, does not refuse the form, though start refuses it: it is named
+  (`unavailable`: the setting, the capability type and implementation, the package that would
+  serve it, and whether this Host's Setup installs that package), and its own settings are listed
+  without a schema (`available` false), shown untyped. `values` is the configuration as loaded,
+  credentials masked (a value under a key such as `api_key`, every text of a setting its schema
+  marks as one, such as a server's headers, and a URL's credentials and query); each key written in
+  the files is listed with its line, and marked where it is an interpolation, which loading
+  resolves (`written`): a setting no key is written for holds its schema's default. Where each
+  section is written (`sections`), and each file's revision as read (`files`), say what a change
+  affects: every bundle reading the file a name leads to is listed with it, whatever name each
+  gives it, through links too, and a change of that file reaches them all; a name that is itself
+  a link also says what it leads to and which bundles read through it (`link`), as a save by that
+  name replaces the link and reaches those alone. For a bundle that cannot be read
+  (`unread_bundles`), whether it reads a profile is not known. Which other profiles could fill a
+  section is not part of the answer: `sections` gives the file each one is written in now. A file
+  saved meanwhile refuses the form (`config_changed`, 409, the revisions now in `details`), as
+  either could have been read; a bundle that does not load is refused with its settings at fault
+  located (`config_refused`, 422, as `config check --json` gives them).
 - **Credentials** are never answered: a name, where its value comes from (`environment`,
   `env_file` or `stored`, in that order, as loading reads them), and when the stored ones changed.
   A file that holds a credential's value (written in it under a key such as `api_key`, or one this

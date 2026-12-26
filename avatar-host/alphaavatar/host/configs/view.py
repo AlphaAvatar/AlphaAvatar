@@ -15,7 +15,8 @@
 
 The launch payload keeps real credentials and is never shown. This view keeps typed plugin
 selections, runtime parameters and resolved paths; plugin-defined mappings keep only their
-structure and non-text values, and every string that may carry a credential is masked.
+structure and non-text values, and every string that may carry a credential is masked: one
+under a sensitive key, or in a setting its schema marks as one (``SECRET``).
 """
 
 from __future__ import annotations
@@ -70,11 +71,24 @@ def _typed(key: str, value: Any) -> Any:
     return REDACTED if isinstance(value, str) and _SENSITIVE.search(key) else value
 
 
+def _masked(value: Any) -> Any:
+    """``value`` with each text it holds masked, its structure and keys kept."""
+    if isinstance(value, dict):
+        return {_DynamicKey(key): _masked(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_masked(item) for item in value]
+    return REDACTED if isinstance(value, str) else value
+
+
 def _model(model: BaseModel, dumped: dict[str, Any]) -> dict[str, Any]:
+    from alphaavatar.agents.configs.setup_marks import SECRET, mark
+
     view = {}
     for name, field in type(model).model_fields.items():
         value = getattr(model, name)
-        if isinstance(value, BaseModel):
+        if mark(field) == SECRET:  # Its values may be credentials, whatever their keys say.
+            view[name] = _masked(dumped[name])
+        elif isinstance(value, BaseModel):
             view[name] = _model(value, dumped[name])
         elif _opaque(field.annotation):
             view[name] = _hide(dumped[name])
@@ -183,22 +197,33 @@ def output_scrubber(config: ApplicationConfig | None = None) -> Callable[[Any], 
     return scrub
 
 
+def _settings(value: Any) -> Any:
+    """Settings as an implementation reads them, shown by their types: a model by its fields,
+    a mapping's entries each as it is; anything else as an untyped value is."""
+    if isinstance(value, BaseModel):
+        return _model(value, value.model_dump(mode="json"))
+    if isinstance(value, dict):
+        return {_DynamicKey(key): _settings(item) for key, item in value.items()}
+    return _hide(value)
+
+
 def describe_application(
-    config: ApplicationConfig, settings: Mapping[tuple[str, ...], BaseModel] | None = None
+    config: ApplicationConfig, settings: Mapping[tuple[str, ...], Any] | None = None
 ) -> dict[str, Any]:
     """The effective configuration with credentials removed; safe for text or JSON output.
-    ``settings``, by the keys of an ``init_config``, are selected parts' own as their installed
-    implementations read them: each shown by its type, rather than as an untyped mapping."""
+    ``settings``, by the keys leading to each, are those selected parts' implementations read
+    themselves, as they read them (``init_config``, MCP's servers): each shown by its type,
+    rather than as an untyped mapping."""
     view = {
         "application": {"home": str(config.paths.root), "cache_root": str(config.paths.cache.root)},
         "host": _model(config.host, config.host.model_dump(mode="json")),
         **_model(config.avatar, config.avatar.model_dump(mode="json")),
     }
-    for keys, model in (settings or {}).items():
+    for keys, value in (settings or {}).items():
         node = view
         for key in keys[:-1]:
             node = node[key]
-        node[keys[-1]] = _model(model, model.model_dump(mode="json"))
+        node[keys[-1]] = _settings(value)
     return output_scrubber(config)(view)
 
 
@@ -219,10 +244,11 @@ def _switched(model: BaseModel) -> dict[str, bool]:
     return found
 
 
-def _part(section: BaseModel, name: str, settings: BaseModel | None) -> dict[str, Any]:
+def _part(section: BaseModel, name: str, settings: Sequence[Any]) -> dict[str, Any]:
     """A part as its setting ``name`` selects it: its implementation; selected, why it creates
     nothing yet where its settings say (``idle``), else its vector stores' backends, found by
-    their type, and its capabilities switched as its implementation's settings have them."""
+    their type, and its capabilities switched as the settings its implementation reads
+    itself (``settings``) have them."""
     from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
 
     part: dict[str, Any] = {"plugin": getattr(section, name)}
@@ -235,7 +261,13 @@ def _part(section: BaseModel, name: str, settings: BaseModel | None) -> dict[str
     stores = {value.backend for value in values if isinstance(value, VectorStoreConfig)}
     if stores:
         part["vdb"] = ", ".join(sorted(stores))
-    if settings is not None and (switched := _switched(settings)):
+    switched = {
+        key: value
+        for own in settings
+        if isinstance(own, BaseModel)
+        for key, value in _switched(own).items()
+    }
+    if switched:
         part["switches"] = switched
     return part
 
@@ -263,12 +295,14 @@ def describe_summary(
         section: Any = host
         for key in keys[1:]:
             section = getattr(section, key)
-        parts[".".join(keys)] = _part(section, name, None)
+        parts[".".join(keys)] = _part(section, name, ())
     for field in type(avatar).model_fields:
         inside = [found for found in avatar.selections() if found.split(".")[0] == field]
         for location in inside:
             path, _, name = location.rpartition(".")
-            parts[path] = _part(avatar.section(location), name, settings.get(path))
+            where = tuple(path.split("."))
+            own = [value for keys, value in settings.items() if keys[:-1] == where]
+            parts[path] = _part(avatar.section(location), name, own)
         if not inside and isinstance(section := getattr(avatar, field), BaseModel):
             if switched := _switched(section):
                 parts[field] = {"switches": switched}

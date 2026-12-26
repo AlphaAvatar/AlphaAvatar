@@ -72,7 +72,7 @@ MCP 在其隔离的 runner 中拥有原生 MCP 客户端会话。每个连接的
 
 ## 注册与生命周期
 
-配置按能力类型和名称选择每个实现：`voice.stt.plugin: openai_segment` 选择 `voice.stt` 类型下的 `openai_segment`。已安装的包在 `alphaavatar.<type>` 组中以该名称声明一个 entry point，指向其 `AvatarModulePlugin` 类；内置插件在各自的 `pyproject.toml` 中以同样方式声明，查找它们时不会导入任何包。工厂校验其 `init_config`（`settings`），并给出它使用的推理 runner（`inference_runners`）；`config check`、Doctor 和 start 都在会话开始前解析这些选择，再根据这些 runner 规划 worker。缺失、重复或无法加载的实现会在选择它的设置处报错。工厂创建已配置的实例，不拥有任何特定于某次执行的状态。
+配置按能力类型和名称选择每个实现：`voice.stt.plugin: openai_segment` 选择 `voice.stt` 类型下的 `openai_segment`。已安装的包在 `alphaavatar.<type>` 组中以该名称声明一个 entry point，指向其 `AvatarModulePlugin` 类；内置插件在各自的 `pyproject.toml` 中以同样方式声明，查找它们时不会导入任何包。工厂按键声明其部分中由它自己读取的设置及各自的类型（`settings`：`init_config` 用其设置模型，如 `{"init_config": SileroVADConfig}`；由它逐项读取的映射用 `dict[str, <每项的模型>]`，如 MCP 的 `{"init_config": MCPSettings, "servers": dict[str, MCPServerConfig]}`），用 `read(key, value)` 按声明读取其中一项，并给出它使用的推理 runner（`inference_runners`）；`config check`、Doctor 和 start 都在会话开始前校验每个声明的设置（出错时定位到所在部分）、解析这些选择，再根据这些 runner 规划 worker。缺失、重复或无法加载的实现会在选择它的设置处报错。工厂创建已配置的实例，不拥有任何特定于某次执行的状态。
 
 工厂还说明其实现读取什么，供 setup 和启动前的检查使用：`credentials(section)` 给出其设置使它读取的变量（设置中 `api_key_env` 指定的变量，否则是它自己的默认变量）；供应商后端的 `providers(task)` 列出其任务可以指定的供应商，每个都附有其 key 所在的变量、缺少 key 时能否工作、代替读取的变量，以及能否由自有服务器代替。每个后端各自列出自己的供应商。Host 只负责汇总，不另外维护清单。
 
@@ -86,6 +86,7 @@ MCP 在其隔离的 runner 中拥有原生 MCP 客户端会话。每个连接的
 | `Switch`（类型） | bool | 在 03 Capabilities 问该能力是否开启，先给出 schema 的值。关闭后，它下面的供应商任务不再问模型，它的凭据也不再询问 | Memory `environment` 的 `enabled` |
 | `asked(options, custom=)` | 字符串，或字符串或 null | 在 04 Models 问它的值：从 `options` 中选，`custom` 时也可自行输入；schema 允许为空时，按 Enter 留空。随实现而变的选项写在该实现自己的设置 schema 里 | OpenAI 语音的 `model` 和 `speaker`；Voice.ai 的 `voice_id`（自行输入） |
 | `credentials(*keys)` | 值中会读取凭据的设置 | 部分被选中时，在 05 Credentials 问它读取的每个凭据：其中每个 `<NAME>` 占位符（由其所有者解析），以及所列键下文本中的每个 `${oc.env:NAME}` | MCP 的 `servers`，键为 `Authorization` |
+| `SECRET` | 值是凭据或可能含有凭据的设置，不论其中的键叫什么 | 不询问：凡是显示配置的地方（包括 Setup 的表单），其中的每段文字都被遮蔽，键保留 | MCP 服务器的 `headers` |
 | `server(remote_https=)` | 字符串或 null | 在 04 Models 问是否由自有服务器提供服务，再问 URL；`remote_https` 时，其他机器上的服务器只能用 HTTPS；key 从按该 URL 命名的变量读取 | 各语音实现的 `base_url` |
 
 ```python

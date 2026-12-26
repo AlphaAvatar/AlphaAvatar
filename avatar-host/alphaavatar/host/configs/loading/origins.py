@@ -18,9 +18,9 @@ the bundle itself, and an override merges over both, a mapping into a mapping ke
 any other value in place of its node. A setting is located in the file of its section, at the
 keys after the section for a profile, with the line of its key, or of the nearest key written
 when it is not; the part's title is its schema's. Each key written in a configuration's files is
-read the same way (``written``). Only keys, names, lines, which nodes are mappings and which
-values are interpolations are kept: no value, so nothing here can show a credential. Reading is
-pure.
+read the same way (``written``), and which bundles share each file, through the links on the
+way to it (``sharing``). Only keys, names, lines, which nodes are mappings and which values are
+interpolations are kept: no value, so nothing here can show a credential. Reading is pure.
 """
 
 from __future__ import annotations
@@ -107,15 +107,9 @@ def profile_file(paths: ApplicationPaths, name: str) -> Path:
     return profile_path(paths, name).resolve()
 
 
-def referencing(
-    paths: ApplicationPaths, unread: list[str] | None = None
-) -> dict[Path, tuple[str, ...]]:
-    """Each profile file with the bundles of the home that name it, by their ``profiles``,
-    whatever name each gives it (``profile_file``); a bundle that does not read as a mapping
-    names none, nor does one whose file is outside the home's bundles, which start refuses to
-    select. One loading cannot read is added to ``unread`` when given: which profiles it names
-    is not known."""
-    found: dict[Path, list[str]] = {}
+def _bundles(paths: ApplicationPaths) -> Iterator[tuple[str, Path]]:
+    """Each bundle of the home, by name, with its file as named, as start selects them: one
+    whose file is outside the home's bundles is none."""
     for path in sorted(paths.configs.bundles_dir.glob("*.yaml")):
         if not NAME.fullmatch(path.stem):
             continue
@@ -123,20 +117,84 @@ def referencing(
             check_inside(paths, path, paths.configs.bundles_dir, path.stem)
         except ConfigReferenceError:
             continue
+        yield path.stem, path
+
+
+def references(paths: ApplicationPaths, unread: list[str] | None = None) -> list[tuple[str, Path]]:
+    """Each file each bundle of the home reads, as it names it: its own, then each profile its
+    ``profiles`` names; a bundle that does not read as a mapping names none. One loading cannot
+    read is added to ``unread`` when given: which profiles it names is not known."""
+    found = []
+    for bundle, path in _bundles(paths):
+        found.append((bundle, path))
         try:
             _, document = read_config(path)
         except ConfigFileError:  # Its own check names it; this one goes on without it.
             if unread is not None:
-                unread.append(path.stem)
+                unread.append(bundle)
             continue
-        references = document.get("profiles") if isinstance(document, dict) else None
-        for name in references.values() if isinstance(references, dict) else ():
-            if not (isinstance(name, str) and PROFILE.fullmatch(name)):
-                continue
-            named = found.setdefault(profile_file(paths, name), [])
-            if path.stem not in named:
-                named.append(path.stem)
+        named = document.get("profiles") if isinstance(document, dict) else None
+        for name in named.values() if isinstance(named, dict) else ():
+            if isinstance(name, str) and PROFILE.fullmatch(name):
+                found.append((bundle, profile_path(paths, name)))
+    return found
+
+
+def referencing(
+    paths: ApplicationPaths, unread: list[str] | None = None
+) -> dict[Path, tuple[str, ...]]:
+    """Each file the bundles of the home read, as the file it is wherever links lead
+    (``profile_file``), with the bundles reading it, whatever name each gives it
+    (``references``)."""
+    found: dict[Path, list[str]] = {}
+    for bundle, path in references(paths, unread):
+        named = found.setdefault(path.resolve(), [])
+        if bundle not in named:
+            named.append(bundle)
     return {file: tuple(bundles) for file, bundles in found.items()}
+
+
+def _passes(path: Path) -> list[Path]:
+    """Each place a name's resolution passes through, its directories' links followed: the
+    name itself, then each link's target in turn, to the file it reads."""
+    places = [path.parent.resolve() / path.name]
+    while places[-1].is_symlink() and len(places) <= 40:  # As the system gives up on a loop.
+        target = places[-1].parent / os.readlink(places[-1])
+        places.append(target.parent.resolve() / target.name)
+    return places
+
+
+def _named(paths: ApplicationPaths, file: Path) -> str | None:
+    """A configuration file's name in the home (``bundles/<name>``, ``profiles/<name>``); None
+    for one outside its kind's directory."""
+    for kind, directory, names in (
+        ("bundles", paths.configs.bundles_dir, NAME),
+        ("profiles", paths.configs.profiles_dir, PROFILE),
+    ):
+        with suppress(ValueError):
+            name = file.relative_to(directory.resolve()).with_suffix("").as_posix()
+            if file.suffix == ".yaml" and names.fullmatch(name):
+                return f"{kind}/{name}"
+    return None
+
+
+def sharing(
+    paths: ApplicationPaths, path: Path, found: Sequence[tuple[str, Path]]
+) -> dict[str, Any]:
+    """Who shares a configuration file, as ``path`` names it, among the files the bundles read
+    (``found``, from ``references``): every bundle reading the file it leads to (``bundles``),
+    whom a change of that file reaches; and, where ``path`` is itself a link, the file it leads
+    to by its name in the home (None outside its directories), with the bundles reading through
+    the link (``link``), whom alone a save by this name reaches, as a save replaces the file it
+    names: the link, not what it leads to."""
+    real = path.resolve()
+    bundles = list(dict.fromkeys(bundle for bundle, named in found if named.resolve() == real))
+    if not path.is_symlink():
+        return {"bundles": bundles, "link": None}
+
+    place = _passes(path)[0]
+    through = dict.fromkeys(bundle for bundle, named in found if place in _passes(named))
+    return {"bundles": bundles, "link": {"target": _named(paths, real), "bundles": [*through]}}
 
 
 def _overridden(

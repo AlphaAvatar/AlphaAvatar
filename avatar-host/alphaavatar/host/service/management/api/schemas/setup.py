@@ -65,13 +65,24 @@ class FormSection(Answer):
     file: str
 
 
+class FileLink(Answer):
+    """A file name that is itself a link: the file it leads to, by its name in the home (null:
+    outside its kind's directory), and the bundles reading through the link, whom alone a save
+    by this name reaches, as a save replaces the link, not what it leads to."""
+
+    target: str | None
+    bundles: list[str]
+
+
 class FormFile(Answer):
-    """A file the form was read from, at the revision read, with every bundle naming it: a
-    profile shared by several affects them all."""
+    """A file the form was read from, as the bundle names it, at the revision read, with every
+    bundle reading the file it leads to, whatever name each gives it: a change of that file
+    reaches them all; ``link``: where the name is itself a link (null: it is not)."""
 
     name: str
     revision: str
     bundles: list[str]
+    link: FileLink | None
 
 
 class FormPart(SetupPart):
@@ -81,13 +92,33 @@ class FormPart(SetupPart):
 
 
 class PartSettings(Answer):
-    """A selected part's own settings: where they are, the implementation reading them, and the
-    JSON Schema of its settings."""
+    """A setting a selected part's implementation reads itself, as it declares it: where it is
+    (its ``init_config``; a mapping whose entries it reads, such as MCP's servers), the
+    implementation, and its JSON Schema, by which ``values`` shows it; ``available`` false
+    (``schema`` null) where no installed package serves the part, so what it reads is not
+    known here (``unavailable``)."""
 
     path: list[str]
     location: str
     implementation: str
-    json_schema: dict[str, Any] = Field(alias="schema")
+    available: bool
+    json_schema: dict[str, Any] | None = Field(alias="schema")
+
+
+class UnservedPart(Answer):
+    """A selection no installed package serves, which a start refuses: the setting selecting
+    it, its capability type and implementation, what is wrong, whether no installed package
+    declares it (``missing``; else the one declaring it does not load), the package that would
+    serve it (null: none known here), and whether this Host's Setup installs that package
+    (``installs``)."""
+
+    location: str
+    module: str
+    implementation: str
+    problem: str
+    missing: bool
+    package: str | None
+    installs: bool
 
 
 class WrittenKey(Answer):
@@ -169,8 +200,9 @@ class ServerSetting(Answer):
 
 
 class NeededCredential(Answer):
-    """A credential the selected parts read: what for, whether it is a secret and required, and
-    where a start would read it from (null: nowhere), never its value."""
+    """A credential the selected parts read, or a setting names (``purpose`` then its location,
+    such as an MCP server's header): what for, whether it is a secret and required, and where a
+    start would read it from (null: nowhere), never its value."""
 
     name: str
     purpose: str
@@ -198,6 +230,7 @@ class SetupForm(Answer):
     files: list[FormFile]
     unread_bundles: list[str]  # Whether these name a profile is not known
     parts: list[FormPart]
+    unavailable: list[UnservedPart]
     values: dict[str, Any]  # The configuration as loaded, credentials masked
     schemas: dict[str, Any]  # The JSON Schema of the Host's and the Avatar's sections
     settings: list[PartSettings]

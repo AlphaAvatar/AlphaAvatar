@@ -118,7 +118,7 @@ def test_a_mark_its_field_cannot_answer_refuses_the_bundle_by_its_keys(
     class Settings(BaseModel):
         retention: str = Field(default="long", json_schema_extra=SWITCH)
 
-    monkeypatch.setattr(MemoryPlugin, "settings", lambda self, value: Settings())
+    monkeypatch.setattr(MemoryPlugin, "settings", lambda self: {"init_config": Settings})
     with pytest.raises(ValueError, match="memory.init_config.retention: a switch is a bool"):
         switches(AvatarConfig.model_validate({"avatar": {"id": "alpha"}}))
 
@@ -395,5 +395,140 @@ def test_a_profile_lists_every_bundle_reading_its_file_by_the_name_each_gives_it
     references = ("alpha/plugins/foundation/voice", reference)
     for bundle, name, expected in zip(("alpha", "beta"), references, sharing, strict=True):
         form = describe({"home": str(paths.root), "bundle": bundle, "form": True})
-        files = {file["name"]: file["bundles"] for file in form["files"]}
-        assert files[f"profiles/{name}"] == expected, bundle
+        files = {file["name"]: file for file in form["files"]}
+        assert files[f"profiles/{name}"]["bundles"] == expected, bundle
+        # A linked directory is no link of the file: a save by any name reaches every reader.
+        assert files[f"profiles/{name}"]["link"] is None, bundle
+
+
+def test_a_form_reads_a_bundle_selecting_implementations_not_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Edited by hand to select implementations no installed package serves: one this Host's
+    setup installs, one nothing here offers. Read rather than refused: each named with what
+    serves it, its settings' schema unavailable and its settings shown untyped, the rest read
+    as ever; a start still refuses it, and every file is as it was."""
+    import json
+
+    from alphaavatar.host.configs import load_application, select_bundle
+    from alphaavatar.host.configs.diagnosis import capabilities
+    from alphaavatar.host.configs.diagnosis.capabilities import MissingCapabilities
+    from alphaavatar.host.configs.template import create_bundle
+    from alphaavatar.host.tools.setup.describe import describe
+
+    paths = ApplicationPaths.from_root(tmp_path / "home")
+    create_bundle(paths, "alpha", avatar_id="alpha")
+    profiles = paths.configs.profiles_dir / "alpha/plugins"
+    research = "  # Tool plugin name. Set to null to disable this tool.\n  plugin: default\n"
+    _edited(
+        profiles / "tools/tools.yaml",
+        f"deepresearch:\n{research}  # Custom initialization parameters for this tool plugin.\n"
+        "  init_config: {}\n",
+        f"deepresearch:\n{research.replace('default', 'elsewhere')}"
+        "  init_config: {depth: 3, region: eu-west-zz9}\n",
+    )
+    _edited(profiles / "foundation/voice.yaml", "  plugin: silero\n", "  plugin: nowhere\n")
+    package = "alpha-avatar-plugins-elsewhere"
+    catalog = {"tools.deepresearch": {"elsewhere": package}}
+    monkeypatch.setattr(capabilities, "offered", lambda: catalog)
+    monkeypatch.setattr(capabilities, "catalog_requirements", lambda: frozenset({package}))
+    before = {path: path.read_bytes() for path in paths.root.rglob("*") if path.is_file()}
+
+    form = describe({"home": str(paths.root), "bundle": "alpha", "form": True})
+
+    unavailable = {part["location"]: part for part in form["unavailable"]}
+    assert unavailable["tools.deepresearch.plugin"] == {
+        "location": "tools.deepresearch.plugin",
+        "module": "tools.deepresearch",
+        "implementation": "elsewhere",
+        "problem": "no installed package provides tools.deepresearch 'elsewhere'",
+        "missing": True,
+        "package": package,
+        "installs": True,
+    }
+    vad = unavailable["voice.vad.plugin"]
+    assert (vad["implementation"], vad["package"], vad["installs"]) == ("nowhere", None, False)
+    own = {tuple(found["path"]): found for found in form["settings"]}
+    for keys in (("tools", "deepresearch", "init_config"), ("voice", "vad", "init_config")):
+        assert (own[keys]["available"], own[keys]["schema"]) == (False, None)
+    stt = own[("voice", "stt", "init_config")]
+    assert stt["available"] is True and "model" in stt["schema"]["properties"]
+    assert form["values"]["tools"]["deepresearch"]["init_config"] == {
+        "depth": 3,
+        "region": "[hidden]",
+    }
+    assert "eu-west-zz9" not in json.dumps(form)
+    assert {path: path.read_bytes() for path in paths.root.rglob("*") if path.is_file()} == before
+
+    with pytest.raises(MissingCapabilities):  # Start reads it as strictly as ever.
+        load_application(select_bundle(paths, "alpha"))
+
+
+def test_a_form_shows_mcp_servers_by_their_schema_and_masks_what_may_be_a_credential(
+    tmp_path: Path,
+) -> None:
+    """MCP's servers by the schema its implementation declares for each (``settings``): their
+    settings as written, what may be a credential masked (a header, whatever it is called; a
+    URL's query); the credentials their headers read among the needs, by the setting reading
+    each, and none of them once MCP is off."""
+    import json
+    from unittest import mock
+
+    from alphaavatar.host.configs.template import create_bundle
+    from alphaavatar.host.tools.setup.describe import describe
+
+    paths = ApplicationPaths.from_root(tmp_path / "home")
+    create_bundle(paths, "alpha", avatar_id="alpha")
+    _edited(
+        paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml",
+        "  servers: {}\n",
+        "  servers:\n"
+        "    docs:\n"
+        "      url: https://mcp.invalid/x?key=q-0042\n"
+        "      transport: sse\n"
+        "      instruction: Search the product docs\n"
+        "      max_tools: 12\n"
+        "      headers:\n"
+        "        Authorization: Bearer ${oc.env:GITHUB_PAT}\n"
+        "        X-Region: eu-west-zz9\n"
+        "    code:\n"
+        "      url: https://code.invalid/\n"
+        "      headers: {X-Token: <CODE_PAT>}\n",
+    )
+
+    held = {"GITHUB_PAT": "gh-0042", "CODE_PAT": "code-0042"}
+    with mock.patch.dict(os.environ, held):
+        form = describe({"home": str(paths.root), "bundle": "alpha", "form": True})
+
+    servers = form["values"]["tools"]["mcp"]["servers"]
+    docs = servers["docs"]
+    assert (docs["url"], docs["transport"], docs["instruction"], docs["max_tools"]) == (
+        "https://mcp.invalid/x",
+        "sse",
+        "Search the product docs",
+        12,
+    )
+    assert docs["headers"] == {"Authorization": "[redacted]", "X-Region": "[redacted]"}
+    assert servers["code"]["headers"] == {"X-Token": "[redacted]"}
+    own = {tuple(found["path"]): found for found in form["settings"]}
+    declared = own[("tools", "mcp", "servers")]
+    assert (declared["location"], declared["available"]) == ("tools.mcp.plugin", True)
+    (entry,) = declared["schema"]["$defs"].values()
+    assert {"url", "transport", "instruction", "headers"} <= set(entry["properties"])
+    assert own[("tools", "mcp", "init_config")]["schema"]["properties"] == {}
+    needs = {need["name"]: need for need in form["needs"]}
+    assert (needs["GITHUB_PAT"]["purpose"], needs["GITHUB_PAT"]["required"]) == (
+        "tools.mcp.servers.docs.headers.Authorization",
+        True,
+    )
+    assert needs["CODE_PAT"]["purpose"] == "tools.mcp.servers.code.headers.X-Token"
+    text = json.dumps(form)
+    assert not any(value in text for value in (*held.values(), "eu-west-zz9", "q-0042"))
+
+    # MCP off, nothing creates its servers: what they read is needed no longer.
+    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml"
+    mcp = "  # MCP tool plugin name. Set to null to disable MCP tool creation.\n"
+    _edited(tools, f"{mcp}  plugin: default\n", f"{mcp}  plugin: null\n")
+    with mock.patch.dict(os.environ, held):
+        form = describe({"home": str(paths.root), "bundle": "alpha", "form": True})
+    assert not {"GITHUB_PAT", "CODE_PAT"} & {need["name"] for need in form["needs"]}

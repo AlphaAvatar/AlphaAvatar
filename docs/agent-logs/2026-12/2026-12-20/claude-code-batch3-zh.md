@@ -2895,3 +2895,82 @@ Host 都是真实进程。用例：
 - 文档：规范中英文第 48 行改为：`host_config.py`、`application_config.py` 在 `alphaavatar.host.configs`，只由 Host 某个部分读取的配置（如 `health_config.py`、`session_config.py`）留在该部分的目录中；Host README 中英文的结构树加上这两个文件。§19.2 的记录不改写，以本节为准。
 
 **验证。** 只搬移代码、不改行为，没有另做变异检查。移动之前开始的一次 Host 全量测试在 31% 时停止（移动文件会让它的子进程测试失败）；全量测试、静态检查、App、文档站和真实安装包都在移动之后进行（§19.3）。
+
+### 19.5 a0e00fe5 复审：缺包的读取、MCP 服务器的回填与凭据需求、bundle 文件本身共用的影响范围（2026-12-26）
+
+**来由。** 用户推送 §19.3–§19.4，提交为 a0e00fe5。复审结论：原三组 P2 关闭，ApplicationConfig、HostConfig、HealthConfig 的迁移和 Apple 工作流路径过滤未发现新问题；单元 A 还需补齐三项 P2，暂不开始单元 B。profile 候选契约继续登记，作为 B、C 接入前的独立小单元，本轮不启动。进行中用户又确认了三点：插件自己读取的设置合并为一个通用声明 `settings()`（MCP 同时声明 `init_config` 和 `servers`），加载时同样校验 MCP 服务器，并迁移相应的共用测试样例；`read` 保持公开；凭据需求这轮保留由 `credentials(...)` 标记声明、Host 通用读取的做法。
+
+**a0e00fe5 的 CI**（按它自己的 SHA；证据 `ci/`）。
+- Docs site（51925914157）、Linux package（51925913637）：第 1 次即通过。
+- Quality（51925913651）：第 1 次即通过；离线测试 1954 项通过（19 分 47 秒），checkout 比较通过；App 的测试 1514 项通过。
+- iOS App（51925913643）：第 1 次即通过（macos-26-arm64，Xcode 26.6）：为模拟器编译 09:12:35–09:34:45；真实 Host，在 iPhone 17 Pro 模拟器中于 App 运行中和冷启动时打开邀请链接。
+- macOS bundle（51925913720）：
+  - 第 1 次在 macos-15-arm64 上执行，构建和安装通过；“装进 Applications 后运行真实 Host”这一步 10 分钟超时。上传的完整进度文件显示两个真实 Host 测试都已走到最后的 tear down，卡在第二个测试收尾时的 `supervisor.stop()` 或其后。
+  - 排查：03e84ddb 及之前的提交这一步都通过，a0e00fe5 没有改 Host 的停止路径。在 Linux 上按测试的顺序（启动 Host、经 socket 读取、`host stop`、再启动、再读取、`host stop`、`host locate`）连续 8 轮 16 次，每次 0.7 秒内停下并退出，没有复现。
+  - 第 2 次没有分配到 runner（runnerName 为空、0 个步骤，15 分钟后取消），属于未执行。
+  - 第 3 次在 macos-15-arm64 上执行并通过：真实 Host 测试 10:01:18–10:02:08；打开 App、它自己连接这台电脑的 Host、退出后服务停止、再打开仍是同一个 Host，10:02:09–10:02:27。
+  - 结论：a0e00fe5 的 macOS bundle 最终通过；第 1 次的卡住未能复现、原因不明，记录为偶发，以后若再出现，需要在收尾时拿到 Host 和 swift test 的进程状态。
+
+**问题与复现**（修复前的源码即 a0e00fe5；回归测试在其上的结果见“测试”）。
+1. 所选插件的包没有安装时（例如手工把 VAD 改成尚未安装的实现），表单子进程的严格加载报 `MissingCapabilities`，不算配置本身的问题，服务因此返回 500 `internal`。
+2. MCP 的 `servers` 在 Agents 层是不分类型的 `dict[str, dict[str, Any]]`；每个服务器的 schema（`MCPServerConfig`：`url`、`headers`、`transport`、`instruction`、各项超时）只在 MCP 插件里，由 runner 启动时才校验。表单只能按不分类型的映射显示，每段文字都是 `[hidden]`。服务器头部读取的凭据（`${oc.env:NAME}`、`<NAME>`）也不在 `needs` 中，`needs` 只来自各部分声明的凭据（`configuration_needs`）。
+3. bundle 文件本身经链接共用时（`beta.yaml` → `alpha.yaml`），alpha 的表单只报告 alpha；而更新 `alpha.yaml` 后 beta 也读到新内容。反过来，按 beta 的名称保存（`configs.write`，`write_text_atomic` 在链接所在目录写临时文件再 `replace`）替换的是链接本身，alpha 不受影响：两种修改的影响并不相同。
+
+**修复。**
+- 缺包的读取（只补读取契约，正常启动不变）：
+  - `load_application` 和 `validate_application` 新增 `unserved`：给出时，没有已安装的包提供的选择记在其中，不拒绝；那些部分自己的设置和 `runtime.inference` 因此不校验（后者要按所有部分的 runner 判断）。start、`config check`、Doctor 都不传它，照旧拒绝。
+  - `capabilities.unserved_parts` 给出每一项：所在设置、能力类型、实现、问题、是否没有任何已安装的包声明它（`missing`；否则是声明它的包加载不了）、能提供它的包（缺失时取 catalog 的要求；加载不了时取声明它的包及其未满足的依赖；都不知道时为空），以及这台 Host 的 Setup 能否安装这个包（`installs`，即是否在 catalog 的要求中）。
+  - 表单新增 `unavailable` 列出这些选择；`settings` 中它们的 `init_config` 标为 `available: false`、`schema: null`，值按不分类型的方式显示（数字照常，文字遮蔽），不伪造 schema。
+  - 能力开关的 `_uses` 改为按 `resolve_plugins` 已规划的 runner 计算，不再调用严格的 `plan_inference_runners`（缺包时会抛错）；配置完整时两者给出的 runner 相同。
+- 插件自己读取的设置，合并为一个通用声明：
+  - `AvatarModulePlugin.settings()` 不再带参数，按键给出部分中由插件自己读取的设置及各自的类型：`init_config` 用其设置模型；由它逐项读取的映射用 `dict[str, <每项的模型>]`。`read(key, value)` 按声明读取其中一项（pydantic `TypeAdapter`，每个类型只建一次）。原来的 `settings(init_config)` 和本轮先加的 `entries()` 都已删除，没有保留旧接口。
+  - 11 个插件的 `settings(init_config)` 原本都是一行 `Model.model_validate(init_config)`，各自改成一行声明，`get_plugin`、`credentials` 中的读取改用 `read`。MCP 声明 `{"init_config": MCPSettings, "servers": dict[str, MCPServerConfig]}`：`MCPSettings` 没有字段、`extra="forbid"`，原来 `get_plugin` 中“不接受 init_config 选项”的检查删除，改由加载在 `tools.mcp.init_config.<键>` 处拒绝。
+  - `resolve_plugins` 加载时校验每个已选插件声明的每项设置，出错时定位到所在部分（`tools.mcp.servers.docs`），错误中不带任何输入值；校验后的值按键保存（`PluginSelection.settings` 的键改为键元组，如 `("voice", "stt", "init_config")`）。随之改用这些键的地方：`settings_tasks`、`config check` 的摘要（一个部分的开关取自其实现读取的每个模型）、Doctor 场景摘要中语音实现的 `asked` 值、`config init`/setup 写 profile 时按实现声明的每个模型写出默认值（`template._implementation`；逐项读取的映射没有默认值可写）。
+  - 行为变化：MCP 服务器现在在加载时校验，`config check` 和 start 会在启动前拒绝插件不接受的服务器（如 URL 中嵌入用户名和密码、远程用 http），定位到它的设置，不显示值；此前要到 runner 启动时才失败。只在 MCP 被创建（选中且有服务器）时校验。
+  - 共用测试样例 `config_samples.CONFIG` 中故意带凭据的 URL（`https://user:<口令>@mcp.invalid/x?key=<值>`）因此被拒绝，改为只在查询参数中带凭据（插件允许，输出边界去掉查询参数）；`SECRETS` 去掉不再使用的 `url`。
+  - Host 自己的会话后端插件（`SessionPlugin.settings`）属于另一类插件，这次没有改动。
+- MCP 服务器的回填与凭据需求：
+  - `setup_marks.SECRET`：值是凭据或可能含有凭据的设置，不论其中的键叫什么。`MCPServerConfig.headers` 带上它；视图（`view._model`）对带这个标记的字段遮蔽其中每段文字，保留键。否则像 `X-Region`、`X-Signature` 这类名字普通的请求头会按类型原样显示。
+  - 表单按声明的类型显示每项设置（`view._settings`：模型按字段，映射逐项）：服务器的普通字段显示实际值，`url` 经输出边界去掉 userinfo、查询参数和片段；`settings` 中给出每项声明的位置、实现和 JSON Schema。
+  - 凭据需求：`needs.setting_credentials(written)` 按 Agents 层 `MCPConfig.servers` 已有的 `credentials("Authorization")` 标记，在写下的配置中找出所在部分被选中时读取的凭据：所列键下文本中的每个 `${oc.env:NAME}`（给了默认值的不是必需），以及其中任何位置的每个 `<NAME>` 占位符；`purpose` 为读取它的设置的位置。`load_application` 新增 `credentials` 收集它们，表单把它们与各部分声明的凭据合并（`merged_needs`），服务照旧附上每个凭据的来源。
+  - 为什么不经插件的 `credentials(section)` 声明：它拿到的是加载后的 section，那时 `${oc.env:NAME}` 已被插值成值，`<NAME>` 也已在校验时换掉，变量名都不在了；start 在插值之前填凭据，靠的也是这个标记。按用户的决定，“凭据统一由插件的 `credentials()` 声明，加载在插值之前就解析插件”登记为以后的独立改动。
+- 共用文件的影响范围（按实际文件，bundle 和 profile 一样）：
+  - `origins.references` 给出主目录中每个 bundle（与选择一样先 `check_inside`）读取的每个文件，按它写下的名称：它自己的文件，以及 `profiles` 中的每个 profile；`referencing` 改为基于它。
+  - `origins.sharing(paths, path, found)`：`bundles` 为实际读取该名称所指文件的每个 bundle，修改那个文件对它们都生效；名称本身是链接时，`link` 给出它指向的文件在主目录中的名称（不在所属目录中时为空）和经这个链接读取的 bundle，按这个名称保存会替换链接，只影响它们。“经这个链接读取”沿链接逐级解析（`_passes`：链接指向链接时也算）；目录链接不算名称本身是链接，经目录链接保存会写进真实目录，影响所有读取者。
+  - 表单的 `files` 每项为 `name`、`revision`、`bundles`、`link`。
+- 契约：`SetupForm` 新增 `unavailable`；`PartSettings` 增加 `available`，`schema` 可为空；`FormFile` 增加 `link`（`FileLink`）；`NeededCredential` 的说明包括设置中引用的凭据。协议修订变为 afce8a96277378a4。
+
+**本轮发现、只报告未修复。**
+- 插件指南说带 `credentials(...)` 标记的设置读取的凭据会在 setup 的 05 Credentials 询问；实际 setup CLI 的需求只来自 `configuration_needs`，不包括 MCP 头部读取的凭据。这轮只把它们补进了表单。
+- `avatar-agents/alphaavatar/agents/runtime/plugin/module.py` 中我写的 `entries()` docstring 在 17:37 被换成了一个字符 `≈`，时间在一次测试运行期间，不是我的脚本写的；我按原文恢复（这个方法后来在合并中删除）。若是编辑器自动保存所致，请留意。
+- macOS bundle 第 1 次在收尾时卡住（见上），原因未查明。
+
+**测试**（离线）。
+- 新增（修复前在 a0e00fe5 的源码上失败）：
+  - `tests/management/setup/test_forms.py`（真实子进程）：选择了未安装实现的 bundle 照常读取（不再是 500），该选择列在 `unavailable` 中、其设置标为不可用，文件逐字节不变；beta 链接到 alpha 的文件、gamma 链接到 beta、delta 的 voice profile 链接到 alpha 的：每个文件列出所有读取者，链接名称给出目标和经它读取的 bundle（链接的链也算），读取前后文件和链接都不变；然后按 alpha 的名称保存，beta、gamma 都读到新内容，按 beta 的名称保存，链接被替换、alpha 不变、gamma 读到 beta 的新文件。
+  - `tests/setup/test_describe.py`：选择了未安装实现的 bundle：一项由 catalog 安装（`package`、`installs` 为真），一项没有包提供；它们的设置标为不可用，其余部分照常带 schema，未分类型的值中文字遮蔽；start 照旧拒绝；文件不变。MCP 的服务器按声明显示：`url`（去掉查询参数）、`transport`、`instruction`、`max_tools`，请求头不论名字一律遮蔽，`settings` 中有 `servers` 的声明和每项的 schema，MCP 的 `init_config` schema 没有字段；`GITHUB_PAT`、`CODE_PAT` 进入需求，`purpose` 为读取它的头部；MCP 关闭后两者都不再需要；任何凭据值都不在答复中。
+  - `tests/configs/loading/test_origins.py`：插件不接受的服务器（URL 带用户名和密码）在加载时被拒绝，定位到 `tools.mcp.servers.docs` 及其文件和行，口令和请求头的值都不显示；MCP 被创建时，写在它 `init_config` 中的选项在加载时被拒绝，定位到 `tools.mcp.init_config.depth`。
+- 修改（修复前同样失败）：凭据三种情况的用例改为同时检查 `needs` 中有 `GITHUB_PAT`、来源和读取它的头部；主目录内链接的用例改为期望 `["alpha", "linked"]` 和 `link`；共用 profile 的三种情况都检查目录链接下 `link` 为空。
+- 迁移到新接口：`test_setup_marks.py`（检查每个声明的模型的标记，映射中每项的模型也在内）、`test_template.py`、`test_discovery.py` 的探针插件、语音插件的两个测试文件；`config_samples` 的 URL。
+- 修复前（本轮修改的生产文件按 a0e00fe5 放回，测试为最终版本）：13 项失败，原因都对应问题（`KeyError: 'GITHUB_PAT'`、`['linked'] == ['alpha', 'linked']`、“Setup could not read the bundle”、`['alpha'] == ['alpha', 'beta', 'gamma']`、`MissingCapabilities`、`[hidden]`、`KeyError: 'link'`、`config check` 返回 0 而不是 2）；1 项保持类用例通过（指向主目录之外的链接被拒绝）。
+- 变异：19 项全部被拦下，逐项检查了失败原因。初次运行中有 1 项（`config check` 摘要的开关不读声明的设置）因为指定的测试文件不对而未拦下，改指向 `tests/cli/test_check.py` 中检查摘要开关的测试后拦下。另外，第一版加在 `_validate` 中的 `unserved.clear()` 在严格加载下永远不起作用（有未知字段时一定拒绝），无法测试，已删除。
+
+**其他验证（本地，都在合并 `settings()` 之后）。**
+- 整个工作区的离线测试（仓库根目录的 `pytest`，与 Quality 相同）：1960 项通过（14 分 25 秒），即 a0e00fe5 的 1954 项加本轮新增的 6 项；测试前后 `git status --porcelain --ignored` 完全相同，checkout 中没有 `__pycache__`。合并之前开始的一次全量运行（结果会作废）在 22% 时停止，它的文件已删除。
+- 静态检查：ruff check、ruff format（1012 个文件）、`uv lock --check`、check_workspace、`version.py check`、协议导出检查（afce8a96277378a4）、`git diff --check`、App 的 `pnpm protocol --check` 都通过；check_docs：108 个文档，0 个问题。
+- App：`pnpm protocol` 重新生成 `generated.ts`，typecheck、lint 通过；`ALPHAAVATAR_RECORD_FIXTURES=1 pnpm test:integration` 重新录制真实 Host 的答复，87 项通过、1 项失败（§19.1 已报告的那一项）；之后 `pnpm test` 1514 项通过。
+- 文档站从克隆构建：站点测试 76 项通过，858 个地址；Host 指南、Roadmap、插件指南和 MCP 页的新内容在中英页面中都已生成；alphaavatar-docs 的受跟踪文件没有改动；克隆已删除。
+
+**真实安装包验证**（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据）。
+- 构建：`0.6.9-a0e00fe5016a-dirty.20261226105304`，由最终工作区构建；构建前后 checkout 不变（导出留下的 `avatar-app/dist/` 已删除）。
+- 场景：用新安装程序安装，`config init reference`，关掉人脸识别后 `alphaavatar setup reference`（这时 MCP 没有服务器，setup 不装 MCP）。之后手工加上：一个 MCP 服务器（`url` 带查询参数、`transport: sse`、`instruction`，请求头 `Authorization: Bearer ${oc.env:GITHUB_PAT}` 和 `X-Region`，`GITHUB_PAT` 只在 Host 工作目录的 .env 中）；`beta.yaml` 链接到 `reference.yaml`，`gamma.yaml` 链接到 `beta.yaml`；`delta` 的 voice profile 是指向 reference 的 voice profile 的文件链接。`host start`，经本机 socket 请求；停下后再 `alphaavatar setup reference`（这次装上 MCP），再启动并请求。
+- 结果：
+  - MCP 未安装时：表单 200；`unavailable` 为 `tools.mcp.plugin`，实现 `default`，包 `alpha-avatar-plugins-mcp`，`installs` 为真；MCP 的 `init_config` 标为不可用；服务器按不分类型的方式显示，文字全部遮蔽。
+  - 装上 MCP 之后：`unavailable` 为空；服务器按类型显示：`url` 为 `https://mcp.invalid/docs`（查询参数去掉）、`transport` 为 `sse`、`instruction` 为写下的值，两个请求头都是 `[redacted]`；`settings` 中有 `servers` 的声明和每项的 schema；`GITHUB_PAT` 列在需求中，`purpose` 为 `tools.mcp.servers.docs.headers.Authorization`，来源 `env_file`，没有存储。
+  - 共用：reference 的 bundle 文件读取者为 beta、gamma、reference，`link` 为空；beta 的为同一组读取者，`link` 指向 `bundles/reference`、经它读取的是 beta 和 gamma；gamma 的 `link` 只有 gamma；delta 的 profile 链接指向 `profiles/reference/plugins/foundation/voice`，经它读取的只有 delta，voice profile 的读取者为 beta、delta、gamma、reference。
+  - 各文件修订与 `GET /api/configs` 一致（13 个文件）；任何答复和 Host 日志中都没有凭据值；读取前后配置文件的内容和每个链接的目标都相同。
+- 沙箱和安装包用完即删。
+
+**证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-26-setup-unit-a-review2/`（README 逐项说明）。另按用户要求查看了 `~/alphaavatar-candidates`（v0.6.8 开发候选包留下的验收记录，安装包早已删除，只剩 `.sha256`、`install.sh` 和 `acceptance/`，旧日志 2026-11-23 把它写作证据位置），判断已无用并删除；`~/alphaavatar-ci` 不存在。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B。用户推送后，按那个提交的 SHA 核对 CI，与 a0e00fe5 的结果分开记录。

@@ -39,8 +39,8 @@ class PersonaPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__(__name__, __version__, __package__, logger)
 
-    def settings(self, init_config: dict[str, Any]) -> DefaultPersonaConfig:
-        return DefaultPersonaConfig.model_validate(init_config)
+    def settings(self) -> dict[str, Any]:
+        return {"init_config": DefaultPersonaConfig}
 
     def inference_runners(self, config: AvatarConfig) -> tuple[type[InferenceRunner], ...]:
         return configure_inference_runners(config)
@@ -52,7 +52,7 @@ class PersonaPlugin(AvatarModulePlugin):
         init_config: dict[str, Any] | None = None,
         vdb_config: VectorStoreConfig,
     ) -> PersonaBase:
-        config = self.settings(init_config or {})
+        config = self.read("init_config", init_config or {})
         store = PersonaStore(
             runtime=runtime, inference_method=get_vdb_runner(vdb_config).INFERENCE_METHOD
         )

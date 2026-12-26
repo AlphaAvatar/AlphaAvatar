@@ -115,21 +115,21 @@ async def test_a_file_saved_as_the_form_is_read_refuses_the_form(paths, monkeypa
 
 
 # Where a credential is held: only in the .env file, only stored, or set empty in the Host's
-# environment, which counts as unset, with the .env file's value.
+# environment, which counts as unset, with the .env file's value; and where a start reads it.
 HELD = {
-    "env-file": {"env_file": "gh-file"},
-    "stored": {"stored": "gh-stored"},
-    "empty-in-the-environment": {"environment": "", "env_file": "gh-file"},
+    "env-file": ({"env_file": "gh-file"}, "env_file"),
+    "stored": ({"stored": "gh-stored"}, "stored"),
+    "empty-in-the-environment": ({"environment": "", "env_file": "gh-file"}, "env_file"),
 }
 
 
-@pytest.mark.parametrize("held", list(HELD.values()), ids=list(HELD))
+@pytest.mark.parametrize(("held", "source"), list(HELD.values()), ids=list(HELD))
 async def test_a_form_reads_the_credentials_its_bundle_names_as_start_reads_them(
-    paths, tmp_path, held
+    paths, tmp_path, held, source
 ):
     """A credential an MCP server's header interpolates, held where start reads it but not in
-    the Host's environment: the form loads too; its value is nowhere in the form, and every
-    file is as it was."""
+    the Host's environment: the form loads too, and needs it, for that header, where a start
+    reads it; its value is nowhere in the form, and every file is as it was."""
     tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml"
     server = "    docs:\n      url: https://mcp.invalid/\n      headers:\n"
     _edited(
@@ -151,6 +151,11 @@ async def test_a_form_reads_the_credentials_its_bundle_names_as_start_reads_them
     form = await _setup(paths, environ).form(OWNER, "alpha")
     SetupForm.model_validate(form)
     assert list(form["values"]["tools"]["mcp"]["servers"]) == ["docs"]
+    needs = {need["name"]: need for need in form["needs"]}
+    assert (needs["GITHUB_PAT"]["source"], needs["GITHUB_PAT"]["purpose"]) == (
+        source,
+        "tools.mcp.servers.docs.headers.Authorization",
+    )
     assert not any(value and value in json.dumps(form) for value in held.values())
     assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
 
@@ -185,7 +190,9 @@ async def test_a_bundle_linked_outside_the_home_is_refused_one_inside_is_read(
         assert refused.value.code == "invalid_name"
         return
     form = await _setup(paths).form(OWNER, "linked")
-    assert {file["name"]: file["bundles"] for file in form["files"]}["bundles/linked"] == ["linked"]
+    shared = {file["name"]: file for file in form["files"]}["bundles/linked"]
+    assert shared["bundles"] == ["alpha", "linked"]
+    assert shared["link"] == {"target": "bundles/alpha", "bundles": ["linked"]}
 
 
 @pytest.mark.parametrize(
@@ -195,3 +202,94 @@ async def test_a_form_of_no_bundle_is_refused_by_its_name(paths, name, code):
     with pytest.raises(ManagementError) as refused:
         await _setup(paths).form(OWNER, name)
     assert refused.value.code == code
+
+
+async def test_a_bundle_selecting_an_implementation_not_installed_is_read_not_refused(paths):
+    """Edited by hand to select an implementation no installed package serves: read, never a
+    failure of the Host's, that selection named; every file as it was."""
+    voice = paths.configs.profiles_dir / "alpha/plugins/foundation/voice.yaml"
+    _edited(voice, "  plugin: silero\n", "  plugin: nowhere\n")
+    before = {path: path.read_bytes() for path in paths.root.rglob("*") if path.is_file()}
+
+    form = await _setup(paths).form(OWNER, "alpha")
+    SetupForm.model_validate(form)
+    (unserved,) = form["unavailable"]
+    assert (unserved["location"], unserved["implementation"], unserved["missing"]) == (
+        "voice.vad.plugin",
+        "nowhere",
+        True,
+    )
+    own = {tuple(found["path"]): found for found in form["settings"]}
+    assert own[("voice", "vad", "init_config")]["available"] is False
+    assert {path: path.read_bytes() for path in paths.root.rglob("*") if path.is_file()} == before
+
+
+def _state(root: Path) -> dict[str, object]:
+    """Each file under ``root`` and each link: what a link names, a file's bytes."""
+    return {
+        str(path.relative_to(root)): os.readlink(path) if path.is_symlink() else path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_symlink() or path.is_file()
+    }
+
+
+async def test_a_file_shared_through_links_names_who_a_change_and_who_a_save_by_each_name_reach(
+    paths,
+):
+    """beta's bundle file is a link to alpha's, gamma's a link to beta's; delta's voice profile
+    a link to alpha's. Every bundle reading a file is named with it, whatever name each gives
+    it; a name that is itself a link says what it leads to and who reads through it: a save by
+    it replaces the link, so it reaches those alone, while changing the file it leads to
+    reaches every reader. Reading changes nothing."""
+    bundles, profiles = paths.configs.bundles_dir, paths.configs.profiles_dir
+    (bundles / "beta.yaml").symlink_to("alpha.yaml")
+    (bundles / "gamma.yaml").symlink_to("beta.yaml")
+    voice = "plugins/foundation/voice"
+    (profiles / f"delta/{voice}.yaml").parent.mkdir(parents=True)
+    (profiles / f"delta/{voice}.yaml").symlink_to(profiles / f"alpha/{voice}.yaml")
+    delta = f"avatar: {{id: delta}}\nprofiles: {{voice: delta/{voice}}}\n"
+    (bundles / "delta.yaml").write_text(delta)
+    before = _state(paths.root)
+
+    setup = _setup(paths)
+    shared = {}
+    for name in ("alpha", "beta", "gamma", "delta"):
+        form = await setup.form(OWNER, name)
+        shared[name] = {file["name"]: file for file in form["files"]}
+    readers = ["alpha", "beta", "gamma"]
+    alpha = shared["alpha"]["bundles/alpha"]
+    assert alpha["bundles"] == readers
+    assert alpha["link"] is None
+    assert shared["alpha"][f"profiles/alpha/{voice}"]["bundles"] == [
+        "alpha",
+        "beta",
+        "delta",
+        "gamma",
+    ]
+    assert shared["beta"]["bundles/beta"]["bundles"] == readers
+    assert shared["beta"]["bundles/beta"]["link"] == {
+        "target": "bundles/alpha",
+        "bundles": ["beta", "gamma"],
+    }
+    assert shared["gamma"]["bundles/gamma"]["link"] == {
+        "target": "bundles/alpha",
+        "bundles": ["gamma"],
+    }
+    profile = shared["delta"][f"profiles/delta/{voice}"]
+    assert profile["bundles"] == ["alpha", "beta", "delta", "gamma"]
+    assert profile["link"] == {"target": f"profiles/alpha/{voice}", "bundles": ["delta"]}
+    assert _state(paths.root) == before
+
+    # A change of the file alpha names reaches every reader of it, as its form says.
+    text = (bundles / "alpha.yaml").read_text()
+    files.write_config(
+        paths, "bundles", "alpha", f"{text}# Changed\n", files.revision(text.encode())
+    )
+    assert all((bundles / f"{name}.yaml").read_text().endswith("# Changed\n") for name in readers)
+
+    # A save by beta's name replaces the link: it reaches beta and gamma, never alpha.
+    changed = (bundles / "alpha.yaml").read_bytes()
+    files.write_config(paths, "bundles", "beta", f"{text}# Beta's\n", files.revision(changed))
+    assert not (bundles / "beta.yaml").is_symlink()
+    assert (bundles / "alpha.yaml").read_bytes() == changed
+    assert (bundles / "gamma.yaml").read_text().endswith("# Beta's\n")

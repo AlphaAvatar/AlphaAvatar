@@ -1,11 +1,11 @@
 {
   "method": "GET",
-  "path": "/api/pairing/requests/XzX6-_TAI--vGUB11rfFRg",
+  "path": "/api/pairing/requests/TeBRcrVRXTmIzhAEPG-3wg",
   "status": 200,
   "body": {
-    "id": "XzX6-_TAI--vGUB11rfFRg",
+    "id": "TeBRcrVRXTmIzhAEPG-3wg",
     "state": "pending",
-    "comparison_code": "377043",
+    "comparison_code": "533330",
     "device_id": null
   }
 }

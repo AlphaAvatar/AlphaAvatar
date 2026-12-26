@@ -23,19 +23,17 @@ if TYPE_CHECKING:
     from alphaavatar.agents.avatar.loop import Loop
     from alphaavatar.agents.runtime import AvatarRuntime
 
-    from .config import RealtimeLoopConfig
-
 
 class RealtimeLoopPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__("Realtime interaction loop", __version__, __name__)
 
-    def settings(self, init_config: Any) -> RealtimeLoopConfig:
+    def settings(self) -> dict[str, Any]:
         from .config import RealtimeLoopConfig
 
-        return RealtimeLoopConfig.model_validate(init_config)
+        return {"init_config": RealtimeLoopConfig}
 
     def get_plugin(self, *, runtime: AvatarRuntime, init_config: Any) -> Loop:
         from .loop import AvatarLoop
 
-        return AvatarLoop(self.settings(init_config), runtime=runtime)
+        return AvatarLoop(self.read("init_config", init_config), runtime=runtime)

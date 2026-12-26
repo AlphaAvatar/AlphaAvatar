@@ -39,15 +39,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
     from pydantic import BaseModel
 
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
+    from alphaavatar.agents.runtime.plugin import CredentialNeed, UnavailablePlugins
     from alphaavatar.host.configs import ConfigSource
     from alphaavatar.host.configs.application_config import ApplicationConfig
     from alphaavatar.host.configs.host_config import HostConfig
+    from alphaavatar.host.workspace import ApplicationPaths
 
 
 def _task(path: tuple[str, ...], task: ProviderTaskConfig) -> dict[str, Any]:
@@ -92,25 +94,27 @@ def _tasks_in(value: Any, path: tuple[str, ...]) -> list[tuple[tuple[str, ...], 
     return [found for key, item in items for found in _tasks_in(item, (*path, str(key)))]
 
 
-def _own(config: AvatarConfig) -> list[tuple[str, tuple[str, ...], BaseModel, str]]:
-    """Each selected part's own settings, as its installed implementation reads them: the
-    setting selecting it, the keys of its ``init_config``, the settings and the implementation.
-    A part whose implementation has none, or is not installed, has none here."""
+def _own(config: AvatarConfig) -> list[tuple[str, tuple[str, ...], Any, str, Any]]:
+    """Each setting a selected part's installed implementation reads itself (``settings``), as
+    it reads it: the setting selecting the part, the keys leading to it, its value as validated,
+    the implementation and the type it is read as. A part whose implementation reads none, or
+    is not installed, has none here."""
     from alphaavatar.agents.runtime.plugin import resolve_plugins
 
-    found = []
+    selection = resolve_plugins(config)
     selected = config.plugin_factories()
-    for location, plugin in resolve_plugins(config).plugins.items():
+    found = []
+    for location, plugin in selection.plugins.items():
         if location not in selected:
             continue  # A provider backend a task names, not a part.
-        section = config.section(location)
-        if (settings := plugin.factory.settings(getattr(section, "init_config", {}))) is not None:
-            keys = (*location.split(".")[:-1], "init_config")
-            found.append((location, keys, settings, section.plugin))
+        where = tuple(location.split(".")[:-1])
+        for key, kind in plugin.factory.settings().items():
+            keys = (*where, key)
+            found.append((location, keys, selection.settings[keys], plugin.name, kind))
     return found
 
 
-def _hosted(config: HostConfig) -> list[tuple[str, tuple[str, ...], BaseModel, str]]:
+def _hosted(config: HostConfig) -> list[tuple[str, tuple[str, ...], Any, str, Any]]:
     """The Host's selected parts' own settings, as ``_own`` has the Avatar's: each section
     selecting a session backend, its settings as that backend's installed package reads them
     (``session_settings``), by the keys of its ``init_config`` in a bundle."""
@@ -125,8 +129,9 @@ def _hosted(config: HostConfig) -> list[tuple[str, tuple[str, ...], BaseModel, s
         for key in keys[1:]:
             section = getattr(section, key)
         if isinstance(section, SessionConfig):
-            settings = session_settings(section.backend).model_validate(section.init_config)
-            found.append((location, (*keys, "init_config"), settings, section.backend))
+            kind = session_settings(section.backend)
+            settings = kind.model_validate(section.init_config)
+            found.append((location, (*keys, "init_config"), settings, section.backend, kind))
     return found
 
 
@@ -145,7 +150,9 @@ def _marked(config: AvatarConfig) -> Iterator[tuple[tuple[str, ...], BaseModel, 
         if isinstance(section := getattr(config, name), BaseModel):
             roots.append(((name,), section, None))
     roots += [
-        (keys, settings, implementation) for _, keys, settings, implementation in _own(config)
+        (keys, settings, implementation)
+        for _, keys, settings, implementation, _ in _own(config)
+        if isinstance(settings, BaseModel)
     ]
 
     if problems := [p for at, root, _ in roots for p in check_marks(type(root), ".".join(at))]:
@@ -234,8 +241,12 @@ def _uses(config: AvatarConfig, path: tuple[str, ...], owner: BaseModel) -> dict
     runners on this machine that its being off leaves out of the plan."""
     from alphaavatar.agents.avatar.provider.enums import ProviderKind
     from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.agents.runtime.inference import plan_inference_runners
-    from alphaavatar.agents.runtime.plugin import AvatarModule, PluginError, resolve_plugin
+    from alphaavatar.agents.runtime.plugin import (
+        AvatarModule,
+        PluginError,
+        resolve_plugin,
+        resolve_plugins,
+    )
 
     models, credentials = [], {}
     for key, task in _tasks_in(owner, path[:-1]):
@@ -255,7 +266,7 @@ def _uses(config: AvatarConfig, path: tuple[str, ...], owner: BaseModel) -> dict
         node = node.setdefault(key, {})  # An implementation's settings may be left out.
     node[path[-1]] = False
     off = AvatarConfig.model_validate(document)
-    local = sorted(set(plan_inference_runners(config)) - set(plan_inference_runners(off)))
+    local = sorted(set(resolve_plugins(config).runners) - set(resolve_plugins(off).runners))
     return {
         "models": models,
         "credentials": [{"name": n, "required": r} for n, r in credentials.items()],
@@ -293,12 +304,15 @@ def requires(config: AvatarConfig) -> list[dict[str, str]]:
     ]
 
 
-def needs(config: ApplicationConfig) -> list[dict[str, Any]]:
+def needs(config: ApplicationConfig, named: Sequence[CredentialNeed] = ()) -> list[dict[str, Any]]:
+    """The credentials the parts read (``configuration_needs``), with those the settings name,
+    ``named`` (``setting_credentials``): each variable once."""
+    from alphaavatar.agents.runtime.plugin import merged_needs
     from alphaavatar.host.configs.credentials.needs import configuration_needs
 
     return [
         {"name": n.name, "purpose": n.purpose, "secret": n.secret, "required": n.required}
-        for n in configuration_needs(config)
+        for n in merged_needs([*configuration_needs(config), *named])
     ]
 
 
@@ -310,30 +324,55 @@ def _at(view: dict[str, Any], location: str) -> Any:
     return node
 
 
-def form(config: ApplicationConfig, source: ConfigSource, files: dict[Path, bytes]) -> dict:
+def _file(paths: ApplicationPaths, name: str) -> Path:
+    """The file a configuration's name in its home (``bundles/<name>``, ``profiles/<name>``)
+    names, as named: links on the way kept."""
+    from alphaavatar.host.configs.files.names import bundle_path, profile_path
+
+    kind, _, rest = name.partition("/")
+    return bundle_path(paths, rest) if kind == "bundles" else profile_path(paths, rest)
+
+
+def form(
+    config: ApplicationConfig,
+    source: ConfigSource,
+    files: dict[Path, bytes],
+    unserved: Sequence[UnavailablePlugins] = (),
+    named: Sequence[CredentialNeed] = (),
+) -> dict:
     """An existing bundle as a form shows it, loaded from ``source`` (its load read ``files``):
-    where each section is written, and the bundles reading each file, whatever name each gives
-    a profile they share, besides those whose references cannot be read; what each part
-    selects, offered or not, among what this Host offers; the configuration as loaded,
-    credentials masked, each selected part's own settings as its implementation reads them, the
-    Host's session backend's among them, with their schemas; each key written, with its line;
-    the capabilities, models and servers as setup asks them, each value as written, one outside
-    the options offered included; the credentials the parts read; and what the selections need
-    installed, with what this environment misses of it."""
+    where each section is written, and who shares each file (``sharing``), besides the bundles
+    whose references cannot be read; what each part selects, offered or not, among what this
+    Host offers, and each selection no installed package serves (``unserved``, as loading kept
+    them: ``unserved_parts``), its settings' schema unavailable; the configuration as loaded,
+    credentials masked, and each setting a selected part's implementation reads itself, by the
+    type it reads it as (``settings``: its ``init_config``, a mapping of entries such as MCP's
+    servers), the Host's session backend's among them, with its schema; each key written, with
+    its line; the capabilities, models and servers as setup asks
+    them, each value as written, one outside the options offered included; the credentials the
+    parts read and the settings name (``named``); and what the selections need installed, with
+    what this environment misses of it."""
+    from pydantic import TypeAdapter
+
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.host.configs import describe_application, layers, resolve_capabilities
-    from alphaavatar.host.configs.diagnosis.capabilities import missing_requirements, offered
+    from alphaavatar.host.configs.diagnosis.capabilities import (
+        missing_requirements,
+        offered,
+        unserved_parts,
+    )
     from alphaavatar.host.configs.host_config import HostConfig
-    from alphaavatar.host.configs.loading.origins import profile_file, referencing, written
+    from alphaavatar.host.configs.loading.origins import references, sharing, written
 
     from .choices import parts
 
     avatar = config.avatar
     own = [*_hosted(config.host), *_own(avatar)]
-    view = describe_application(config, {keys: settings for _, keys, settings, _ in own})
+    view = describe_application(config, {keys: settings for _, keys, settings, _, _ in own})
+    unavailable = [part for error in unserved for part in unserved_parts(error)]
     sections, found = written(source, files)
     unread: list[str] = []
-    naming = referencing(config.paths, unread)
+    read = references(config.paths, unread)
     catalog = offered()  # None outside an installed package: nothing to install from.
     capabilities = resolve_capabilities(config)
     missing = missing_requirements(capabilities)
@@ -352,14 +391,7 @@ def form(config: ApplicationConfig, source: ConfigSource, files: dict[Path, byte
             for section, file in sections.items()
         ],
         "files": [
-            {
-                "name": file,
-                "bundles": list(
-                    naming.get(profile_file(config.paths, file.removeprefix("profiles/")), ())
-                )
-                if file.startswith("profiles/")
-                else [source.bundle],
-            }
+            {"name": file} | sharing(config.paths, _file(config.paths, file), read)
             for file in dict.fromkeys(sections.values())
         ],
         "unread_bundles": unread,
@@ -369,19 +401,33 @@ def form(config: ApplicationConfig, source: ConfigSource, files: dict[Path, byte
             "host": HostConfig.model_json_schema(),
             "avatar": AvatarConfig.model_json_schema(),
         },
+        "unavailable": unavailable,
         "settings": [
             {
                 "path": list(keys),
                 "location": location,
                 "implementation": implementation,
-                "schema": type(settings).model_json_schema(),
+                "available": True,
+                "schema": TypeAdapter(kind).json_schema(),
             }
-            for location, keys, settings, implementation in own
+            for location, keys, _, implementation, kind in own
+        ]
+        + [
+            {
+                "path": [*part["location"].split(".")[:-1], "init_config"],
+                "location": part["location"],
+                "implementation": part["implementation"],
+                "available": False,
+                "schema": None,
+            }
+            for part in unavailable
+            if part["location"] in avatar.plugin_factories()
+            and hasattr(avatar.section(part["location"]), "init_config")
         ],
         "written": found,
         "switches": switches(avatar),
         "models": models(avatar),
-        "needs": needs(config),
+        "needs": needs(config, named),
         "dependencies": [
             {
                 "location": need.location,
@@ -396,7 +442,9 @@ def form(config: ApplicationConfig, source: ConfigSource, files: dict[Path, byte
 def _form(request: dict[str, Any]) -> dict[str, Any]:
     """A form request's answer: the .env file, then the credentials stored for the request's
     home, read as start reads them; the bundle selected in that home as start selects it; then
-    loaded strictly, the credentials it names filled, every file it reads kept."""
+    loaded strictly, the credentials it names filled, every file it reads kept, as start loads
+    it but for a selection no installed package serves, kept rather than refused, and with the
+    credentials its settings name."""
     from alphaavatar.host.configs import load_application, select_bundle
     from alphaavatar.host.configs.credentials.sources import load_environment
     from alphaavatar.host.workspace import ApplicationPaths
@@ -405,7 +453,12 @@ def _form(request: dict[str, Any]) -> dict[str, Any]:
     settings = load_environment(paths=paths)
     source = select_bundle(paths, request["bundle"], settings)
     files: dict[Path, bytes] = {}
-    return form(load_application(source, (), settings, files=files), source, files)
+    unserved: list[UnavailablePlugins] = []
+    named: list[CredentialNeed] = []
+    config = load_application(
+        source, (), settings, files=files, unserved=unserved, credentials=named
+    )
+    return form(config, source, files, unserved, named)
 
 
 def _source(request: dict[str, Any]) -> ConfigSource | None:

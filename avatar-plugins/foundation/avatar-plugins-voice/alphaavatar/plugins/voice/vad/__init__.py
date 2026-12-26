@@ -31,8 +31,8 @@ class SileroVADPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__(__name__, __version__, __package__, logger)  # type: ignore
 
-    def settings(self, init_config: dict[str, Any]) -> SileroVADConfig:
-        return SileroVADConfig.model_validate(init_config)
+    def settings(self) -> dict[str, Any]:
+        return {"init_config": SileroVADConfig}
 
     def inference_runners(self, config):
         return (SileroVADRunner,)
@@ -40,7 +40,7 @@ class SileroVADPlugin(AvatarModulePlugin):
     def get_plugin(
         self, *, init_config: dict[str, Any], inference_executor: InferenceExecutor
     ) -> SileroVAD:
-        settings = self.settings(init_config)
+        settings = self.read("init_config", init_config)
         return SileroVAD(**settings.model_dump(), inference_executor=inference_executor)
 
 

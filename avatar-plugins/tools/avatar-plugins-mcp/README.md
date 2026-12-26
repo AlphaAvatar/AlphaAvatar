@@ -51,7 +51,7 @@ tools:
           Search the configured LiveKit documentation server.
 ```
 
-Server settings are strictly validated. `streamable_http` is the default;
+Server settings are strictly validated as the configuration loads, before anything starts: `config check` and start refuse a server the plugin would refuse at its setting, never showing its value; the plugin takes no `init_config` options. `streamable_http` is the default;
 select `transport: sse` explicitly for an SSE server. There is no automatic
 transport fallback, reconnect-and-replay, or hidden SDK compatibility path.
 Remote servers require HTTPS; loopback HTTP is supported for local development.

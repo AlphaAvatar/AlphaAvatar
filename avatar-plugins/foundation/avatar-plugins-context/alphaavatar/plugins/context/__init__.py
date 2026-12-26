@@ -24,17 +24,15 @@ if TYPE_CHECKING:
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.runtime import AvatarRuntime
 
-    from .config import ContextConfig
-
 
 class ContextPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__("Query context manager", __version__, __name__)
 
-    def settings(self, init_config: Any) -> ContextConfig:
+    def settings(self) -> dict[str, Any]:
         from .config import ContextConfig
 
-        return ContextConfig.model_validate(init_config)
+        return {"init_config": ContextConfig}
 
     def get_plugin(
         self, *, runtime: AvatarRuntime, avatar_config: AvatarConfig, init_config: Any
@@ -42,5 +40,7 @@ class ContextPlugin(AvatarModulePlugin):
         from .manager import AvatarContextManager
 
         return AvatarContextManager(
-            runtime=runtime, avatar_config=avatar_config, config=self.settings(init_config)
+            runtime=runtime,
+            avatar_config=avatar_config,
+            config=self.read("init_config", init_config),
         )

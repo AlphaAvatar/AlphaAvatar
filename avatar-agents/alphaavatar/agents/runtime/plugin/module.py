@@ -15,8 +15,11 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from enum import Enum
+from functools import cache
 from logging import Logger
 from typing import TYPE_CHECKING, Any
+
+from pydantic import TypeAdapter
 
 from .schemas import CredentialNeed, ServedProvider
 
@@ -72,6 +75,12 @@ class AvatarModule(str, Enum):
         return f"alphaavatar.{self.value}"
 
 
+@cache
+def _adapter(kind: Any) -> TypeAdapter[Any]:
+    """What validates a value as ``kind``, made once a process."""
+    return TypeAdapter(kind)
+
+
 def plugin_requirement(name: str, *extras: str) -> str:
     """The distribution that installs plugin ``alphaavatar.plugins.<name>``, as a requirement."""
     return f"alpha-avatar-plugins-{name}" + (f"[{','.join(extras)}]" if extras else "")
@@ -112,10 +121,17 @@ class AvatarModulePlugin(ABC):
 
         return resolve_plugin(module, name).factory.get_plugin(*args, **kwargs)
 
-    def settings(self, init_config: dict[str, Any]) -> BaseModel | None:
-        """Its init_config validated as ``get_plugin`` reads it, before anything starts; None
-        when it takes none or checks its own when created."""
-        return None
+    def settings(self) -> dict[str, Any]:
+        """The settings of its section it reads itself, by their keys in the section, each with
+        the type it reads it as: its own (``init_config``) by their model, a mapping whose
+        entries it reads by ``dict[str, <each entry's model>]``, such as MCP's ``servers``.
+        Loading validates each (``read``), located under its key, before anything starts; none
+        where it reads none."""
+        return {}
+
+    def read(self, key: str, value: Any) -> Any:
+        """``value``, the setting ``key`` of its section, as it reads it (``settings``)."""
+        return _adapter(self.settings()[key]).validate_python(value)
 
     def inference_runners(self, config: AvatarConfig) -> tuple[type[InferenceRunner], ...]:
         """The runners this implementation uses under ``config``, planned before any starts."""

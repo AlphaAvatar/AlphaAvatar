@@ -65,12 +65,14 @@ def test_every_written_setting_reads_back_as_its_schema_gives_it(tmp_path: Path)
     for location, plugin in resolve_plugins(config.avatar).plugins.items():
         if location not in config.avatar.selections():
             continue  # A provider backend: its tasks are in the settings of those naming them.
-        if (default := plugin.factory.settings({})) is None:
+        if "init_config" not in plugin.factory.settings():
             continue
 
+        default = plugin.factory.read("init_config", {})
         own = getattr(config.avatar.section(location), "init_config", None)
-        assert own, location  # Written out, for a person to see and edit.
-        assert plugin.factory.settings(own) == default, location
+        # Written out, for a person to see and edit, where it holds any setting.
+        assert own or not type(default).model_fields, location
+        assert plugin.factory.read("init_config", own) == default, location
 
     host = config.host.model_dump(mode="json")
     rtc = host["rtc"].pop("init_config")

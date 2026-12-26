@@ -31,6 +31,11 @@ class MCPRemotePlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__("MCP", __version__, __name__)
 
+    def settings(self) -> dict[str, Any]:
+        from .config import MCPServerConfig, MCPSettings
+
+        return {"init_config": MCPSettings, "servers": dict[str, MCPServerConfig]}
+
     def inference_runners(self, config: AvatarConfig) -> tuple[type[InferenceRunner], ...]:
         from .inference import configure_inference_runners
 
@@ -46,9 +51,6 @@ class MCPRemotePlugin(AvatarModulePlugin):
     ) -> ToolBase:
         from .inference import get_vdb_runner
         from .service import MCPToolService
-
-        if init_config:
-            raise ValueError("The default MCP tool has no init_config options")
 
         return MCPToolService(
             runtime=runtime,

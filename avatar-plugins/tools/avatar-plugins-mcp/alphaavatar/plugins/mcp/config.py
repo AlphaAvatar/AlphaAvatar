@@ -18,14 +18,23 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from alphaavatar.agents.configs.setup_marks import SECRET
+
 DEFAULT_TIMEOUT = 60.0
+
+
+class MCPSettings(BaseModel):
+    """The MCP tool's own settings (``init_config``): it takes none."""
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class MCPServerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, hide_input_in_errors=True)
 
     url: str = Field(min_length=1, repr=False)
-    headers: dict[str, str] | None = Field(default=None, repr=False)
+    # Whatever each is called, a header may carry a credential: shown masked.
+    headers: dict[str, str] | None = Field(default=None, repr=False, json_schema_extra=SECRET)
     instruction: str | None = None
     transport: Literal["streamable_http", "sse"] = "streamable_http"
     client_session_timeout_seconds: float = Field(default=DEFAULT_TIMEOUT, strict=True, gt=0)

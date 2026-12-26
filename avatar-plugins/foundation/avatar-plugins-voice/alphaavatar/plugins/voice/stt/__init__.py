@@ -41,14 +41,14 @@ class OpenAIRealtimeSTTPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__(__name__, __version__, __package__, logger)
 
-    def settings(self, init_config: dict[str, Any]) -> OpenAIRealtimeSTTConfig:
-        return OpenAIRealtimeSTTConfig.model_validate(init_config)
+    def settings(self) -> dict[str, Any]:
+        return {"init_config": OpenAIRealtimeSTTConfig}
 
     def credentials(self, section: Any) -> tuple[CredentialNeed, ...]:
-        return _credentials(self.settings(section.init_config), OpenAIRealtimeSTT)
+        return _credentials(self.read("init_config", section.init_config), OpenAIRealtimeSTT)
 
     def get_plugin(self, *, init_config: dict[str, Any]) -> OpenAIRealtimeSTT:
-        settings = self.settings(init_config)
+        settings = self.read("init_config", init_config)
         return OpenAIRealtimeSTT(
             model=settings.model,
             language=settings.detected,
@@ -61,14 +61,14 @@ class OpenAISegmentSTTPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__(__name__, __version__, __package__, logger)
 
-    def settings(self, init_config: dict[str, Any]) -> OpenAISegmentSTTConfig:
-        return OpenAISegmentSTTConfig.model_validate(init_config)
+    def settings(self) -> dict[str, Any]:
+        return {"init_config": OpenAISegmentSTTConfig}
 
     def credentials(self, section: Any) -> tuple[CredentialNeed, ...]:
-        return _credentials(self.settings(section.init_config), OpenAISegmentSTT)
+        return _credentials(self.read("init_config", section.init_config), OpenAISegmentSTT)
 
     def get_plugin(self, *, init_config: dict[str, Any]) -> OpenAISegmentSTT:
-        settings = self.settings(init_config)
+        settings = self.read("init_config", init_config)
         return OpenAISegmentSTT(
             model=settings.model,
             language=settings.detected,

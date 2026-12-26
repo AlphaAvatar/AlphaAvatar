@@ -25,7 +25,7 @@ from alphaavatar.plugins.voice.tts.config import TTS_INSTRUCTIONS
 
 def refused(factory: object, **settings: object) -> list[tuple[object, ...]]:
     with pytest.raises(ValidationError) as found:
-        factory.settings(settings)
+        factory.read("init_config", settings)
     return [error["loc"] for error in found.value.errors()]
 
 
@@ -33,8 +33,8 @@ def test_openai_speech_reads_instructions_unless_its_model_reads_none() -> None:
     """Left out, the instructions are its default where the model reads them and none where it
     reads none (tts-1, tts-1-hd); given to such a model, they are refused."""
     openai = OpenAITTSPlugin()
-    assert openai.settings({}).instructions == TTS_INSTRUCTIONS
-    reading_none = openai.settings({"model": "tts-1"})
+    assert openai.read("init_config", {}).instructions == TTS_INSTRUCTIONS
+    reading_none = openai.read("init_config", {"model": "tts-1"})
     assert (reading_none.instructions, reading_none.speed) == (None, 1.15)
     assert refused(openai, model="tts-1-hd", instructions="Warmly.") == [()]
     assert refused(openai, speaker=" ") == [("speaker",)]
@@ -42,9 +42,9 @@ def test_openai_speech_reads_instructions_unless_its_model_reads_none() -> None:
 
 def test_voice_ai_takes_a_voice_id_and_no_speed_nor_instructions() -> None:
     voiceai = VoiceAITTSPlugin()
-    settings = voiceai.settings({"voice_id": "a931a6af-fb01-42f0-a8c0-bd14bc302bb1"})
+    settings = voiceai.read("init_config", {"voice_id": "a931a6af-fb01-42f0-a8c0-bd14bc302bb1"})
     assert (settings.model, settings.language) == ("voiceai-tts-v1-latest", "en")
-    assert voiceai.settings({}).voice_id is None  # Its default voice.
+    assert voiceai.read("init_config", {}).voice_id is None  # Its default voice.
     assert refused(voiceai, speed=1.2) == [("speed",)]
     assert refused(voiceai, instructions="Warmly.") == [("instructions",)]
     assert refused(voiceai, speaker="ash") == [("speaker",)]

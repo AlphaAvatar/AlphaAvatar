@@ -2079,7 +2079,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "cfb2185c5b126d7a",
+  "protocol": "afce8a96277378a4",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -3191,6 +3191,32 @@
       ],
       "type": "string"
     },
+    "FileLink": {
+      "additionalProperties": false,
+      "properties": {
+        "bundles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "target",
+        "bundles"
+      ],
+      "type": "object"
+    },
     "FirstAuthorization": {
       "enum": [
         "open",
@@ -3207,6 +3233,16 @@
           },
           "type": "array"
         },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/FileLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "name": {
           "type": "string"
         },
@@ -3217,7 +3253,8 @@
       "required": [
         "name",
         "revision",
-        "bundles"
+        "bundles",
+        "link"
       ],
       "type": "object"
     },
@@ -4615,6 +4652,9 @@
     "PartSettings": {
       "additionalProperties": false,
       "properties": {
+        "available": {
+          "type": "boolean"
+        },
         "implementation": {
           "type": "string"
         },
@@ -4628,14 +4668,22 @@
           "type": "array"
         },
         "schema": {
-          "additionalProperties": true,
-          "type": "object"
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "path",
         "location",
         "implementation",
+        "available",
         "schema"
       ],
       "type": "object"
@@ -5485,6 +5533,12 @@
           },
           "type": "array"
         },
+        "unavailable": {
+          "items": {
+            "$ref": "#/schemas/UnservedPart"
+          },
+          "type": "array"
+        },
         "unread_bundles": {
           "items": {
             "type": "string"
@@ -5509,6 +5563,7 @@
         "files",
         "unread_bundles",
         "parts",
+        "unavailable",
         "values",
         "schemas",
         "settings",
@@ -5903,6 +5958,49 @@
         "title",
         "server",
         "models"
+      ],
+      "type": "object"
+    },
+    "UnservedPart": {
+      "additionalProperties": false,
+      "properties": {
+        "implementation": {
+          "type": "string"
+        },
+        "installs": {
+          "type": "boolean"
+        },
+        "location": {
+          "type": "string"
+        },
+        "missing": {
+          "type": "boolean"
+        },
+        "module": {
+          "type": "string"
+        },
+        "package": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problem": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "location",
+        "module",
+        "implementation",
+        "problem",
+        "missing",
+        "package",
+        "installs"
       ],
       "type": "object"
     },

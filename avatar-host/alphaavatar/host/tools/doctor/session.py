@@ -88,11 +88,13 @@ def budget(initialize: float | None = None, turns: int = 3, runners: int = 1) ->
 
 
 def _asked(settings: Any) -> list[str]:
-    """The values an implementation's schema marks for setup to ask, as its settings have
-    them; none where it has no settings."""
+    """The values a schema marks for setup to ask, as settings an implementation reads have
+    them; none where they are no model."""
+    from pydantic import BaseModel
+
     from alphaavatar.agents.configs.setup_marks import mark
 
-    if settings is None:
+    if not isinstance(settings, BaseModel):
         return []
     return [
         str(getattr(settings, name))
@@ -121,7 +123,9 @@ def configured(config: ApplicationConfig) -> str:
         if (location := sections.get(module)) is not None:
             path = location.rpartition(".")[0]
             name = path.rpartition(".")[2]  # As its section is named: stt, tts.
-            asked = _asked(selection.settings.get(path))
+            where = tuple(path.split("."))
+            own = (value for keys, value in selection.settings.items() if keys[:-1] == where)
+            asked = [found for value in own for found in _asked(value)]
             parts.append(" ".join((name, factories[location][1], *asked)))
     vision = avatar.vision
     on = vision.enabled and vision.input_mode.value != "text"

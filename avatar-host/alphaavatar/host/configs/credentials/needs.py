@@ -197,6 +197,43 @@ def interpolated_credentials(data: Mapping[str, Any]) -> set[str]:
     return {name for _, value in credential_texts(data) for name, *_ in env_calls(value)}
 
 
+def _texts(value: Any, keys: tuple[str, ...]) -> Iterator[tuple[tuple[str, ...], str]]:
+    """Each text ``value`` holds, by the keys leading to it."""
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            yield from _texts(item, (*keys, str(key)))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _texts(item, (*keys, str(index)))
+    elif isinstance(value, str):
+        yield keys, value
+
+
+def setting_credentials(written: Mapping[str, Any]) -> tuple[CredentialNeed, ...]:
+    """The credentials a composed configuration, as written, reads in the settings its schemas
+    mark as reading them (``credentials``), where the part holding each is selected: each
+    ``${oc.env:NAME}`` of a text under a key the mark names, needed unless it gives a default,
+    and each ``<NAME>`` placeholder anywhere in them, needed; each for the setting holding it,
+    by its location (``tools.mcp.servers.docs.headers.Authorization``). Each variable once
+    (``merged_needs``)."""
+    from alphaavatar.agents.runtime.plugin import CredentialNeed, merged_needs
+    from alphaavatar.agents.utils.env_utils import ENV_PATTERN
+
+    needs = [
+        CredentialNeed(name, ".".join(keys), required=top and not default)
+        for keys, text in credential_texts(written)
+        if selected(written, keys)
+        for name, _, default, top in env_calls(text)
+    ]
+    for location, _ in _credential_settings():
+        if selected(written, location):
+            for keys, text in _texts(_held(written, location), location):
+                needs += [
+                    CredentialNeed(name, ".".join(keys)) for name in ENV_PATTERN.findall(text)
+                ]
+    return merged_needs(needs)
+
+
 def configured_credentials(data: Mapping[str, Any]) -> set[str]:
     """The variables a composed, interpolated configuration reads credentials from by name:
     each ``api_key_env`` it holds, wherever, and the ``<NAME>`` placeholders of the settings its

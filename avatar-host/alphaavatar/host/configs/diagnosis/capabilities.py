@@ -26,7 +26,7 @@ session starts.
 from __future__ import annotations
 
 from importlib import metadata
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from alphaavatar.host.service.sessions.factory import GROUP as SESSION_GROUP
 from alphaavatar.host.version import DISTRIBUTION as HOST
@@ -164,6 +164,39 @@ def unavailable(
         "Selected plugins are not available; install them, or change the settings that select them",
         tuple(items),
     )
+
+
+def unserved_parts(error: UnavailablePlugins) -> list[dict[str, Any]]:
+    """Each selection no installed package serves, as a form reads it: the setting selecting
+    it, its capability type and implementation, what is wrong (``problem``), whether no
+    installed package declares it (``missing``) or the one declaring it does not load, the
+    package that would serve it (the catalog's for one missing, else the declaring one with its
+    requirements unmet; None where neither is known), and whether this Host's setup installs
+    that package (``installs``): what recovers it here, short of choosing another."""
+    from packaging.requirements import Requirement
+
+    setup, installs = offered(), catalog_requirements()
+    found = []
+    for location, problem in error.problems.items():
+        module, name = error.selection.selected[location]
+        package = None
+        if problem.missing:
+            package = (setup or {}).get(module.value, {}).get(name)
+        elif problem.distribution is not None:
+            requirement = with_extra(problem.distribution, name)
+            package = requirement if unmet(Requirement(requirement), set()) else None
+        found.append(
+            {
+                "location": location,
+                "module": module.value,
+                "implementation": name,
+                "problem": str(problem),
+                "missing": problem.missing,
+                "package": package,
+                "installs": package is not None and package in installs,
+            }
+        )
+    return found
 
 
 def resolve_capabilities(config: ApplicationConfig) -> Capabilities:

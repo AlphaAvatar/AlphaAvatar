@@ -21,7 +21,6 @@ from pathlib import Path
 SECRETS = {
     "MCP_DOCS_TOKEN": "tok-fictional-0042",
     "vdb": "vdb-fictional-0042",
-    "url": "pw-fictional-0042",
     "query": "q-fictional-0042",
     "OPENAI_API_KEY": "sk-openai-fictional-0042",
 }
@@ -38,7 +37,7 @@ CONFIG = {
         "mcp": {
             "servers": {
                 "docs": {
-                    "url": f"https://user:{SECRETS['url']}@mcp.invalid/x?key={SECRETS['query']}",
+                    "url": f"https://mcp.invalid/x?key={SECRETS['query']}",
                     "headers": {"Authorization": "Bearer <MCP_DOCS_TOKEN>"},
                 }
             }

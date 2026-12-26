@@ -58,8 +58,8 @@ class RouterPlugin(AvatarModulePlugin):
     def __init__(self) -> None:
         super().__init__(__name__, __version__, __package__, logger)
 
-    def settings(self, init_config: dict[str, Any]) -> RouterConfig:
-        return RouterConfig.model_validate(init_config)
+    def settings(self) -> dict[str, Any]:
+        return {"init_config": RouterConfig}
 
     def inference_runners(self, config: AvatarConfig) -> tuple[type[InferenceRunner], ...]:
         from .inference import configure_inference_runners
@@ -69,7 +69,7 @@ class RouterPlugin(AvatarModulePlugin):
     def get_plugin(
         self, *, runtime: AvatarRuntime, init_config: dict[str, Any] | None = None
     ) -> InteractionRouterRuntime:
-        config = self.settings(init_config or {})
+        config = self.read("init_config", init_config or {})
         voice = runtime.foundation.voice
         processors: list[RouterProcessorBase] = []
 

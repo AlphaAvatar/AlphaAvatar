@@ -43,7 +43,7 @@ tools:
           Search the configured LiveKit documentation server.
 ```
 
-服务器设置经过严格校验。`streamable_http` 是默认值；SSE 服务器需显式选择 `transport: sse`。没有自动的传输回退、重连后重放，也没有隐藏的 SDK 兼容路径。远程服务器要求 HTTPS；本地开发支持本机回环 HTTP。URL 中嵌入的凭据和片段（fragment）会被拒绝。服务器和返回的工具内容仍是因部署而异的外部服务。
+服务器设置在加载配置时、任何内容启动之前就经过严格校验：插件不接受的服务器，`config check` 和 start 会在它的设置处拒绝，不显示其值；插件不接受任何 `init_config` 选项。`streamable_http` 是默认值；SSE 服务器需显式选择 `transport: sse`。没有自动的传输回退、重连后重放，也没有隐藏的 SDK 兼容路径。远程服务器要求 HTTPS；本地开发支持本机回环 HTTP。URL 中嵌入的凭据和片段（fragment）会被拒绝。服务器和返回的工具内容仍是因部署而异的外部服务。
 
 凭据可以使用现有的环境变量占位符机制，例如：
 

@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "cfb2185c5b126d7a";
+export const PROTOCOL = "afce8a96277378a4";
 export const SEMANTIC_REVISION = 10;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -334,11 +334,18 @@ export type FactState = z.infer<typeof factStateSchema>;
 export const familySchema = z.enum(["ipv4", "ipv6"]);
 export type Family = z.infer<typeof familySchema>;
 
+export const fileLinkSchema = z.strictObject({
+  bundles: z.array(z.string()),
+  target: z.string().nullable(),
+});
+export type FileLink = z.infer<typeof fileLinkSchema>;
+
 export const firstAuthorizationSchema = z.enum(["open", "closed"]);
 export type FirstAuthorization = z.infer<typeof firstAuthorizationSchema>;
 
 export const formFileSchema = z.strictObject({
   bundles: z.array(z.string()),
+  link: fileLinkSchema.nullable(),
   name: z.string(),
   revision: z.string(),
 });
@@ -616,10 +623,11 @@ export const pairingViewSchema = z.strictObject({
 export type PairingView = z.infer<typeof pairingViewSchema>;
 
 export const partSettingsSchema = z.strictObject({
+  available: z.boolean(),
   implementation: z.string(),
   location: z.string(),
   path: z.array(z.string()),
-  schema: z.record(z.string(), z.unknown()),
+  schema: z.record(z.string(), z.unknown()).nullable(),
 });
 export type PartSettings = z.infer<typeof partSettingsSchema>;
 
@@ -821,6 +829,17 @@ export const taskModelSchema = z.strictObject({
 });
 export type TaskModel = z.infer<typeof taskModelSchema>;
 
+export const unservedPartSchema = z.strictObject({
+  implementation: z.string(),
+  installs: z.boolean(),
+  location: z.string(),
+  missing: z.boolean(),
+  module: z.string(),
+  package: z.string().nullable(),
+  problem: z.string(),
+});
+export type UnservedPart = z.infer<typeof unservedPartSchema>;
+
 export const writtenKeySchema = z.strictObject({
   expression: z.boolean(),
   line: z.number().int(),
@@ -840,6 +859,7 @@ export const setupFormSchema = z.strictObject({
   sections: z.array(formSectionSchema),
   settings: z.array(partSettingsSchema),
   switches: z.array(setupSwitchSchema),
+  unavailable: z.array(unservedPartSchema),
   unread_bundles: z.array(z.string()),
   values: z.record(z.string(), z.unknown()),
   written: z.array(writtenKeySchema),

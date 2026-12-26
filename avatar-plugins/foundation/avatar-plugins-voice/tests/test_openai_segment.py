@@ -603,7 +603,7 @@ def refused(plugin: str, **settings: object) -> list[tuple[object, ...]]:
 
     factory = {"openai_realtime": OpenAIRealtimeSTTPlugin, "openai_segment": OpenAISegmentSTTPlugin}
     with pytest.raises(ValidationError) as found:
-        factory[plugin]().settings(settings)
+        factory[plugin]().read("init_config", settings)
     return [error["loc"] for error in found.value.errors()]
 
 

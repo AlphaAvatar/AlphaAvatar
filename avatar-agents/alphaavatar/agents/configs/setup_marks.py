@@ -38,6 +38,10 @@ SELECTS = {"setup": "selects"}
 SWITCH = {"setup": "switch"}
 # A switch's field: a bool, its default one as well, as it is marked.
 Switch = Annotated[bool, Field(strict=True, validate_default=True, json_schema_extra=SWITCH)]
+# A setting whose values are credentials, or may hold them, whatever their keys are called, such
+# as a server's headers: wherever a configuration is shown, each text it holds is masked, its
+# structure and keys kept.
+SECRET = {"setup": "secret"}
 
 
 def asked(options: Sequence[str] = (), *, custom: bool = False) -> dict[str, Any]:
@@ -129,6 +133,8 @@ def _problem(field: FieldInfo, found: Mapping[str, Any]) -> str | None:
             isinstance(key, str) and key for key in keys
         ):
             return "a credentials mark is made by credentials()"
+    elif found["setup"] == "secret":
+        pass  # Any value: only its texts are masked.
     elif found["setup"] == "server":
         if set(types) != {str, NoneType} or default is not None:
             return "a server is a string or null, null by default (the provider's own)"

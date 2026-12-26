@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 from importlib.metadata import entry_points
+from typing import get_args
 
 import pytest
 from pydantic import BaseModel, Field, ValidationError
@@ -85,6 +86,9 @@ def test_a_mark_its_field_cannot_answer_is_named_by_its_keys() -> None:
 def test_every_installed_schema_answers_its_marks() -> None:
     found = check_marks(AvatarConfig)
     for name, factory in FACTORIES:
-        if (settings := factory.settings({})) is not None:
-            found += check_marks(type(settings), name)
+        # Each model a factory reads, its own or each entry's of a mapping it reads.
+        for key, kind in factory.settings().items():
+            for model in (kind, *get_args(kind)):
+                if isinstance(model, type) and issubclass(model, BaseModel):
+                    found += check_marks(model, f"{name}.{key}")
     assert found == []

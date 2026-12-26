@@ -26,6 +26,8 @@ import os
 import textwrap
 from typing import TYPE_CHECKING, Any, get_args
 
+from pydantic import BaseModel
+
 from .files.names import bundle_path, check_bundle_name, check_inside
 from .loading.composing import layers
 from .schemas import CreatedBundle
@@ -34,8 +36,6 @@ from .settings import commit_default, create_directories, read_settings
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
-
-    from pydantic import BaseModel
 
     from alphaavatar.host.workspace import ApplicationPaths
 
@@ -114,28 +114,33 @@ def _merged(values: Mapping[str, Any], given: Mapping[str, Any]) -> dict[str, An
     return merged
 
 
-def _implementation(location: str, name: Any) -> type[BaseModel] | None:
-    """The settings schema of the implementation a setting selects, if its package is installed
-    and it has one."""
+def _implementation(location: str, name: Any) -> dict[str, type[BaseModel]]:
+    """The settings the implementation a setting selects reads itself, each a model, by its
+    key in the section (``settings``), where its package is installed: a mapping of entries,
+    which holds none until one is written, has no defaults to write."""
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.runtime.plugin import PluginError, resolve_plugin
 
     if not isinstance(name, str):
-        return None
+        return {}
     try:
-        made = resolve_plugin(AvatarConfig.selections()[location], name).factory.settings({})
-    except (PluginError, ValueError):  # Not installed, or its settings need what is given.
-        return None
-    return type(made) if made is not None else None
+        declared = resolve_plugin(AvatarConfig.selections()[location], name).factory.settings()
+    except PluginError:  # Not installed.
+        return {}
+    return {
+        key: kind
+        for key, kind in declared.items()
+        if isinstance(kind, type) and issubclass(kind, BaseModel)
+    }
 
 
 def section_settings(
     section: str, given: Mapping[str, Any] | None = None
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """A section's settings in full, and their descriptions: its schema's defaults with
-    ``given`` in place, and the settings of each implementation it selects (``init_config``)
-    as that implementation's own schema makes them of what is given, where its package is
-    installed."""
+    ``given`` in place, and the settings each implementation it selects reads itself (its
+    ``init_config``) as that implementation's own schema makes them of what is given, where
+    its package is installed."""
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.host.service.sessions.factory import session_settings
 
@@ -149,8 +154,9 @@ def section_settings(
     values = _merged(values, given or {})
 
     # Each implementation's own settings, where they sit beside the setting selecting it.
+    places: dict[tuple[str, ...], type[BaseModel]]
     if section == "host":
-        places = {("rtc",): session_settings(values["rtc"]["backend"])}
+        places = {("rtc", "init_config"): session_settings(values["rtc"]["backend"])}
     else:
         places = {}
         for location in AvatarConfig.selections():
@@ -160,9 +166,9 @@ def section_settings(
             owner: Any = values
             for key in where[1:]:
                 owner = owner[key]
-            if "init_config" in owner:
-                if (found := _implementation(location, owner.get("plugin"))) is not None:
-                    places[tuple(where[1:])] = found
+            for key, found in _implementation(location, owner.get("plugin")).items():
+                if key in owner:
+                    places[(*where[1:], key)] = found
 
     # What is given is written as given, over the defaults; each setting not given, as the
     # implementation's schema makes it of what is given: a default another setting decides
@@ -170,23 +176,23 @@ def section_settings(
     # name where it reads it.
     from pydantic import ValidationError
 
-    for where, found in places.items():
+    for (*where, name), found in places.items():
         owner, described = values, notes
         for key in where:
             owner, described = owner[key], described[key][1]
-        written = owner.get("init_config") or {}
+        written = owner.get(name) or {}
         settings, explained = _schema(found)
         merged = _merged(settings, written)
         try:
-            made = found.model_validate({name: merged[name] for name in written})
+            made = found.model_validate({setting: merged[setting] for setting in written})
         except ValidationError:
             made = None
         taken = {} if made is None else made.model_dump(mode="json")
-        owner["init_config"] = {
-            name: value if name in written or name not in taken else taken[name]
-            for name, value in merged.items()
+        owner[name] = {
+            setting: value if setting in written or setting not in taken else taken[setting]
+            for setting, value in merged.items()
         }
-        described["init_config"] = (described["init_config"][0], explained)
+        described[name] = (described[name][0], explained)
     return values, notes
 
 

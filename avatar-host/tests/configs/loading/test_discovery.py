@@ -98,8 +98,8 @@ class MemorySettings(BaseModel):
 
 
 class SchemaMemory(Probe):
-    def settings(self, init_config):
-        return MemorySettings.model_validate(init_config)
+    def settings(self):
+        return {"init_config": MemorySettings}
 """
 CREDENTIALS = {
     "OPENAI_API_KEY": "sk-fictional",
