@@ -85,8 +85,8 @@ MCP 在其隔离的 runner 中拥有原生 MCP 客户端会话。每个连接的
 | `SELECTS` | 选择某个部分实现的设置（它的 `plugin`），字符串，或字符串或 null | 在 01 Parts 问它的实现，只有一个也照样列出：该部分所在路径即其能力类型（`voice.stt.plugin` 为 `voice.stt`），列出本版本 catalog 能安装的（没有 catalog 时为已安装的）实现，不能自行输入；允许为空时可选 Off | 每个部分的 `plugin`；Host 的 `rtc.backend` |
 | `Switch`（类型） | bool | 在 03 Capabilities 问该能力是否开启，先给出 schema 的值。关闭后，它下面的供应商任务不再问模型，它的凭据也不再询问 | Memory `environment` 的 `enabled` |
 | `asked(options, custom=)` | 字符串，或字符串或 null | 在 04 Models 问它的值：从 `options` 中选，`custom` 时也可自行输入；schema 允许为空时，按 Enter 留空。随实现而变的选项写在该实现自己的设置 schema 里 | OpenAI 语音的 `model` 和 `speaker`；Voice.ai 的 `voice_id`（自行输入） |
-| `credentials(*keys)` | 值中会读取凭据的设置 | 部分被选中时，在 05 Credentials 问它读取的每个凭据：其中每个 `<NAME>` 占位符（由其所有者解析），以及所列键下文本中的每个 `${oc.env:NAME}` | MCP 的 `servers`，键为 `Authorization` |
-| `SECRET` | 值是凭据或可能含有凭据的设置，不论其中的键叫什么 | 不询问：凡是显示配置的地方（包括 Setup 的表单），其中的每段文字都被遮蔽，键保留 | MCP 服务器的 `headers` |
+| `credentials(*keys)` | 值中会读取凭据的设置 | 不在 05 Credentials 询问：`alphaavatar setup` 只问各部分 `credentials` 声明的凭据。部分被选中时，start 把其中每个 `<NAME>` 占位符（由其所有者解析）和所列键下文本中的每个 `${oc.env:NAME}` 当作凭据填入、在日志中隐藏，并要求其有值；Setup 的表单把它们列在所需凭据中，附读取它的设置 | MCP 的 `servers`，键为 `Authorization` |
+| `SECRET` | 值是凭据或可能含有凭据的设置，不论其中的键叫什么 | 不询问：凡是显示配置的地方（包括 Setup 的表单），其中的每段文字都被遮蔽，键保留；部分被选中时，Setup 的表单把其中的每个 `${oc.env:NAME}` 和 `<NAME>` 列在所需凭据中 | MCP 服务器的 `headers` |
 | `server(remote_https=)` | 字符串或 null | 在 04 Models 问是否由自有服务器提供服务，再问 URL；`remote_https` 时，其他机器上的服务器只能用 HTTPS；key 从按该 URL 命名的变量读取 | 各语音实现的 `base_url` |
 
 ```python

@@ -16,7 +16,7 @@ from __future__ import annotations
 import contextlib
 import re
 from collections.abc import Iterator, Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args, get_origin
 
 if TYPE_CHECKING:
     from alphaavatar.agents.runtime.plugin import CredentialNeed
@@ -57,19 +57,23 @@ def default_credentials() -> tuple[str, ...]:
                 names |= dict.fromkeys(filter(None, (served.credential, served.fallback)))
 
     for backend in session_backends():
-        names |= dict.fromkeys(need.name for need in session_credentials(backend))
+        with contextlib.suppress(PluginError):  # One that does not load reads nothing known.
+            names |= dict.fromkeys(need.name for need in session_credentials(backend))
     return (*names, SERVER_KEY)
 
 
 def configuration_needs(config: ApplicationConfig) -> tuple[CredentialNeed, ...]:
     """The credentials a configuration's parts read, as each installed implementation says
-    (``credential_needs``), and its session backend's: each variable once."""
-    from alphaavatar.agents.runtime.plugin import credential_needs, merged_needs
+    (``credential_needs``), and its session backend's: each variable once. A backend no
+    installed package serves, as a part not installed, reads nothing known."""
+    from alphaavatar.agents.runtime.plugin import PluginError, credential_needs, merged_needs
     from alphaavatar.host.service.sessions.factory import session_credentials
 
-    return merged_needs(
-        [*credential_needs(config.avatar), *session_credentials(config.host.rtc.backend)]
-    )
+    try:
+        session = session_credentials(config.host.rtc.backend)
+    except PluginError:
+        session = ()
+    return merged_needs([*credential_needs(config.avatar), *session])
 
 
 def check_credentials(config: ApplicationConfig) -> None:
@@ -116,21 +120,30 @@ def _credential_settings() -> tuple[tuple[tuple[str, ...], frozenset[str]], ...]
     )
 
 
+def _chosen(data: Any, location: str) -> Any:
+    """The implementation the setting at ``location`` selects in ``data``, as written: its value,
+    its schema's default where left out; None for a part off."""
+    from alphaavatar.agents.configs import AvatarConfig
+
+    *section, name = location.split(".")
+    held = _held(data, tuple(section))
+    if isinstance(held, Mapping) and name in held:
+        return held[name]
+    model: Any = AvatarConfig
+    for key in section:
+        model = model.model_fields[key].annotation
+    return model.model_fields[name].default
+
+
 def selected(data: Any, keys: tuple[str, ...]) -> bool:
     """Whether the part holding the setting at ``keys`` is selected in ``data``, as written: the
     setting selecting its implementation not null, its schema's default where left out."""
     from alphaavatar.agents.configs import AvatarConfig
 
     for location in sorted(AvatarConfig.selections(), key=len, reverse=True):
-        *section, name = location.split(".")
-        if tuple(section) == keys[: len(section)]:
-            held = _held(data, tuple(section))
-            if isinstance(held, Mapping) and name in held:
-                return held[name] is not None
-            model: Any = AvatarConfig
-            for key in section:
-                model = model.model_fields[key].annotation
-            return model.model_fields[name].default is not None
+        section = tuple(location.split(".")[:-1])
+        if section == keys[: len(section)]:
+            return _chosen(data, location) is not None
     return True
 
 
@@ -209,21 +222,74 @@ def _texts(value: Any, keys: tuple[str, ...]) -> Iterator[tuple[tuple[str, ...],
         yield keys, value
 
 
+def _secrets(kind: Any, value: Any, keys: tuple[str, ...]) -> Iterator[tuple[tuple[str, ...], str]]:
+    """Each text ``value``, as written, holds in a field ``kind``, the type it is read as, marks
+    as a secret (``SECRET``: a value that may be a credential, whatever its key is called), by
+    the keys leading to it."""
+    from pydantic import BaseModel
+
+    from alphaavatar.agents.configs.setup_marks import SECRET, mark
+
+    if isinstance(kind, type) and issubclass(kind, BaseModel):
+        for name, field in kind.model_fields.items():
+            if isinstance(value, Mapping) and name in value:
+                if mark(field) == SECRET:
+                    yield from _texts(value[name], (*keys, name))
+                else:
+                    yield from _secrets(field.annotation, value[name], (*keys, name))
+    elif get_origin(kind) is dict and isinstance(value, Mapping):
+        for key, item in value.items():
+            yield from _secrets(get_args(kind)[-1], item, (*keys, str(key)))
+    elif get_origin(kind) is list and isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _secrets(get_args(kind)[0], item, (*keys, str(index)))
+    else:
+        for inner in get_args(kind):  # An optional value, a union, an annotated type.
+            yield from _secrets(inner, value, keys)
+
+
+def _declared_secrets(written: Mapping[str, Any]) -> Iterator[tuple[tuple[str, ...], str]]:
+    """Each text ``written`` holds in a setting a selected part's installed implementation
+    declares it reads itself (``settings``) and marks as a secret (``_secrets``), such as an MCP
+    server's header, whatever it is called; none of a part not installed."""
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.runtime.plugin import PluginError, resolve_plugin
+
+    for location, module in AvatarConfig.selections().items():
+        if not isinstance(name := _chosen(written, location), str):
+            continue  # Off, or not one a package could declare.
+        try:
+            declared = resolve_plugin(module, name).factory.settings()
+        except PluginError:
+            continue  # Not installed: what it reads is not known.
+        section = tuple(location.split(".")[:-1])
+        for key, kind in declared.items():
+            yield from _secrets(kind, _held(written, (*section, key)), (*section, key))
+
+
 def setting_credentials(written: Mapping[str, Any]) -> tuple[CredentialNeed, ...]:
-    """The credentials a composed configuration, as written, reads in the settings its schemas
-    mark as reading them (``credentials``), where the part holding each is selected: each
-    ``${oc.env:NAME}`` of a text under a key the mark names, needed unless it gives a default,
-    and each ``<NAME>`` placeholder anywhere in them, needed; each for the setting holding it,
-    by its location (``tools.mcp.servers.docs.headers.Authorization``). Each variable once
-    (``merged_needs``)."""
+    """The credentials a composed configuration, as written, reads in its settings, where the
+    part holding each is selected: in each its schemas mark as reading them (``credentials``),
+    each ``${oc.env:NAME}`` of a text under a key the mark names and each ``<NAME>`` placeholder
+    anywhere in it; and in each text an installed implementation declares a secret (``SECRET``,
+    ``_declared_secrets``), such as an MCP server's header, whatever it is called, each of
+    either. A ``${oc.env:NAME}`` is needed unless it gives a default, a placeholder always;
+    each for the setting holding it, by its location
+    (``tools.mcp.servers.docs.headers.X-Token``). Each variable once (``merged_needs``)."""
     from alphaavatar.agents.runtime.plugin import CredentialNeed, merged_needs
     from alphaavatar.agents.utils.env_utils import ENV_PATTERN
 
+    def read(keys: tuple[str, ...], text: str) -> list[CredentialNeed]:
+        return [
+            CredentialNeed(name, ".".join(keys), required=top and not default)
+            for name, _, default, top in env_calls(text)
+        ]
+
     needs = [
-        CredentialNeed(name, ".".join(keys), required=top and not default)
+        need
         for keys, text in credential_texts(written)
         if selected(written, keys)
-        for name, _, default, top in env_calls(text)
+        for need in read(keys, text)
     ]
     for location, _ in _credential_settings():
         if selected(written, location):
@@ -231,6 +297,9 @@ def setting_credentials(written: Mapping[str, Any]) -> tuple[CredentialNeed, ...
                 needs += [
                     CredentialNeed(name, ".".join(keys)) for name in ENV_PATTERN.findall(text)
                 ]
+    for keys, text in _declared_secrets(written):
+        needs += read(keys, text)
+        needs += [CredentialNeed(name, ".".join(keys)) for name in ENV_PATTERN.findall(text)]
     return merged_needs(needs)
 
 

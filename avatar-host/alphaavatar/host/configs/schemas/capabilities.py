@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from alphaavatar.agents.runtime.plugin import PluginSelection
+    from alphaavatar.agents.runtime.plugin import PluginError, PluginSelection
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,3 +35,15 @@ class Capabilities:
     def problems(self) -> tuple[str, ...]:
         """Selections no single installed implementation serves, by location."""
         return tuple(f"{location}: {error}" for location, error in self.selection.problems.items())
+
+
+@dataclass(frozen=True, slots=True)
+class Unserved:
+    """A selection no installed package serves, an Avatar part's or the Host's session
+    backend's, as a read that goes on without it keeps it: the setting selecting it, its
+    capability type, the implementation and why."""
+
+    location: str  # e.g. voice.vad.plugin, host.rtc.backend
+    module: str  # Its capability type, e.g. voice.vad, host.rtc
+    implementation: str
+    error: PluginError

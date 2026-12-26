@@ -27,6 +27,7 @@ from pydantic import SecretStr, ValidationError
 
 from alphaavatar.agents.workspace import WorkspacePaths
 from alphaavatar.host.service.sessions.factory import validate_session_config
+from alphaavatar.host.service.sessions.session_config import SESSION_BACKENDS
 from alphaavatar.host.workspace import (
     ApplicationPaths,
     platform_application_root,
@@ -36,14 +37,14 @@ from alphaavatar.host.workspace import (
 from ..application_config import ApplicationConfig
 from ..files.reading import ConfigFileError, ConfigReferenceError, read_config, read_overrides
 from ..host_config import HostConfig
-from ..schemas import ConfigSource
+from ..schemas import ConfigSource, Unserved
 from .composing import compose_profiles
 
 if TYPE_CHECKING:
     from pydantic_core import ErrorDetails
 
     from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.agents.runtime.plugin import CredentialNeed, UnavailablePlugins
+    from alphaavatar.agents.runtime.plugin import CredentialNeed
 
     from ..schemas import Settings
 
@@ -151,9 +152,13 @@ def _strictly[Validated](
     return validated
 
 
-def _host(data: Any, *, session: bool) -> HostConfig:
+def _host(data: Any, *, session: bool, unserved: list[Unserved] | None = None) -> HostConfig:
     """The Host settings, validated, failing under ``host``; with ``session``, the selected
-    session backend's own settings too, failing under ``host.rtc.init_config``."""
+    session backend's own settings too, failing under ``host.rtc.init_config``. A backend no
+    installed package serves fails, or, with ``unserved``, is kept there, its own settings not
+    checked."""
+    from alphaavatar.agents.runtime.plugin import PluginError
+
     try:
         host = HostConfig.model_validate(data)
     except ValidationError as error:
@@ -163,6 +168,11 @@ def _host(data: Any, *, session: bool) -> HostConfig:
             validate_session_config(host.rtc)
         except ValidationError as error:
             raise _located(error, "host", "rtc", "init_config") from None
+        except PluginError as error:
+            if unserved is None:
+                raise
+            (location,) = (at for at, kind in host.selections().items() if kind == SESSION_BACKENDS)
+            unserved.append(Unserved(location, SESSION_BACKENDS, host.rtc.backend, error))
     return host
 
 
@@ -189,7 +199,7 @@ def _validate(
     paths: ApplicationPaths | None = None,
     source: ConfigSource | None = None,
     snapshot: bool = False,
-    unserved: list[UnavailablePlugins] | None = None,
+    unserved: list[Unserved] | None = None,
 ) -> ApplicationConfig:
     from alphaavatar.agents.runtime.inference import plan_inference_runners
     from alphaavatar.agents.runtime.plugin import UnavailablePlugins
@@ -214,7 +224,7 @@ def _validate(
         paths = ApplicationPaths.from_root(paths.root, cache_root=application["cache_root"])
 
     # HostConfig
-    host = _host(avatar_data.pop("host", {}), session=True)
+    host = _host(avatar_data.pop("host", {}), session=True, unserved=unserved)
 
     # AvatarConfig
     avatar = _avatar(avatar_data, snapshot=snapshot)
@@ -227,7 +237,9 @@ def _validate(
             raise unavailable(error, source) from None
         # Kept, not refused: those parts' own settings, and runtime.inference, which names the
         # runners of every part, are not checked.
-        unserved.append(error)
+        for location, problem in error.problems.items():
+            module, name = error.selection.selected[location]
+            unserved.append(Unserved(location, module.value, name, problem))
 
     # WorkspacePaths
     workspace = (
@@ -260,7 +272,7 @@ def validate_application(
     *,
     paths: ApplicationPaths | None = None,
     source: ConfigSource | None = None,
-    unserved: list[UnavailablePlugins] | None = None,
+    unserved: list[Unserved] | None = None,
 ) -> ApplicationConfig:
     """``value`` validated as a configuration; ``source``, if given, is where it was read. With
     ``unserved``, a selection no installed package serves is kept there rather than refused
@@ -447,7 +459,7 @@ def load_application(
     *,
     files: dict[Path, bytes] | None = None,
     unknown: list[ErrorDetails] | None = None,
-    unserved: list[UnavailablePlugins] | None = None,
+    unserved: list[Unserved] | None = None,
     credentials: list[CredentialNeed] | None = None,
 ) -> ApplicationConfig:
     """Load a file, composing the profiles it references; overrides apply to the result.
@@ -464,7 +476,8 @@ def load_application(
     first from the .env file, then the stored ones, and hidden from logs.
 
     For a form, which reads what can be read: with ``unserved``, a selection no installed
-    package serves is kept there rather than refused, its part's own settings unread; and
+    package serves, an Avatar part's or the session backend's, is kept there rather than
+    refused, its own settings unread; and
     ``credentials`` keeps the credentials its settings name (``_composed``). Start passes
     neither.
     """

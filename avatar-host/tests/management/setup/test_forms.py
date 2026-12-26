@@ -121,22 +121,35 @@ HELD = {
     "stored": ({"stored": "gh-stored"}, "stored"),
     "empty-in-the-environment": ({"environment": "", "env_file": "gh-file"}, "env_file"),
 }
+# The header reading it, and how: Authorization or another, by interpolation or placeholder.
+# Set empty in the environment, a credential counts as unset where start fills it as one: an
+# Authorization's interpolation, and a placeholder anywhere.
+READING = {
+    "authorization-interpolated": ("Authorization", "Bearer ${oc.env:GITHUB_PAT}"),
+    "authorization-placeholder": ("Authorization", "Bearer <GITHUB_PAT>"),
+    "x-token-interpolated": ("X-Token", "${oc.env:GITHUB_PAT}"),
+    "x-token-placeholder": ("X-Token", "<GITHUB_PAT>"),
+}
+CASES = [
+    pytest.param(held, source, header, text, id=f"{where}-{how}")
+    for where, (held, source) in HELD.items()
+    for how, (header, text) in READING.items()
+    if where != "empty-in-the-environment" or how != "x-token-interpolated"
+]
 
 
-@pytest.mark.parametrize(("held", "source"), list(HELD.values()), ids=list(HELD))
+@pytest.mark.parametrize(("held", "source", "header", "text"), CASES)
 async def test_a_form_reads_the_credentials_its_bundle_names_as_start_reads_them(
-    paths, tmp_path, held, source
+    paths, tmp_path, held, source, header, text
 ):
-    """A credential an MCP server's header interpolates, held where start reads it but not in
-    the Host's environment: the form loads too, and needs it, for that header, where a start
-    reads it; its value is nowhere in the form, and every file is as it was."""
+    """A credential an MCP server's header reads, Authorization or any other, by interpolation
+    or placeholder, held where start reads it but not in the Host's environment: the form loads
+    too, and needs it, for that header, where a start reads it; its value is nowhere in the form,
+    and every file is as it was. (An X-Token's interpolation is an ordinary variable to start,
+    as the configuration guide says: set empty in the environment, it is sent so.)"""
     tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml"
     server = "    docs:\n      url: https://mcp.invalid/\n      headers:\n"
-    _edited(
-        tools,
-        "  servers: {}\n",
-        f"  servers:\n{server}        Authorization: Bearer ${{oc.env:GITHUB_PAT}}\n",
-    )
+    _edited(tools, "  servers: {}\n", f"  servers:\n{server}        {header}: {text}\n")
     env_file = tmp_path / "host.env"
     if "env_file" in held:
         env_file.write_text(f"GITHUB_PAT={held['env_file']}\n")
@@ -154,10 +167,30 @@ async def test_a_form_reads_the_credentials_its_bundle_names_as_start_reads_them
     needs = {need["name"]: need for need in form["needs"]}
     assert (needs["GITHUB_PAT"]["source"], needs["GITHUB_PAT"]["purpose"]) == (
         source,
-        "tools.mcp.servers.docs.headers.Authorization",
+        f"tools.mcp.servers.docs.headers.{header}",
     )
     assert not any(value and value in json.dumps(form) for value in held.values())
     assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+
+
+async def test_a_bundle_whose_session_backend_is_not_installed_is_read_not_refused(paths):
+    """The Host's session transport edited by hand to a backend no installed package declares:
+    read, never a failure of the Host's, the selection named; every file as it was."""
+    host = paths.configs.profiles_dir / "alpha/host/host.yaml"
+    _edited(host, "  backend: livekit\n", "  backend: not_installed\n")
+    before = {path: path.read_bytes() for path in paths.root.rglob("*") if path.is_file()}
+
+    form = await _setup(paths).form(OWNER, "alpha")
+    SetupForm.model_validate(form)
+    (unserved,) = form["unavailable"]
+    assert (unserved["location"], unserved["module"], unserved["implementation"]) == (
+        "host.rtc.backend",
+        "host.rtc",
+        "not_installed",
+    )
+    own = {tuple(found["path"]): found for found in form["settings"]}
+    assert own[("host", "rtc", "init_config")]["available"] is False
+    assert {path: path.read_bytes() for path in paths.root.rglob("*") if path.is_file()} == before
 
 
 async def test_a_bundle_the_host_cannot_read_is_refused_as_unreadable_not_absent(paths):

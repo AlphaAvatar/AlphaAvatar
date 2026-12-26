@@ -720,11 +720,13 @@ hash of all of it.
   each setting a selected part's implementation reads itself, as it declares it (its `init_config`;
   a mapping whose entries it reads, such as MCP's servers, each by its server schema), the Host's
   session backend's among them, with its JSON Schema (`settings`), and the Host's and the Avatar's
-  (`schemas`), the capabilities, models and servers Setup asks (`switches`, `models`), the credentials the parts
-  read and those their settings name, such as a server's header, with where each would be read
-  from (`needs`), and what the selections need installed, with what this environment misses of it
-  (`dependencies`). A selection no installed package serves, such as one edited by hand to an
-  implementation not installed yet, does not refuse the form, though start refuses it: it is named
+  (`schemas`), the capabilities, models and servers Setup asks (`switches`, `models`), the credentials the parts read and those their settings name, such as an MCP server's
+  headers, by `${oc.env:NAME}` or `<NAME>` whatever each header is called, with where each would
+  be read from (`needs`; a header other than `Authorization` reads its `${oc.env:NAME}` as an
+  ordinary variable at start, as the [configuration guide](config.md#credentials) says, so one
+  set empty in the environment is sent empty), and what the selections need installed, with what this environment misses of it
+  (`dependencies`). A selection no installed package serves, an Avatar part's or the session transport's, such as
+  one edited by hand to an implementation not installed yet, does not refuse the form, though start refuses it: it is named
   (`unavailable`: the setting, the capability type and implementation, the package that would
   serve it, and whether this Host's Setup installs that package), and its own settings are listed
   without a schema (`available` false), shown untyped. `values` is the configuration as loaded,

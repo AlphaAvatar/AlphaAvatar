@@ -38,12 +38,26 @@ def session_backends() -> tuple[str, ...]:
 
 
 def session_plugin(backend: str) -> SessionPlugin:
-    """The session backend ``backend`` names, as the installed package declaring it says."""
+    """The session backend ``backend`` names, as the installed package declaring it says;
+    ``PluginError`` where none declares it (``missing``) or the one declaring it does not
+    load, as an Avatar part's implementation is refused."""
     from importlib.metadata import entry_points
 
+    from alphaavatar.agents.runtime.plugin import PluginError
+
     for entry in entry_points(group=GROUP, name=backend):
-        return entry.load()()
-    raise ValueError(f"Unsupported RTC backend: {backend!r}; no installed package declares it")
+        distribution = entry.dist.name if entry.dist else None
+        try:
+            return entry.load()()
+        except Exception as error:
+            raise PluginError(
+                f"{SESSION_BACKENDS} {backend!r} from {distribution} does not load: "
+                f"{type(error).__name__}: {error}",
+                distribution,
+            ) from error
+    raise PluginError(
+        f"Unsupported RTC backend: {backend!r}; no installed package declares it", missing=True
+    )
 
 
 def session_settings(backend: str) -> type[BaseModel]:

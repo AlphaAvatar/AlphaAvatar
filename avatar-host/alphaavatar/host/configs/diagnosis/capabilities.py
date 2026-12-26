@@ -35,12 +35,14 @@ from ..schemas import Capabilities, Need, Problem
 from .problems import ConfigProblems, setup_installs
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from packaging.requirements import Requirement
 
     from alphaavatar.agents.runtime.plugin import UnavailablePlugins
 
     from ..application_config import ApplicationConfig
-    from ..schemas import ConfigSource
+    from ..schemas import ConfigSource, Unserved
 
 
 class MissingCapabilities(ConfigProblems):
@@ -166,30 +168,30 @@ def unavailable(
     )
 
 
-def unserved_parts(error: UnavailablePlugins) -> list[dict[str, Any]]:
-    """Each selection no installed package serves, as a form reads it: the setting selecting
-    it, its capability type and implementation, what is wrong (``problem``), whether no
-    installed package declares it (``missing``) or the one declaring it does not load, the
-    package that would serve it (the catalog's for one missing, else the declaring one with its
-    requirements unmet; None where neither is known), and whether this Host's setup installs
-    that package (``installs``): what recovers it here, short of choosing another."""
+def unserved_parts(unserved: Sequence[Unserved]) -> list[dict[str, Any]]:
+    """Each selection no installed package serves, an Avatar part's or the session backend's,
+    as a form reads it: the setting selecting it, its capability type and implementation, what
+    is wrong (``problem``), whether no installed package declares it (``missing``) or the one
+    declaring it does not load, the package that would serve it (the catalog's for one missing,
+    else the declaring one with its requirements unmet; None where neither is known), and
+    whether this Host's setup installs that package (``installs``): what recovers it here, short
+    of choosing another."""
     from packaging.requirements import Requirement
 
     setup, installs = offered(), catalog_requirements()
     found = []
-    for location, problem in error.problems.items():
-        module, name = error.selection.selected[location]
-        package = None
+    for part in unserved:
+        problem, package = part.error, None
         if problem.missing:
-            package = (setup or {}).get(module.value, {}).get(name)
+            package = (setup or {}).get(part.module, {}).get(part.implementation)
         elif problem.distribution is not None:
-            requirement = with_extra(problem.distribution, name)
+            requirement = with_extra(problem.distribution, part.implementation)
             package = requirement if unmet(Requirement(requirement), set()) else None
         found.append(
             {
-                "location": location,
-                "module": module.value,
-                "implementation": name,
+                "location": part.location,
+                "module": part.module,
+                "implementation": part.implementation,
                 "problem": str(problem),
                 "missing": problem.missing,
                 "package": package,
@@ -205,9 +207,12 @@ def resolve_capabilities(config: ApplicationConfig) -> Capabilities:
 
     selection = resolve_plugins(config.avatar)
     backend = config.host.rtc.backend
-    # Its declaring package, found as loading the configuration found it.
-    (declared,) = metadata.entry_points(group=SESSION_GROUP, name=backend)
-    needs = [Need("host.rtc.backend", with_extra(declared.dist.name, backend))]
+    # Its declaring package, found as loading the configuration found it; none where no
+    # installed package declares it, which only a form's read goes on without (``Unserved``).
+    needs = [
+        Need("host.rtc.backend", with_extra(declared.dist.name, backend))
+        for declared in metadata.entry_points(group=SESSION_GROUP, name=backend)
+    ]
     for location, plugin in selection.plugins.items():
         if plugin.distribution is not None:
             needs.append(Need(location, with_extra(plugin.distribution, plugin.name)))

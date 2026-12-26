@@ -2974,3 +2974,74 @@ Host 都是真实进程。用例：
 **证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-26-setup-unit-a-review2/`（README 逐项说明）。另按用户要求查看了 `~/alphaavatar-candidates`（v0.6.8 开发候选包留下的验收记录，安装包早已删除，只剩 `.sha256`、`install.sh` 和 `acceptance/`，旧日志 2026-11-23 把它写作证据位置），判断已无用并删除；`~/alphaavatar-ci` 不存在。
 
 **下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B。用户推送后，按那个提交的 SHA 核对 CI，与 a0e00fe5 的结果分开记录。
+
+### 19.6 1d40b994 复审：未安装的 RTC 后端、MCP 请求头中的 `${oc.env:NAME}`（2026-12-26）
+
+**来由。** 用户推送 §19.5，提交为 1d40b994。复审结论：链接共用范围的 P2 关闭；MCP 普通字段回填、请求头遮蔽和 `settings()`/`read()` 合并方案保持不变；缺包读取和 MCP 凭据需求各还有一个遗漏，在单元 A 内补齐，暂不开始单元 B。另要求：a0e00fe5 的 macOS 第一次超时继续记录为“发生在测试收尾阶段，根因未定位”，Linux 未复现和第三次通过都不代表问题已修复；更正插件指南中 setup CLI 会询问 MCP 请求头凭据的承诺；profile 候选契约继续登记，本轮不启动。
+
+**1d40b994 的 CI**（按它自己的 SHA；证据 `ci/`）。
+- Docs site（51938144560）、Linux package（51938143838）：第 1 次即通过。
+- Quality（51938143839）：第 1 次即通过；离线测试 1960 项通过（15 分 56 秒），checkout 比较通过；App 的测试 1514 项通过。
+- iOS App（51938143949）：第 1 次即通过（macos-26-arm64，Xcode 26.6）：为模拟器编译 11:09:07–11:36:11；真实 Host，在 iPhone 17 Pro 模拟器中于 App 运行中和冷启动时打开邀请链接。
+- macOS bundle（51938143899）：第 1 次没有分配到 runner（runnerName 为空、0 个步骤，15 分钟后取消），属于未执行；我重跑失败的作业，第 2 次在 macos-15-arm64 上执行并通过：真实 Host 测试 11:32:26–11:33:14，打开、退出、再打开 11:33:15–11:33:34。
+- 五项都按 1d40b994 自己的 SHA 通过。
+
+**a0e00fe5 的 macOS bundle**：第 1 次超时发生在真实 Host 测试的收尾阶段，根因未定位（§19.5）。Linux 上没有复现、第 3 次尝试通过，都不代表问题已修复；以后再出现时，需要在收尾时取得 Host 和 swift test 的进程状态。
+
+**问题与复现**（修复前的源码即 1d40b994；回归测试在其上的结果见“测试”）。
+1. `host.rtc.backend` 写成没有安装的后端时，加载先校验 Host 的设置：`session_plugin()` 找不到入口点，抛出普通 `ValueError`，在收集 `UnavailablePlugins` 的分支之前，表单因此返回 500 `internal`。已声明、但代码加载失败的后端也一样，导入错误直接抛出。表单之外，`_hosted()`、依赖计算（`resolve_capabilities` 解包 `(declared,) = entry_points(...)`）和凭据需求（`configuration_needs`、`default_credentials` 调用 `session_credentials`）都假定后端已安装。
+2. 同一个请求头，`X-Token: <CODE_PAT>` 进入 `needs`，`X-Token: ${oc.env:CODE_PAT}` 不进入：`setting_credentials()` 的 `${oc.env:NAME}` 分支依赖 `credential_texts()`，只扫描 `credentials(...)` 标记所列的键（`Authorization`），而 `<NAME>` 分支遍历整个服务器配置。
+
+**修复。**
+- RTC 后端与 Avatar 部分一致：
+  - `session_plugin()` 在没有任何包声明时，以及声明它的包加载失败时，都抛 Agents 的 `PluginError`（带 `missing`、`distribution`），没有声明时的提示文字不变。
+  - 新数据类型 `configs.schemas.Unserved`（设置位置、能力类型、实现、错误）表示一个没有已安装的包提供的选择，Avatar 部分和会话后端共用。加载的 `unserved` 收集参数现在收集它：`_host()` 在 `validate_session_config` 抛出 `PluginError` 时记下 `host.rtc.backend`，不再校验后端自己的设置；Avatar 部分照旧。start、`config check`、Doctor 不传收集参数，照旧拒绝（现在是 `PluginError`，提示文字不变）。
+  - `capabilities.unserved_parts` 改为读 `Unserved`：缺失时取 catalog 中 `host.rtc` 的要求，加载失败时取声明它的包及其未满足的依赖。
+  - 表单：`_hosted()` 跳过不可用的后端；`settings` 中不可用部分的设置条目按设置所在的部分查找，Host 的和 Avatar 的都在内（`_section`）。
+  - 依赖：`resolve_capabilities` 只为有包声明的后端列出依赖；没有声明时不再解包出错，由 `unavailable` 说明；声明了但加载失败的，仍按声明它的包列出，与 Avatar 部分一致。
+  - 凭据需求：`configuration_needs` 中后端不可用时它读取的凭据不可知，不列出；`default_credentials` 跳过加载失败的后端，与它对 Avatar 实现的处理一致。
+- MCP 请求头中的凭据（在模块声明与通用发现中补齐，Host 不维护请求头名单）：
+  - 模块的声明已经有了：MCP 插件声明 `servers` 为 `dict[str, MCPServerConfig]`，其中 `headers` 带 `SECRET` 标记（值可能是凭据，不论键叫什么）。
+  - `setting_credentials` 增加 `_declared_secrets`：对每个已选、已安装的部分，按其 `settings()` 声明的类型遍历写下的配置（`_secrets` 沿模型字段、映射、列表和可选类型），在带 `SECRET` 的字段的每段文字中找出 `${oc.env:NAME}`（给了默认值的不是必需）和 `<NAME>`（必需）；部分关闭或未安装时不找。原来按 `credentials(...)` 标记的两个分支保留，结果合并（`merged_needs`）。
+  - 只影响表单的需求发现；start 填凭据的规则不变。配置指南对此有公开的约定：`Authorization` 之外的请求头中的 `${oc.env:NAME}`（如 `X-Region: ${oc.env:REGION}`）在 start 时按普通变量读取，环境中为空值时照样发送，日志显示其值；已有测试也这样检查。因此 `X-Token` 的变量在环境中设为空值、值只在 .env 中时，start 发送空值，而需求的 `source`（把空值视为未设置）会写 `env_file`；这一边界写进了 Host 指南，回归中没有把它当作正确的来源去断言。
+- 文档：
+  - 插件指南（中英）：`credentials(*keys)` 一行改为说明 setup 的 05 Credentials 并不询问这些凭据（setup 只问各部分 `credentials` 声明的凭据），start 把它们当作凭据填入、隐藏并要求有值，Setup 的表单把它们列在需求中；`SECRET` 一行加上表单把其中两种写法的引用列在需求中。
+  - Host 指南（中英）：`unavailable` 包括会话传输；`needs` 包括 MCP 请求头中两种写法的引用，不论请求头叫什么，以及上述普通变量的边界。
+  - Roadmap CFG-01（中英）：提交号与日志章节，不可用的选择包括会话传输，请求头的两种写法。
+- 契约：答复模型没有变化，协议修订仍为 afce8a96277378a4，App 不需要重新生成。
+
+**本轮发现、只报告未修复。**
+- start 和 `config check` 对未安装的 RTC 后端只报 `PluginError` 及其代码位置，不说是哪个设置、也不给提示文字（修复前是同样只报 `ValueError`）；Avatar 部分未安装时，它们给出 `MissingCapabilities`，定位到设置并附 setup 安装它的命令。两者的诊断形式不同，这轮没有统一。
+
+**测试**（离线）。
+- 新增（修复前在 1d40b994 的源码上失败）：
+  - `tests/setup/test_describe.py`：会话后端没有包声明（catalog 提供 `host.rtc` 的这个实现）、以及声明它的包代码加载失败两种情况：表单照常读取；`unavailable` 中是 `host.rtc.backend`，前者 `missing` 为真、附 catalog 的包、`installs` 为真，后者 `missing` 为假、`problem` 说明加载失败；会话后端的设置标为不可用、按不分类型显示（文字遮蔽、数字照常），其余部分照常带 schema；不列 `LIVEKIT_*` 凭据；依赖只在声明了的情况下列出声明它的包；文件逐字节不变；start 照旧拒绝（`PluginError`）。
+  - `tests/management/setup/test_forms.py`（真实子进程）：会话后端未安装的 bundle 不再是 500，`unavailable` 中是它，设置标为不可用，文件不变。
+- 修改（修复前失败）：
+  - MCP 的表单用例改为交叉覆盖：`Authorization` 与 `X-Token`，各自用 `${oc.env:NAME}` 和 `<NAME>`，四个变量都进入需求，`purpose` 为读取它的请求头，都是必需；MCP 关闭后四个都不再需要；请求头不论名字都遮蔽，任何值都不在答复中。
+  - 管理服务的凭据用例由 3 种扩为 11 种：凭据只在 .env、只在已存凭据、在环境中为空值而 .env 有值，三种来源，与四种请求头写法交叉；`X-Token` 的插值与“环境中为空值”这一组不在其中，原因见上。每种都核对来源和 `purpose`，答复中没有值，文件不变。
+- 迁移：`tests/setup/test_choices.py` 中会话后端没有包声明时，期望的异常由 `ValueError` 改为 `PluginError`，提示文字不变。
+- 修复前（本轮修改的生产文件按 1d40b994 放回，测试为最终版本）：6 项失败，原因都对应问题（未安装时 `ValueError`；加载失败时未处理的 `RuntimeError`；`KeyError: 'DOCS_TOKEN'`；服务层“Setup could not read the bundle”；两个 `X-Token` 插值的 `KeyError: 'GITHUB_PAT'`）；10 项保持类用例通过（`Authorization` 的两种写法、`X-Token` 的占位符、已安装会话后端的实际值与 schema 回填）。第一版用例让两种情况都装上加载失败的假包，1d40b994 在读取默认凭据时先被它的导入错误打断，“未安装”一例显示不出原因；改为只在“加载失败”一例中安装后重跑。
+- 变异：13 项全部被拦下，逐项检查了失败原因：
+  - 会话后端不可用仍拒绝；加载失败不包装成 `PluginError`；`_hosted()` 假定已安装；凭据需求假定已安装；默认凭据假定已安装；依赖计算假定已安装（解包）；不可用的设置条目不包括 Host 的部分；catalog 的包不查；
+  - 不经插件声明找请求头凭据；不读 `SECRET` 标记；不进入映射的每一项；MCP 关闭时照样查找；只找占位符不找插值。
+
+**其他验证（本地）。**
+- 整个工作区的离线测试：1971 项通过（14 分 53 秒），即 1d40b994 的 1960 项加本轮新增的 11 项；测试前后 `git status --porcelain --ignored` 完全相同，checkout 中没有 `__pycache__`。
+- 静态检查：ruff check、ruff format（1012 个文件）、`uv lock --check`、check_workspace、`version.py check`、协议导出检查（afce8a96277378a4，没有变化）、`git diff --check`、App 的 `pnpm protocol --check` 都通过；check_docs：108 个文档，0 个问题。契约没有变化，App 没有重新生成或重新录制。
+- 文档站从克隆构建：站点测试 76 项通过，858 个地址；插件指南、Host 指南和 Roadmap 的新内容在中英页面中都已生成；alphaavatar-docs 的受跟踪文件没有改动；克隆已删除。
+- 对照：同一个未安装的会话后端，`config check` 在修复前只显示 `error: ValueError` 及其位置，现在只显示 `error: PluginError` 及其位置，都没有提示文字（`local/rtc-check/`）。
+
+**真实安装包验证**（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据）。
+- 构建：`0.6.9-1d40b994ef60-dirty.20261226114631`，由最终工作区构建；构建前后 checkout 不变。
+- 场景：安装，`config init reference`，setup 之前写入两个 MCP 服务器：docs 的请求头 `Authorization: Bearer ${oc.env:GITHUB_PAT}`、`X-Token: ${oc.env:CODE_PAT}`，code 的请求头 `Authorization: Bearer <AUTH_PAT>`、`X-Token: <PLACE_PAT>`；关掉人脸识别后 `alphaavatar setup reference`。之后 .env 只留 `GITHUB_PAT`、`CODE_PAT`，`AUTH_PAT`、`PLACE_PAT` 经 `PATCH /api/credentials` 存入；另加 bundle `rtc-off`，与 reference 相同，只是它的 host profile 中会话后端为没有包声明的 `not_installed`。
+- 结果：
+  - reference：200；四个变量都在需求中，`purpose` 依次为 docs 的 `Authorization`、`X-Token` 和 code 的 `Authorization`、`X-Token`，都是必需；来源 `GITHUB_PAT`、`CODE_PAT` 为 `env_file`，`AUTH_PAT`、`PLACE_PAT` 为 `stored`；四个请求头都是 `[redacted]`。
+  - rtc-off：200；`unavailable` 中是 `host.rtc.backend`（`not_installed`，`missing` 为真；这个 catalog 不提供它，所以 `package` 为空、`installs` 为假）；会话后端的设置标为不可用，按不分类型显示；其余部分照常带 schema；不列 `LIVEKIT_*` 凭据，也没有它的依赖。
+  - `alphaavatar config check rtc-off` 退出码 2，报 `PluginError`：start 照旧拒绝。
+  - 任何答复和 Host 日志中都没有凭据值；读取前后配置文件的内容和链接都相同。
+- 沙箱和安装包用完即删。
+
+**证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-26-setup-unit-a-review3/`（README 逐项说明）。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B。用户推送后，按那个提交的 SHA 核对 CI，与 1d40b994 的结果分开记录。

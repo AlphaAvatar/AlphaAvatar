@@ -39,16 +39,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Collection, Iterator, Sequence
 
     from pydantic import BaseModel
 
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
-    from alphaavatar.agents.runtime.plugin import CredentialNeed, UnavailablePlugins
+    from alphaavatar.agents.runtime.plugin import CredentialNeed
     from alphaavatar.host.configs import ConfigSource
     from alphaavatar.host.configs.application_config import ApplicationConfig
     from alphaavatar.host.configs.host_config import HostConfig
+    from alphaavatar.host.configs.schemas import Unserved
     from alphaavatar.host.workspace import ApplicationPaths
 
 
@@ -114,10 +115,27 @@ def _own(config: AvatarConfig) -> list[tuple[str, tuple[str, ...], Any, str, Any
     return found
 
 
-def _hosted(config: HostConfig) -> list[tuple[str, tuple[str, ...], Any, str, Any]]:
+def _section(config: ApplicationConfig, location: str) -> BaseModel | None:
+    """The section a part's selecting setting is in, the Host's or the Avatar's; None for a
+    setting that selects no part, such as a provider backend a task names."""
+    from alphaavatar.host.configs.host_config import HostConfig
+
+    if location in HostConfig.selections():
+        section: Any = config.host
+        for key in location.split(".")[1:-1]:
+            section = getattr(section, key)
+        return section
+    avatar = config.avatar
+    return avatar.section(location) if location in avatar.plugin_factories() else None
+
+
+def _hosted(
+    config: HostConfig, unserved: Collection[str] = ()
+) -> list[tuple[str, tuple[str, ...], Any, str, Any]]:
     """The Host's selected parts' own settings, as ``_own`` has the Avatar's: each section
     selecting a session backend, its settings as that backend's installed package reads them
-    (``session_settings``), by the keys of its ``init_config`` in a bundle."""
+    (``session_settings``), by the keys of its ``init_config`` in a bundle; none of one no
+    installed package serves (``unserved``, by the setting selecting it)."""
     from alphaavatar.host.configs.host_config import HostConfig
     from alphaavatar.host.service.sessions.factory import session_settings
     from alphaavatar.host.service.sessions.session_config import SessionConfig
@@ -128,7 +146,7 @@ def _hosted(config: HostConfig) -> list[tuple[str, tuple[str, ...], Any, str, An
         section: Any = config
         for key in keys[1:]:
             section = getattr(section, key)
-        if isinstance(section, SessionConfig):
+        if isinstance(section, SessionConfig) and location not in unserved:
             kind = session_settings(section.backend)
             settings = kind.model_validate(section.init_config)
             found.append((location, (*keys, "init_config"), settings, section.backend, kind))
@@ -337,7 +355,7 @@ def form(
     config: ApplicationConfig,
     source: ConfigSource,
     files: dict[Path, bytes],
-    unserved: Sequence[UnavailablePlugins] = (),
+    unserved: Sequence[Unserved] = (),
     named: Sequence[CredentialNeed] = (),
 ) -> dict:
     """An existing bundle as a form shows it, loaded from ``source`` (its load read ``files``):
@@ -367,9 +385,9 @@ def form(
     from .choices import parts
 
     avatar = config.avatar
-    own = [*_hosted(config.host), *_own(avatar)]
+    own = [*_hosted(config.host, {part.location for part in unserved}), *_own(avatar)]
     view = describe_application(config, {keys: settings for _, keys, settings, _, _ in own})
-    unavailable = [part for error in unserved for part in unserved_parts(error)]
+    unavailable = unserved_parts(unserved)
     sections, found = written(source, files)
     unread: list[str] = []
     read = references(config.paths, unread)
@@ -421,8 +439,7 @@ def form(
                 "schema": None,
             }
             for part in unavailable
-            if part["location"] in avatar.plugin_factories()
-            and hasattr(avatar.section(part["location"]), "init_config")
+            if hasattr(_section(config, part["location"]), "init_config")
         ],
         "written": found,
         "switches": switches(avatar),
@@ -453,7 +470,7 @@ def _form(request: dict[str, Any]) -> dict[str, Any]:
     settings = load_environment(paths=paths)
     source = select_bundle(paths, request["bundle"], settings)
     files: dict[Path, bytes] = {}
-    unserved: list[UnavailablePlugins] = []
+    unserved: list[Unserved] = []
     named: list[CredentialNeed] = []
     config = load_application(
         source, (), settings, files=files, unserved=unserved, credentials=named

@@ -490,13 +490,20 @@ def test_a_form_shows_mcp_servers_by_their_schema_and_masks_what_may_be_a_creden
         "      max_tools: 12\n"
         "      headers:\n"
         "        Authorization: Bearer ${oc.env:GITHUB_PAT}\n"
+        "        X-Token: ${oc.env:DOCS_TOKEN}\n"
         "        X-Region: eu-west-zz9\n"
         "    code:\n"
         "      url: https://code.invalid/\n"
-        "      headers: {X-Token: <CODE_PAT>}\n",
+        "      headers: {Authorization: Bearer <CODE_AUTH>, X-Token: <CODE_PAT>}\n",
     )
 
-    held = {"GITHUB_PAT": "gh-0042", "CODE_PAT": "code-0042"}
+    # Each header, Authorization or any other, reads by either syntax.
+    held = {
+        "GITHUB_PAT": "gh-0042",
+        "DOCS_TOKEN": "docs-0042",
+        "CODE_AUTH": "auth-0042",
+        "CODE_PAT": "code-0042",
+    }
     with mock.patch.dict(os.environ, held):
         form = describe({"home": str(paths.root), "bundle": "alpha", "form": True})
 
@@ -508,8 +515,8 @@ def test_a_form_shows_mcp_servers_by_their_schema_and_masks_what_may_be_a_creden
         "Search the product docs",
         12,
     )
-    assert docs["headers"] == {"Authorization": "[redacted]", "X-Region": "[redacted]"}
-    assert servers["code"]["headers"] == {"X-Token": "[redacted]"}
+    assert docs["headers"] == dict.fromkeys(("Authorization", "X-Token", "X-Region"), "[redacted]")
+    assert servers["code"]["headers"] == {"Authorization": "[redacted]", "X-Token": "[redacted]"}
     own = {tuple(found["path"]): found for found in form["settings"]}
     declared = own[("tools", "mcp", "servers")]
     assert (declared["location"], declared["available"]) == ("tools.mcp.plugin", True)
@@ -517,11 +524,15 @@ def test_a_form_shows_mcp_servers_by_their_schema_and_masks_what_may_be_a_creden
     assert {"url", "transport", "instruction", "headers"} <= set(entry["properties"])
     assert own[("tools", "mcp", "init_config")]["schema"]["properties"] == {}
     needs = {need["name"]: need for need in form["needs"]}
-    assert (needs["GITHUB_PAT"]["purpose"], needs["GITHUB_PAT"]["required"]) == (
-        "tools.mcp.servers.docs.headers.Authorization",
-        True,
-    )
-    assert needs["CODE_PAT"]["purpose"] == "tools.mcp.servers.code.headers.X-Token"
+    reading = {
+        "GITHUB_PAT": "docs.headers.Authorization",
+        "DOCS_TOKEN": "docs.headers.X-Token",
+        "CODE_AUTH": "code.headers.Authorization",
+        "CODE_PAT": "code.headers.X-Token",
+    }
+    assert {name: (needs[name]["purpose"], needs[name]["required"]) for name in reading} == {
+        name: (f"tools.mcp.servers.{at}", True) for name, at in reading.items()
+    }
     text = json.dumps(form)
     assert not any(value in text for value in (*held.values(), "eu-west-zz9", "q-0042"))
 
@@ -531,4 +542,101 @@ def test_a_form_shows_mcp_servers_by_their_schema_and_masks_what_may_be_a_creden
     _edited(tools, f"{mcp}  plugin: default\n", f"{mcp}  plugin: null\n")
     with mock.patch.dict(os.environ, held):
         form = describe({"home": str(paths.root), "bundle": "alpha", "form": True})
-    assert not {"GITHUB_PAT", "CODE_PAT"} & {need["name"] for need in form["needs"]}
+    assert not set(reading) & {need["name"] for need in form["needs"]}
+
+
+def _broken_backend(site: Path) -> None:
+    """An installed package declaring session backend ``broken``, whose code does not load."""
+    (site / "broken_rtc.py").write_text("raise RuntimeError('its code fails')\n")
+    info = site / "alpha_avatar_rtc_broken-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: alpha-avatar-rtc-broken\nVersion: 1.0\n"
+    )
+    (info / "entry_points.txt").write_text("[alphaavatar.host.rtc]\nbroken = broken_rtc:Plugin\n")
+
+
+PACKAGE = "alpha-avatar-rtc-elsewhere"
+# The backend a bundle names, what the form says of it, and the package it depends on: none
+# declares it, which the catalog installs, and nothing is assumed of it; or one declares it,
+# and its code does not load, as an Avatar part's declared but not loading: its package.
+SERVED = {
+    "missing": (
+        "not_installed",
+        {
+            "problem": "Unsupported RTC backend: 'not_installed'; no installed package declares it",
+            "missing": True,
+            "package": PACKAGE,
+            "installs": True,
+        },
+        [],
+    ),
+    "does-not-load": (
+        "broken",
+        {
+            "problem": "host.rtc 'broken' from alpha-avatar-rtc-broken does not load: "
+            "RuntimeError: its code fails",
+            "missing": False,
+            "package": None,
+            "installs": False,
+        },
+        ["alpha-avatar-rtc-broken"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(SERVED))
+def test_a_form_reads_a_bundle_whose_session_backend_is_not_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """The Host's session transport edited by hand to a backend no installed package serves:
+    read rather than refused, as an Avatar part's is: named with what serves it, its settings'
+    schema unavailable and its settings shown untyped, nothing it would read assumed; the rest
+    read as ever; a start still refuses it, and every file is as it was."""
+    import json
+
+    from alphaavatar.agents.runtime.plugin import PluginError
+    from alphaavatar.host.configs import load_application, select_bundle
+    from alphaavatar.host.configs.diagnosis import capabilities
+    from alphaavatar.host.configs.template import create_bundle
+    from alphaavatar.host.tools.setup.describe import describe
+
+    backend, said, depended = SERVED[case]
+    if case == "does-not-load":
+        site = tmp_path / "site"
+        site.mkdir()
+        _broken_backend(site)
+        monkeypatch.syspath_prepend(str(site))
+    paths = ApplicationPaths.from_root(tmp_path / "home")
+    create_bundle(paths, "alpha", avatar_id="alpha")
+    host = paths.configs.profiles_dir / "alpha/host/host.yaml"
+    _edited(host, "  backend: livekit\n", f"  backend: {backend}\n")
+    _edited(host, "    room_name: null\n", "    room_name: studio-zz9\n")
+    monkeypatch.setattr(capabilities, "offered", lambda: {"host.rtc": {"not_installed": PACKAGE}})
+    monkeypatch.setattr(capabilities, "catalog_requirements", lambda: frozenset({PACKAGE}))
+    before = {path: path.read_bytes() for path in paths.root.rglob("*") if path.is_file()}
+
+    form = describe({"home": str(paths.root), "bundle": "alpha", "form": True})
+
+    (unserved,) = form["unavailable"]
+    assert unserved == {
+        "location": "host.rtc.backend",
+        "module": "host.rtc",
+        "implementation": backend,
+        **said,
+    }
+    own = {tuple(found["path"]): found for found in form["settings"]}
+    session = own[("host", "rtc", "init_config")]
+    assert (session["available"], session["schema"]) == (False, None)
+    assert own[("voice", "stt", "init_config")]["available"] is True
+    rtc = form["values"]["host"]["rtc"]["init_config"]
+    assert (rtc["room_name"], rtc["connect_timeout"]) == ("[hidden]", 30.0)
+    # What only a backend that loads says, the credentials it reads, is not assumed.
+    assert not any(need["name"].startswith("LIVEKIT_") for need in form["needs"])
+    rtc_needs = [found for found in form["dependencies"] if found["location"] == "host.rtc.backend"]
+    assert [found["requirement"] for found in rtc_needs] == depended
+    assert "studio-zz9" not in json.dumps(form)
+    assert {path: path.read_bytes() for path in paths.root.rglob("*") if path.is_file()} == before
+
+    with pytest.raises(PluginError, match=f"'{backend}'"):  # Start reads it as strictly as ever.
+        load_application(select_bundle(paths, "alpha"))

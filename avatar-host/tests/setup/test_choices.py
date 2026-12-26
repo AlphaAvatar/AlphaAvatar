@@ -705,6 +705,7 @@ def test_the_session_transport_is_a_part_its_catalog_offers_and_installs() -> No
     records packages declaring (entry points ``alphaavatar.host.rtc``), never a name the Host
     knows; one no installed package declares is refused by its setting."""
     from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.runtime.plugin import PluginError
     from alphaavatar.host.configs.host_config import HostConfig
     from alphaavatar.host.service.sessions.factory import validate_session_config
 
@@ -724,7 +725,7 @@ def test_the_session_transport_is_a_part_its_catalog_offers_and_installs() -> No
     needs, unserved = bundle_requirements(host, avatar, plugins)
     assert needs["alpha-avatar-relay"] == "host.rtc.backend" and unserved == {}
     assert "alpha-avatar-host[livekit]" not in needs
-    with pytest.raises(ValueError, match="'relay'; no installed package declares it"):
+    with pytest.raises(PluginError, match="'relay'; no installed package declares it"):
         validate_session_config(host.rtc)
 
 
