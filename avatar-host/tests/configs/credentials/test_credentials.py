@@ -839,8 +839,8 @@ def test_each_command_takes_the_default_from_the_read_its_credentials_came_from(
     assert "router.plugin" not in ran.stdout + ran.stderr
 
 
-# The value loading left in the environment, and where the process began with, the .env file
-# and the stored credentials hold it; what the source of that value is said to be.
+# The value a read of the variable read, and where the environment the process began with, the
+# .env file and the stored credentials hold it; what the source of that value is said to be.
 SOURCES = {
     "the environment's": ("same", {"PAT": "same"}, {"PAT": "same"}, ("environment", "set")),
     "the file's in place of an empty one": (
@@ -865,7 +865,4 @@ def test_a_credential_read_comes_from_the_first_source_holding_its_value(case: s
 
     value, started, file, said = SOURCES[case]
     settings = Settings(credentials={"PAT": "stored"}, file=file)
-    with mock.patch.dict(os.environ, {} if value is None else {"PAT": value}):
-        if value is None:
-            os.environ.pop("PAT", None)
-        assert credential_source("PAT", started, settings) == said
+    assert credential_source("PAT", value, started, settings) == said

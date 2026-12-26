@@ -3120,3 +3120,99 @@ Host 都是真实进程。用例：
 **证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-26-setup-unit-a-review4/`（README 逐项说明）。
 
 **下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始 profile 候选契约、单元 B 或 C。用户推送后，按那个提交的 SHA 核对 CI，与 4208e8d7 的结果分开记录。
+
+### 19.8 0f917b3d 复审：同一变量的两种引用读到不同的值时，表单按每处读取给出来源和状态（2026-12-26）
+
+**来由。** 用户推送 §19.7，提交为 0f917b3d。复审结论：
+- 保留 `test_access.py` 等待运行文件（`RUN_FILE`）的修改：运行文件在所有入口都开始监听之后才写出，客户端也是这样找到 Host 的，断言没有放宽。4208e8d7 第 2 次通过只是旧测试碰巧没有触发竞态，不算修复后的验证。
+- 还剩一个 P2：同一变量混用两种引用时，来源和状态仍会误报。复现条件：
+  - 自定义变量 `NAME` 在环境中为空或只有空白，.env 中有非空值。
+  - `NAME` 不是默认凭据，也没有存入。
+  - 同一个 bundle 的两个 MCP 服务器分别用 `X-Token: ${oc.env:NAME}` 和 `X-Token: <NAME>`，没有会提前补上它的 `Authorization` 插值。
+  - 这时第一处读到空值，第二处读到 .env 的值；表单只看加载结束后的环境，又按变量合并用途，统一报 `env_file`/`set`。
+- 要求：
+  - 保持 start 的读取规则；来源和状态依据各处读取实际得到的结果，不能凭最终环境反推所有用途。
+  - 无法统一描述时如实表达：不能仍统一标为 `set`，也不能只把 `source` 改成空、继续掩盖空值的用途。
+  - 采用符合现有结构的最小改动，不为 MCP、请求头名称或具体变量设 Host 特例，不扩大成凭据体系的重构。答复的结构或语义改变时，同步协议、生成类型、真实 Host 契约样例和文档。
+
+**基线。** HEAD 与 `origin/dev/v0.7.0` 都是 0f917b3d，开始时工作区干净（只有被忽略的文件）。
+
+**0f917b3d 的 CI**（按它自己的 SHA；证据 `ci/`）。
+- Docs site（51961739696）、Linux package（51961739244）：第 1 次即通过。
+- Quality（51961739265）：第 1 次即通过。app（App 的测试 1514 项）、lint、build 通过；install 的离线测试 1986 项通过（19 分 37 秒），checkout 比较通过。这是 `test_access.py` 等待运行文件的修改第一次在 CI 中运行并通过。
+- macOS bundle（51961739230）：第 1 次没有分配到 hosted runner（15 分钟后取消，没有执行任何步骤）；第 2 次（我重跑）在 macos-15-arm64 上通过（14:54:17–14:57:46）。
+- iOS App（51961739217）：第 1 次和我重跑的第 2、3 次都没有分配到 hosted runner（GitHub 提示 macOS arm64 runner 容量不足），作业没有执行；第 4 次（我重跑）在 macos-26-arm64（Xcode 26.6）上通过（15:35:03–16:30:45）：为模拟器构建，启动真实 Host，App 运行中和冷启动时打开邀请链接。
+- 五项都按 0f917b3d 自己的 SHA 通过：macOS bundle 在第 2 次，iOS App 在第 4 次。
+
+**问题与复现**（修复前的源码即 0f917b3d）。
+- start 加载时的读取顺序：
+  1. `load_environment`：.env 按 setdefault 读入（环境中已设置的，空值也保持）；默认凭据名和已存凭据名按凭据规则补上（空值或空白视为未设置）。
+  2. 加载器在插值之前补上 `Authorization` 插值的变量（`interpolated_credentials`）。
+  3. OmegaConf 插值：其余的 `${oc.env:NAME}`（例如 `X-Token`）按环境中的原值读取。
+  4. 插值之后补上占位符和 `api_key_env` 命名的变量（`configured_credentials`）。
+  5. 校验时占位符读取补上后的值；各部分的凭据在运行时读取加载后的环境。
+- 所以复现条件下，`X-Token: ${oc.env:NAME}` 在第 3 步读到空值或空白，`<NAME>` 在第 5 步读到 .env 的值。
+- 修复前，`credential_source()` 只看加载结束后环境中的值（已被第 4 步补成 .env 的值），`setting_credentials()` 和 `needs()` 又按变量合并，两处读取统一报 `env_file`/`set`。
+
+**修复。**
+- `configs.credentials.needs.setting_credentials()` 不再合并，返回找到的每处读取，以及它是由插值读取（`${oc.env:NAME}`）还是插值后按名读取（占位符）。只有加载器调用它。
+- 加载器 `_composed()` 为表单记录每处读取实际读到的值（`credentials` 参数，元素改为（需求，值）；start 不传，读取规则和顺序不变）：
+  - 插值：在第 2 步之后、插值之前取环境中的值，即插值读到的值。
+  - 占位符：在第 4 步之后取，即校验时读到的值。
+  - 值只留在读取表单的子进程中，不写进答复或日志。
+- `configs.credentials.sources.credential_source(name, value, started, settings)` 改为接收读到的值，不再自己读环境；比较规则不变（第一个存有这个值的来源，否则为空）。
+- `tools.setup.describe.form()`：
+  - 各部分声明的凭据取加载后环境中的值；设置中的引用取加载器记录的值。
+  - 按（变量、来源、状态）分组，每组用 `merged_needs` 合并用途。
+  - 一个变量的各处读取结果相同时仍只列一次；不同时，按每种来源和状态各列一次，`purpose` 列出得到它的读取位置。复现条件下得到两项：`environment`/`blank`（第一处）和 `env_file`/`set`（第二处）。
+  - 没有新增字段或状态值，也没有针对 MCP、请求头或变量名的判断。
+- `describe.needs()`（非表单的答复）不再接收 `named`，结果不变。
+- 契约：结构不变，但答复的语义改变（一个变量可能列出不止一次）。按 `contract.py` 的约定（结构看不出的行为变化要递增），`SEMANTIC_REVISION` 由 10 升到 11，协议修订由 7a57a14b5f38d56d 变为 965e244416b69200。`contract.json` 重新导出，App 的 `generated.ts` 重新生成；App 的契约答复从真实 Host 重新录制（13 个文件，改变的只有协议修订和每次录制都会变的值）。`NeededCredential` 的说明写明一个变量按每种来源和状态各列一次。App 目前没有读取表单的 `needs`。
+- 文档：
+  - Host 指南（中英）的 Setup 表单一条：同一变量的几处读取得到不同的值时，按每种来源和状态各列一次，`purpose` 列出得到它的读取位置。
+  - Roadmap CFG-01（中英）：提交号、日志章节，以及上面这一点。
+
+**测试**（离线）。
+- `tests/management/setup/test_forms.py` 新增 `test_one_variable_read_two_ways_is_said_of_each_use_as_that_use_reads_it`（真实子进程）：
+  - 三种情况：环境中有值、为空、只有空白；.env 都有值；变量没有存入，也不是默认凭据。
+  - 两个服务器：docs 用 `X-Token: ${oc.env:GITHUB_PAT}`，code 用 `X-Token: <GITHUB_PAT>`；没有 `Authorization` 插值。
+  - 先在单独的进程中按 start 的方式加载，核对每个服务器实际发送的值等于预期来源中的值；再核对表单每一项的来源、状态和用途（不依赖顺序）、项数、未存、必需；答复中没有任何值；读取前后文件逐字节相同。
+  - 环境中有值时两处读取相同，只列一次；为空或空白时列两项。
+- `_reading()`、`_sent()` 改为可以写多个服务器、取指定服务器的请求头；原来的 20 种组合和只设空值的用例不变，照常通过。
+- `tests/configs/credentials/test_credentials.py` 中 `credential_source` 的五种情况改为直接传入读到的值。
+- 修复前（本轮修改的生产文件按 0f917b3d，测试为最终版本；证据 `prefix/`）：
+  - 第一次运行时 `[set]` 也失败，原因只是用途的顺序：占位符先于声明为机密的文本中的插值被找到。这是测试的问题，改为不依赖顺序的比较后重跑。
+  - 重跑：20 种组合和只设空值的用例通过（21 项）；新用例 `[set]` 通过，`[empty]`、`[blank]` 失败。失败之前，start 实际发送的值都核对通过（docs 发送空值或空白，code 发送 .env 的值）；表单只有一项，`env_file`/`set`，用途包括两个服务器。
+  - `credential_source` 的 5 项因签名不同而失败（TypeError）。
+- 变异：14 项全部被拦下（证据 `mutations/`）。
+  - 本轮 6 项：只看加载结束后的环境（旧逻辑）；插值的值在补上 `Authorization` 插值的变量之前取；所有读取都当作插值；按变量合并为一项；每处读取各列一项；各部分的凭据取进程开始时的环境。
+  - 上一轮的 8 项在新代码上重跑。
+  - “插值的值在补变量之前取”第一次指向了环境中未设置的用例，只拦下 1/3：未设置时，.env 或已存的值在这一步之前已经写入（`load_env_file`、`load_credentials`），这一步只补空值或空白。改为指向空值和空白两个用例后都拦下。
+
+**其他验证（本地）。**
+- 受影响的测试（表单、凭据、describe）：108 项通过。
+- 整个工作区的离线测试，在最终工作树上：1989 项通过（16 分 56 秒），即 0f917b3d 的 1986 项加新增的 3 项；测试前后 `git status --porcelain --ignored` 完全相同。
+- 静态检查：ruff check、ruff format（1012 个文件）、`uv lock --check`、check_workspace、`version.py check`、协议导出检查（965e244416b69200）、`git diff --check`、App 的 `pnpm protocol --check` 都通过；check_docs：108 个文档，0 个问题。
+- App：`pnpm typecheck`、`pnpm lint` 通过；测试 1514 项通过。重新录制时集成测试 87 项通过、1 项失败，就是 §19.1 登记的那一项（期望 `construct Host`，Host 报 `check the credentials`）。
+- 文档站从克隆构建：站点测试 76 项通过，858 个地址；Host 指南和 Roadmap 的新内容在中英页面中都已生成；alphaavatar-docs 的受跟踪文件没有改动；克隆已删除。
+
+**真实安装包验证**（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据）。
+- 构建：`0.6.9-0f917b3dbdf1-dirty.20261226153021`，由最终工作区构建（`build.sh --app <App Web 导出> --max-glibc 2.32 --allow-dirty`，uv 0.14.0）；构建前后 checkout 相同；App 的 Web 导出用完已删除。
+- 场景：
+  - Host 的环境中 `MIX_EMPTY` 为空，`MIX_BLANK` 只有空白；.env 中两者都有值；都不是默认凭据，也没有存入。
+  - 四个 MCP 服务器：docs `X-Token: ${oc.env:MIX_EMPTY}`，code `X-Token: <MIX_EMPTY>`，store `X-Token: ${oc.env:MIX_BLANK}`，more `X-Token: <MIX_BLANK>`。
+  - `alphaavatar setup` 后启动 Host，经 unix socket 读取表单（协议 965e244416b69200），停止 Host；再用这个包的 Python 按 start 的方式加载 bundle，把每个请求头实际发送的值与各来源比较，只记录来源名和状态。
+- 结果：
+  - 表单 200，两个变量共四项：`MIX_EMPTY` 为 docs 的 `environment`/`blank` 和 code 的 `env_file`/`set`；`MIX_BLANK` 为 store 的 `environment`/`blank` 和 more 的 `env_file`/`set`；都未存、必需。
+  - 与 start 实际发送的逐项一致。
+  - 答复、Host 日志和沙箱 HOME 中的其他文件（安装目录之外）都没有这两个值；读取前后配置文件的内容和链接都相同。
+- 沙箱和安装包用完已删除。
+
+**验证边界。**
+- 本地测试、真实安装包和提交 CI 分开记录：本轮修复只在本地和真实安装包中验证过；上面的 CI 是 0f917b3d 的，不包含本轮修复。
+- 两处读取都读到不在任何来源中的值时，它们的值即使不同，也会合为一项（来源为空）；这一项对两处都成立。
+- App 尚未读取 `needs`；单元 C 显示表单时，要按变量名把同名的几项放在一起显示。
+
+**证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-26-setup-unit-a-review5/`（README 逐项说明）。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始 profile 候选契约、单元 B 或 C。用户推送后，按那个提交的 SHA 核对 CI，与 0f917b3d 的结果分开记录。

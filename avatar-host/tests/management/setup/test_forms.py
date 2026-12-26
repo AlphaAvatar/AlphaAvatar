@@ -154,17 +154,18 @@ from alphaavatar.host.workspace import ApplicationPaths
 paths = ApplicationPaths.from_root(sys.argv[1])
 settings = load_environment(paths=paths)
 config = load_application(select_bundle(paths, "alpha", settings), (), settings)
-print(json.dumps(config.avatar.tools.mcp.servers["docs"]["headers"][sys.argv[2]]))
+print(json.dumps(config.avatar.tools.mcp.servers[sys.argv[2]]["headers"][sys.argv[3]]))
 """
 
 
-def _sent(paths: ApplicationPaths, environ: dict[str, str], header: str) -> str:
-    """The header as start sends it, loading the bundle in a process of its own as start does."""
+def _sent(paths: ApplicationPaths, environ: dict[str, str], header: str, server="docs") -> str:
+    """A server's header as start sends it, loading the bundle in a process of its own as start
+    does."""
     import subprocess
     import sys
 
     run = subprocess.run(
-        [sys.executable, "-B", "-c", SENT, str(paths.root), header],
+        [sys.executable, "-B", "-c", SENT, str(paths.root), server, header],
         env=environ,
         capture_output=True,
         text=True,
@@ -174,12 +175,17 @@ def _sent(paths: ApplicationPaths, environ: dict[str, str], header: str) -> str:
     return json.loads(run.stdout)
 
 
-def _reading(paths, tmp_path, held, header, text) -> dict[str, str]:
-    """The bundle's MCP server reading the variable by ``header`` and ``text``; the Host's
-    environment, the .env file and the stored credentials holding it as ``held`` says."""
+def _reading(paths, tmp_path, held, header, text, *more) -> dict[str, str]:
+    """The bundle's MCP server reading the variable by ``header`` and ``text``, and as many
+    others as ``more`` names, each by its name, header and text; the Host's environment, the
+    .env file and the stored credentials holding it as ``held`` says."""
     tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml"
-    server = "    docs:\n      url: https://mcp.invalid/\n      headers:\n"
-    _edited(tools, "  servers: {}\n", f"  servers:\n{server}        {header}: {text}\n")
+    servers = "".join(
+        f"    {name}:\n      url: https://mcp.invalid/{name}\n      headers:\n"
+        f"        {header}: {text}\n"
+        for name, header, text in (("docs", header, text), *more)
+    )
+    _edited(tools, "  servers: {}\n", f"  servers:\n{servers}")
     env_file = tmp_path / "host.env"
     if "env_file" in held:
         env_file.write_text(f"GITHUB_PAT={held['env_file']}\n")
@@ -233,6 +239,45 @@ async def test_an_ordinary_variable_set_empty_and_held_nowhere_else_is_read_empt
     assert (found["source"], found["stored"]) == ("environment", False)
     assert _sent(paths, environ, "X-Token") == ""
     assert found["state"] == "blank"
+
+
+# One variable two servers read, by interpolation and by placeholder, in a header other than
+# Authorization: the Host's environment holding it, empty or blank, the .env file too; what the
+# form says of each server's header, as start sends it.
+BOTH = {
+    "set": [("environment", "set", ("docs", "code"))],
+    "empty": [("environment", "blank", ("docs",)), ("env_file", "set", ("code",))],
+    "blank": [("environment", "blank", ("docs",)), ("env_file", "set", ("code",))],
+}
+
+
+@pytest.mark.parametrize("where", list(BOTH))
+async def test_one_variable_read_two_ways_is_said_of_each_use_as_that_use_reads_it(
+    paths, tmp_path, where
+):
+    """An ordinary interpolation reads the variable as the environment holds it, empty or blank
+    too, before a placeholder's reading it as a credential fills it from the .env file: the form
+    says each value read with the uses reading it, as start sends each; the variable once where
+    they read the same. Never a value, and every file as it was."""
+    held = HELD[where]
+    environ = _reading(
+        paths, tmp_path, held, *READING["x-token-interpolated"], ("code", "X-Token", "<GITHUB_PAT>")
+    )
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    for source, _, uses in BOTH[where]:  # As start sends each server's header.
+        assert all(_sent(paths, environ, "X-Token", server) == held[source] for server in uses)
+
+    form = await _setup(paths, environ).form(OWNER, "alpha")
+    SetupForm.model_validate(form)
+    found = [need for need in form["needs"] if need["name"] == "GITHUB_PAT"]
+    assert {(n["source"], n["state"], frozenset(n["purpose"].split(", "))) for n in found} == {
+        (source, state, frozenset(f"tools.mcp.servers.{s}.headers.X-Token" for s in uses))
+        for source, state, uses in BOTH[where]
+    }
+    assert len(found) == len(BOTH[where])  # Each once, in the order first read.
+    assert all(not need["stored"] and need["required"] for need in found)
+    assert not any(value.strip() and value in json.dumps(form) for value in held.values())
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
 
 
 async def test_a_bundle_whose_session_backend_is_not_installed_is_read_not_refused(paths):

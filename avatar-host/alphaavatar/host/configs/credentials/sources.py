@@ -177,17 +177,16 @@ def fill_configured(names: Iterable[str], settings: Settings) -> None:
 
 
 def credential_source(
-    name: str, started: Mapping[str, str], settings: Settings
+    name: str, value: str | None, started: Mapping[str, str], settings: Settings
 ) -> tuple[str | None, str]:
-    """Where the value of ``name`` that loading left in the environment came from, and what it
-    holds, once ``load_environment`` read ``settings`` and the configuration was loaded with
-    them, the environment the process began with being ``started``: the first of the
-    environment, the .env file and the stored credentials (``environment``, ``env_file``,
-    ``stored``) holding that very value, as start reads it, whatever the rule it read it by (an
-    ordinary variable's empty value is kept, a credential's gives way to the next source); None
-    where nothing is read, or where none of them holds the value read, so where it came from is
-    not known. ``set``, ``blank`` (empty or only whitespace) or ``unset``."""
-    value = os.environ.get(name)
+    """Where ``value``, what a read of ``name`` read as start reads it, came from, and what it
+    holds, ``load_environment`` having read ``settings``, the environment the process began
+    with being ``started``: the first of the environment, the .env file and the stored
+    credentials (``environment``, ``env_file``, ``stored``) holding that very value, whatever
+    the rule it was read by (an ordinary variable's empty value is kept, a credential's gives
+    way to the next source); None where nothing is read, or where none of them holds the value
+    read, so where it came from is not known. ``set``, ``blank`` (empty or only whitespace) or
+    ``unset``."""
     if value is None:
         return None, "unset"
     state = "set" if value.strip() else "blank"

@@ -207,7 +207,9 @@ class NeededCredential(Answer):
     ``Authorization`` interpolates, is read as it is): ``source``, where the value read comes
     from (null where none is read, or where none of the sources holds the value read);
     ``state``, whether that holds a value (``blank``: empty or only whitespace); ``stored``,
-    whether it is stored."""
+    whether it is stored. A variable is listed once for each source and state its reads find,
+    ``purpose`` naming those reads: twice where an ordinary interpolation reads it empty and a
+    placeholder, filled, the .env file's value."""
 
     name: str
     purpose: str

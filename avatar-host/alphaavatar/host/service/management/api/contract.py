@@ -142,7 +142,9 @@ if TYPE_CHECKING:
 #    are, so a copy arriving late never runs a request a second time.
 # 10: a start can be bound to the revisions its caller reviewed (``reviewed``); a file it loads
 #     at another revision fails it (``configuration_changed``) before anything runs.
-SEMANTIC_REVISION = 10
+# 11: a Setup form's ``needs`` lists a variable once for each source and state its reads find,
+#     not once in all: an interpolation and a placeholder of it may read different values.
+SEMANTIC_REVISION = 11
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"

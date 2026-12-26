@@ -267,7 +267,7 @@ def _declared_secrets(written: Mapping[str, Any]) -> Iterator[tuple[tuple[str, .
             yield from _secrets(kind, _held(written, (*section, key)), (*section, key))
 
 
-def setting_credentials(written: Mapping[str, Any]) -> tuple[CredentialNeed, ...]:
+def setting_credentials(written: Mapping[str, Any]) -> list[tuple[CredentialNeed, bool]]:
     """The credentials a composed configuration, as written, reads in its settings, where the
     part holding each is selected: in each its schemas mark as reading them (``credentials``),
     each ``${oc.env:NAME}`` of a text under a key the mark names and each ``<NAME>`` placeholder
@@ -275,32 +275,34 @@ def setting_credentials(written: Mapping[str, Any]) -> tuple[CredentialNeed, ...
     ``_declared_secrets``), such as an MCP server's header, whatever it is called, each of
     either. A ``${oc.env:NAME}`` is needed unless it gives a default, a placeholder always;
     each for the setting holding it, by its location
-    (``tools.mcp.servers.docs.headers.X-Token``). Each variable once (``merged_needs``)."""
-    from alphaavatar.agents.runtime.plugin import CredentialNeed, merged_needs
+    (``tools.mcp.servers.docs.headers.X-Token``). Each read as found, unmerged (``merged_needs``
+    gives each variable once), with whether it is read as the configuration is interpolated (a
+    ``${oc.env:NAME}``) rather than by name once it is (a placeholder)."""
+    from alphaavatar.agents.runtime.plugin import CredentialNeed
     from alphaavatar.agents.utils.env_utils import ENV_PATTERN
 
-    def read(keys: tuple[str, ...], text: str) -> list[CredentialNeed]:
+    def interpolated(keys: tuple[str, ...], text: str) -> list[tuple[CredentialNeed, bool]]:
         return [
-            CredentialNeed(name, ".".join(keys), required=top and not default)
+            (CredentialNeed(name, ".".join(keys), required=top and not default), True)
             for name, _, default, top in env_calls(text)
         ]
 
-    needs = [
-        need
+    def named(keys: tuple[str, ...], text: str) -> list[tuple[CredentialNeed, bool]]:
+        return [(CredentialNeed(name, ".".join(keys)), False) for name in ENV_PATTERN.findall(text)]
+
+    reads = [
+        read
         for keys, text in credential_texts(written)
         if selected(written, keys)
-        for need in read(keys, text)
+        for read in interpolated(keys, text)
     ]
     for location, _ in _credential_settings():
         if selected(written, location):
             for keys, text in _texts(_held(written, location), location):
-                needs += [
-                    CredentialNeed(name, ".".join(keys)) for name in ENV_PATTERN.findall(text)
-                ]
+                reads += named(keys, text)
     for keys, text in _declared_secrets(written):
-        needs += read(keys, text)
-        needs += [CredentialNeed(name, ".".join(keys)) for name in ENV_PATTERN.findall(text)]
-    return merged_needs(needs)
+        reads += interpolated(keys, text) + named(keys, text)
+    return reads
 
 
 def configured_credentials(data: Mapping[str, Any]) -> set[str]:

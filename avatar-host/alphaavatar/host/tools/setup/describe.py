@@ -323,15 +323,13 @@ def requires(config: AvatarConfig) -> list[dict[str, str]]:
     ]
 
 
-def needs(config: ApplicationConfig, named: Sequence[CredentialNeed] = ()) -> list[dict[str, Any]]:
-    """The credentials the parts read (``configuration_needs``), with those the settings name,
-    ``named`` (``setting_credentials``): each variable once."""
-    from alphaavatar.agents.runtime.plugin import merged_needs
+def needs(config: ApplicationConfig) -> list[dict[str, Any]]:
+    """The credentials the parts read (``configuration_needs``): each variable once."""
     from alphaavatar.host.configs.credentials.needs import configuration_needs
 
     return [
         {"name": n.name, "purpose": n.purpose, "secret": n.secret, "required": n.required}
-        for n in merged_needs([*configuration_needs(config), *named])
+        for n in configuration_needs(config)
     ]
 
 
@@ -357,7 +355,7 @@ def form(
     source: ConfigSource,
     files: dict[Path, bytes],
     unserved: Sequence[Unserved] = (),
-    named: Sequence[CredentialNeed] = (),
+    named: Sequence[tuple[CredentialNeed, str | None]] = (),
     *,
     reading: tuple[Mapping[str, str], Settings],
 ) -> dict:
@@ -371,14 +369,18 @@ def form(
     servers), the Host's session backend's among them, with its schema; each key written, with
     its line; the capabilities, models and servers as setup asks
     them, each value as written, one outside the options offered included; the credentials the
-    parts read and the settings name (``named``), each with where start reads its value from
-    and whether that holds one, as the load ``reading`` says (the environment the process began
-    with, and the settings ``load_environment`` read: ``credential_source``), and whether it is
-    stored; and what the selections need installed, with what this environment misses of it."""
+    parts read and the settings name (``named``, each read with the value it read), each with
+    where start reads its value from and whether that holds one, as the load ``reading`` says
+    (the environment the process began with, and the settings ``load_environment`` read:
+    ``credential_source``), and whether it is stored: a variable once for each source and state
+    its reads found, with the purposes of those reads; and what the selections need installed,
+    with what this environment misses of it."""
     from pydantic import TypeAdapter
 
     from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.runtime.plugin import merged_needs
     from alphaavatar.host.configs import describe_application, layers, resolve_capabilities
+    from alphaavatar.host.configs.credentials.needs import configuration_needs
     from alphaavatar.host.configs.credentials.sources import credential_source
     from alphaavatar.host.configs.diagnosis.capabilities import (
         missing_requirements,
@@ -401,10 +403,18 @@ def form(
     capabilities = resolve_capabilities(config)
     missing = missing_requirements(capabilities)
     started, settings = reading
-    listed = needs(config, named)
-    for need in listed:
-        need["source"], need["state"] = credential_source(need["name"], started, settings)
-        need["stored"] = need["name"] in settings.credentials
+    # A part reads its credentials once the configuration is loaded, as the environment then is.
+    loaded = [(need, os.environ.get(need.name)) for need in configuration_needs(config)]
+    readings: dict[tuple[str, str | None, str], list[CredentialNeed]] = {}
+    for need, value in [*loaded, *named]:
+        said = credential_source(need.name, value, started, settings)
+        readings.setdefault((need.name, *said), []).append(need)
+    listed = [
+        {"name": n.name, "purpose": n.purpose, "secret": n.secret, "required": n.required}
+        | {"source": source, "state": state, "stored": n.name in settings.credentials}
+        for (_, source, state), found in readings.items()
+        for n in merged_needs(found)
+    ]
 
     layer = layers()
     fields = AvatarConfig.model_fields
@@ -483,7 +493,7 @@ def _form(request: dict[str, Any]) -> dict[str, Any]:
     source = select_bundle(paths, request["bundle"], settings)
     files: dict[Path, bytes] = {}
     unserved: list[Unserved] = []
-    named: list[CredentialNeed] = []
+    named: list[tuple[CredentialNeed, str | None]] = []
     config = load_application(
         source, (), settings, files=files, unserved=unserved, credentials=named
     )

@@ -331,14 +331,15 @@ def _composed(
     overrides: Sequence[str],
     settings: Settings | None,
     files: dict[Path, bytes] | None = None,
-    credentials: list[CredentialNeed] | None = None,
+    credentials: list[tuple[CredentialNeed, str | None]] | None = None,
 ) -> tuple[dict[str, Any], ApplicationPaths]:
     """The file with its profiles in place and the overrides applied, interpolated; and the
     home it belongs to. With the ``settings`` loading read, the credentials it names are filled
     and hidden from logs: those it interpolates before, the others once it is interpolated. One
     an MCP it creates sends that then holds no value, empty or blank too, is refused at its
-    setting. ``credentials`` keeps the credentials the settings marked as reading them name, as
-    written (``setting_credentials``)."""
+    setting. ``credentials`` keeps each read of a credential the settings marked as reading them
+    name, as written (``setting_credentials``), with the value it reads, when it reads it: an
+    interpolation's as the configuration is interpolated, a placeholder's once it is filled."""
     from omegaconf import OmegaConf
     from omegaconf.errors import OmegaConfBaseException
 
@@ -405,10 +406,10 @@ def _composed(
             f"{source.origin}: the overrides do not fit the configuration"
         ) from None
 
-    if credentials is not None:
-        credentials.extend(setting_credentials(written))
+    reads = setting_credentials(written) if credentials is not None else []
     if settings is not None:  # Before interpolation: a value still says what it reads.
         fill_configured(interpolated_credentials(written), settings)
+    interpolating = {need.name: os.environ.get(need.name) for need, by in reads if by}  # Read next.
     try:
         data = _mapping(OmegaConf.to_container(merged, resolve=True))
     except OmegaConfBaseException as error:
@@ -419,6 +420,11 @@ def _composed(
 
     if settings is not None:  # And after: an api_key_env may itself be interpolated.
         fill_configured(configured_credentials(data), settings)
+    if credentials is not None:  # A placeholder is read as filled, once validated.
+        credentials.extend(
+            (need, interpolating[need.name] if by else os.environ.get(need.name))
+            for need, by in reads
+        )
     return data, paths
 
 
@@ -460,7 +466,7 @@ def load_application(
     files: dict[Path, bytes] | None = None,
     unknown: list[ErrorDetails] | None = None,
     unserved: list[Unserved] | None = None,
-    credentials: list[CredentialNeed] | None = None,
+    credentials: list[tuple[CredentialNeed, str | None]] | None = None,
 ) -> ApplicationConfig:
     """Load a file, composing the profiles it references; overrides apply to the result.
     ``files`` keeps each file read, its bytes as read: what this configuration was loaded from.
@@ -478,8 +484,8 @@ def load_application(
     For a form, which reads what can be read: with ``unserved``, a selection no installed
     package serves, an Avatar part's or the session backend's, is kept there rather than
     refused, its own settings unread; and
-    ``credentials`` keeps the credentials its settings name (``_composed``). Start passes
-    neither.
+    ``credentials`` keeps each read of a credential its settings name, with the value it reads
+    (``_composed``). Start passes neither.
     """
     data, paths = _composed(source, overrides, settings, files, credentials)
     if not isinstance(source, ConfigSource):

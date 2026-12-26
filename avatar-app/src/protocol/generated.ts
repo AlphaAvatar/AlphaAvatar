@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "7a57a14b5f38d56d";
-export const SEMANTIC_REVISION = 10;
+export const PROTOCOL = "965e244416b69200";
+export const SEMANTIC_REVISION = 11;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";

@@ -726,7 +726,10 @@ hash of all of it.
   empty or blank value gives way to the next source, while an ordinary variable's, such as one
   a header other than `Authorization` interpolates, as the [configuration guide](config.md#credentials)
   says, is read as it is, `blank` from the `environment`; a value none of the sources holds has
-  no `source`), and what the selections need installed, with what this environment misses of it
+  no `source`; a variable whose reads find different values, such as one an ordinary
+  interpolation reads empty while a placeholder, filled, reads the .env file's, is listed once
+  for each source and state, its `purpose` naming the reads that found it), and what the
+  selections need installed, with what this environment misses of it
   (`dependencies`). A selection no installed package serves, an Avatar part's or the session transport's, such as
   one edited by hand to an implementation not installed yet, does not refuse the form, though start refuses it: it is named
   (`unavailable`: the setting, the capability type and implementation, the package that would
