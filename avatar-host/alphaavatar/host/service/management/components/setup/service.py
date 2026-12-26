@@ -68,12 +68,12 @@ class SetupService:
     async def form(self, principal: Principal, name: str) -> dict[str, Any]:
         """The bundle ``name`` as a form shows it (``tools.setup.describe``), read in a child
         process as start reads it: in this home, after the .env file and the credentials stored
-        there, the bundle selected as start selects it; with the revision of each file it read
-        and where a start would read each credential it needs. One that is not there, is not
-        readable or is outside the home's bundles is refused as reading it is
-        (``config_bytes``); its files changing meanwhile refuse it, as either revision may have
-        been read; so does a configuration that does not load, with its settings at fault
-        located as ``config check`` locates them."""
+        there, the bundle selected as start selects it; with the revision of each file it read,
+        and, as that read left them, where start reads each credential it needs from and whether
+        that holds a value. One that is not there, is not readable or is outside the home's
+        bundles is refused as reading it is (``config_bytes``); its files changing meanwhile
+        refuse it, as either revision may have been read; so does a configuration that does not
+        load, with its settings at fault located as ``config check`` locates them."""
         permit(principal, Action.CONFIGS_READ)
         # Refused as reading it is: no bundle by that name, its file outside the home's
         # bundles, not there, or not readable.
@@ -106,11 +106,4 @@ class SetupService:
 
         for file in answer["files"]:
             file["revision"] = before[file["name"]]
-        names = [need["name"] for need in answer["needs"]]
-        sources = await asyncio.to_thread(
-            files.credential_sources, self._paths, self._environ, names
-        )
-        for need in answer["needs"]:
-            found = sources[need["name"]]
-            need |= {"source": found["source"], "stored": found["stored"]}
         return {"bundle": name, **answer}

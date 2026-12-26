@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "afce8a96277378a4";
+export const PROTOCOL = "7a57a14b5f38d56d";
 export const SEMANTIC_REVISION = 10;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -524,6 +524,7 @@ export const neededCredentialSchema = z.strictObject({
   required: z.boolean(),
   secret: z.boolean(),
   source: z.enum(["environment", "env_file", "stored"]).nullable(),
+  state: z.enum(["set", "blank", "unset"]),
   stored: z.boolean(),
 });
 export type NeededCredential = z.infer<typeof neededCredentialSchema>;

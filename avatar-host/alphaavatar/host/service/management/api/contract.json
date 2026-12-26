@@ -2079,7 +2079,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "afce8a96277378a4",
+  "protocol": "7a57a14b5f38d56d",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -3952,6 +3952,14 @@
             }
           ]
         },
+        "state": {
+          "enum": [
+            "set",
+            "blank",
+            "unset"
+          ],
+          "type": "string"
+        },
         "stored": {
           "type": "boolean"
         }
@@ -3962,6 +3970,7 @@
         "secret",
         "required",
         "source",
+        "state",
         "stored"
       ],
       "type": "object"

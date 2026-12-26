@@ -384,11 +384,11 @@ def set_default(paths: ApplicationPaths, name: str) -> dict[str, str]:
 
 
 def _sources(
-    paths: ApplicationPaths, environ: Mapping[str, str], names: Iterable[str] | None = None
+    paths: ApplicationPaths, environ: Mapping[str, str]
 ) -> tuple[list[dict[str, Any]], Any]:
-    """Where a start would read each credential of ``names`` from (None: each this Host knows
-    of), never its value: the environment first, then the .env file, then the stored ones, as
-    loading reads them (null: nowhere), and whether it is stored; and the stored ones as read."""
+    """Where a start would read each credential this Host knows of from, never its value: the
+    environment first, then the .env file, then the stored ones, as loading fills a credential
+    (null: nowhere), and whether it is stored; and the stored ones as read."""
     from alphaavatar.agents.utils import credential
     from alphaavatar.host.configs.credentials.needs import default_credentials
     from alphaavatar.host.configs.credentials.sources import env_file_values, read_stored
@@ -401,7 +401,7 @@ def _sources(
         file = {}
 
     items = []
-    for name in sorted({*default_credentials(), *stored}) if names is None else names:
+    for name in sorted({*default_credentials(), *stored}):
         source = next(
             (
                 label
@@ -416,14 +416,6 @@ def _sources(
         )
         items.append({"name": name, "source": source, "stored": name in stored})
     return items, settings
-
-
-def credential_sources(
-    paths: ApplicationPaths, environ: Mapping[str, str], names: Iterable[str]
-) -> dict[str, dict[str, Any]]:
-    """Where a start would read each of ``names`` from, and whether it is stored, by name."""
-    items, _ = _sources(paths, environ, names)
-    return {item["name"]: item for item in items}
 
 
 def credentials(paths: ApplicationPaths, environ: Mapping[str, str]) -> dict[str, Any]:

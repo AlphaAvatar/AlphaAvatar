@@ -1,11 +1,11 @@
 {
   "method": "GET",
-  "path": "/api/pairing/requests/TeBRcrVRXTmIzhAEPG-3wg",
+  "path": "/api/pairing/requests/hhnJ1f2qx0iCXf_fkERDwQ",
   "status": 200,
   "body": {
-    "id": "TeBRcrVRXTmIzhAEPG-3wg",
+    "id": "hhnJ1f2qx0iCXf_fkERDwQ",
     "state": "approved",
-    "comparison_code": "533330",
-    "device_id": "3bf35e2748e13a0d"
+    "comparison_code": "236626",
+    "device_id": "f355187c51d68b2d"
   }
 }

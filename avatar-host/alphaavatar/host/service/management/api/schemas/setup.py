@@ -201,14 +201,20 @@ class ServerSetting(Answer):
 
 class NeededCredential(Answer):
     """A credential the selected parts read, or a setting names (``purpose`` then its location,
-    such as an MCP server's header): what for, whether it is a secret and required, and where a
-    start would read it from (null: nowhere), never its value."""
+    such as an MCP server's header): what for, whether it is a secret and required; never its
+    value. As start reads it, by the rule it is read by (a credential's empty or blank value
+    gives way to the next source; an ordinary variable's, such as one a header other than
+    ``Authorization`` interpolates, is read as it is): ``source``, where the value read comes
+    from (null where none is read, or where none of the sources holds the value read);
+    ``state``, whether that holds a value (``blank``: empty or only whitespace); ``stored``,
+    whether it is stored."""
 
     name: str
     purpose: str
     secret: bool
     required: bool
     source: Literal["environment", "env_file", "stored"] | None
+    state: Literal["set", "blank", "unset"]
     stored: bool
 
 

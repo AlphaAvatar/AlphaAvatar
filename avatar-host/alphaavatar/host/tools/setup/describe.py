@@ -34,12 +34,13 @@ with where its settings at fault are written; exit 1.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterator, Sequence
+    from collections.abc import Collection, Iterator, Mapping, Sequence
 
     from pydantic import BaseModel
 
@@ -49,7 +50,7 @@ if TYPE_CHECKING:
     from alphaavatar.host.configs import ConfigSource
     from alphaavatar.host.configs.application_config import ApplicationConfig
     from alphaavatar.host.configs.host_config import HostConfig
-    from alphaavatar.host.configs.schemas import Unserved
+    from alphaavatar.host.configs.schemas import Settings, Unserved
     from alphaavatar.host.workspace import ApplicationPaths
 
 
@@ -357,6 +358,8 @@ def form(
     files: dict[Path, bytes],
     unserved: Sequence[Unserved] = (),
     named: Sequence[CredentialNeed] = (),
+    *,
+    reading: tuple[Mapping[str, str], Settings],
 ) -> dict:
     """An existing bundle as a form shows it, loaded from ``source`` (its load read ``files``):
     where each section is written, and who shares each file (``sharing``), besides the bundles
@@ -368,12 +371,15 @@ def form(
     servers), the Host's session backend's among them, with its schema; each key written, with
     its line; the capabilities, models and servers as setup asks
     them, each value as written, one outside the options offered included; the credentials the
-    parts read and the settings name (``named``); and what the selections need installed, with
-    what this environment misses of it."""
+    parts read and the settings name (``named``), each with where start reads its value from
+    and whether that holds one, as the load ``reading`` says (the environment the process began
+    with, and the settings ``load_environment`` read: ``credential_source``), and whether it is
+    stored; and what the selections need installed, with what this environment misses of it."""
     from pydantic import TypeAdapter
 
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.host.configs import describe_application, layers, resolve_capabilities
+    from alphaavatar.host.configs.credentials.sources import credential_source
     from alphaavatar.host.configs.diagnosis.capabilities import (
         missing_requirements,
         offered,
@@ -394,6 +400,11 @@ def form(
     catalog = offered()  # None outside an installed package: nothing to install from.
     capabilities = resolve_capabilities(config)
     missing = missing_requirements(capabilities)
+    started, settings = reading
+    listed = needs(config, named)
+    for need in listed:
+        need["source"], need["state"] = credential_source(need["name"], started, settings)
+        need["stored"] = need["name"] in settings.credentials
 
     layer = layers()
     fields = AvatarConfig.model_fields
@@ -444,7 +455,7 @@ def form(
         "written": found,
         "switches": switches(avatar),
         "models": models(avatar),
-        "needs": needs(config, named),
+        "needs": listed,
         "dependencies": [
             {
                 "location": need.location,
@@ -461,12 +472,13 @@ def _form(request: dict[str, Any]) -> dict[str, Any]:
     home, read as start reads them; the bundle selected in that home as start selects it; then
     loaded strictly, the credentials it names filled, every file it reads kept, as start loads
     it but for a selection no installed package serves, kept rather than refused, and with the
-    credentials its settings name."""
+    credentials its settings name; each credential's source as that read left it."""
     from alphaavatar.host.configs import load_application, select_bundle
     from alphaavatar.host.configs.credentials.sources import load_environment
     from alphaavatar.host.workspace import ApplicationPaths
 
     paths = ApplicationPaths.from_root(Path(request["home"]))
+    started = dict(os.environ)  # The Host's, as it began: what start's read starts from.
     settings = load_environment(paths=paths)
     source = select_bundle(paths, request["bundle"], settings)
     files: dict[Path, bytes] = {}
@@ -475,7 +487,7 @@ def _form(request: dict[str, Any]) -> dict[str, Any]:
     config = load_application(
         source, (), settings, files=files, unserved=unserved, credentials=named
     )
-    return form(config, source, files, unserved, named)
+    return form(config, source, files, unserved, named, reading=(started, settings))
 
 
 def _source(request: dict[str, Any]) -> ConfigSource | None:

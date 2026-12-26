@@ -114,39 +114,69 @@ async def test_a_file_saved_as_the_form_is_read_refuses_the_form(paths, monkeypa
     assert refused.value.result["bundles/alpha"] == files.revision(bundle.read_bytes())
 
 
-# Where a credential is held: only in the .env file, only stored, or set empty in the Host's
-# environment, which counts as unset, with the .env file's value; and where a start reads it.
+# What the Host's environment holds for the variable, and where else it is held.
 HELD = {
-    "env-file": ({"env_file": "gh-file"}, "env_file"),
-    "stored": ({"stored": "gh-stored"}, "stored"),
-    "empty-in-the-environment": ({"environment": "", "env_file": "gh-file"}, "env_file"),
+    "set": {"environment": "gh-env", "env_file": "gh-file"},
+    "empty": {"environment": "", "env_file": "gh-file"},
+    "blank": {"environment": "  ", "env_file": "gh-file"},
+    "unset-env-file": {"env_file": "gh-file"},
+    "unset-stored": {"stored": "gh-stored"},
 }
 # The header reading it, and how: Authorization or another, by interpolation or placeholder.
-# Set empty in the environment, a credential counts as unset where start fills it as one: an
-# Authorization's interpolation, and a placeholder anywhere.
 READING = {
     "authorization-interpolated": ("Authorization", "Bearer ${oc.env:GITHUB_PAT}"),
     "authorization-placeholder": ("Authorization", "Bearer <GITHUB_PAT>"),
     "x-token-interpolated": ("X-Token", "${oc.env:GITHUB_PAT}"),
     "x-token-placeholder": ("X-Token", "<GITHUB_PAT>"),
 }
-CASES = [
-    pytest.param(held, source, header, text, id=f"{where}-{how}")
-    for where, (held, source) in HELD.items()
-    for how, (header, text) in READING.items()
-    if where != "empty-in-the-environment" or how != "x-token-interpolated"
-]
+# Start reads it as a credential (an empty or blank value counting as unset, the next source's
+# taking its place) by placeholder anywhere, and by interpolation in Authorization; an X-Token's
+# interpolation reads an ordinary variable, as the environment holds it, empty or blank too.
+EXPECTED = (
+    {("set", how): ("environment", "set") for how in READING}
+    | {
+        (where, how): ("env_file", "set")
+        for where in ("empty", "blank", "unset-env-file")
+        for how in READING
+    }
+    | {("unset-stored", how): ("stored", "set") for how in READING}
+    | {
+        ("empty", "x-token-interpolated"): ("environment", "blank"),
+        ("blank", "x-token-interpolated"): ("environment", "blank"),
+    }
+)
+# What start sends: a header of each variable.
+SENT = """
+import json, sys
+from alphaavatar.host.configs import load_application, select_bundle
+from alphaavatar.host.configs.credentials.sources import load_environment
+from alphaavatar.host.workspace import ApplicationPaths
+paths = ApplicationPaths.from_root(sys.argv[1])
+settings = load_environment(paths=paths)
+config = load_application(select_bundle(paths, "alpha", settings), (), settings)
+print(json.dumps(config.avatar.tools.mcp.servers["docs"]["headers"][sys.argv[2]]))
+"""
 
 
-@pytest.mark.parametrize(("held", "source", "header", "text"), CASES)
-async def test_a_form_reads_the_credentials_its_bundle_names_as_start_reads_them(
-    paths, tmp_path, held, source, header, text
-):
-    """A credential an MCP server's header reads, Authorization or any other, by interpolation
-    or placeholder, held where start reads it but not in the Host's environment: the form loads
-    too, and needs it, for that header, where a start reads it; its value is nowhere in the form,
-    and every file is as it was. (An X-Token's interpolation is an ordinary variable to start,
-    as the configuration guide says: set empty in the environment, it is sent so.)"""
+def _sent(paths: ApplicationPaths, environ: dict[str, str], header: str) -> str:
+    """The header as start sends it, loading the bundle in a process of its own as start does."""
+    import subprocess
+    import sys
+
+    run = subprocess.run(
+        [sys.executable, "-B", "-c", SENT, str(paths.root), header],
+        env=environ,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
+
+
+def _reading(paths, tmp_path, held, header, text) -> dict[str, str]:
+    """The bundle's MCP server reading the variable by ``header`` and ``text``; the Host's
+    environment, the .env file and the stored credentials holding it as ``held`` says."""
     tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml"
     server = "    docs:\n      url: https://mcp.invalid/\n      headers:\n"
     _edited(tools, "  servers: {}\n", f"  servers:\n{server}        {header}: {text}\n")
@@ -155,22 +185,54 @@ async def test_a_form_reads_the_credentials_its_bundle_names_as_start_reads_them
         env_file.write_text(f"GITHUB_PAT={held['env_file']}\n")
     if "stored" in held:
         files.update_credentials(paths, {"GITHUB_PAT": held["stored"]}, [])
-    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
-
     # The Host's own environment names no home: its children read the home it serves.
     environ = ENVIRON | {"ENV_FILE": str(env_file), "HOME": os.environ["HOME"]}
     if "environment" in held:
         environ["GITHUB_PAT"] = held["environment"]
+    return environ
+
+
+@pytest.mark.parametrize(
+    ("where", "how"), list(EXPECTED), ids=[f"{where}-{how}" for where, how in EXPECTED]
+)
+async def test_a_form_says_where_start_reads_each_credential_and_what_it_holds(
+    paths, tmp_path, where, how
+):
+    """A credential an MCP server's header reads, Authorization or another, by interpolation or
+    placeholder, the Host's environment holding it, empty, blank or not at all, and the .env
+    file or the stored credentials holding it too: the form says where start reads its value
+    and whether that holds one, as start sends it; never a value, and every file as it was."""
+    held, (header, text) = HELD[where], READING[how]
+    environ = _reading(paths, tmp_path, held, header, text)
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+
     form = await _setup(paths, environ).form(OWNER, "alpha")
     SetupForm.model_validate(form)
-    assert list(form["values"]["tools"]["mcp"]["servers"]) == ["docs"]
     needs = {need["name"]: need for need in form["needs"]}
-    assert (needs["GITHUB_PAT"]["source"], needs["GITHUB_PAT"]["purpose"]) == (
-        source,
-        f"tools.mcp.servers.docs.headers.{header}",
-    )
-    assert not any(value and value in json.dumps(form) for value in held.values())
+    found = needs["GITHUB_PAT"]
+    source, state = EXPECTED[where, how]
+    assert found["source"] == source
+    assert found["purpose"] == f"tools.mcp.servers.docs.headers.{header}"
+    assert found["stored"] is ("stored" in held)
+    assert not any(value.strip() and value in json.dumps(form) for value in held.values())
     assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+
+    # As start sends it: the value of the source the form names, holding one or not.
+    prefix = "Bearer " if header == "Authorization" else ""
+    assert _sent(paths, environ, header) == prefix + held[source]
+    assert found["state"] == state
+
+
+async def test_an_ordinary_variable_set_empty_and_held_nowhere_else_is_read_empty(paths, tmp_path):
+    """An X-Token's interpolation reads an ordinary variable: set empty in the Host's
+    environment and held nowhere else, the bundle loads, its header sent empty, and the form
+    says so; no source holds a value it could have taken."""
+    environ = _reading(paths, tmp_path, {"environment": ""}, *READING["x-token-interpolated"])
+    form = await _setup(paths, environ).form(OWNER, "alpha")
+    found = {need["name"]: need for need in form["needs"]}["GITHUB_PAT"]
+    assert (found["source"], found["stored"]) == ("environment", False)
+    assert _sent(paths, environ, "X-Token") == ""
+    assert found["state"] == "blank"
 
 
 async def test_a_bundle_whose_session_backend_is_not_installed_is_read_not_refused(paths):

@@ -176,6 +176,31 @@ def fill_configured(names: Iterable[str], settings: Settings) -> None:
     _hide(names)
 
 
+def credential_source(
+    name: str, started: Mapping[str, str], settings: Settings
+) -> tuple[str | None, str]:
+    """Where the value of ``name`` that loading left in the environment came from, and what it
+    holds, once ``load_environment`` read ``settings`` and the configuration was loaded with
+    them, the environment the process began with being ``started``: the first of the
+    environment, the .env file and the stored credentials (``environment``, ``env_file``,
+    ``stored``) holding that very value, as start reads it, whatever the rule it read it by (an
+    ordinary variable's empty value is kept, a credential's gives way to the next source); None
+    where nothing is read, or where none of them holds the value read, so where it came from is
+    not known. ``set``, ``blank`` (empty or only whitespace) or ``unset``."""
+    value = os.environ.get(name)
+    if value is None:
+        return None, "unset"
+    state = "set" if value.strip() else "blank"
+    for source, held in (
+        ("environment", started),
+        ("env_file", settings.file),
+        ("stored", settings.credentials),
+    ):
+        if held.get(name) == value:
+            return source, state
+    return None, state
+
+
 def env_file_values(environ: Mapping[str, str]) -> dict[str, str]:
     """The .env file's values as ``load_env_file`` reads them in ``environ``, which nothing
     here changes: the file ``ENV_FILE`` names (default ``.env``), the values another command

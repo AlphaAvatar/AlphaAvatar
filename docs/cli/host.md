@@ -721,10 +721,12 @@ hash of all of it.
   a mapping whose entries it reads, such as MCP's servers, each by its server schema), the Host's
   session backend's among them, with its JSON Schema (`settings`), and the Host's and the Avatar's
   (`schemas`), the capabilities, models and servers Setup asks (`switches`, `models`), the credentials the parts read and those their settings name, such as an MCP server's
-  headers, by `${oc.env:NAME}` or `<NAME>` whatever each header is called, with where each would
-  be read from (`needs`; a header other than `Authorization` reads its `${oc.env:NAME}` as an
-  ordinary variable at start, as the [configuration guide](config.md#credentials) says, so one
-  set empty in the environment is sent empty), and what the selections need installed, with what this environment misses of it
+  headers, by `${oc.env:NAME}` or `<NAME>` whatever each header is called, each as start reads it, by the rule it is read by (`needs`: `source`, where the value read
+  comes from, and `state`, whether that holds one: `set`, `blank` or `unset`; a credential's
+  empty or blank value gives way to the next source, while an ordinary variable's, such as one
+  a header other than `Authorization` interpolates, as the [configuration guide](config.md#credentials)
+  says, is read as it is, `blank` from the `environment`; a value none of the sources holds has
+  no `source`), and what the selections need installed, with what this environment misses of it
   (`dependencies`). A selection no installed package serves, an Avatar part's or the session transport's, such as
   one edited by hand to an implementation not installed yet, does not refuse the form, though start refuses it: it is named
   (`unavailable`: the setting, the capability type and implementation, the package that would

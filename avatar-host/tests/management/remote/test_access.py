@@ -36,6 +36,7 @@ from alphaavatar.host.service.management.api.contract import (
     VERSION_HEADER,
     protocol,
 )
+from alphaavatar.host.service.management.client import RUN_FILE
 from alphaavatar.host.service.management.components.remote import (
     RemoteAccess,
     RemoteRoutes,
@@ -400,9 +401,10 @@ async def test_a_setting_that_cannot_be_read_leaves_the_routes_off_and_unknown()
 
 @contextlib.asynccontextmanager
 async def running(service: HostService, owned: set) -> AsyncIterator[aiohttp.ClientSession]:
-    """The Host running without a network entry set, and its local socket reached."""
+    """The Host running, once it has started as clients find it (its run file written: every
+    entry it opens listening), and its local socket reached."""
     run = asyncio.create_task(service.run())
-    await until(lambda: service.socket_path is not None or run.done())
+    await until(lambda: (service.paths.host.run_dir / RUN_FILE).exists() or run.done(), 30.0)
     owned.add(service.socket_path)
     session = aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=service.socket_path))
     try:

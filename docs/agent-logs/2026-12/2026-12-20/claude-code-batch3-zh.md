@@ -3045,3 +3045,78 @@ Host 都是真实进程。用例：
 **证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-26-setup-unit-a-review3/`（README 逐项说明）。
 
 **下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B。用户推送后，按那个提交的 SHA 核对 CI，与 1d40b994 的结果分开记录。
+
+### 19.7 4208e8d7 复审：表单报告的凭据来源与 start 实际读取的一致（2026-12-26）
+
+**来由。** 用户推送 §19.6，提交为 4208e8d7。复审结论：RTC 缺包读取和 MCP 两种写法的需求发现通过，这两个 P2 关闭；还剩一个 P2：表单报告的凭据来源与 start 实际读取的不一致。复现条件：环境中变量为空或只有空白，.env 中同名变量有值，请求头为 `X-Token: ${oc.env:NAME}`。这时 start 照样读取环境中的空值，表单却写 `source: env_file`。要求：
+- 保持 start 现有的读取语义；表单按实际引用规则和加载结果给出来源及是否有效，不能把“某处存有值”当成“运行时正在使用”；无法确定时不给出确定但错误的来源。
+- 恢复被排除的组合：覆盖环境为空、只有空白、未设置、正常非空值四种情况，保留两个请求头和两种写法的交叉；核对实际解析结果与表单的来源一致；答复和日志中没有凭据值，读取不改配置。
+- 需要新字段或状态时，同步契约、生成代码、测试和文档，不能只靠文档注明误报来关闭。
+- 本轮不扩大为 `credentials()` 体系的重构，也不处理已登记的 RTC CLI 提示改进。
+
+**4208e8d7 的 CI**（按它自己的 SHA；证据 `ci/`）。
+- Docs site（51944005089）、Linux package（51944004722）：第 1 次即通过。
+- macOS bundle（51944004723）：第 1 次即在 macos-15-arm64 上通过（11:54:40–11:57:37）。
+- iOS App（51944004667）：第 1 次即通过（macos-26-arm64，Xcode 26.6；simulator 作业 11:59:41–12:37:20）。
+- Quality（51944004718）：
+  - 第 1 次：app、lint、build 通过（App 的测试 1514 项）；install 失败，离线测试 1 项失败、1970 项通过（27 分 07 秒）。失败的是 `tests/management/remote/test_access.py::test_a_configured_public_address_is_a_route_from_outside_with_or_without_a_gateway`：远程访问状态中的 `entries` 为空。
+  - 第 2 次（我重跑失败的作业）：install 通过，离线测试 1971 项通过（26 分 37 秒），checkout 比较通过。第 2 次运行的仍是 4208e8d7 中未修复的测试，只是这次没有碰上那个时序，不代表问题不存在；原因和修复见下。
+- 五项都按 4208e8d7 自己的 SHA 通过，Quality 在第 2 次。
+
+**Quality 第 1 次失败的原因与处理。**
+- 原因在测试辅助函数 `running()`：它只等到 `service.socket_path` 被赋值就开始请求。`socket_path` 在 `Listeners.start()` 一开始就赋值，之后才依次启动本地 socket、本地入口和网络入口；网络入口开始监听后，`listen` 和 `url` 才有值。runner 较慢时（这次离线测试用了 27 分钟，平常约 16 分钟），请求在网络入口监听之前就得到答复，`_configured()` 没有可列的路由，所以 `entries` 为空。
+- 这是测试的时序问题，不是 Host 的：客户端通过运行文件找到 Host，运行文件在所有入口都开始监听之后才写出。
+- 复现：只在测试进程中把网络入口的启动推迟 0.5 秒（替换 `Listeners._site`，见 `race/`），这个用例稳定失败（这次失败在下一行，`service.listen` 为 None）。
+- 修复：`running()` 改为等到运行文件写出（或运行结束），最长 30 秒。同样推迟时 `test_access.py` 的 42 项全部通过，不推迟时也全部通过。只改了测试，与本轮的凭据范围无关。
+
+**问题与复现**（修复前的源码即 4208e8d7；回归测试在其上的结果见“测试”）。
+- start 有两条读取规则：
+  - 作为凭据读取：各部分声明的凭据、默认凭据名和已存凭据名、`api_key_env`、设置中的 `<NAME>` 占位符、`Authorization` 请求头中的 `${oc.env:NAME}`（`credentials("Authorization")` 标记）。空值或只有空白都视为未设置，依次由 .env 和已存凭据补上。
+  - 作为普通变量读取：其余的 `${oc.env:NAME}`，例如 `X-Token`。按环境中的原样读取，空值和空白照样发送（`load_env_file` 只补环境中没有的名字）。
+- 表单的来源由管理服务另行计算：`files.credential_sources()` 按凭据的通用顺序判断（环境、.env、已存，空值视为未设置），不知道每个引用按哪条规则读取。所以普通变量的空值被写成 `env_file`；环境中设为空值、别处都没有时，表单写无来源，而 start 读取并发送的是环境中的空值。
+
+**修复。**
+- 来源改由读取表单的子进程给出，依据这次加载实际留下的值，而不是按规则推断：
+  - 新函数 `configs.credentials.sources.credential_source(name, started, settings)`：在 `load_environment` 读取、配置按 start 的方式加载之后，取环境中这个名字的值，在进程开始时的环境、.env 文件、已存凭据中找出第一个存有这个值的来源。
+  - 不论按哪条规则读取，比较的都是 start 实际会用的值：凭据的空值已被下一个来源替换，普通变量的空值保持原样。
+  - 什么都没有读到时，来源为空、状态为 `unset`；读到的值不在任何来源中时，来源为空（不知道从哪里来，就不写来源）。
+- 状态：新字段 `state`，取值 `set`（有值）、`blank`（空或只有空白）、`unset`（没有读到）。
+- `_form()` 在 `load_environment` 之前保存进程开始时的环境；`form()` 为每个需求填上 `source`、`state` 和 `stored`（这个名字是否已存）。
+- 管理服务不再自行计算需求的来源，`credential_sources()` 删除。`_sources()` 仍为 `/api/credentials` 列出 Host 知道的凭据（默认凭据名和已存凭据名，都按凭据规则读取），这部分不变。
+- start 的读取规则没有改变。
+- 契约：`NeededCredential` 增加 `state`，`source` 的说明改为“读到的值来自哪里”。协议修订由 afce8a96277378a4 改为 7a57a14b5f38d56d；`contract.json` 重新导出，App 的 `generated.ts` 重新生成；App 的契约答复从真实 Host 重新录制（13 个文件，改变的只有协议修订和每次录制都会变的值）。App 目前没有读取表单的 `needs`。
+- 文档：
+  - Host 指南（中英）的 Setup 表单一条：`needs` 每一项都按 start 读取它的规则给出 `source` 和 `state`，并说明凭据与普通变量的差别（普通变量的空值是来自 `environment` 的 `blank`），以及读到的值不在任何来源中时 `source` 为空；取代上一轮“空值照样发送”的边界说明。
+  - Roadmap CFG-01（中英）：提交号、日志章节，以及每个凭据给出值来自哪里、是否有值。
+
+**测试**（离线）。
+- `tests/management/setup/test_forms.py`（真实子进程）：
+  - 凭据用例改写为 5 × 4 = 20 种（原来 11 种，排除了一组）。五种情况：环境中有值；环境中为空、.env 有值；环境中只有空白、.env 有值；环境中没有、.env 有值；环境中没有、只有已存的。四种读取：`Authorization`、`X-Token` 各自用 `${oc.env:NAME}` 和 `<NAME>`。不再排除任何组合。
+  - 每种都核对表单的 `source`、`state`、`stored` 和 `purpose`；在单独的进程中按 start 的方式加载这个 bundle，它发送的请求头等于表单所说来源中的值（`Authorization` 加上 `Bearer `）；答复中没有任何值；读取前后文件逐字节相同。
+  - 新增：普通变量只在环境中设为空值、别处都没有时，bundle 照常加载、请求头为空，表单为 `environment`、`blank`，未存。
+- `tests/configs/credentials/test_credentials.py` 新增 `credential_source` 的五种情况：环境中的值；空值被 .env 的值替换；空白保持原样；读到的值不在任何来源中；没有读到。
+- 修复前（本轮修改的生产文件按 4208e8d7 放回，测试为最终版本）：26 项失败。
+  - 真正的来源错误有三项：环境中为空、只有空白时的 `X-Token` 插值（`'env_file' == 'environment'`），以及只在环境中设为空的普通变量（表单没有来源，而 start 读的是环境中的空值）。
+  - 另外 18 项只因 4208e8d7 的答复没有 `state`（`KeyError: 'state'`），在此之前的来源、`purpose` 和 `stored` 断言都通过。
+  - `credential_source` 的 5 项因为函数不存在。
+- 变异：8 项全部被拦下：先查 .env 再查环境；空白算作有值；只把空字符串算作 blank；不知道来源时写 environment；未设置写成 blank；进程开始时的环境在读取 .env 之后才保存；`stored` 恒为假；不为需求填来源。“先查 .env”第一版指向的用例没有拦下：那些用例中环境与 .env 的值不同，交换顺序后结果不变；改为指向两处值相同的单元用例后拦下。
+
+**其他验证（本地）。**
+- 整个工作区的离线测试，在最终工作树上：1986 项通过（15 分 54 秒），即 4208e8d7 的 1971 项加本轮净增的 15 项；测试前后 `git status --porcelain --ignored` 完全相同。
+- 静态检查：ruff check、ruff format（1012 个文件）、`uv lock --check`、check_workspace、`version.py check`、协议导出检查（7a57a14b5f38d56d）、`git diff --check`、App 的 `pnpm protocol --check` 都通过；check_docs：108 个文档，0 个问题。
+- App：`pnpm typecheck`、`pnpm lint` 通过；测试 1514 项通过。重新录制时集成测试 87 项通过、1 项失败，就是 §19.1 登记的那一项（期望 `construct Host`，Host 报 `check the credentials`）。
+- 文档站从克隆构建：站点测试 76 项通过，858 个地址；Host 指南和 Roadmap 的新内容在中英页面中都已生成；alphaavatar-docs 的受跟踪文件没有改动；克隆已删除。
+
+**真实安装包验证**（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据）。
+- 构建：`0.6.9-4208e8d7bc00-dirty.20261226123756`，由最终工作区构建；构建前后 checkout 不变。
+- 场景：
+  - Host 的环境中 `EMPTY_TOKEN`、`EMPTY_AUTH` 为空，`BLANK_TOKEN` 只有空白，`SET_PAT` 有值；.env 中这三个空的都有值；`PLACE_PAT` 经 `PATCH /api/credentials` 存入。
+  - 三个 MCP 服务器：docs 的 `Authorization: Bearer ${oc.env:EMPTY_AUTH}`、`X-Token: ${oc.env:EMPTY_TOKEN}`；code 的 `Authorization: Bearer <SET_PAT>`、`X-Token: ${oc.env:BLANK_TOKEN}`；store 的 `X-Token: <PLACE_PAT>`。
+  - 读取表单后，用这个包的 Python 按 start 的方式加载 bundle，把每个请求头实际发送的值与各来源比较，只记录来源名和状态。
+- 结果：表单 200；5 个变量全部一致：`EMPTY_TOKEN`、`BLANK_TOKEN` 为 `environment`、`blank`；`EMPTY_AUTH` 为 `env_file`、`set`；`SET_PAT` 为 `environment`、`set`；`PLACE_PAT` 为 `stored`、`set`，已存。`purpose` 都是读取它的请求头。任何答复和 Host 日志中都没有凭据值；读取前后配置文件的内容和链接都相同。
+- 第一次比较时我用错了 Python 的路径（setup 环境的 Python 在 `envs/<id>/bin/`），比较没有运行（退出码 127）；Host 已经停止，只重跑了比较这一步。
+- 沙箱和安装包用完即删。
+
+**证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-26-setup-unit-a-review4/`（README 逐项说明）。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始 profile 候选契约、单元 B 或 C。用户推送后，按那个提交的 SHA 核对 CI，与 4208e8d7 的结果分开记录。

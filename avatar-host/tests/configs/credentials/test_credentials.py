@@ -837,3 +837,35 @@ def test_each_command_takes_the_default_from_the_read_its_credentials_came_from(
     assert read_settings(paths)["default_bundle"] == "beta"  # Committed meanwhile.
     assert "persona.plugin" in ran.stdout + ran.stderr, ran.stderr
     assert "router.plugin" not in ran.stdout + ran.stderr
+
+
+# The value loading left in the environment, and where the process began with, the .env file
+# and the stored credentials hold it; what the source of that value is said to be.
+SOURCES = {
+    "the environment's": ("same", {"PAT": "same"}, {"PAT": "same"}, ("environment", "set")),
+    "the file's in place of an empty one": (
+        "file",
+        {"PAT": ""},
+        {"PAT": "file"},
+        ("env_file", "set"),
+    ),
+    "an empty one kept": (" ", {"PAT": " "}, {"PAT": "file"}, ("environment", "blank")),
+    "held nowhere": ("elsewhere", {}, {"PAT": "file"}, (None, "set")),
+    "none read": (None, {}, {"PAT": "file"}, (None, "unset")),
+}
+
+
+@pytest.mark.parametrize("case", list(SOURCES))
+def test_a_credential_read_comes_from_the_first_source_holding_its_value(case: str) -> None:
+    """Where the value start reads comes from: the first of the environment it began with, the
+    .env file and the stored credentials holding that very value; none where nothing is read,
+    or where none of them holds what is read, rather than one that might have."""
+    from alphaavatar.host.configs.credentials.sources import credential_source
+    from alphaavatar.host.configs.schemas import Settings
+
+    value, started, file, said = SOURCES[case]
+    settings = Settings(credentials={"PAT": "stored"}, file=file)
+    with mock.patch.dict(os.environ, {} if value is None else {"PAT": value}):
+        if value is None:
+            os.environ.pop("PAT", None)
+        assert credential_source("PAT", started, settings) == said
