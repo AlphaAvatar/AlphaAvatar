@@ -339,7 +339,7 @@ def upgrade(
     it reported, ``ExecutorEnded`` gives its exit status; ended by a signal, its transaction is
     recovered by its own code, then the run fails. ``step`` hears step 1 begin (summary None)
     and end; ``progress`` what goes on within it."""
-    from alphaavatar.host.configs.credentials import FILE_VALUES
+    from alphaavatar.host.configs.credentials.sources import FILE_VALUES
 
     prefix = installation.prefix
     with locked(prefix) as lock:

@@ -632,7 +632,7 @@ def test_asked_credentials_are_stored_on_a_yes_and_a_stored_one_replaced_only_on
     package: environment.Installation, capsys: pytest.CaptureFixture
 ) -> None:
     from alphaavatar.host.configs import application_paths
-    from alphaavatar.host.configs.credentials import credentials_path
+    from alphaavatar.host.configs.credentials.sources import credentials_path
 
     paths = application_paths()
     earlier = {"OPENAI_API_KEY": "sk-earlier"}
@@ -769,7 +769,7 @@ def test_a_key_stored_for_one_server_of_ones_own_serves_no_other(
     package: environment.Installation, capsys: pytest.CaptureFixture
 ) -> None:
     from alphaavatar.host.configs import application_paths, load_application, select_configuration
-    from alphaavatar.host.configs.credentials import stored_credentials
+    from alphaavatar.host.configs.credentials.sources import stored_credentials
 
     a, b = "http://a.invalid:8000/v1", "http://b.invalid:8000/v1"
     prompts: list[str] = []
@@ -879,8 +879,9 @@ def test_a_new_bundle_keeps_what_the_current_environment_holds(
 def test_what_ends_enabling_leaves_current_the_bundle_and_credentials_agreeing(
     package: environment.Installation, capsys: pytest.CaptureFixture, replaced: str, then: str
 ) -> None:
-    from alphaavatar.host.configs import application_paths, credentials as stored
-    from alphaavatar.host.configs.credentials import credentials_path
+    from alphaavatar.host.configs import application_paths
+    from alphaavatar.host.configs.credentials import sources as stored
+    from alphaavatar.host.configs.credentials.sources import credentials_path
 
     # The base holds everything the plan needs: a real, empty environment installs.
     path = package.base / CATALOG
@@ -985,7 +986,7 @@ def test_an_existing_bundle_set_up_again_keeps_every_file_as_a_person_left_it(
     asked nothing but whether to install; cancelled, failed or enabled, every file of the
     configuration stays to the byte, and so do the stored credentials."""
     from alphaavatar.host.configs import application_paths, load_application, select_configuration
-    from alphaavatar.host.configs.credentials import credentials_path
+    from alphaavatar.host.configs.credentials.sources import credentials_path
 
     paths = application_paths()
     create(

@@ -197,6 +197,14 @@ class ManagementAPI:
         )
         return _operation(await checked)
 
+    """Setup"""
+
+    async def _setup_parts(self, call: Call) -> Any:
+        return await self._service.setup.parts(call.principal)
+
+    async def _setup_form(self, call: Call) -> Any:
+        return await self._service.setup.form(call.principal, call.params["name"])
+
     """Credentials"""
 
     async def _credentials(self, call: Call) -> Any:
@@ -434,6 +442,8 @@ class ManagementAPI:
             "configs.check": self._check,
             "configs.read": self._read_config,
             "configs.write": self._write_config,
+            "setup.parts": self._setup_parts,
+            "setup.form": self._setup_form,
             "credentials.get": self._credentials,
             "credentials.update": self._update_credentials,
             "doctor.checks": self._checks,

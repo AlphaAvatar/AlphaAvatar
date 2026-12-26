@@ -124,6 +124,34 @@ def choices(plugins: Mapping[str, Mapping[str, str]] | None = None) -> tuple[Cho
     return tuple(found)
 
 
+def parts(plugins: Mapping[str, Mapping[str, str]] | None = None) -> list[dict[str, Any]]:
+    """Each setting that selects an implementation, as an interface offers it (``choices``):
+    those the catalog installs (``plugins``; None outside an installed package) and those
+    installed here, each with whether it is installed (its entry point ``alphaavatar.<type>``)
+    and what installs it, the catalog's requirement, or None where it offers none."""
+    from importlib.metadata import entry_points
+
+    found = []
+    for choice in choices(plugins):
+        installed = {entry.name for entry in entry_points(group=f"alphaavatar.{choice.module}")}
+        catalog = (plugins or {}).get(choice.module, {})
+        offered = [
+            {"name": name, "installed": name in installed, "package": catalog.get(name)}
+            for name in sorted({*choice.offered, *installed})
+        ]
+        found.append(
+            {
+                "location": choice.location,
+                "title": choice.title,
+                "module": choice.module,
+                "default": choice.default,
+                "optional": choice.optional,
+                "offered": offered,
+            }
+        )
+    return found
+
+
 def given(
     chosen: Mapping[str, str | None], answered: Mapping[tuple[str, ...], Any] | None = None
 ) -> dict[str, dict[str, Any]]:

@@ -96,7 +96,7 @@ def test_the_keys_a_configuration_names_never_reach_the_log_output(
     from alphaavatar.agents.utils.env_utils import server_key
     from alphaavatar.core.log.events import log_event
     from alphaavatar.host.configs import load_application, select_configuration
-    from alphaavatar.host.configs.credentials import load_environment
+    from alphaavatar.host.configs.credentials.sources import load_environment
     from alphaavatar.host.configs.template import create_bundle
     from alphaavatar.host.workspace import ApplicationPaths
 

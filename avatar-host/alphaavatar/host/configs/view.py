@@ -30,10 +30,9 @@ from pydantic import BaseModel
 from alphaavatar.core.log.records import Redactor
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
-    from .application_config import ApplicationConfig
-    from .schemas import ConfigSource
+    from .schemas import ApplicationConfig, ConfigSource
 
 HIDDEN = "[hidden]"
 REDACTED = "[redacted]"
@@ -183,13 +182,22 @@ def output_scrubber(config: ApplicationConfig | None = None) -> Callable[[Any], 
     return scrub
 
 
-def describe_application(config: ApplicationConfig) -> dict[str, Any]:
-    """The effective configuration with credentials removed; safe for text or JSON output."""
+def describe_application(
+    config: ApplicationConfig, settings: Mapping[tuple[str, ...], BaseModel] | None = None
+) -> dict[str, Any]:
+    """The effective configuration with credentials removed; safe for text or JSON output.
+    ``settings``, by the keys of an ``init_config``, are selected parts' own as their installed
+    implementations read them: each shown by its type, rather than as an untyped mapping."""
     view = {
         "application": {"home": str(config.paths.root), "cache_root": str(config.paths.cache.root)},
         "host": _model(config.host, config.host.model_dump(mode="json")),
         **_model(config.avatar, config.avatar.model_dump(mode="json")),
     }
+    for keys, model in (settings or {}).items():
+        node = view
+        for key in keys[:-1]:
+            node = node[key]
+        node[keys[-1]] = _model(model, model.model_dump(mode="json"))
     return output_scrubber(config)(view)
 
 
@@ -243,7 +251,7 @@ def describe_summary(
     """
     from alphaavatar.agents.runtime.inference import plan_inference_runners
 
-    from .loader import validate_plugin_settings
+    from .loading.loader import validate_plugin_settings
 
     avatar, host = config.avatar, config.host
     settings = validate_plugin_settings(config)

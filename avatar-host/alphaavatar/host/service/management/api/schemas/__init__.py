@@ -102,6 +102,7 @@ from .remote import (
     RemoteSettingView,
     RemoteStatus,
 )
+from .setup import SetupForm, SetupParts
 
 __all__ = [
     "Answer",
@@ -187,6 +188,8 @@ __all__ = [
     "RunDoctor",
     "SaveConfig",
     "SavedConfig",
+    "SetupForm",
+    "SetupParts",
     "SignedChallenge",
     "SignedDocument",
     "StartAvatar",

@@ -16,7 +16,7 @@ import os
 
 from livekit import api
 
-from alphaavatar.host.configs.credentials import load_env_file
+from alphaavatar.host.configs.credentials.sources import load_env_file
 
 load_env_file()
 

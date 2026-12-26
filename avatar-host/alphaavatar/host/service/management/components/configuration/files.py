@@ -35,16 +35,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from alphaavatar.core.log.records import Redactor
-from alphaavatar.host.configs.bundles import (
+from alphaavatar.host.configs.files.names import (
     NAME,
     PROFILE,
-    ConfigReferenceError,
     bundle_path,
     check_bundle_name,
     check_inside,
     profile_path,
-    read_settings,
 )
+from alphaavatar.host.configs.files.reading import ConfigReferenceError
+from alphaavatar.host.configs.settings import read_settings
 
 from ...errors import ManagementError
 
@@ -144,11 +144,8 @@ def revision(data: bytes) -> str:
 def known_secrets(paths: ApplicationPaths, environ: Mapping[str, str]) -> list[str]:
     """Every credential value this Host knows of, the longest first: the stored ones, and those
     the environment and the .env file hold under a credential's name."""
-    from alphaavatar.host.configs.credentials import (
-        default_credentials,
-        env_file_values,
-        read_stored,
-    )
+    from alphaavatar.host.configs.credentials.needs import default_credentials
+    from alphaavatar.host.configs.credentials.sources import env_file_values, read_stored
 
     stored = dict(read_stored(paths).credentials)
     try:
@@ -210,8 +207,8 @@ def snapshot(
     import yaml
     from omegaconf.errors import OmegaConfBaseException
 
-    from alphaavatar.host.configs.bundles import is_file_argument
-    from alphaavatar.host.configs.loader import profile_references
+    from alphaavatar.host.configs.loading.loader import profile_references
+    from alphaavatar.host.configs.loading.selection import is_file_argument
 
     try:
         if target is not None and is_file_argument(target):
@@ -376,17 +373,15 @@ def set_default(paths: ApplicationPaths, name: str) -> dict[str, str]:
 """Credentials"""
 
 
-def credentials(paths: ApplicationPaths, environ: Mapping[str, str]) -> dict[str, Any]:
-    """Each credential this Host knows of, never its value: where a start would read it from
-    (the environment first, then the .env file, then the stored ones, as loading reads them),
-    whether it is stored, and when the stored ones changed."""
+def _sources(
+    paths: ApplicationPaths, environ: Mapping[str, str], names: Iterable[str] | None = None
+) -> tuple[list[dict[str, Any]], Any]:
+    """Where a start would read each credential of ``names`` from (None: each this Host knows
+    of), never its value: the environment first, then the .env file, then the stored ones, as
+    loading reads them (null: nowhere), and whether it is stored; and the stored ones as read."""
     from alphaavatar.agents.utils import credential
-    from alphaavatar.host.configs.credentials import (
-        credentials_path,
-        default_credentials,
-        env_file_values,
-        read_stored,
-    )
+    from alphaavatar.host.configs.credentials.needs import default_credentials
+    from alphaavatar.host.configs.credentials.sources import env_file_values, read_stored
 
     settings = read_stored(paths)
     stored = dict(settings.credentials)
@@ -394,14 +389,9 @@ def credentials(paths: ApplicationPaths, environ: Mapping[str, str]) -> dict[str
         file = env_file_values(environ)
     except (OSError, ValueError):
         file = {}
-    try:
-        path = credentials_path(paths)
-        changed = _stamp(path.stat().st_mtime) if path is not None else None
-    except (ConfigReferenceError, OSError):
-        changed = None
 
     items = []
-    for name in sorted({*default_credentials(), *stored}):
+    for name in sorted({*default_credentials(), *stored}) if names is None else names:
         source = next(
             (
                 label
@@ -415,6 +405,28 @@ def credentials(paths: ApplicationPaths, environ: Mapping[str, str]) -> dict[str
             None,
         )
         items.append({"name": name, "source": source, "stored": name in stored})
+    return items, settings
+
+
+def credential_sources(
+    paths: ApplicationPaths, environ: Mapping[str, str], names: Iterable[str]
+) -> dict[str, dict[str, Any]]:
+    """Where a start would read each of ``names`` from, and whether it is stored, by name."""
+    items, _ = _sources(paths, environ, names)
+    return {item["name"]: item for item in items}
+
+
+def credentials(paths: ApplicationPaths, environ: Mapping[str, str]) -> dict[str, Any]:
+    """Each credential this Host knows of, never its value: where a start would read it from
+    (``_sources``), whether it is stored, and when the stored ones changed."""
+    from alphaavatar.host.configs.credentials.sources import credentials_path
+
+    items, settings = _sources(paths, environ)
+    try:
+        path = credentials_path(paths)
+        changed = _stamp(path.stat().st_mtime) if path is not None else None
+    except (ConfigReferenceError, OSError):
+        changed = None
     problem = str(settings.error) if settings.error is not None else None
     return {"credentials": items, "stored_changed_at": changed, "problem": problem}
 

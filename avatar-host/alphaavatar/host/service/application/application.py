@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from alphaavatar.agents.runtime.inference import InferenceRuntime
-    from alphaavatar.host.configs.application_config import ApplicationConfig
+    from alphaavatar.host.configs.schemas import ApplicationConfig
 
 logger = logging.getLogger(__name__)
 

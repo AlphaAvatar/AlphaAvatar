@@ -28,25 +28,22 @@ from pydantic import SecretStr, ValidationError
 from alphaavatar.agents.workspace import WorkspacePaths
 from alphaavatar.host.service.application.host_config import HostConfig
 from alphaavatar.host.service.sessions.factory import validate_session_config
-from alphaavatar.host.workspace import ApplicationPaths
-
-from .application_config import ApplicationConfig
-from .bundles import (
-    ConfigFileError,
-    ConfigReferenceError,
-    compose_profiles,
-    read_config,
-    read_overrides,
+from alphaavatar.host.workspace import (
+    ApplicationPaths,
+    platform_application_root,
+    resolve_application_paths,
 )
-from .paths import platform_application_root, resolve_application_paths
-from .schemas import ConfigSource
+
+from ..files.reading import ConfigFileError, ConfigReferenceError, read_config, read_overrides
+from ..schemas import ApplicationConfig, ConfigSource
+from .composing import compose_profiles
 
 if TYPE_CHECKING:
     from pydantic_core import ErrorDetails
 
     from alphaavatar.agents.configs import AvatarConfig
 
-    from .schemas import Settings
+    from ..schemas import Settings
 
 
 def _mapping(value: Any) -> dict[str, Any]:
@@ -174,7 +171,7 @@ def _avatar(data: dict[str, Any], *, snapshot: bool = False) -> AvatarConfig:
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.utils.env_utils import SNAPSHOT
 
-    from .problems import missing_variables
+    from ..diagnosis.problems import missing_variables
 
     try:
         return AvatarConfig.model_validate(data, context=SNAPSHOT if snapshot else None)
@@ -194,7 +191,7 @@ def _validate(
     from alphaavatar.agents.runtime.inference import plan_inference_runners
     from alphaavatar.agents.runtime.plugin import UnavailablePlugins
 
-    from .capabilities import unavailable
+    from ..diagnosis.capabilities import unavailable
 
     data = _mapping(value)
     avatar_data = dict(data)
@@ -285,7 +282,7 @@ def validate_plugin_settings(config: ApplicationConfig) -> dict[str, Any]:
     """
     from alphaavatar.agents.runtime.plugin import UnavailablePlugins, resolve_plugins
 
-    from .capabilities import unavailable
+    from ..diagnosis.capabilities import unavailable
 
     selection = resolve_plugins(config.avatar)
     if selection.problems:
@@ -317,8 +314,9 @@ def _composed(
     from omegaconf import OmegaConf
     from omegaconf.errors import OmegaConfBaseException
 
-    from .credentials import configured_credentials, fill_configured, interpolated_credentials
-    from .problems import unresolved, unset_credentials
+    from ..credentials.needs import configured_credentials, interpolated_credentials
+    from ..credentials.sources import fill_configured
+    from ..diagnosis.problems import unresolved, unset_credentials
 
     if not isinstance(source, ConfigSource):
         source = ConfigSource(Path(source))

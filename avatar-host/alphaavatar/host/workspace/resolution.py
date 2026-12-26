@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from alphaavatar.host.workspace import ApplicationPaths
+from .schemas import ApplicationPaths
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

@@ -327,7 +327,7 @@ ERROR Configuration and read-only path checks failed
 
   error: ValidationError
     fields: vision.frame_budget, memory.recall_depth
-    at alphaavatar.host.configs.loader:145 in _strictly
+    at alphaavatar.host.configs.loading.loader:145 in _strictly
 
   Vision configuration is not compatible with AlphaAvatar 0.6.9; repair it:
     configs/profiles/reference/plugins/foundation/vision.yaml

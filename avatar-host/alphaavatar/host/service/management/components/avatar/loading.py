@@ -59,7 +59,7 @@ def _load(
             select_configuration,
             validate_plugin_settings,
         )
-        from alphaavatar.host.configs.credentials import load_environment
+        from alphaavatar.host.configs.credentials.sources import load_environment
         from alphaavatar.host.workspace import prepare_application
 
         # The .env file, then the credentials setup stored, from one read of the settings.

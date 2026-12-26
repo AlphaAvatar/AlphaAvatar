@@ -136,7 +136,7 @@ def host_settings(paths: ApplicationPaths) -> dict[str, Any]:
     is not there."""
     import yaml
 
-    from alphaavatar.host.configs.bundles import read_regular
+    from alphaavatar.host.configs.files.reading import read_regular
 
     path = paths.host.settings_file
     try:
@@ -158,7 +158,8 @@ def host_settings(paths: ApplicationPaths) -> dict[str, Any]:
 def management_settings(paths: ApplicationPaths) -> dict[str, Any]:
     """The ``management`` settings: from the Host's settings file; before a home is migrated,
     from the user's settings, read only. In both, with other values: ``invalid_settings``."""
-    from alphaavatar.host.configs.bundles import ConfigReferenceError, read_settings
+    from alphaavatar.host.configs.files.reading import ConfigReferenceError
+    from alphaavatar.host.configs.settings import read_settings
 
     own = host_settings(paths)
     try:
@@ -187,8 +188,8 @@ def migrate(paths: ApplicationPaths) -> list[str]:
     """Move an earlier home's Host files to their places now, under the Host's lock and the
     earlier lock (the caller's): what moved, by name. Already moved, or a new home: nothing."""
     from alphaavatar.agents.utils.files.atomic import write_text_atomic
-    from alphaavatar.host.configs.bundles import ConfigReferenceError, read_settings
-    from alphaavatar.host.configs.settings import remove_setting
+    from alphaavatar.host.configs.files.reading import ConfigReferenceError
+    from alphaavatar.host.configs.settings import read_settings, remove_setting
 
     moved = [name for name in MOVED if _there(paths.settings_dir / name)]
     for name in list(moved):

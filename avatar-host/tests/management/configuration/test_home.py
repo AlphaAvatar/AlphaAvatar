@@ -26,7 +26,7 @@ import yaml
 # Imported first, as loading the reference bundle imports them: their import sets variables
 # (Qt's, the library path) the environment guard would otherwise see a test change.
 import alphaavatar.plugins.persona.factory  # noqa: F401
-from alphaavatar.host.configs.credentials import read_stored
+from alphaavatar.host.configs.credentials.sources import read_stored
 from alphaavatar.host.service.management.components.configuration import files as home
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.workspace import ApplicationPaths

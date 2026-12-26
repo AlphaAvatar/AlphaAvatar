@@ -7,20 +7,20 @@
 
 ```text
 alphaavatar/agents/
-├── avatar/               # Engine, Loop, Context, Provider, Voice and Vision contracts.
-├── runtime/              # Runtime composition, capability registry and inference.
-├── configs/              # Strict Avatar and plugin-selection configuration.
-├── character/            # Presentation and transport contracts.
-├── memory/               # Memory interfaces and public schemas.
-├── persona/              # Persona interfaces and public schemas.
-├── router/               # Interaction processor contracts.
-├── status/               # Status contracts.
-├── tools/                # Tool abstractions and operation contracts.
-├── reflection/           # Reserved, empty package; no Reflection contracts yet.
-├── workspace/            # Workspace, user and session paths and their preparation.
-├── utils/                # Identity, time and shared utilities.
-├── log.py                # Agent logging configuration.
-└── version.py            # Package version.
+├── avatar/               # Engine、Loop、Context、Provider、Voice 和 Vision 的契约。
+├── runtime/              # 运行时组装、能力注册表和推理。
+├── configs/              # 严格的 Avatar 配置与插件选择配置。
+├── character/            # 呈现与传输的契约。
+├── memory/               # Memory 的接口和公共数据结构。
+├── persona/              # Persona 的接口和公共数据结构。
+├── router/               # 交互处理器的契约。
+├── status/               # Status 的契约。
+├── tools/                # 工具抽象和操作契约。
+├── reflection/           # 预留的空包，尚无 Reflection 契约。
+├── workspace/            # Workspace、用户和会话的路径及其准备。
+├── utils/                # 身份、时间和共用工具。
+├── log.py                # Agent 的日志配置。
+└── version.py            # 包版本。
 ```
 
 此处只列出部分文件和功能目录；省略普通的包初始化文件。
@@ -28,7 +28,7 @@ alphaavatar/agents/
 ## 原生执行
 
 ```text
-Router turn decision / direct input
+Router 的轮次决定 / 直接输入
     -> AvatarEngine
     -> Foundation Loop
     -> ContextManager + ProviderService + AvatarCapabilityRegistry

@@ -11,10 +11,19 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+from .application import ApplicationConfig
 from .capabilities import Capabilities, Need
 from .problem import Problem
 from .settings import Settings
 from .source import ConfigSource
 from .template import CreatedBundle
 
-__all__ = ["Capabilities", "ConfigSource", "CreatedBundle", "Need", "Problem", "Settings"]
+__all__ = [
+    "ApplicationConfig",
+    "Capabilities",
+    "ConfigSource",
+    "CreatedBundle",
+    "Need",
+    "Problem",
+    "Settings",
+]

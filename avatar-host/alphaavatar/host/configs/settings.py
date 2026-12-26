@@ -11,11 +11,12 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Writes to the application settings: the default bundle and the stored credentials they name,
-and a setting's removal (the Host's, moved to its own settings: ``management.layout``).
+"""The application settings: read (``read_settings``), and written, the default bundle and the
+stored credentials they name, and a setting's removal (the Host's, moved to its own settings:
+``management.layout``).
 
 Each write reads the settings again under their lock and commits by one replacement of the
-file, every setting it does not change kept. Reading them is ``bundles.read_settings``.
+file, every setting it does not change kept.
 """
 
 from __future__ import annotations
@@ -24,13 +25,47 @@ import os
 import secrets
 from typing import TYPE_CHECKING, Any
 
-from .bundles import ConfigReferenceError, bundle_path, read_settings
+from .files.names import NAME, NAMING, bundle_path
+from .files.reading import ConfigFileError, ConfigReferenceError, parse_document, read_regular
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from alphaavatar.host.workspace import ApplicationPaths
+
+
+def read_settings(paths: ApplicationPaths) -> dict[str, Any]:
+    """User application settings; only ``default_bundle`` is interpreted here."""
+    try:
+        text = read_regular(paths.settings_file)
+    except FileNotFoundError:
+        return {}
+    except UnicodeDecodeError:
+        raise ConfigReferenceError(f"Settings are not UTF-8 text: {paths.settings_file}") from None
+    except OSError as error:
+        reason = error.strerror or type(error).__name__
+        raise ConfigReferenceError(
+            f"Settings cannot be read: {paths.settings_file} ({reason})"
+        ) from None
+
+    try:
+        settings = parse_document(paths.settings_file, text)
+    except ConfigFileError as error:
+        at = "" if error.line is None else f" at line {error.line}"
+        raise ConfigReferenceError(
+            f"Settings are not valid YAML: {paths.settings_file}{at}"
+        ) from None
+    settings = {} if settings is None else settings
+    if not isinstance(settings, dict) or not all(isinstance(key, str) for key in settings):
+        raise ConfigReferenceError(f"Settings must be a mapping: {paths.settings_file}")
+
+    default = settings.get("default_bundle")
+    if default is not None and not (isinstance(default, str) and NAME.fullmatch(default)):
+        raise ConfigReferenceError(
+            f"default_bundle in {paths.settings_file} is not a bundle name; names use {NAMING}"
+        )
+    return settings
 
 
 def create_directories(path: Path, created: list[Path]) -> None:
@@ -158,7 +193,7 @@ def commit_default(
     """
     from alphaavatar.agents.utils.files.atomic import locked_directory
 
-    from .credentials import prune_credentials_locked, write_credentials_locked
+    from .credentials.sources import prune_credentials_locked, write_credentials_locked
 
     if (default := read_settings(paths).get("default_bundle")) is not None and not replace:
         return default
@@ -189,7 +224,7 @@ def store_credentials(
     failure leaves the settings and the credentials they name as they were."""
     from alphaavatar.agents.utils.files.atomic import locked_directory
 
-    from .credentials import prune_credentials_locked, write_credentials_locked
+    from .credentials.sources import prune_credentials_locked, write_credentials_locked
 
     created: list[Path] = []
     staged: list[Path] = []

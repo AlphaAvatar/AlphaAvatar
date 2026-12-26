@@ -8,57 +8,57 @@
     "bundles": [
       {
         "name": "demo",
-        "revision": "sha256:e41ac42a7a7ad3b2925cd81620b48a09b1f33a79afe63bb3ec9d52e76ab40dc5"
+        "revision": "sha256:d6052395cc3d2b6acf3931a07d528e8bec9ab80b4bda7101ae2e6dd5ca0234fa"
       }
     ],
     "profiles": [
       {
         "name": "demo/agent/runtime",
-        "revision": "sha256:96e35991e178fbef2814ecf5a95d6a76528f64a69e4a6e8bd940f685f3382616"
+        "revision": "sha256:ac2b62d9213217ed86b8c84de3c4bfc9a3af58d7a948f1d2cedf4f9e8ac3c6ff"
       },
       {
         "name": "demo/host/host",
-        "revision": "sha256:152fdcbd91a6a389c59b6c9cb3cfb17e6d280cd05dc42a5e251f086943560683"
+        "revision": "sha256:e56cda0a920da7be8d75fa3ed07a6c6005237d7945b7aa96ffe6ecec31126f8b"
       },
       {
         "name": "demo/plugins/foundation/context",
-        "revision": "sha256:0e0162252ad2356551561a337ba26d5283adac7195db1f2d8a04c263e79c25e4"
+        "revision": "sha256:09730cd645f3d74853cdc02f00af039fb4cbad11758f7ea249651a0818b378b2"
       },
       {
         "name": "demo/plugins/foundation/loop",
-        "revision": "sha256:0e6df04165d72d217b9e4e8497a134e377953710faba4d9d2353a9251551928a"
+        "revision": "sha256:f5b902e4737babdf86d8df222c549f467834a90eb3b8ae1341d3f9e8187c9cac"
       },
       {
         "name": "demo/plugins/foundation/vision",
-        "revision": "sha256:1d2952a2ed0b97f4d4cfbd0a915c55a2acd4815e8c17c1dfcdd9cd5d9fdbdcc5"
+        "revision": "sha256:65ce7dc74f4981a06d89f0a02ed68a9551b34073f1242d2812e831caa6366193"
       },
       {
         "name": "demo/plugins/foundation/voice",
-        "revision": "sha256:feb6ba7ef2100de3642009e85f5c1943ae17200454126e75e375d0ef281588f7"
+        "revision": "sha256:5e64c56bf32590ed51238b92df046c3dae01ff9328b8a79cca10ef5421c3867e"
       },
       {
         "name": "demo/plugins/perception/character",
-        "revision": "sha256:54153a758f18f09a5264616f4dfc25dcb1800ae50e4b2638daacd2edf7f853ad"
+        "revision": "sha256:3051b6d1b539166090b5f344b7a27c18e88262f1ca450a869e789a291130f7d2"
       },
       {
         "name": "demo/plugins/perception/memory",
-        "revision": "sha256:455f71a6831f3ee8a3ffb96ba4c0eae847684b7e37c3156da71890cfb9ed8325"
+        "revision": "sha256:9c65122013dd0069a52b4dace77364adf1c3d2083665cf76c5541b7d89f4ec5e"
       },
       {
         "name": "demo/plugins/perception/persona",
-        "revision": "sha256:abe637a0aa1c18af27b253adf8a1c5ca5364257e71d0ebb959b85e27b07a44de"
+        "revision": "sha256:9f347ed3cd851c049b069122cc40244ab4519133f2a9a49239342c2ee64bc4e6"
       },
       {
         "name": "demo/plugins/perception/router",
-        "revision": "sha256:8c4c212e3f53a16bc99f1a5ef7e58e4df19cd848718316495b140f738b11f83f"
+        "revision": "sha256:40c64a46c16c1866f009455b16ebbb48fa8e8e0c263588288803e16843bc1e97"
       },
       {
         "name": "demo/plugins/perception/status",
-        "revision": "sha256:02470ecc359747a738a31cedbdc98d5a108b2c15a92b1be94258f80e52305832"
+        "revision": "sha256:0cf6fb136b29753d16019fada65fa975b302601d78574561e66549338d182bcd"
       },
       {
         "name": "demo/plugins/tools/tools",
-        "revision": "sha256:ed6010b0f63d2e8c38aa883882e4df8157b93646460bbb0e31f9b7970e8d2aa2"
+        "revision": "sha256:8c447cc433d48e57693c607f9fd3e3f1740346a3a41840537a737c3dff3dcfe0"
       }
     ]
   }

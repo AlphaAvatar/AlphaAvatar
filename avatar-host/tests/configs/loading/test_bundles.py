@@ -43,8 +43,8 @@ from alphaavatar.host.configs import (
     select_configuration,
     template,
 )
-from alphaavatar.host.configs.bundles import layers, profile_sections
-from alphaavatar.host.configs.loader import restore_application
+from alphaavatar.host.configs.loading.composing import layers, profile_sections
+from alphaavatar.host.configs.loading.loader import restore_application
 from alphaavatar.plugins.context.config import ContextConfig
 from alphaavatar.plugins.memory.config import DefaultMemoryConfig
 from alphaavatar.plugins.persona.config import DefaultPersonaConfig
@@ -83,7 +83,7 @@ print(json.dumps({
 """
 HANG_GUARD = 30
 VOICE = f"alpha/{LAYOUT['voice']}"
-REFERENCE = Path(__file__).resolve().parents[3] / "examples/agent_configs/roles/demo.yaml"
+REFERENCE = Path(__file__).resolve().parents[4] / "examples/agent_configs/roles/demo.yaml"
 
 
 LOCK = "application/settings/.write.lock"

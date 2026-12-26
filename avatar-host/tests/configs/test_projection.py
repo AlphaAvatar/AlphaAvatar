@@ -28,7 +28,7 @@ from config_samples import CONFIG, LOOP, SECRETS, files, write
 import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.host.cli.app import main
 from alphaavatar.host.configs import describe_application, load_application
-from alphaavatar.host.configs.loader import restore_application
+from alphaavatar.host.configs.loading.loader import restore_application
 
 
 def test_safe_projection_keeps_useful_settings_without_credentials(

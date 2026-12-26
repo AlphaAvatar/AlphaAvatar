@@ -1,11 +1,11 @@
 {
   "method": "GET",
-  "path": "/api/pairing/requests/Nyg45lhDSb_SZL8434C8Yw",
+  "path": "/api/pairing/requests/D_OlRUB8rMa2rZv6mUdrVg",
   "status": 200,
   "body": {
-    "id": "Nyg45lhDSb_SZL8434C8Yw",
+    "id": "D_OlRUB8rMa2rZv6mUdrVg",
     "state": "pending",
-    "comparison_code": "985046",
+    "comparison_code": "118759",
     "device_id": null
   }
 }

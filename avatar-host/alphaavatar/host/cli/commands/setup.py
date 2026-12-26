@@ -118,7 +118,7 @@ def _name(out: Report, paths, given: str | None) -> str:
     """A new bundle's name: given, or asked until it is one whose files, bundle and profiles,
     do not exist yet; nothing there is ever written over."""
     from alphaavatar.host.configs import ConfigReferenceError
-    from alphaavatar.host.configs.bundles import bundle_path
+    from alphaavatar.host.configs.files.names import bundle_path
     from alphaavatar.host.configs.template import taken
 
     while True:
@@ -373,7 +373,7 @@ def _credentials(
     read only where set are listed, not asked. The values that take effect, typed or set
     already, are checked before either."""
     from alphaavatar.agents.utils import credential as configured
-    from alphaavatar.host.configs.credentials import stored_credentials
+    from alphaavatar.host.configs.credentials.sources import stored_credentials
     from alphaavatar.host.tools.setup.environment import SetupError
 
     if optional := [need for need in needs if not need["required"]]:
@@ -538,8 +538,8 @@ def _refused(args: argparse.Namespace, error: BaseException, source) -> None:
     from dataclasses import asdict
 
     from alphaavatar.host.configs import describe_error
-    from alphaavatar.host.configs.origins import locate
-    from alphaavatar.host.configs.problems import path
+    from alphaavatar.host.configs.diagnosis.problems import path
+    from alphaavatar.host.configs.loading.origins import locate
     from alphaavatar.host.tools.setup.choices import Unserved
     from alphaavatar.host.tools.setup.environment import SetupError
     from alphaavatar.host.tools.setup.plan import PlanError
@@ -578,14 +578,14 @@ def _setup(args: argparse.Namespace) -> int:
         load_selections,
         select_configuration,
     )
-    from alphaavatar.host.configs.bundles import check_bundle_name, read_settings
-    from alphaavatar.host.configs.credentials import (
+    from alphaavatar.host.configs.credentials.sources import (
         fill_configured,
         load_environment,
         stored_credentials,
     )
-    from alphaavatar.host.configs.problems import path
-    from alphaavatar.host.configs.settings import set_default_bundle
+    from alphaavatar.host.configs.diagnosis.problems import path
+    from alphaavatar.host.configs.files.names import check_bundle_name
+    from alphaavatar.host.configs.settings import read_settings, set_default_bundle
     from alphaavatar.host.configs.template import create_bundle
     from alphaavatar.host.service.application.host_config import HostConfig
     from alphaavatar.host.tools.setup import choices

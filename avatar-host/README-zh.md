@@ -8,24 +8,32 @@
 
 ```text
 alphaavatar/host/
-├── main.py             # Public alphaavatar command.
+├── main.py             # 公开的 alphaavatar 命令。
 ├── version.py
-├── cli/                # Commands (dev/start/stop, host, config, setup, upgrade, cleanup, doctor), arguments and rendering.
-├── configs/            # Strict Host/Avatar configuration loading.
-├── workspace/          # Application, config and cache paths; Workspace continuity.
-├── log/                # Console, JSONL, previews and optional event diagnostics.
-├── service/            # The running Host.
-│   ├── management/     # The outermost layer: operations, the Avatar run, pairing, remote access, the management API.
-│   ├── application/    # Bootstrap, shared services, health and signals.
-│   ├── execution/      # Hosted execution ownership and end policies.
-│   ├── processes/      # Execution subprocesses, IPC and bounded cleanup.
-│   └── sessions/       # Attachments, modes and backend selection.
-│       └── livekit/    # Native dispatch, connections and Character transport.
-└── tools/              # Run on demand, beside the service.
-    ├── doctor/         # Static and runtime diagnosis.
-    ├── setup/          # Installation planning and environments.
-    ├── upgrade/        # Switching an installation to another build once checked.
-    └── cleanup/        # Removing the environments and builds current does not use.
+├── cli/                # 命令（dev/start/stop、host、config、setup、upgrade、cleanup、doctor）、参数和输出呈现。
+├── configs/            # 严格加载 Host/Avatar 配置。
+│   ├── files/          # bundle 与 profile 的命名、在应用主目录中的路径、读取每个文件。
+│   ├── loading/        # 选择、合成、校验和还原配置；每个设置读自哪里。
+│   ├── credentials/    # 配置读取哪些凭据，以及它们的值从哪里来。
+│   ├── diagnosis/      # 配置被拒绝时说明什么，以及缺少哪些包。
+│   ├── schemas/        # 数据类型。
+│   ├── settings.py     # 用户设置：默认 bundle 和已存凭据。
+│   ├── template.py     # 按 schema 生成 bundle 和 profile。
+│   └── view.py         # 安全的配置视图和摘要。
+├── workspace/          # 应用主目录：它的路径、如何选定、它的目录；Workspace 的连续性。
+├── log/                # 控制台、JSONL、预览和可选的事件诊断。
+├── service/            # 运行中的 Host。
+│   ├── management/     # 最外层：操作、Avatar 的运行、配置与 Setup、配对、远程访问、管理 API。
+│   ├── application/    # 启动引导、共享服务、健康状态和信号。
+│   ├── execution/      # 托管执行实例的归属和结束策略。
+│   ├── processes/      # 执行子进程、IPC 和有界清理。
+│   └── sessions/       # 连接接入、模式和后端选择。
+│       └── livekit/    # 原生调度、连接和 Character 传输。
+└── tools/              # 按需运行，与服务并列。
+    ├── doctor/         # 静态与运行时诊断。
+    ├── setup/          # 安装规划和环境。
+    ├── upgrade/        # 检查通过后把安装切换到另一个构建。
+    └── cleanup/        # 删除 current 不使用的环境和构建。
 ```
 
 [启动概览](../.github/assets/avatar-host/start-up-flow.png) ·

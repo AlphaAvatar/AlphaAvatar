@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from alphaavatar.host.service.application.host_config import HostConfig
     from alphaavatar.host.workspace import ApplicationPaths
 
-    from .schemas import ConfigSource
+    from .source import ConfigSource
 
 
 @dataclass(frozen=True, slots=True)

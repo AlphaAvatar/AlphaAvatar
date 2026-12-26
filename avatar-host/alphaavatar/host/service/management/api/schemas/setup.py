@@ -1,0 +1,208 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import Field
+
+from .base import Answer
+
+"""Parts"""
+
+
+class Implementation(Answer):
+    """One a part can select: whether it is installed here, and what installs it (the catalog's
+    requirement; null where the catalog offers none, or the Host installs nothing)."""
+
+    name: str
+    installed: bool
+    package: str | None
+
+
+class SetupPart(Answer):
+    """A setting that selects an implementation, as its schema declares it: its part's title,
+    the capability type, the one its schema gives (null: off) and whether it can be off."""
+
+    location: str
+    title: str
+    module: str
+    default: str | None
+    optional: bool
+    offered: list[Implementation]
+
+
+class SetupParts(Answer):
+    """What each part can select; ``installs``: whether this Host's Setup installs packages
+    (an installed package with its catalog), else it offers what is installed only."""
+
+    installs: bool
+    parts: list[SetupPart]
+
+
+"""A bundle's form"""
+
+
+class FormSection(Answer):
+    """Where a section is written: the bundle, or the profile its ``profiles`` places there, by
+    its name in the home (``bundles/<name>``, ``profiles/<name>``); its title and the layer its
+    profile is written in, as its schema declares them."""
+
+    section: str
+    title: str | None
+    layer: str | None
+    file: str
+
+
+class FormFile(Answer):
+    """A file the form was read from, at the revision read, with every bundle naming it: a
+    profile shared by several affects them all."""
+
+    name: str
+    revision: str
+    bundles: list[str]
+
+
+class FormPart(SetupPart):
+    """A part as the bundle selects it: ``value`` as written, offered or not."""
+
+    value: str | None
+
+
+class PartSettings(Answer):
+    """A selected part's own settings: where they are, the implementation reading them, and the
+    JSON Schema of its settings."""
+
+    path: list[str]
+    location: str
+    implementation: str
+    json_schema: dict[str, Any] = Field(alias="schema")
+
+
+class WrittenKey(Answer):
+    """A key written in the files, by the keys leading to it in the configuration, with its
+    line in its section's file; ``expression``: its value is an interpolation, which loading
+    resolves rather than takes as written."""
+
+    path: list[str]
+    line: int
+    expression: bool
+
+
+class SwitchModel(Answer):
+    task: str
+    provider: str
+    model: str
+
+
+class SwitchCredential(Answer):
+    name: str
+    required: bool
+
+
+class SetupSwitch(Answer):
+    """A capability switched on or off, with what it uses while on: the models of its tasks,
+    the credentials they read and the local inference runners its being off leaves out."""
+
+    path: list[str]
+    value: bool
+    description: str | None
+    models: list[SwitchModel]
+    credentials: list[SwitchCredential]
+    local: list[str]
+
+
+class TaskProvider(Answer):
+    name: str
+    title: str
+    server: bool
+    models: list[str]
+
+
+class TaskModel(Answer):
+    """A provider task's model: its provider and model as written, its server of one's own
+    (null: the provider's), and the providers its backend serves with the models each offers."""
+
+    path: list[str]
+    kind: Literal["llm", "embedding"]
+    provider: str
+    model: str
+    server: str | None
+    providers: list[TaskProvider]
+
+
+class AskedSetting(Answer):
+    """A value a schema marks for setup to ask: ``value`` as written, its options, ``default``
+    the value where it is one of them, whether any other may be typed and whether it can be
+    null."""
+
+    path: list[str]
+    kind: Literal["setting"]
+    value: str | None
+    default: str | None
+    options: list[str]
+    custom: bool
+    optional: bool
+    description: str | None
+
+
+class ServerSetting(Answer):
+    """A server of one's own in place of the provider's (null), for the implementation ``of``;
+    ``remote_https``: one on another machine is reached over HTTPS only."""
+
+    path: list[str]
+    kind: Literal["server"]
+    value: str | None
+    of: str | None
+    remote_https: bool
+
+
+class NeededCredential(Answer):
+    """A credential the selected parts read: what for, whether it is a secret and required, and
+    where a start would read it from (null: nowhere), never its value."""
+
+    name: str
+    purpose: str
+    secret: bool
+    required: bool
+    source: Literal["environment", "env_file", "stored"] | None
+    stored: bool
+
+
+class Dependency(Answer):
+    """A package a selection needs, by the setting needing it, and what of it this Host's
+    environment misses (empty: none)."""
+
+    location: str
+    requirement: str
+    missing: list[str]
+
+
+class SetupForm(Answer):
+    """A bundle as a form shows and edits it, read as start reads it."""
+
+    bundle: str
+    installs: bool
+    sections: list[FormSection]
+    files: list[FormFile]
+    unread_bundles: list[str]  # Whether these name a profile is not known
+    parts: list[FormPart]
+    values: dict[str, Any]  # The configuration as loaded, credentials masked
+    schemas: dict[str, Any]  # The JSON Schema of the Host's and the Avatar's sections
+    settings: list[PartSettings]
+    written: list[WrittenKey]
+    switches: list[SetupSwitch]
+    models: list[TaskModel | AskedSetting | ServerSetting]
+    needs: list[NeededCredential]
+    dependencies: list[Dependency]

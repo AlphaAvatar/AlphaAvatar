@@ -781,6 +781,79 @@
         "scope": "manage"
       },
       "answer": {
+        "$ref": "#/schemas/SetupParts"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "misdirected",
+        "other_host",
+        "version_mismatch",
+        "rate_limited",
+        "internal"
+      ],
+      "headers": [],
+      "id": "setup.parts",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/setup/parts",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/SetupForm"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "invalid_name",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "config_changed",
+        "misdirected",
+        "other_host",
+        "config_refused",
+        "version_mismatch",
+        "rate_limited",
+        "internal"
+      ],
+      "headers": [],
+      "id": "setup.form",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/setup/bundles/{name}",
+      "path_params": [
+        {
+          "name": "name",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
         "$ref": "#/schemas/Credentials"
       },
       "body": null,
@@ -1838,7 +1911,15 @@
       "details": null,
       "status": 409
     },
+    "config_changed": {
+      "details": null,
+      "status": 409
+    },
     "config_not_yaml": {
+      "details": null,
+      "status": 422
+    },
+    "config_refused": {
       "details": null,
       "status": 422
     },
@@ -1997,7 +2078,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "fab2da925a7c3ae6",
+  "protocol": "9d5a7bf88564f8cb",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -2046,6 +2127,74 @@
       },
       "required": [
         "device"
+      ],
+      "type": "object"
+    },
+    "AskedSetting": {
+      "additionalProperties": false,
+      "properties": {
+        "custom": {
+          "type": "boolean"
+        },
+        "default": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "const": "setting",
+          "type": "string"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "options": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "kind",
+        "value",
+        "default",
+        "options",
+        "custom",
+        "optional",
+        "description"
       ],
       "type": "object"
     },
@@ -2776,6 +2925,29 @@
       ],
       "type": "object"
     },
+    "Dependency": {
+      "additionalProperties": false,
+      "properties": {
+        "location": {
+          "type": "string"
+        },
+        "missing": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "requirement": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "location",
+        "requirement",
+        "missing"
+      ],
+      "type": "object"
+    },
     "DeviceAnswer": {
       "additionalProperties": false,
       "properties": {
@@ -3025,6 +3197,120 @@
       ],
       "type": "string"
     },
+    "FormFile": {
+      "additionalProperties": false,
+      "properties": {
+        "bundles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "revision",
+        "bundles"
+      ],
+      "type": "object"
+    },
+    "FormPart": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "location": {
+          "type": "string"
+        },
+        "module": {
+          "type": "string"
+        },
+        "offered": {
+          "items": {
+            "$ref": "#/schemas/Implementation"
+          },
+          "type": "array"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "location",
+        "title",
+        "module",
+        "default",
+        "optional",
+        "offered",
+        "value"
+      ],
+      "type": "object"
+    },
+    "FormSection": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "layer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "section": {
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "section",
+        "title",
+        "layer",
+        "file"
+      ],
+      "type": "object"
+    },
     "Hello": {
       "additionalProperties": true,
       "properties": {
@@ -3209,6 +3495,33 @@
         "management",
         "avatar",
         "operations"
+      ],
+      "type": "object"
+    },
+    "Implementation": {
+      "additionalProperties": false,
+      "properties": {
+        "installed": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "package": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "installed",
+        "package"
       ],
       "type": "object"
     },
@@ -3570,6 +3883,50 @@
         "unavailable"
       ],
       "type": "string"
+    },
+    "NeededCredential": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "secret": {
+          "type": "boolean"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "enum": [
+                "environment",
+                "env_file",
+                "stored"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stored": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "purpose",
+        "secret",
+        "required",
+        "source",
+        "stored"
+      ],
+      "type": "object"
     },
     "NewCode": {
       "additionalProperties": false,
@@ -4251,6 +4608,34 @@
         "requests",
         "first_authorization",
         "local_window"
+      ],
+      "type": "object"
+    },
+    "PartSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "implementation": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "schema": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "required": [
+        "path",
+        "location",
+        "implementation",
+        "schema"
       ],
       "type": "object"
     },
@@ -4982,6 +5367,270 @@
       ],
       "type": "string"
     },
+    "ServerSetting": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "server",
+          "type": "string"
+        },
+        "of": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "remote_https": {
+          "type": "boolean"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "kind",
+        "value",
+        "of",
+        "remote_https"
+      ],
+      "type": "object"
+    },
+    "SetupForm": {
+      "additionalProperties": false,
+      "properties": {
+        "bundle": {
+          "type": "string"
+        },
+        "dependencies": {
+          "items": {
+            "$ref": "#/schemas/Dependency"
+          },
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/schemas/FormFile"
+          },
+          "type": "array"
+        },
+        "installs": {
+          "type": "boolean"
+        },
+        "models": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/schemas/TaskModel"
+              },
+              {
+                "$ref": "#/schemas/AskedSetting"
+              },
+              {
+                "$ref": "#/schemas/ServerSetting"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "needs": {
+          "items": {
+            "$ref": "#/schemas/NeededCredential"
+          },
+          "type": "array"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/schemas/FormPart"
+          },
+          "type": "array"
+        },
+        "schemas": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/schemas/FormSection"
+          },
+          "type": "array"
+        },
+        "settings": {
+          "items": {
+            "$ref": "#/schemas/PartSettings"
+          },
+          "type": "array"
+        },
+        "switches": {
+          "items": {
+            "$ref": "#/schemas/SetupSwitch"
+          },
+          "type": "array"
+        },
+        "unread_bundles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "values": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "written": {
+          "items": {
+            "$ref": "#/schemas/WrittenKey"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "bundle",
+        "installs",
+        "sections",
+        "files",
+        "unread_bundles",
+        "parts",
+        "values",
+        "schemas",
+        "settings",
+        "written",
+        "switches",
+        "models",
+        "needs",
+        "dependencies"
+      ],
+      "type": "object"
+    },
+    "SetupPart": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "location": {
+          "type": "string"
+        },
+        "module": {
+          "type": "string"
+        },
+        "offered": {
+          "items": {
+            "$ref": "#/schemas/Implementation"
+          },
+          "type": "array"
+        },
+        "optional": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "location",
+        "title",
+        "module",
+        "default",
+        "optional",
+        "offered"
+      ],
+      "type": "object"
+    },
+    "SetupParts": {
+      "additionalProperties": false,
+      "properties": {
+        "installs": {
+          "type": "boolean"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/schemas/SetupPart"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "installs",
+        "parts"
+      ],
+      "type": "object"
+    },
+    "SetupSwitch": {
+      "additionalProperties": false,
+      "properties": {
+        "credentials": {
+          "items": {
+            "$ref": "#/schemas/SwitchCredential"
+          },
+          "type": "array"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "local": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/schemas/SwitchModel"
+          },
+          "type": "array"
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "value",
+        "description",
+        "models",
+        "credentials",
+        "local"
+      ],
+      "type": "object"
+    },
     "SignedChallenge": {
       "additionalProperties": false,
       "properties": {
@@ -5144,6 +5793,118 @@
       ],
       "type": "object"
     },
+    "SwitchCredential": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "required"
+      ],
+      "type": "object"
+    },
+    "SwitchModel": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "task": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task",
+        "provider",
+        "model"
+      ],
+      "type": "object"
+    },
+    "TaskModel": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "llm",
+            "embedding"
+          ],
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "providers": {
+          "items": {
+            "$ref": "#/schemas/TaskProvider"
+          },
+          "type": "array"
+        },
+        "server": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "kind",
+        "provider",
+        "model",
+        "server",
+        "providers"
+      ],
+      "type": "object"
+    },
+    "TaskProvider": {
+      "additionalProperties": false,
+      "properties": {
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "server": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "server",
+        "models"
+      ],
+      "type": "object"
+    },
     "UpdateCredentials": {
       "additionalProperties": false,
       "properties": {
@@ -5204,6 +5965,29 @@
       },
       "required": [
         "shown"
+      ],
+      "type": "object"
+    },
+    "WrittenKey": {
+      "additionalProperties": false,
+      "properties": {
+        "expression": {
+          "type": "boolean"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "expression"
       ],
       "type": "object"
     }

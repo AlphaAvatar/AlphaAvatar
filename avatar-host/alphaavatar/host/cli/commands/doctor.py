@@ -691,7 +691,7 @@ def doctor(
 
     from functools import partial
 
-    from alphaavatar.host.configs.credentials import load_environment
+    from alphaavatar.host.configs.credentials.sources import load_environment
     from alphaavatar.host.tools import doctor as diagnosis
 
     # The text report, and the question before it; with --json, stdout is the JSON alone.

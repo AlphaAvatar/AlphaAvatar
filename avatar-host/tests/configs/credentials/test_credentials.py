@@ -31,13 +31,14 @@ import pytest
 
 from alphaavatar.agents.utils import credential, resolve_env_placeholders
 from alphaavatar.agents.utils.env_utils import server_key
-from alphaavatar.host.configs.bundles import ConfigReferenceError, read_settings
-from alphaavatar.host.configs.credentials import (
+from alphaavatar.host.configs.credentials.sources import (
     credentials_path,
     load_credentials,
     load_environment,
     stored_credentials,
 )
+from alphaavatar.host.configs.files.reading import ConfigReferenceError
+from alphaavatar.host.configs.settings import read_settings
 from alphaavatar.host.configs.template import create_bundle
 from alphaavatar.host.service.sessions.livekit.livekit_config import LiveKitCredentials
 from alphaavatar.host.workspace import ApplicationPaths
@@ -578,7 +579,7 @@ def test_what_each_reader_reads_when_none_is_named_is_a_default_credential(tmp_p
 
     from alphaavatar.agents.avatar.provider.factory import create_embedding_model, create_llm_model
     from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
-    from alphaavatar.host.configs.credentials import default_credentials
+    from alphaavatar.host.configs.credentials.needs import default_credentials
     from alphaavatar.plugins.deepresearch.tavily import TavilyDeepResearchTool
     from alphaavatar.plugins.provider.openai.llms.client import ResponsesClient
     from alphaavatar.plugins.provider.openai.llms.config import OpenAIClientConfig
@@ -756,13 +757,13 @@ def test_settings_naming_a_stored_file_that_is_gone_say_it_is_missing(tmp_path: 
 def test_a_setup_committing_meanwhile_changes_neither_the_default_nor_the_credentials_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from alphaavatar.host.configs import bundles
-    from alphaavatar.host.configs.bundles import select_configuration
+    from alphaavatar.host.configs import settings as written
+    from alphaavatar.host.configs.loading.selection import select_configuration
 
     paths = ApplicationPaths.from_root(tmp_path / "home")
     first = {"A": "first"}
     create_bundle(paths, "alpha", avatar_id="alpha", make_default=True, credentials=first)
-    original, committed = bundles.read_settings, []
+    original, committed = written.read_settings, []
 
     def committing(paths_: ApplicationPaths):
         settings = original(paths_)
@@ -785,7 +786,7 @@ def test_a_setup_committing_meanwhile_changes_neither_the_default_nor_the_creden
 
         # A setup committing between reading the settings and opening the file they name: the
         # file is gone, so the settings are read again, and both come from the new read.
-        monkeypatch.setattr(bundles, "read_settings", committing)
+        monkeypatch.setattr(written, "read_settings", committing)
         os.environ.pop("A")
         again = load_credentials(paths)
         assert committed and again.values["default_bundle"] == "gamma"
@@ -795,7 +796,8 @@ def test_a_setup_committing_meanwhile_changes_neither_the_default_nor_the_creden
 COMMITTING = """
 import sys
 from alphaavatar.host.cli.app import main
-from alphaavatar.host.configs import application_paths, credentials
+from alphaavatar.host.configs import application_paths
+from alphaavatar.host.configs.credentials import sources as credentials
 from alphaavatar.host.configs.template import create_bundle
 from alphaavatar.host.service.sessions.livekit.livekit_config import LiveKitCredentials
 

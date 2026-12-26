@@ -31,16 +31,15 @@ from typing import TYPE_CHECKING
 from alphaavatar.host.service.sessions.factory import GROUP as SESSION_GROUP
 from alphaavatar.host.version import DISTRIBUTION as HOST
 
+from ..schemas import Capabilities, Need, Problem
 from .problems import ConfigProblems, setup_installs
-from .schemas import Capabilities, Need, Problem
 
 if TYPE_CHECKING:
     from packaging.requirements import Requirement
 
     from alphaavatar.agents.runtime.plugin import UnavailablePlugins
 
-    from .application_config import ApplicationConfig
-    from .schemas import ConfigSource
+    from ..schemas import ApplicationConfig, ConfigSource
 
 
 class MissingCapabilities(ConfigProblems):

@@ -1,0 +1,224 @@
+# Copyright 2026 AlphaAvatar project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+from __future__ import annotations
+
+import contextlib
+import re
+from collections.abc import Iterator, Mapping
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from alphaavatar.agents.runtime.plugin import CredentialNeed
+
+    from ..schemas import ApplicationConfig
+
+
+_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")  # What ``oc.env`` reads a variable by.
+
+
+def default_credentials() -> tuple[str, ...]:
+    """Every variable a part reads where its settings name none of their own: as each installed
+    implementation says under its kind's default settings, each provider a provider backend
+    serves (and the one read in its place), each installed session backend's and a vector
+    store's."""
+    from importlib.metadata import entry_points
+
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.runtime.plugin import AvatarModule, PluginError, resolve_plugin
+    from alphaavatar.agents.utils.vdb.backend import SERVER_KEY
+    from alphaavatar.host.service.sessions.factory import session_backends, session_credentials
+
+    def installed(module: AvatarModule) -> Iterator[Any]:
+        for entry in entry_points(group=module.group):
+            with contextlib.suppress(PluginError):
+                yield resolve_plugin(module, entry.name).factory
+
+    defaults = AvatarConfig.model_validate({"avatar": {"id": "defaults"}})
+    names: dict[str, None] = {}
+    for location, module in AvatarConfig.selections().items():
+        for factory in installed(module):
+            names |= dict.fromkeys(
+                need.name for need in factory.credentials(defaults.section(location))
+            )
+    for module in (AvatarModule.PROVIDER_LLM, AvatarModule.PROVIDER_EMBEDDING):
+        for factory in installed(module):
+            for served in factory.providers():
+                names |= dict.fromkeys(filter(None, (served.credential, served.fallback)))
+
+    for backend in session_backends():
+        names |= dict.fromkeys(need.name for need in session_credentials(backend))
+    return (*names, SERVER_KEY)
+
+
+def configuration_needs(config: ApplicationConfig) -> tuple[CredentialNeed, ...]:
+    """The credentials a configuration's parts read, as each installed implementation says
+    (``credential_needs``), and its session backend's: each variable once."""
+    from alphaavatar.agents.runtime.plugin import credential_needs, merged_needs
+    from alphaavatar.host.service.sessions.factory import session_credentials
+
+    return merged_needs(
+        [*credential_needs(config.avatar), *session_credentials(config.host.rtc.backend)]
+    )
+
+
+def check_credentials(config: ApplicationConfig) -> None:
+    """Each credential a loaded configuration needs (``configuration_needs``) holding a value,
+    as start reads them; else one error naming each missing one and what reads it, never a
+    value. Holding one is not its being accepted: only its service can say that."""
+    from alphaavatar.agents.utils import credential
+
+    from ..diagnosis.problems import MissingCredentials
+    from ..schemas import Problem
+
+    needs = configuration_needs(config)
+    if missing := [need for need in needs if need.required and credential(need.name) is None]:
+        # "NAME, for …", as setup asks: "NAME: …" reads to the log redactor as a secret's value.
+        problems = tuple(
+            Problem(
+                f"{need.name}, for {need.purpose}", need.name, "holds no value", variable=need.name
+            )
+            for need in missing
+        )
+        raise MissingCredentials(
+            "Credentials hold no value; set them in the environment or .env, or store them "
+            "with `alphaavatar setup`",
+            problems,
+        )
+
+
+def _held(data: Any, keys: tuple[str, ...]) -> Any:
+    """What ``data``, as written, holds at ``keys``; None where nothing is."""
+    for key in keys:
+        data = data.get(key) if isinstance(data, Mapping) else None
+    return data
+
+
+def _credential_settings() -> tuple[tuple[tuple[str, ...], frozenset[str]], ...]:
+    """Each setting the Avatar's schemas mark as reading credentials (``credentials``), by its
+    keys, with the keys under it whose texts read them, casefolded."""
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.configs.setup_marks import marked
+
+    return tuple(
+        (tuple(location.split(".")), frozenset(key.casefold() for key in found["keys"]))
+        for location, found in marked(AvatarConfig, "credentials")
+    )
+
+
+def selected(data: Any, keys: tuple[str, ...]) -> bool:
+    """Whether the part holding the setting at ``keys`` is selected in ``data``, as written: the
+    setting selecting its implementation not null, its schema's default where left out."""
+    from alphaavatar.agents.configs import AvatarConfig
+
+    for location in sorted(AvatarConfig.selections(), key=len, reverse=True):
+        *section, name = location.split(".")
+        if tuple(section) == keys[: len(section)]:
+            held = _held(data, tuple(section))
+            if isinstance(held, Mapping) and name in held:
+                return held[name] is not None
+            model: Any = AvatarConfig
+            for key in section:
+                model = model.model_fields[key].annotation
+            return model.model_fields[name].default is not None
+    return True
+
+
+def env_calls(value: str) -> Iterator[tuple[str, str, bool, bool]]:
+    """Each ``${oc.env:NAME}`` that ``value`` interpolates, as OmegaConf's own grammar reads it
+    (``\\${`` is text), nested ones too: the variable, the call as written, whether it gives
+    a default, and whether it is outermost, its value then part of ``value``'s."""
+    if "${" not in value:
+        return
+
+    from omegaconf import grammar_parser
+    from omegaconf.errors import GrammarParseError
+    from omegaconf.grammar.gen.OmegaConfGrammarParser import OmegaConfGrammarParser as Grammar
+
+    try:
+        tree = grammar_parser.parse(value)
+    except GrammarParseError:
+        return  # Interpolating it fails too, and says where.
+
+    def walk(node: Any, top: bool) -> Iterator[tuple[str, str, bool, bool]]:
+        for child in getattr(node, "children", None) or ():
+            if isinstance(child, Grammar.InterpolationResolverContext):
+                sequence = child.sequence()
+                arguments = sequence.element() if sequence is not None else []
+                name = arguments[0].getText().strip("'\"") if arguments else ""
+                if child.resolverName().getText() == "oc.env" and _VARIABLE.fullmatch(name):
+                    call = value[child.start.start : child.stop.stop + 1]
+                    # A comma gives the default, "" when nothing follows it, as OmegaConf passes.
+                    yield name, call, bool(sequence.COMMA()), top
+                yield from walk(child, False)
+            else:
+                nested = isinstance(child, Grammar.InterpolationNodeContext)
+                yield from walk(child, top and not nested)
+
+    yield from walk(tree, True)
+
+
+def credential_texts(data: Mapping[str, Any]) -> Iterator[tuple[tuple[str, ...], str]]:
+    """Each text ``data``, as written, holds under a setting marked as reading credentials, in
+    a key its mark names, however cased, such as an MCP server's ``Authorization``: the keys
+    leading to it, and the text."""
+
+    def walk(value: Any, keys: tuple[str, ...], named: frozenset[str]) -> Iterator:
+        if isinstance(value, Mapping):
+            for key, item in value.items():
+                at = (*keys, str(key))
+                if str(key).casefold() in named and isinstance(item, str):
+                    yield at, item
+                else:
+                    yield from walk(item, at, named)
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                yield from walk(item, (*keys, str(index)), named)
+
+    for location, named in _credential_settings():
+        yield from walk(_held(data, location), location, named)
+
+
+def interpolated_credentials(data: Mapping[str, Any]) -> set[str]:
+    """The variables a composed configuration, as written, interpolates as credentials: each
+    ``${oc.env:NAME}`` of a text its schemas mark as one (``credential_texts``), such as an MCP
+    server's ``Authorization`` header, which once interpolated no longer says what it read. Any
+    other interpolation reads an ordinary variable."""
+    return {name for _, value in credential_texts(data) for name, *_ in env_calls(value)}
+
+
+def configured_credentials(data: Mapping[str, Any]) -> set[str]:
+    """The variables a composed, interpolated configuration reads credentials from by name:
+    each ``api_key_env`` it holds, wherever, and the ``<NAME>`` placeholders of the settings its
+    schemas mark as reading credentials, such as MCP's servers, which resolve as credentials
+    when it is validated."""
+    from alphaavatar.agents.utils.env_utils import ENV_PATTERN
+
+    names: set[str] = set()
+
+    def walk(value: Any, placeholders: bool) -> None:
+        if isinstance(value, Mapping):
+            for key, item in value.items():
+                if key == "api_key_env" and isinstance(item, str):
+                    names.add(item)
+                walk(item, placeholders)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item, placeholders)
+        elif placeholders and isinstance(value, str):
+            names.update(ENV_PATTERN.findall(value))
+
+    walk(data, False)
+    for location, _ in _credential_settings():
+        walk(_held(data, location), True)
+    return names

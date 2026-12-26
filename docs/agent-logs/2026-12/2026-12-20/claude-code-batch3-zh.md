@@ -2639,3 +2639,143 @@ Host 都是真实进程。用例：
 **证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-25-upgrade-unit2-p4/`，README 逐项说明。本轮用完的沙箱、构建和克隆都已删除。
 
 **下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始下一单元。用户推送修复后，按新提交的 SHA 核对 CI。
+
+### 18.31 4f25a882 的 CI 与 upgrade 单元收尾（2026-12-25）
+
+**来由。** 用户让我把 §18.30 提交并推送，提交为 4f25a882。复审通过，解析边界的 P2 关闭。用户要求核对这个提交自己的最终 CI：未分配 runner、被取消或尚未执行的都不算通过，也不能用上一提交或本地结果代替；出现失败先查明原因并处理；通过后按实际交付范围关闭 upgrade 单元和 CFG-05，再开始 Setup（第 19 节）。
+
+**4f25a882 的 CI**（按这个提交自己的 SHA 核对）
+
+| 工作流 | run | 结果 |
+|---|---|---|
+| Docs site | 51785857786 | 第 1 次尝试通过 |
+| Linux package | 51785857428 | 第 1 次尝试通过：构建基础包和能力 wheel；在干净机器上安装，CLI 创建并检查配置，Setup 规划、安装、检查并启用参考 bundle，已安装的 Host 的本机入口提供包内的 App |
+| macOS bundle | 51785857396 | 第 1 次尝试通过，在 macOS runner（macos-15-arm64）上执行：构建开发 bundle 并临时签名，装进 Applications 后自检，运行时启动 Host（真实 Host 测试 2 项通过）；打开后 App 自己连上本机 Host，退出后服务停止，再次打开仍是同一个 Host；最后清理了检查安装的内容 |
+| Quality | 51785857425 | 第 1 次尝试通过：1928 项全部通过（20 分 14 秒），即 45fdc13f 的 1921 项加 §18.30 新增的 7 项；同一步骤中测试前后的 `git status --porcelain --ignored` 比较通过；契约导出检查、导入与会话适配器检查通过 |
+| iOS App | 51785857375 | 第 1、2 次尝试**未执行**：作业都没有分配到 runner（12:34:33 排队、12:49:35 取消；12:51:57 排队、13:06:58 取消），0 个步骤；GitHub 的注释为「The job was not acquired by Runner of type hosted even after multiple attempts」「Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times」。原因是托管 macOS arm64 runner 的容量，与代码无关，我两次重跑失败的作业。第 3 次尝试通过：在 runner（macos-26-arm64，Xcode 26.6）上执行，为 iOS 模拟器编译（Release，未签名，13:16:45–13:54:32，约 38 分钟），从源码启动真实 Host，在模拟器（iPhone 17 Pro）中分别在 App 运行时和冷启动时打开邀请链接，并收集了网络日志 |
+
+五个工作流都在 4f25a882 上通过；iOS App 以第 3 次尝试为准，前两次不计为通过。本地结果不代替这里的任何一项。
+
+**upgrade 单元收尾：实际交付的范围**（§18.17–§18.30）。
+- 交接（单元 1）：构建在清单中声明它接受的交接修订号（现为 3），未声明或声明了其他修订号的目标被拒绝，没有备用流程；安装程序的锁一直持有，由执行器核对；`alphaavatar upgrade` 与目标版本的 `install.sh` 共用一个执行器，在已有的 setup 环境上不再丢下裸 base；事务记录落盘，任一进程被杀后由目标版本自己的代码恢复。
+- 配置兼容性检查与修复指引（单元 2）：配置从不被改写。先更新程序，目标版本没有的设置不纳入规划；安装并校验后逐个检查每个 bundle，结果为通过、配置待修复或未检查，未给出结论的检查绝不当作通过；只有无法从配置判断要安装什么时，升级才停在待完成（退出码 3），保留目标，修复后用同一条命令继续。被拒绝的每个设置定位到读取它的文件、行和引用该文件的 bundle；加载无法作为配置读取的文件本身被指出，附行号，绝不显示内容；覆盖值是它放入的每个节点的来源。
+- 验证：离线测试；在 bwrap 沙箱中用真实安装包验证 v0.6.9 正式版自己的配置经新安装程序升级，以及构建之间的升级（配置兼容、含目标版本没有的设置、含无法读取的文件、值使要安装的内容无法确定，各自修复后继续；下载中断、Ctrl+C、执行器被杀，各自重试）；每次运行配置都没有被改动；最终提交的 CI 如上。
+
+**不属于本单元，留给后续单元的**（继续登记，不写成已完成）：
+- 管理 API 自己读取配置 YAML 的边界（`configuration/files.py` 的 `_check_text`，以及 `layout.py` 和 `configs/settings.py` 写入设置时）仍只捕获语法错误：`2026-13-01` 这类其 YAML 类型容纳不了的值会返回 500。按用户的安排，在 Setup 单元 B 复用公共解析边界时修复（§19）。
+- `application_paths` 中无法解析的 `application.home` 覆盖值仍是普通的 `ValueError`；profile 在加载和定位之间变得不可读时按空映射处理，没有测试；索引形式的覆盖设置（如 `[0]`）只按序号显示。
+- 这些升级状态在 App 中的页面（待修复、待完成、未检查、失败）已记录、未实现，属于 Setup 单元 C 的"升级后的配置修复"流程。
+- Setup 的图形化编辑与 YAML 无损保存仍是已规划、未实现（CFG-01，§18.27–§18.28），属于 Setup 单元 A–C。
+- 发布基础设施（发布仓库、Mac runner、签名、公证与 secrets）继续延期到发布准备阶段。
+
+**文档。** Roadmap CFG-05（中英）改为 done（2026-12），说明改写为实际交付的范围、验证和最终提交的 CI，并写明不属于它、留给 Setup 的部分；每一轮的 CI 细节留在本日志。
+
+**证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-25-upgrade-close/`（README 说明各文件：各 run 的记录、Quality 安装作业日志、macOS bundle 日志、iOS 三次尝试的作业记录和第 3 次的日志）。
+
+**下一步。** 开始 Setup 单元 A（第 19 节）。
+
+## 19. Setup：表单读取、无损保存与恢复、App 的三条流程（2026-12-25 起）
+
+**来由。** 4f25a882 收尾 upgrade 之后（§18.31），用户安排 Setup 分三个单元推进，每个单元完成必要验证后停在 review，收到复审结论后再进入下一单元：
+- 单元 A，Host 读取与图形回填契约：先核对现有接口和已签收设计，复用已有能力，补齐所属模块声明的配置、可选实现、参数、凭据需求及依赖信息；实际已保存的配置，包括手改 YAML 后合法的自定义模型、服务器和实现参数；字段来自哪个 bundle/profile、对应文件修订，以及共用 profile 的实际影响范围。Host 的 Setup 和管理 API 只负责通用交互与编排，不把模型、服务商、凭据或启动配置的硬编码搬进新接口。
+- 单元 B，草稿校验、无损保存与恢复：只改明确编辑的字段并写回所属文件；保留注释、表单外字段、旧字段和其他未改内容（保留原文不等于放宽运行时严格校验）；外部修改时保留双方未冲突的改动，重叠的交给用户决定并重新校验；无法安全保留时阻止图形保存并提供原文入口；配置与凭据的保存顺序、部分失败和结果未知有明确行为；在这个单元复用公共解析边界，修复已登记的管理 API YAML 解析分类问题。
+- 单元 C，App 对齐已复审通过的设计：首次 Setup、已有配置的图形化编辑、升级后的配置修复三条流程。
+
+进行单元 A 时，用户又要求把 `avatar-host/alphaavatar/host/configs` 按功能嵌套，和单元 A 一起完成（§19.2）；`host/workspace` 保留原名；然后更新 README。
+
+### 19.1 单元 A：Host 读取与图形回填契约
+
+**核对现有接口和设计（只读）。**
+- 已有、直接复用：
+  - 管理 API 按修订号读写单个文件原文（`configs.read`、`configs.write`，409 修订冲突），凭据只给名称和来源；
+  - Setup CLI 的 `describe`：能力开关、模型与服务器、凭据需求和本机推理依赖，都由已安装包的 schema 标记和 factory 给出（CFG-04）；
+  - `choices`：每个选择实现的设置，以及 catalog 或已安装的实现；
+  - `origins`：设置所在的文件、键和行，引用某个 profile 的 bundle（§18.26–§18.30）；
+  - `capabilities`：所选内容需要的包，以及当前环境缺少的部分；
+  - `view`：遮蔽凭据的安全投影。
+- 设计文件（Setup 页，由设计 agent 维护，本轮没有修改）：
+  - C24：读取实际原文（Host、bundle、所属 profile、完整路径、当前修订）；保留合法的自定义值；不用默认值代替缺失的证据；表单读取用户的 YAML，包括列表之外的合法值，显示来源和受影响的 bundle。
+  - C25：Host 支持的影响范围、共享引用仍待实现。
+  - 设计复审 "Saved configurations"：读取真实 YAML 和修订；保留列表之外的自定义模型和服务器；与首次 Setup 使用相同的模块字段和校验；显示所属 bundle/profile 和受影响的全部 bundle。
+  - 设计复审 "Configuration and installation"：选择、凭据、依赖和不可用的原因由各模块经 Host 给出；参数放在高级设置里。
+  - 设计说明第 11 节：Host 汇总当前环境和可安装的实现，只有一项也显示列表，缺少描述时不退回写死的目录；第 18 节：配置来源按完整标识区分，不从目录名拼出选项。
+- 缺口：表单需要的声明和实际值没有经管理 API 提供；没有字段到文件和行的对应；没有共用 profile 的影响范围；没有可选实现的安装状态。
+
+**实现。**
+- `tools/setup/describe.py` 新增表单模式（请求带 `form`）：按 start 的方式严格读取已有 bundle，记下加载读到的每个文件的字节。答复包括：
+  - 每一节写在哪个文件（bundle 本身或 `profiles` 放进来的 profile），以及 schema 给的标题和层；
+  - 每个文件和引用它的全部 bundle，以及无法读取、因而不知道是否引用它的 bundle（`unread_bundles`）；
+  - 每个选择实现的设置：写下的值（不论是否在可选项中），这台 Host 提供的每个实现是否已安装、由哪个包安装（`choices.parts`），以及 Host 能否安装包（`installs`，只有安装包有 catalog）；
+  - 加载后的配置，凭据已遮蔽，每个所选部分的 `init_config` 按其实现自己的设置类型显示（`view.describe_application` 新增 `settings`，否则它是不分类型、整体隐藏文字的映射）；
+  - Host 与 Avatar 各部分以及每个所选部分自己设置的 JSON Schema；
+  - 文件里写下的每个键：按配置中的路径、所在行，以及值是否为插值（加载时解析，写回时不能当作写下的值）；读取用的是加载读到的那份字节，合并键（`<<`）带进来的键不会盖过同级写下的键；
+  - 能力开关、模型、服务器和凭据需求（沿用 `describe`）；
+  - 所选内容需要的包和当前环境缺少的部分（`resolve_capabilities` 与 `missing_requirements`）。
+- 管理服务新增 Setup 组件（`service/management/components/setup/`）和两个只读接口，权限都是 manage：
+  - `GET /api/setup/parts`：每个选择实现的设置可选的实现，在 Host 进程中读取；
+  - `GET /api/setup/bundles/{name}`：一个 bundle 的表单，在子进程中用这台 Host 自己的解释器运行 `describe`，环境是 Host 启动时的环境；读取前后各取一次文件修订，不一致则拒绝（`config_changed`，409，`details` 中给出现在的修订）；配置无法加载时拒绝，并按 `config check` 的方式给出出错设置的位置（`config_refused`，422）；每个文件附上读取时的修订，每个凭据需求附上它会从哪里读取（与 `GET /api/credentials` 用同一套判断）。
+- 契约：两个接口、两个拒绝代码和答复模型（`api/schemas/setup.py`）；`contract.json` 重新导出，协议修订变为 9d5a7bf88564f8cb；App 的 `generated.ts` 由 `pnpm protocol` 重新生成，合约测试用的真实 Host 答复由 `ALPHAAVATAR_RECORD_FIXTURES=1 pnpm test:integration` 重新录制（15 个文件，变化只有协议修订、请求 ID、时间、修订号等每次录制都不同的值，以及 §18.29 之后设置文件问题带上的行号）。
+
+**发现并修复的既有缺陷：管理服务运行子命令时只读到输出的第一块。** `commands.run_command` 用一次 `stdout.read(MAX_OUTPUT)` 读取，而 asyncio 的 `read(n)` 只返回当时已到达的数据。输出超过约 64 KB 的命令（`config check`、Doctor 的 JSON 报告，以及表单）被截断，然后被当作"不是 JSON"拒绝（`command_output`）。在 4f25a882 上复现：1 KB 和 60 KB 完整读到，70 KB 和 200 KB 都被拒绝。修复：读到输出结束，上限仍为 32 MiB，超出部分读出后丢弃（命令不会因管道写满而阻塞），保留的部分不是 JSON，照旧拒绝。表单的请求经 stdin 传入（`request`）。
+
+**报告、未修复：App 集成测试中一项与 Host 的实际结果不符。** `pages.integration.test.tsx` 的 "show each real run's failure…" 预期 Avatar 启动停在 "construct Host"（`ValueError`），而 Host 报告的是 "check the credentials"（`MissingCredentials`），因为测试启动的 Host 没有任何凭据。在 4f25a882 的干净克隆中同样失败（失败点不同：Avatar 一行的文字在等到读回之前不符），与本单元无关。CI 不运行集成测试。其余 87 项通过。
+
+**设计相关。** 只读核对的画框中，没有发现设计 agent 的缺陷。待定一项：设计说明第 18 节要求按 Host 提供的描述列出每一节可选的 profile，并且"不得从目录名拼出选项"；但目前没有任何模块声明哪些 profile 可以放在哪一节。单元 A 只给出每一节现在的来源和层，可选 profile 的列表需要先定下判定方式（例如能按该节 schema 校验通过的 profile），属于设计与工程共同的问题。
+
+**测试**（离线，新增 10 项；另有分层检查对 3 个新文件自动各一项）。
+- `tests/setup/test_describe.py`（2）：
+  - 手改的 bundle 按原样读回：列表外的模型（`default` 为空、`custom` 为真）、自己的服务器、一个实现参数、一条注释、删掉的设置（值取默认，`written` 中没有它）、合并键（同级写下的键优先，行号是它自己的）、手动关掉的部分（值为空而 schema 默认不为空）；每个键的行号；每一节所在的文件和层；共用 voice profile 的两个 bundle；读不了的 bundle；部分设置的 JSON Schema；依赖项。
+  - 写在文件里的凭据被遮蔽、在整个答复中都不出现；插值被标出，显示的是解析后的值。
+- `tests/setup/test_choices.py`（1）：catalog 中的实现和已安装的实现都列出，各自说明是否已安装、由哪个包安装；安装包之外只列已安装的，都没有包。
+- `tests/management/setup/test_forms.py`（5）：每个文件的修订与 `GET /api/configs` 一致，每个凭据给出来源，答复能通过 `SetupForm` 校验，不含凭据值；无法加载的 bundle 按设置定位拒绝，不显示值，文件不变；读取期间文件被保存则拒绝，给出现在的修订；不存在的 bundle 和不合法的名字。
+- `tests/management/operations/test_operations.py`（1）：命令经 stdin 收到请求，输出远超一次读取时完整读到。
+- `tests/management/test_host_service.py`（1）：经本机 socket 和网络入口的 HTTP：没有凭据的网络请求 401；两个接口 200，答复里实现设置的字段名是 `schema`；不存在的 bundle 404。
+- 修复前（4f25a882 的干净克隆，测试为本轮）：可以收集的 4 项全部失败（表单键缺失、`run_command` 没有 `request`、接口 404）；`test_choices.py` 和 `test_forms.py` 因为 `parts`、`SetupForm` 不存在而无法导入。另在同一克隆中单独复现了输出截断（见上）。
+- 变异（克隆，逐项改代码，只运行指定测试）：20 项全部被拦下，包括：部分的值取默认而不取文件，profile 的键不放在所在节下，行号从 0 计，合并键带进的键盖过同级的键，读不了的 bundle 不列出，共用 profile 只列本 bundle，部分设置不按类型显示，写下的键带上值，插值不标出，读取期间保存仍然答复，配置被拒按 Host 失败处理，凭据来源不读，修订不是读到的那份，不存在的 bundle 照样读，输出只读一次，请求不经 stdin，可选实现只列已安装的，安装状态取自 catalog，路由未注册，`schema` 字段换名。逐项检查了失败原因与变异对应。
+
+**其他验证（本地）。**
+- Host 的全部测试（`avatar-host/tests`）：1344 项全部通过（单元 A 之后 12 分 48 秒；§19.2 的目录调整之后再跑一次，12 分 44 秒），即 4f25a882 的 1331 项加本单元的 13 项；两次测试前后 `git status --porcelain --ignored` 的差别只有测试期间我编辑的文档，checkout 中没有 `__pycache__`。
+- App：`pnpm protocol --check`、`pnpm typecheck`、`pnpm lint` 通过；`pnpm test` 1514 项通过（重新录制后，两处写死的设置问题文字补上了 §18.29 之后的行号）；`pnpm test:integration` 87 项通过、1 项失败（上述与本单元无关的一项）。
+- ruff check、ruff format（1011 个文件）、`uv lock --check`、check_workspace、`version.py check`、协议导出检查（9d5a7bf88564f8cb）、`git diff --check` 都通过；check_docs：108 个文档，0 个问题。
+- 文档站从克隆构建：站点测试 76 项通过，check-export 的 858 个地址都可访问；Roadmap 和 Host 指南的新内容在中英页面中都已生成；alphaavatar-docs 的受跟踪文件没有改动。
+
+**真实安装包验证**（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据，可以联网）。
+- 构建：UA `0.6.9-4f25a8829832-dirty.20261225151247`，由工作区（含 §19.2 的目录调整）构建，App 的 Web 导出用这次重新生成的协议；构建前后 checkout 不变（导出留下的 `avatar-app/dist/` 已删除）。
+- 场景：用新安装程序安装，`config init reference`，关掉人脸识别后 `alphaavatar setup reference`；之后手工修改：打开人脸识别（它的本机推理包未安装），在空的 `init_config` 中写入列表外的 STT 模型 `my-transcriber`、自己的服务器、VAD 阈值 0.42 和一条注释；另加共用 voice profile 的 bundle `second` 和读不了的 `broken`；`alphaavatar host start`，经本机 socket 请求，再 `host stop`。
+- 结果：
+  - `GET /api/setup/parts`：200（0.24 秒），`installs` 为真，每个实现给出 catalog 中安装它的包；character 没有可选的实现，列表为空。
+  - `GET /api/setup/bundles/reference`：200（1.95 秒，约 104 KB）：列表外的模型（`default` 为空）、服务器和阈值都按写下的读回；STT 模型在第 11 行，`prompt` 没有写下、取默认值；voice profile 列出 `reference` 和 `second`，`broken` 列为读不了；各文件修订与 `GET /api/configs` 一致；人脸识别为开，依赖项指出缺 `alpha-avatar-plugins-persona[face]`（insightface 未安装）；凭据只给来源（environment），答复中没有占位值。
+  - `GET /api/setup/bundles/broken`：422 `config_refused`，定位 `configs/bundles/broken.yaml` 第 2 行"is not valid YAML"。
+  - Host 正常停止；配置目录的每个文件前后逐字节相同。
+
+**平台验证。** 本单元只改 Host 和 App 生成的协议类型，没有重跑平台或发布流程；本机无法执行 macOS/iOS 验证。
+
+**未完成、不属于本单元。** 单元 B（草稿、无损保存、冲突与恢复、管理 API 解析边界）和单元 C（App 的三条流程）；每一节可选 profile 的列表（见上）；未安装的实现没有设置 schema，要先装上才能读到，属于单元 C 的按需补装。
+
+### 19.2 `host/configs` 按功能嵌套（与单元 A 一起完成）
+
+**来由。** 用户要求把 `avatar-host/alphaavatar/host/configs` 按功能嵌套，与单元 A 一起完成；`host/workspace` 保留原名；然后更新 README，中文 README 用中文。
+
+**布局。**
+- `configs/files/`：`names.py`（bundle 与 profile 的命名、在应用主目录中的路径、`check_inside`）、`reading.py`（解析边界：`ConfigReferenceError`、`ConfigFileError`、`parse_document`、`read_config`、`read_overrides`、`read_regular`）；
+- `configs/loading/`：`selection.py`（选哪个配置）、`composing.py`（层与 profile 的合成）、`loader.py`（严格校验、加载与还原）、`origins.py`（每个设置按加载的合成方式读自哪里）；
+- `configs/credentials/`：`needs.py`（配置读取哪些凭据）、`sources.py`（值从哪里来、填充、已存凭据文件）；
+- `configs/diagnosis/`：`problems.py`（加上 `format_failure`）、`capabilities.py`；
+- `configs/schemas/application.py`（`ApplicationConfig`）；`configs/settings.py` 读写放在一起（`read_settings` 移入）；`template.py`、`view.py` 不变；
+- `host/workspace/resolution.py`（原 `configs/paths.py`：应用主目录如何选定），`workspace/__init__.py` 导出它的两个函数。
+- 对外入口 `alphaavatar.host.configs` 导出的名字不变；不保留旧路径别名，直接导入子模块的地方全部改为新路径（53 个文件由脚本改写，5 处按模块对象使用的测试手工改，另有两处写在测试脚本字符串中的导入）。
+
+**与提交给用户的布局不同的几处，原因。**
+- `_with_profiles` 与 `profile_references` 仍在 `loader.py`：它们用的是 `loader` 内部的 `_mapping`，移走就要复制一份。
+- `_document` 改为公开的 `parse_document`，`_NAMES` 改为 `NAMING`：`settings.py` 和后面的单元 B 都要用。
+- 拆出的新文件按规则不写模块 docstring：`bundles.py`、`credentials.py` 原来的说明移进 `compose_profiles`、`check_bundle_name`、`load_environment`、`write_credentials_locked` 的 docstring。
+- `credentials/sources.py` 在 `load_credentials` 里再导入 `default_credentials`，与拆分前一样在调用时读取（升级测试在子进程中替换它）。
+- 测试：`tests/configs/` 下按功能分到 `loading/`（bundles、loading、origins、discovery）、`credentials/`、`diagnosis/`，`test_template.py`、`test_projection.py` 留在上层。`test_bundles.py` 没有拆：它的 16 个测试大多经 `config init` 一路走到选择和合成，共用同一组辅助函数，按测试拆开只会复制这些辅助函数，所以整体放在 `loading/`。
+
+**文档。** `avatar-host/README.md` 与 `README-zh.md` 的包结构列出 `configs/` 的子目录、`workspace/` 的作用和管理服务的 Setup；中文版的注释改为中文。用户又要求其他包的中文 README 也改：avatar-agents、avatar-core、avatar-rtc 中文版结构块的英文注释都改为中文（avatar-app 原本就是中文）。配置指南（中英）的诊断示例模块路径改为 `alphaavatar.host.configs.loading.loader`；问题记录 O-39（中英）中的 `configs/loader.py` 改为 `configs/loading/loader.py`。工作流的路径过滤是 `host/configs/**` 和 `host/workspace/**`，新的子目录都在其中，不用改。
+
+**验证。** 见 §19.1：调整之后 Host 全部测试 1344 项通过，静态检查、契约检查和文档站构建都在调整之后进行；真实安装包也由调整之后的工作区构建。目录调整只搬移代码、不改行为，没有另做变异检查。
+
+**证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-25-setup-unit-a/`（README 逐项说明）。本轮用完的沙箱、安装包、导出、克隆和备份都已删除。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B。用户推送后，按那个提交的 SHA 核对 CI；本单元的改动会触发 macOS bundle 和 iOS App，能否执行取决于是否分配到 runner。

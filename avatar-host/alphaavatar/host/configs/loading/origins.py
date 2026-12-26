@@ -17,8 +17,10 @@ A bundle places a profile under a section through its ``profiles``; any other se
 the bundle itself, and an override merges over both, a mapping into a mapping key by key and
 any other value in place of its node. A setting is located in the file of its section, at the
 keys after the section for a profile, with the line of its key, or of the nearest key written
-when it is not; the part's title is its schema's. Only keys, names, lines and which nodes are
-mappings are kept: no value, so nothing here can show a credential. Reading is pure.
+when it is not; the part's title is its schema's. Each key written in a configuration's files is
+read the same way (``written``). Only keys, names, lines, which nodes are mappings and which
+values are interpolations are kept: no value, so nothing here can show a credential. Reading is
+pure.
 """
 
 from __future__ import annotations
@@ -28,16 +30,18 @@ from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .bundles import NAME, PROFILE, ConfigFileError, profile_path, read_config, read_overrides
-from .paths import platform_application_root, resolve_application_paths
-from .schemas.origin import Origin
+from alphaavatar.host.workspace import platform_application_root, resolve_application_paths
+
+from ..files.names import NAME, PROFILE, profile_path
+from ..files.reading import ConfigFileError, read_config, read_overrides
+from ..schemas.origin import Origin
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
 
     from alphaavatar.host.workspace import ApplicationPaths
 
-    from .schemas import ConfigSource
+    from ..schemas import ConfigSource
 
 _MERGE = "tag:yaml.org,2002:merge"
 
@@ -97,9 +101,12 @@ def _part(section: str | None) -> str | None:
     return field.title if field is not None and field.title else section
 
 
-def referencing(paths: ApplicationPaths) -> dict[str, tuple[str, ...]]:
+def referencing(
+    paths: ApplicationPaths, unread: list[str] | None = None
+) -> dict[str, tuple[str, ...]]:
     """Each profile name with the bundles of the home that name it, by their ``profiles``; a
-    bundle that does not read as a mapping names none."""
+    bundle that does not read as a mapping names none. One loading cannot read is added to
+    ``unread`` when given: which profiles it names is not known."""
     found: dict[str, list[str]] = {}
     for path in sorted(paths.configs.bundles_dir.glob("*.yaml")):
         if not NAME.fullmatch(path.stem):
@@ -107,6 +114,8 @@ def referencing(paths: ApplicationPaths) -> dict[str, tuple[str, ...]]:
         try:
             _, document = read_config(path)
         except ConfigFileError:  # Its own check names it; this one goes on without it.
+            if unread is not None:
+                unread.append(path.stem)
             continue
         references = document.get("profiles") if isinstance(document, dict) else None
         for name in references.values() if isinstance(references, dict) else ():
@@ -163,6 +172,64 @@ def shown(path: Path, home: Path | None) -> str:
     if home is not None and path.is_relative_to(home):
         return str(path.relative_to(home))
     return str(path)
+
+
+def _keys(node: Any, path: tuple[str, ...]) -> Iterator[dict[str, Any]]:
+    """Each key under ``node`` with its line, by the keys leading to it: a mapping's, its own
+    before those a merge key brings in, and a sequence's items by index; and whether a value
+    is an interpolation, which loading resolves rather than takes as written."""
+    import yaml
+
+    if isinstance(node, yaml.MappingNode):
+        items = [(str(key.value), key, value) for key, value in _pairs(node)]
+    elif isinstance(node, yaml.SequenceNode):
+        items = [(str(index), value, value) for index, value in enumerate(node.value)]
+    else:
+        return
+
+    done = set()
+    for key, at, value in items:
+        if key in done:  # Its own first, then those merge keys bring: loading keeps the first.
+            continue
+        done.add(key)
+        keys = (*path, key)
+        expression = isinstance(value, yaml.ScalarNode) and "${" in str(value.value)
+        yield {"path": list(keys), "line": at.start_mark.line + 1, "expression": expression}
+        yield from _keys(value, keys)
+
+
+def written(
+    source: ConfigSource, files: Mapping[Path, bytes]
+) -> tuple[dict[str, str], list[dict[str, Any]]]:
+    """Where a configuration's sections are written, and each key in them, from the bytes its
+    load read (``load_application(files=...)``): each section with the file holding it, the
+    bundle or the profile its ``profiles`` places there, by its name in the home
+    (``bundles/<name>``, ``profiles/<name>``); and each key written, by the keys leading to it
+    in the configuration, a profile's under its section, with its line (``_keys``). No value is
+    kept."""
+    import yaml
+
+    from .loader import profile_references
+
+    named = source.path.expanduser().absolute()
+    text = files[named].decode("utf-8")
+    document = yaml.safe_load(text) or {}
+    paths = _paths(source, document)
+    own = f"bundles/{source.bundle}" if source.bundle else shown(named, paths.root)
+
+    sections = {key: own for key in document if key != "profiles"}
+    found = [
+        key
+        for key in _keys(yaml.compose(text, Loader=yaml.SafeLoader), ())
+        if key["path"][0] != "profiles"
+    ]
+    for section, name in profile_references(document).items():
+        data = files.get(profile_path(paths, name))
+        if data is None:  # Not read: loading refused the reference first.
+            continue
+        sections[section] = f"profiles/{name}"
+        found += _keys(yaml.compose(data.decode("utf-8"), Loader=yaml.SafeLoader), (section,))
+    return sections, found
 
 
 def locate(

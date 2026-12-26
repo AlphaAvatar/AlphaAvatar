@@ -28,7 +28,10 @@ import aiohttp
 import pytest
 from management_doubles import StandIn, configured
 
-from alphaavatar.host.configs.bundles import ConfigReferenceError
+# Imported first, as creating a bundle imports them: their import sets variables (Qt's, the
+# library path) the environment guard would otherwise see a test change.
+import alphaavatar.plugins.persona.factory  # noqa: F401
+from alphaavatar.host.configs.files.reading import ConfigReferenceError
 from alphaavatar.host.service.management.api.contract import (
     PROTOCOL_HEADER,
     VERSION_HEADER,
@@ -177,6 +180,30 @@ async def test_with_no_configuration_the_host_answers_its_user_and_shows_strange
     status, found = await channels.call("local", "GET", "/api/host/status")
     assert found["avatar"]["state"] == "stopped" and found["home"] == str(paths.root)
     assert running_host(paths)["socket"] == channels.service.socket_path
+
+
+async def test_setup_reads_what_parts_offer_and_a_bundle_as_a_form_for_its_managers_alone(
+    paths, owned_addresses, socket_root
+):
+    from alphaavatar.host.configs.template import create_bundle
+
+    create_bundle(paths, "demo", avatar_id="demo")
+    # Setup reads the bundle in a child started from this environment: no bytecode written.
+    environ = {"PYTHONDONTWRITEBYTECODE": "1", "ALPHAAVATAR_MODEL_OFFLINE": "1"}
+    config = ManagementConfig(local_port=0, bind="127.0.0.1", port=0)
+    service = HostService(paths, config, environ=environ)
+    async with serving(service, owned_addresses):
+        channels = Channels(service)
+        try:
+            assert (await channels.call("network", "GET", "/api/setup/bundles/demo"))[0] == 401
+            status, offered = await channels.call("local", "GET", "/api/setup/parts")
+            assert status == 200 and offered["parts"][0]["location"] == "host.rtc.backend"
+            status, form = await channels.call("local", "GET", "/api/setup/bundles/demo")
+            assert status == 200 and form["bundle"] == "demo" and "schema" in form["settings"][0]
+            status, refused = await channels.call("local", "GET", "/api/setup/bundles/absent")
+            assert status == 404 and refused["error"]["code"] == "not_found"
+        finally:
+            await channels.close()
 
 
 async def test_a_pairing_code_comes_with_its_invitation_and_nothing_that_outlives_it(channels):

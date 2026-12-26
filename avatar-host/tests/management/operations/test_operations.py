@@ -253,6 +253,15 @@ async def test_a_canceled_command_is_stopped_with_sigint_and_its_output_kept():
     assert finished.log == ("started",)
 
 
+async def test_a_command_is_given_its_request_and_read_to_the_end_of_what_it_prints():
+    # Far more than one read returns: what it prints arrives in many chunks.
+    script = "import json, sys\nasked = json.load(sys.stdin)\nprint(json.dumps(asked * 50_000))\n"
+    finished = await run_command(
+        [sys.executable, "-c", script], environ={}, scrub=str, request=b'["chunk"]'
+    )
+    assert finished.code == 0 and finished.output == ["chunk"] * 50_000
+
+
 async def test_a_command_deaf_to_sigint_is_killed_past_its_grace():
     script = "import signal, time\nsignal.signal(signal.SIGINT, signal.SIG_IGN)\ntime.sleep(60)\n"
     running = asyncio.create_task(

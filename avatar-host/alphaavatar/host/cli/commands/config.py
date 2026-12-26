@@ -124,7 +124,7 @@ def check(target: str | None, overrides: Sequence[str], *, as_json: bool) -> int
         select_configuration,
         validate_plugin_settings,
     )
-    from alphaavatar.host.configs.credentials import load_environment
+    from alphaavatar.host.configs.credentials.sources import load_environment
 
     source = None  # What a failure's next step names, once selected.
     try:
@@ -191,8 +191,9 @@ def init(name: str, *, avatar_id: str) -> int:
         format_failure,
         load_application,
     )
-    from alphaavatar.host.configs.capabilities import MissingCapabilities, offered
-    from alphaavatar.host.configs.credentials import configuration_needs, load_env_file
+    from alphaavatar.host.configs.credentials.needs import configuration_needs
+    from alphaavatar.host.configs.credentials.sources import load_env_file
+    from alphaavatar.host.configs.diagnosis.capabilities import MissingCapabilities, offered
     from alphaavatar.host.tools.setup.choices import choices, given
 
     try:

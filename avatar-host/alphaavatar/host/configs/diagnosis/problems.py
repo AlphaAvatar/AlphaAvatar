@@ -29,13 +29,16 @@ import re
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
-from .bundles import ConfigReferenceError, format_failure
-from .schemas import Problem
+from alphaavatar.core.log.diagnostics import format_error
+from alphaavatar.core.log.records import Redactor
+
+from ..files.reading import ConfigReferenceError
+from ..schemas import Problem
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
-    from .schemas import ConfigSource
+    from ..schemas import ConfigSource
 
 # Keys and paths as they are shown; any other spelling, which data might hold, is not.
 _KEY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_:-]{0,63}")
@@ -43,6 +46,14 @@ _PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:\[\]-]{0,255}")
 _INDEX = re.compile(r"\[(\d+)\]")  # OmegaConf's a.b[0], as a path says it: a.b.0.
 _PROBE = "__alphaavatar_credential__"  # Where a credential's call is evaluated, beside its header.
 _SET = "set them in the environment or in the .env file ENV_FILE names (default .env)"
+
+
+def format_failure(error: BaseException, *, details: bool = False) -> str:
+    """``format_error``, except that a reference failure also shows its safe message."""
+    if isinstance(error, ConfigReferenceError):
+        # The Host log boundary still applies: environment secrets and control characters.
+        return f"  error: {type(error).__name__}\n    {Redactor()(str(error), limit=None)}"
+    return format_error(error, details=details)
 
 
 class ConfigProblems(ConfigReferenceError):
@@ -158,7 +169,7 @@ def _unset(written: Any, *, ordinary: bool, selection: Any) -> list[Problem]:
     and a call whose default reads an unset one fails as that one does."""
     from omegaconf import OmegaConf
 
-    from .credentials import credential_texts, env_calls, selected
+    from ..credentials.needs import credential_texts, env_calls, selected
 
     sent = {keys for keys, _ in credential_texts(written) if selected(selection, keys)}
     config = OmegaConf.create(written) if sent else None
@@ -284,8 +295,8 @@ def describe_error(
     from alphaavatar.core.log import error_fields
     from alphaavatar.core.log.records import Redactor
 
-    from .bundles import ConfigFileError
-    from .origins import locate, locate_file
+    from ..files.reading import ConfigFileError
+    from ..loading.origins import locate, locate_file
 
     items = error.items if isinstance(error, ConfigProblems) else ()
     redact = Redactor()  # As the diagnostic text: environment secrets never pass.

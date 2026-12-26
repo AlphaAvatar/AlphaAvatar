@@ -68,7 +68,7 @@ def _listed(out: Report, heading: str, rows: list[tuple[str, str]]) -> None:
 
 def _cleanup(args: argparse.Namespace) -> int:
     from alphaavatar.host.configs import application_paths, format_failure
-    from alphaavatar.host.configs.credentials import load_env_file
+    from alphaavatar.host.configs.credentials.sources import load_env_file
     from alphaavatar.host.tools.cleanup.cleanup import cleanup, survey
     from alphaavatar.host.tools.setup.environment import SetupError, megabytes
 

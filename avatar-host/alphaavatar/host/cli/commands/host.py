@@ -52,7 +52,7 @@ def _home() -> ApplicationPaths:
     """The application home, chosen as start chooses it, the process environment left as it
     was: the Host's own start reads the .env file again."""
     from alphaavatar.host.configs import application_paths
-    from alphaavatar.host.configs.credentials import load_env_file
+    from alphaavatar.host.configs.credentials.sources import load_env_file
 
     saved = dict(os.environ)
     try:
@@ -160,7 +160,7 @@ def _ended(client: HostClient, report: Report, operation: dict[str, Any], run_id
 def attach(client: HostClient, target: str | None, overrides: Sequence[str]) -> int:
     """``start`` on a running Host: the Avatar started there and followed until it ends; Ctrl+C
     or SIGTERM stops that run, never another, and the Host keeps running."""
-    from alphaavatar.host.configs.bundles import is_file_argument
+    from alphaavatar.host.configs.loading.selection import is_file_argument
     from alphaavatar.host.service.management.client import HostIncompatible
 
     report = Report()

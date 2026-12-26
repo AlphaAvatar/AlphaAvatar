@@ -646,6 +646,8 @@ hash of all of it.
 | `POST /api/configs/bundles` | manage | Create a bundle and its profiles, as `config init` does |
 | `PUT /api/configs/default` | manage | Choose the default bundle |
 | `POST /api/configs/check` | manage | `config check` of a configuration, as an operation |
+| `GET /api/setup/parts` | manage | Each setting that selects an implementation, with what it can select here: each implementation, whether it is installed and the package that installs it |
+| `GET /api/setup/bundles/{name}` | manage | A bundle as Setup's form shows it (Setup's form, below) |
 | `GET`, `PATCH /api/credentials` | manage | Where each credential comes from; store (`set`) or remove (`remove`) stored ones in one commit |
 | `GET /api/doctor/checks`, `POST /api/doctor` | manage | Doctor's checks; run Doctor (`metrics`, `rounds`, `authorize`), as an operation |
 | `GET /api/operations`, `GET /api/operations/{id}`, `POST .../cancel` | manage | Long operations: list (with where the Host's record of them stands), read (`?wait=` seconds for the next change), cancel |
@@ -707,6 +709,23 @@ hash of all of it.
   meanwhile, as the command may have read either.
 - **Saved is not running.** Saving a file checks only that it is a YAML mapping; whether it is
   valid is the check's answer, and a running Avatar keeps what it loaded until it starts again.
+- **Setup's form** reads a bundle as start reads it, in a process of its
+  own with this Host's packages, for a form to fill in and edit; it saves nothing. What it asks and
+  how is what the modules declare: the implementation each setting selects (`parts`, the value
+  written, offered or not; each implementation installed or not, with the package that installs it
+  where this Host's Setup installs packages, `installs`), each selected part's own settings with
+  their JSON Schema (`settings`) and the Host's and the Avatar's (`schemas`), the capabilities,
+  models and servers Setup asks (`switches`, `models`), the credentials the parts read with where
+  each would be read from (`needs`), and what the selections need installed, with what this
+  environment misses of it (`dependencies`). `values` is the configuration as loaded, credentials
+  masked; each key written in the files is listed with its line, and marked where it is an
+  interpolation, which loading resolves (`written`): a setting no key is written for holds its
+  schema's default. Where each section is written (`sections`), and each file's revision as read
+  with the bundles naming it (`files`), say what a change affects: a profile several bundles name
+  is theirs too; for a bundle that cannot be read (`unread_bundles`), whether it names one is not
+  known. A file saved meanwhile refuses the form (`config_changed`, 409, the revisions now in
+  `details`), as either could have been read; a bundle that does not load is refused with its
+  settings at fault located (`config_refused`, 422, as `config check --json` gives them).
 - **Credentials** are never answered: a name, where its value comes from (`environment`,
   `env_file` or `stored`, in that order, as loading reads them), and when the stored ones changed.
   A file that holds a credential's value (written in it under a key such as `api_key`, or one this

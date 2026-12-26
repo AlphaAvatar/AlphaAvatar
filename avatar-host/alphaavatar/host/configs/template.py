@@ -26,9 +26,10 @@ import os
 import textwrap
 from typing import TYPE_CHECKING, Any, get_args
 
-from .bundles import bundle_path, check_bundle_name, check_inside, layers, read_settings
+from .files.names import bundle_path, check_bundle_name, check_inside
+from .loading.composing import layers
 from .schemas import CreatedBundle
-from .settings import commit_default, create_directories
+from .settings import commit_default, create_directories, read_settings
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

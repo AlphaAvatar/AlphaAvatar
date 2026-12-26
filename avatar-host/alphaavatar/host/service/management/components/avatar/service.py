@@ -140,7 +140,7 @@ class AvatarService:
     def _avatar_host(self, config: ApplicationConfig) -> Runtime:
         """Start's runtime, once the credentials its parts read hold values, in the environment
         loading filled (``MissingCredentials`` names each that does not)."""
-        from alphaavatar.host.configs.credentials import check_credentials
+        from alphaavatar.host.configs.credentials.needs import check_credentials
         from alphaavatar.host.service.application.application import AvatarHost
 
         with ENVIRONMENT:
@@ -224,7 +224,7 @@ class AvatarService:
 
         # Its runtime: built, then run until ready or ended. Building it checks the credentials
         # its parts read first, after what was reviewed: a missing one is the configuration's.
-        from alphaavatar.host.configs.problems import MissingCredentials
+        from alphaavatar.host.configs.diagnosis.problems import MissingCredentials
 
         self._phase(run, progress, "starting")
         try:

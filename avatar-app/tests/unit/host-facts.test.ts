@@ -335,7 +335,7 @@ describe("a Host's running configuration", () => {
     // As a real Host answers it: the bundles listed, `default_bundle` null, its settings problem.
     const unreadable = running(current(recordedConfigs("configs-settings-problem"), NOW - 5 * 60_000));
     expect(unreadable.summary).toBe("Bundle · demo · No restart reported"); // The run's own report
-    expect(unreadable.comparison).toEqual(["demo was started by name.", "The saved default could not be read. Settings problem reported: Settings are not valid YAML: /home/user/.local/share/alphaavatar/settings/settings.yaml"]);
+    expect(unreadable.comparison).toEqual(["demo was started by name.", "The saved default could not be read. Settings problem reported: Settings are not valid YAML: /home/user/.local/share/alphaavatar/settings/settings.yaml at line 2"]);
     expect(unreadable.read).toBe("Avatar status read just now · saved default check failed 5 min ago · Read only");
     expect(card(unreadable)).not.toMatch(/No saved default|also the saved default|saved settings read|does not switch/);
     // Read before and not since: nothing of it now, its check said as one that failed.
@@ -352,7 +352,7 @@ describe("a Host's running configuration", () => {
     const state = connected(entry, { avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle: null, default: false, file: "/srv/studio.yaml" } }), restart_required: true, changed_files: ["studio.yaml"] }), NOW) });
     expect(runningConfiguration(state, NOW, zhHans.host.facts)).toMatchObject({ summary: "指定文件 · studio.yaml · 需要重启", comparison: ["这台 Host 从 studio.yaml 启动。", "没有设置已保存的默认配置包。"], changed: "studio.yaml" });
     const unreadable = runningConfiguration({ ...state, configs: current(recordedConfigs("configs-settings-problem"), NOW) }, NOW, zhHans.host.facts);
-    expect(unreadable.comparison[1]).toBe("无法读取已保存的默认配置包。Host 报告了设置问题：Settings are not valid YAML: /home/user/.local/share/alphaavatar/settings/settings.yaml");
+    expect(unreadable.comparison[1]).toBe("无法读取已保存的默认配置包。Host 报告了设置问题：Settings are not valid YAML: /home/user/.local/share/alphaavatar/settings/settings.yaml at line 2");
     expect(unreadable.read).toBe("Avatar 状态：刚刚读取 · 默认配置包：刚刚检查失败 · 只读");
   });
 });

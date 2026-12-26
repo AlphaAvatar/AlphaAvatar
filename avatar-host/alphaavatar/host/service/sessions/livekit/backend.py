@@ -32,7 +32,7 @@ from .livekit_config import LiveKitConfig, LiveKitCredentials
 
 if TYPE_CHECKING:
     from alphaavatar.core.lifecycle import LifecycleComponent
-    from alphaavatar.host.configs.application_config import ApplicationConfig
+    from alphaavatar.host.configs.schemas import ApplicationConfig
     from alphaavatar.host.service.execution.execution import HostExecution
     from alphaavatar.host.service.execution.manager import ExecutionManager
 

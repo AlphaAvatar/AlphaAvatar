@@ -164,8 +164,8 @@ def test_installed_an_upgrade_finds_a_package_its_settings_need_missing(
 ) -> None:
     """The installation's check: what the bundle's settings select must be installed, read as
     the upgrade planned from them; describing alone asks nothing of what is installed."""
-    from alphaavatar.host.configs import capabilities
-    from alphaavatar.host.configs.capabilities import MissingCapabilities
+    from alphaavatar.host.configs.diagnosis import capabilities
+    from alphaavatar.host.configs.diagnosis.capabilities import MissingCapabilities
     from alphaavatar.host.configs.template import create_bundle
     from alphaavatar.host.tools.setup.describe import describe
 
@@ -178,3 +178,130 @@ def test_installed_an_upgrade_finds_a_package_its_settings_need_missing(
     assert "runners" not in describe(request)
     with pytest.raises(MissingCapabilities, match="miss packages"):
         describe(request | {"installed": True})
+
+
+def _edited(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def _line(path: Path, written: str) -> int:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return next(number for number, line in enumerate(lines, 1) if written in line)
+
+
+def test_a_bundle_edited_by_hand_reads_back_as_written_and_where_each_setting_is(
+    tmp_path: Path,
+) -> None:
+    from alphaavatar.host.configs.template import create_bundle
+    from alphaavatar.host.tools.setup.describe import describe
+
+    paths = ApplicationPaths.from_root(tmp_path / "home")
+    create_bundle(paths, "alpha", avatar_id="alpha")
+    voice = paths.configs.profiles_dir / "alpha/plugins/foundation/voice.yaml"
+    # By hand: a model outside its options, a server of one's own, a parameter, a comment, and
+    # a setting taken out, which its default then holds.
+    _edited(voice, "    model: gpt-4o-transcribe\n", "    # Mine.\n    model: my-transcriber\n")
+    _edited(
+        voice,
+        "in place of OpenAI's; null: OpenAI.\n    base_url: null\n",
+        "in place of OpenAI's; null: OpenAI.\n    base_url: http://127.0.0.1:8000/v1\n",
+    )
+    _edited(voice, "    activation_threshold: 0.5\n", "    activation_threshold: 0.42\n")
+    _edited(voice, "    prompt: null\n", "")
+    # A merge key: the key written beside it is the one loading keeps.
+    _edited(
+        voice,
+        "    max_retries: 1\n    retry_interval: 0.1\n",
+        "    <<: {max_retries: 3, retry_interval: 0.3}\n    max_retries: 1\n",
+    )
+    # A part switched off, against its schema's default.
+    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml"
+    _edited(
+        tools,
+        "deepresearch:\n  # Tool plugin name. Set to null to disable this tool.\n  plugin: default\n",
+        "deepresearch:\n  # Tool plugin name. Set to null to disable this tool.\n  plugin: null\n",
+    )
+    # Another bundle sharing the voice profile, and one that does not read.
+    bundles = paths.configs.bundles_dir
+    (bundles / "beta.yaml").write_text(
+        "avatar: {id: beta}\nprofiles: {voice: alpha/plugins/foundation/voice}\n"
+    )
+    (bundles / "gamma.yaml").write_text("avatar: [\n")
+
+    form = describe({"home": str(paths.root), "bundle": "alpha", "form": True})
+
+    parts = {part["location"]: part for part in form["parts"]}
+    assert parts["voice.stt.plugin"]["value"] == "openai_segment"
+    assert {"name": "openai_segment", "installed": True, "package": None} in parts[
+        "voice.stt.plugin"
+    ]["offered"]
+    models = {tuple(found["path"]): found for found in form["models"]}
+    model = models[("voice", "stt", "init_config", "model")]
+    assert (model["value"], model["default"], model["custom"]) == ("my-transcriber", None, True)
+    assert models[("voice", "stt", "init_config", "base_url")]["value"] == (
+        "http://127.0.0.1:8000/v1"
+    )
+    stt = form["values"]["voice"]["stt"]["init_config"]
+    assert stt["model"] == "my-transcriber" and stt["prompt"] is None
+    assert form["values"]["voice"]["vad"]["init_config"]["activation_threshold"] == 0.42
+    tts = form["values"]["voice"]["tts"]["init_config"]
+    assert (tts["max_retries"], tts["retry_interval"]) == (1, 0.3)
+    research = parts["tools.deepresearch.plugin"]
+    assert (research["value"], research["default"]) == (None, "default")
+
+    # Each key where it is written, a profile's under its section; one taken out is not.
+    written = {tuple(key["path"]): key for key in form["written"]}
+    threshold = ("voice", "vad", "init_config", "activation_threshold")
+    assert written[threshold]["line"] == _line(voice, "activation_threshold: 0.42")
+    assert written[("voice", "stt", "init_config", "model")]["line"] == _line(
+        voice, "model: my-transcriber"
+    )
+    assert ("voice", "stt", "init_config", "prompt") not in written
+    tts_keys = ("voice", "tts", "init_config")
+    assert written[(*tts_keys, "max_retries")]["line"] == _line(voice, "    max_retries: 1")
+    assert written[(*tts_keys, "retry_interval")]["line"] == _line(voice, "<<: {max_retries")
+    assert written[("avatar", "id")]["line"] == _line(bundles / "alpha.yaml", "  id: alpha")
+    sections = {section["section"]: section for section in form["sections"]}
+    assert sections["voice"]["file"] == "profiles/alpha/plugins/foundation/voice"
+    assert sections["voice"]["layer"] == "plugins/foundation"
+    assert sections["avatar"]["file"] == "bundles/alpha"
+    files = {file["name"]: file["bundles"] for file in form["files"]}
+    assert files["profiles/alpha/plugins/foundation/voice"] == ["alpha", "beta"]
+    assert files["bundles/alpha"] == ["alpha"] and form["unread_bundles"] == ["gamma"]
+
+    # A part's own settings, by their schema, as its implementation declares them.
+    own = {tuple(found["path"]): found for found in form["settings"]}
+    vad = own[("voice", "vad", "init_config")]
+    assert vad["implementation"] == "silero" and vad["location"] == "voice.vad.plugin"
+    assert "activation_threshold" in vad["schema"]["properties"]
+    needs = {(found["location"], found["requirement"]): found for found in form["dependencies"]}
+    assert needs[("voice.vad.plugin", "alpha-avatar-plugins-voice[silero]")]["missing"] == []
+
+
+def test_a_form_masks_credentials_and_marks_what_loading_resolves(tmp_path: Path) -> None:
+    import json
+    from unittest import mock
+
+    from alphaavatar.host.configs.template import create_bundle
+    from alphaavatar.host.tools.setup.describe import describe
+
+    paths = ApplicationPaths.from_root(tmp_path / "home")
+    create_bundle(paths, "alpha", avatar_id="alpha")
+    profiles = paths.configs.profiles_dir / "alpha/plugins"
+    _edited(profiles / "perception/persona.yaml", "  api_key: null\n", f"  api_key: {SECRET}\n")
+    _edited(
+        profiles / "foundation/voice.yaml",
+        "    prompt: null\n",
+        "    prompt: ${oc.env:ALPHA_PROMPT}\n",
+    )
+
+    with mock.patch.dict(os.environ, {"ALPHA_PROMPT": "Names: Ada"}):
+        form = describe({"home": str(paths.root), "bundle": "alpha", "form": True})
+    assert SECRET not in json.dumps(form)
+    assert form["values"]["persona"]["vdb_config"]["api_key"] == "[redacted]"
+    written = {tuple(key["path"]): key["expression"] for key in form["written"]}
+    assert written[("voice", "stt", "init_config", "prompt")] is True
+    assert written[("voice", "stt", "init_config", "model")] is False
+    assert form["values"]["voice"]["stt"]["init_config"]["prompt"] == "Names: Ada"

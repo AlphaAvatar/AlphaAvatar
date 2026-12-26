@@ -450,7 +450,7 @@ describe("a Host's Setup (F00)", () => {
     const read = NOW - 5 * 60_000;
     const run = runOf({ source: { bundle: "demo", default: false, file: null }, target: "demo" });
     const state = (configs: ConnectionState["configs"]) => connected(entry, { avatar: current(avatarView({ state: "running", run }), NOW), configs });
-    const problem = "Settings problem reported: Settings are not valid YAML: /home/user/.local/share/alphaavatar/settings/settings.yaml";
+    const problem = "Settings problem reported: Settings are not valid YAML: /home/user/.local/share/alphaavatar/settings/settings.yaml at line 2";
 
     const shown = await render(<HostSetupScreen {...pageProps(entry, state(current(recordedConfigs("configs-settings-problem"), read)))} />);
     // Saved default: could not be read, why, and when the check failed (not "read").

@@ -19,12 +19,12 @@ from alphaavatar.rtc.livekit.video.input import LiveKitVideoInput
 
 ```text
 alphaavatar/rtc/livekit/
-├── audio/                # PCM codecs, audio ingress and output transport.
-├── video/                # Video codecs and video ingress.
-├── text/                 # Bounded text-stream ingress.
-├── transcript/           # Transcript delivery.
-├── status/               # User-facing status delivery.
-└── utils/                # LiveKit event-binding helpers.
+├── audio/                # PCM 编解码、音频输入和输出传输。
+├── video/                # 视频编解码和视频输入。
+├── text/                 # 有界的文本流输入。
+├── transcript/           # 转写文字的投递。
+├── status/               # 面向用户的状态投递。
+└── utils/                # LiveKit 事件绑定辅助。
 ```
 
 此处只列出部分文件和功能目录；省略普通的包初始化文件。

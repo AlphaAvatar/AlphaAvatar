@@ -52,7 +52,7 @@ def _develop(target: str | None, overrides: Sequence[str]) -> int:
             raise error.error from None
 
         stage = "check the credentials"
-        from alphaavatar.host.configs.credentials import check_credentials
+        from alphaavatar.host.configs.credentials.needs import check_credentials
 
         check_credentials(config)  # As its parts say they read them.
 
@@ -109,7 +109,7 @@ def _start(target: str | None, overrides: Sequence[str]) -> int:
     try:
         from alphaavatar.host.cli.commands.host import attach
         from alphaavatar.host.configs import application_paths
-        from alphaavatar.host.configs.credentials import load_env_file
+        from alphaavatar.host.configs.credentials.sources import load_env_file
         from alphaavatar.host.log.runtime import HostLog
         from alphaavatar.host.service.application.signals import shutdown_signals
         from alphaavatar.host.service.management.client import HostClient

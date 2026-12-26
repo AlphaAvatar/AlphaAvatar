@@ -53,7 +53,7 @@ from alphaavatar.agents.runtime.plugin import (
 from alphaavatar.agents.workspace import WorkspacePaths
 from alphaavatar.core.log.records import LOG_CLIENT_ENV
 from alphaavatar.core.session import SessionRuntime
-from alphaavatar.host.configs.loader import validate_application
+from alphaavatar.host.configs.loading.loader import validate_application
 from alphaavatar.host.service.application.application import AvatarHost
 from alphaavatar.host.service.application.bootstrap import create_avatar_runtime
 from alphaavatar.host.service.processes import process as execution_process

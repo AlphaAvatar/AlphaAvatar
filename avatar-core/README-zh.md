@@ -7,17 +7,17 @@
 
 ```text
 alphaavatar/core/
-├── cleanup.py          # Cancellation-safe waiting for owned cleanup.
-├── lifecycle.py        # Components, phases and ordered lifecycle groups.
-├── time.py             # RuntimeClock and runtime time ranges.
-├── ipc.py              # Private local socket paths.
-├── log/                # Diagnostic records, producers and error formatting.
-├── env/                # Input observations, annotations and output envelopes.
-├── media/              # AlphaAvatar-owned audio, image, video and text payloads.
-├── session/            # Participants, accepted identity bindings and session events.
-├── perception/         # Source lineage, event streams, windows and timelines.
-├── turn/               # Committed input snapshots and independent consumers.
-└── output/             # Delivery, canonical records, control and playback facts.
+├── cleanup.py          # 等待自己负责的清理完成，可安全取消。
+├── lifecycle.py        # 组件、阶段和有序的生命周期组。
+├── time.py             # RuntimeClock 和运行时时间范围。
+├── ipc.py              # 私有的本机 socket 路径。
+├── log/                # 诊断记录、生产者和错误格式化。
+├── env/                # 输入观测、标注和输出封装。
+├── media/              # AlphaAvatar 自己的音频、图像、视频和文本载荷。
+├── session/            # 参与者、已接受的身份绑定和会话事件。
+├── perception/         # 来源谱系、事件流、窗口和时间线。
+├── turn/               # 已提交的输入快照和彼此独立的消费者。
+└── output/             # 投递、规范记录、控制和播放事实。
     ├── enums/
     ├── schemas/
     ├── runtime.py

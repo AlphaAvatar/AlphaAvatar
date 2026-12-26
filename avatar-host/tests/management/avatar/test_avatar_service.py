@@ -27,7 +27,7 @@ from management_doubles import StandIn, configured
 
 # Imported first, as loading the reference bundle imports them: their import sets variables.
 import alphaavatar.plugins.persona.factory  # noqa: F401
-from alphaavatar.host.configs.bundles import ConfigReferenceError
+from alphaavatar.host.configs.files.reading import ConfigReferenceError
 from alphaavatar.host.service.management.components.avatar import AvatarLoadError, AvatarService
 from alphaavatar.host.service.management.components.avatar.enums import AvatarState
 from alphaavatar.host.service.management.components.operations import Operations

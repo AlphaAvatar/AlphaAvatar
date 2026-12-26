@@ -48,6 +48,19 @@ LOG_LINES = 200
 LOG_LINE_CHARS = 1000
 
 
+async def _read_output(stream: asyncio.StreamReader) -> bytes:
+    """What a command prints, to its end: every chunk, as one read returns only what has
+    arrived. Past ``MAX_OUTPUT`` the rest is read and dropped, so the command never waits on a
+    full pipe; what is kept is then no JSON, and refused as such."""
+    chunks: list[bytes] = []
+    kept = 0
+    while chunk := await stream.read(64 * 1024):
+        if kept < MAX_OUTPUT:
+            chunks.append(chunk[: MAX_OUTPUT - kept])
+            kept += len(chunks[-1])
+    return b"".join(chunks)
+
+
 async def _read_log(
     stream: asyncio.StreamReader, lines: deque[str], scrub: Callable[[str], str]
 ) -> None:
@@ -90,6 +103,14 @@ def scrubbed(value: Any, scrub: Callable[[str], str]) -> Any:
     return value
 
 
+async def _write(stream: asyncio.StreamWriter, data: bytes) -> None:
+    """``data`` to a command's stdin, then its end; one that stopped reading is not waited on."""
+    with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+        stream.write(data)
+        await stream.drain()
+    stream.close()
+
+
 async def run_command(
     arguments: Sequence[str],
     *,
@@ -97,14 +118,15 @@ async def run_command(
     scrub: Callable[[str], str],
     progress: Progress | None = None,
     grace: float = 30.0,
+    request: bytes | None = None,
 ) -> Finished:
-    """Run ``arguments`` (``command``) to its end. Canceled, it stops the command and returns
-    what the command said by then, ``canceled`` set, rather than raising: a diagnosis keeps what
-    it finished. Canceled again meanwhile, it raises, once the command is reaped. The command
-    prints JSON or nothing."""
+    """Run ``arguments`` (``command``) to its end, ``request`` its stdin if given. Canceled, it
+    stops the command and returns what the command said by then, ``canceled`` set, rather than
+    raising: a diagnosis keeps what it finished. Canceled again meanwhile, it raises, once the
+    command is reaped. The command prints JSON or nothing."""
     process = await asyncio.create_subprocess_exec(
         *arguments,
-        stdin=asyncio.subprocess.DEVNULL,
+        stdin=asyncio.subprocess.DEVNULL if request is None else asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=dict(environ),
@@ -112,14 +134,17 @@ async def run_command(
         limit=MAX_OUTPUT,
     )
 
-    # Both streams are read to their ends; a cancellation stops the command, never the reading.
+    # Both streams are read to their ends, and the request written; a cancellation stops the
+    # command, never the reading.
     assert process.stdout is not None and process.stderr is not None
     lines: deque[str] = deque(maxlen=LOG_LINES)
     reading = asyncio.gather(
-        process.stdout.read(MAX_OUTPUT), _read_log(process.stderr, lines, scrub)
+        _read_output(process.stdout),
+        _read_log(process.stderr, lines, scrub),
+        *([] if request is None or process.stdin is None else [_write(process.stdin, request)]),
     )
 
-    async def stopped() -> tuple[bytes, None]:
+    async def stopped() -> list[Any]:
         await _stop(process, grace)
         return await reading
 
@@ -127,13 +152,13 @@ async def run_command(
     # (the Host closing as a canceled command stops) waits for rather than interrupts.
     canceled = False
     try:
-        output, _ = await asyncio.shield(reading)
+        output, *_ = await asyncio.shield(reading)
         await process.wait()
     except asyncio.CancelledError:
         canceled = True
         if progress is not None:
             progress.phase("stopping")
-        output, _ = await wait_for_cleanup(asyncio.create_task(stopped()))
+        output, *_ = await wait_for_cleanup(asyncio.create_task(stopped()))
     except BaseException:
         await wait_for_cleanup(asyncio.create_task(stopped()))
         raise

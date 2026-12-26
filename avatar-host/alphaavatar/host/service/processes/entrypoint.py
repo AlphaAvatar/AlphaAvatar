@@ -99,7 +99,7 @@ async def _run(launch: ProcessLaunch) -> int:
     async def execute() -> str:
         nonlocal stage
         stage = "import execution bootstrap"
-        from alphaavatar.host.configs.loader import restore_application
+        from alphaavatar.host.configs.loading.loader import restore_application
         from alphaavatar.host.service.application.bootstrap import run_execution
 
         stage = "restore application configuration"

@@ -266,7 +266,7 @@ def _packages(source: ConfigSource | None) -> Check:
     from packaging.requirements import Requirement
     from packaging.utils import canonicalize_name
 
-    from alphaavatar.host.configs.capabilities import unmet
+    from alphaavatar.host.configs.diagnosis.capabilities import unmet
 
     releases: dict[str, list[str]] = {}
     for distribution in metadata.distributions():
@@ -304,7 +304,10 @@ def _packages(source: ConfigSource | None) -> Check:
 
 
 def _capabilities(config: ApplicationConfig) -> Check:
-    from alphaavatar.host.configs.capabilities import missing_requirements, resolve_capabilities
+    from alphaavatar.host.configs.diagnosis.capabilities import (
+        missing_requirements,
+        resolve_capabilities,
+    )
 
     capabilities = resolve_capabilities(config)
     missing = missing_requirements(capabilities)
@@ -589,7 +592,7 @@ def _external(config: ApplicationConfig) -> list[tuple[str, ServiceKind]]:
     from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
     from alphaavatar.agents.runtime.plugin import AvatarModule, resolve_plugins
     from alphaavatar.agents.utils.vdb.backend import SERVER_BACKEND
-    from alphaavatar.host.configs.capabilities import offered
+    from alphaavatar.host.configs.diagnosis.capabilities import offered
 
     avatar = config.avatar
     services = []

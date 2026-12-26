@@ -46,7 +46,7 @@ from upgrade_samples import VERSION, build, installed, listing, stopped_rmtree
 # Imported at collection: the persona plugin's OpenCV adjusts process variables (O-2).
 import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.host.configs import application_paths
-from alphaavatar.host.configs.bundles import read_settings
+from alphaavatar.host.configs.settings import read_settings
 from alphaavatar.host.configs.template import create_bundle
 from alphaavatar.host.tools.setup import environment
 from alphaavatar.host.tools.setup.environment import SetupError, Sources

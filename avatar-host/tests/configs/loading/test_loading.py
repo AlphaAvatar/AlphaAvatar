@@ -31,9 +31,9 @@ import alphaavatar.plugins.mcp  # noqa: F401
 # Loading a configuration afterwards must leave the environment unchanged.
 import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.agents.runtime.inference import snapshot_inference_config
-from alphaavatar.host.configs import paths as application_paths
-from alphaavatar.host.configs.bundles import ConfigReferenceError
-from alphaavatar.host.configs.loader import load_application, restore_application
+from alphaavatar.host.configs.files.reading import ConfigReferenceError
+from alphaavatar.host.configs.loading.loader import load_application, restore_application
+from alphaavatar.host.workspace import resolution as application_paths
 
 EMBEDDING = {"provider": "openai", "model": "text-embedding-3-small"}
 
@@ -319,7 +319,7 @@ def test_an_interpolation_failing_in_a_list_is_named_once_by_its_path() -> None:
     from omegaconf.errors import OmegaConfBaseException
 
     from alphaavatar.host.configs import MissingVariables
-    from alphaavatar.host.configs.problems import unresolved
+    from alphaavatar.host.configs.diagnosis.problems import unresolved
 
     written = {"tools": {"items": [{"x": "${oc.env:UNSET_IN_LIST}"}], "y": ["${nowhere}"]}}
     for value, items in (

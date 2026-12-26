@@ -12,10 +12,18 @@ alphaavatar/host/
 ├── version.py
 ├── cli/                # Commands (dev/start/stop, host, config, setup, upgrade, cleanup, doctor), arguments and rendering.
 ├── configs/            # Strict Host/Avatar configuration loading.
-├── workspace/          # Application, config and cache paths; Workspace continuity.
+│   ├── files/          # Bundle and profile names, paths in the home, reading each file.
+│   ├── loading/        # Selecting, composing, validating and restoring; where each setting is read.
+│   ├── credentials/    # The credentials a configuration reads, and where their values come from.
+│   ├── diagnosis/      # What a refused configuration says, and the packages it misses.
+│   ├── schemas/        # Data types.
+│   ├── settings.py     # The user's settings: the default bundle and stored credentials.
+│   ├── template.py     # Bundles and profiles written from the schemas.
+│   └── view.py         # Safe views and summaries.
+├── workspace/          # The application home: its paths, how it is chosen, its directories; Workspace continuity.
 ├── log/                # Console, JSONL, previews and optional event diagnostics.
 ├── service/            # The running Host.
-│   ├── management/     # The outermost layer: operations, the Avatar run, pairing, remote access, the management API.
+│   ├── management/     # The outermost layer: operations, the Avatar run, configuration and Setup, pairing, remote access, the management API.
 │   ├── application/    # Bootstrap, shared services, health and signals.
 │   ├── execution/      # Hosted execution ownership and end policies.
 │   ├── processes/      # Execution subprocesses, IPC and bounded cleanup.

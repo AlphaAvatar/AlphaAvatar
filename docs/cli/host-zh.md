@@ -240,6 +240,8 @@ limits:
 | `POST /api/configs/bundles` | manage | 像 `config init` 那样创建 bundle 及其 profile |
 | `PUT /api/configs/default` | manage | 选择默认 bundle |
 | `POST /api/configs/check` | manage | 对一个配置执行 `config check`，作为一个操作 |
+| `GET /api/setup/parts` | manage | 每个选择实现的设置，以及它在这台 Host 上可选的实现：是否已安装、由哪个包安装 |
+| `GET /api/setup/bundles/{name}` | manage | Setup 表单显示的一个 bundle（见下文“Setup 的表单”） |
 | `GET`、`PATCH /api/credentials` | manage | 每个凭据的来源；在一次提交中保存（`set`）或删除（`remove`）已存凭据 |
 | `GET /api/doctor/checks`、`POST /api/doctor` | manage | Doctor 的检查项；运行 Doctor（`metrics`、`rounds`、`authorize`），作为一个操作 |
 | `GET /api/operations`、`GET /api/operations/{id}`、`POST .../cancel` | manage | 长操作：列出（附 Host 操作记录的当前位置）、读取（`?wait=` 秒数，等待下一次变化）、取消 |
@@ -278,5 +280,6 @@ limits:
 - **配置**用 bundle 名称，或用绝对路径指定文件：相对路径会被拒绝，因为 Host 会从它自己的工作目录读取。`alphaavatar start` 在发出请求前会把相对路径转为绝对路径。
 - **版本号**是文件原始字节（包括换行符）的 SHA-256。Avatar 的运行记录它加载时实际读取的文件；检查和 Doctor 的结果记录命令运行前后的文件，运行期间文件有变化时 `files` 为 null、`files_changed` 为 true，因为无法确定命令读到的是哪个版本。
 - **已保存不等于正在运行。** 保存文件只检查它是不是 YAML 映射；是否有效以检查的结果为准，正在运行的 Avatar 会一直使用它加载时的内容，直到再次启动。
+- **Setup 的表单**按 start 的方式读取一个 bundle，在单独的进程中用这台 Host 的包读取，供表单填写和编辑，不保存任何内容。问什么、怎么问，都由各模块声明：每个设置选择的实现（`parts`，即写下的值，不论是否在可选项中；每个实现是否已安装，以及这台 Host 的 Setup 能安装包时（`installs`）由哪个包安装），每个所选部分自己的设置及其 JSON Schema（`settings`），Host 和 Avatar 各部分的 JSON Schema（`schemas`），Setup 询问的能力、模型和服务器（`switches`、`models`），各部分读取的凭据及其值会从哪里读取（`needs`），以及所选内容需要安装的包和当前环境缺少的部分（`dependencies`）。`values` 是加载后的配置，凭据已遮蔽；文件中写下的每个键都附有行号，值是插值（由加载时解析）的会标出（`written`）：没有写下的设置取其 schema 的默认值。每个部分写在哪个文件（`sections`），以及每个文件读取时的版本号和引用它的 bundle（`files`），说明一次修改影响哪些配置：被多个 bundle 引用的 profile，修改后对它们都生效；无法读取的 bundle（`unread_bundles`）是否引用了它无从得知。读取期间有文件被保存时，表单被拒绝（`config_changed`，409，`details` 中给出现在的版本号），因为无法确定读到的是哪个版本；无法加载的 bundle 被拒绝，并给出出错设置的位置（`config_refused`，422，与 `config check --json` 相同）。
 - **凭据**从不在响应中返回：只给出名称、值的来源（`environment`、`env_file` 或 `stored`，按加载时的读取顺序），以及已存凭据的修改时间。含有凭据值的文件（直接写在 `api_key` 这类键下，或是 Host 已存、从环境中读取的凭据），显示时该值会被遮蔽，且不能通过 API 保存。不是合法 YAML 的文件不会显示，因为无法确定其中凭据的位置：读取时返回 `config_not_yaml`（422），给出出错位置和文件版本号，仍可以在这个版本号之上保存替换的内容。Doctor 调用外部服务需要的同意（`authorize`）由用户在 App 中给出；这里不会有终端提问。
 - **失败**会给出它的阶段（与 start 打印的一致）；对于未能加载的配置，还会给出出错的设置项和下一步，与 `config check --json` 相同。

@@ -93,7 +93,7 @@ class Configuration(Body):
     @classmethod
     def _absolute(cls, target: str | None) -> str | None:
         # A relative file would be read from the Host's working directory, not the caller's.
-        from alphaavatar.host.configs.bundles import is_file_argument
+        from alphaavatar.host.configs.loading.selection import is_file_argument
 
         if target is not None and is_file_argument(target) and not os.path.isabs(target):
             raise ValueError("A configuration file is named by its absolute path")

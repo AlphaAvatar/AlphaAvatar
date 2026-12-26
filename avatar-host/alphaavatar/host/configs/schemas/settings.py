@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from ..bundles import ConfigReferenceError
+    from ..files.reading import ConfigReferenceError
 
 
 @dataclass(frozen=True, slots=True)

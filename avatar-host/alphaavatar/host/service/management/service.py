@@ -61,6 +61,7 @@ from .components.remote.nearby import Announcer
 from .components.remote.network import reach_of
 from .components.remote.relay import RelayLink
 from .components.remote.schemas import Entry
+from .components.setup import SetupService
 from .errors import ManagementError
 from .security import tls
 from .security.access import OWNER, permit
@@ -132,9 +133,11 @@ class HostService:
         self._bound = bound
 
         # What it is made of: the operations the others run as, its configuration and
-        # credentials, its Avatar, the devices it authorizes and how new ones pair.
+        # credentials and Setup's reading of them, its Avatar, the devices it authorizes and how
+        # new ones pair.
         self.operations = Operations()
         self.configuration = ConfigurationService(paths, self.operations, environ=self.environ)
+        self.setup = SetupService(paths, self.configuration, environ=self.environ)
         self.avatar = AvatarService(
             paths,
             self.operations,

@@ -1,12 +1,12 @@
 {
   "method": "GET",
-  "path": "/api/operations/requests/YAQ51RHeU0KB6Xqv12iiLg",
+  "path": "/api/operations/requests/tyrnxSX19a9hb2mlD5zZPw",
   "status": 200,
   "body": {
-    "key": "YAQ51RHeU0KB6Xqv12iiLg",
+    "key": "tyrnxSX19a9hb2mlD5zZPw",
     "found": "operation",
     "operation": {
-      "id": "9d25f6bb4968e5c6",
+      "id": "b477994b66ff6c76",
       "kind": "config.check",
       "target": {
         "target": "missing",
@@ -17,14 +17,14 @@
       "progress": null,
       "cancellable": false,
       "error": null,
-      "key": "YAQ51RHeU0KB6Xqv12iiLg",
+      "key": "tyrnxSX19a9hb2mlD5zZPw",
       "requested_by": {
         "kind": "device",
-        "device": "526b3af2ad084df1"
+        "device": "794fb500894fbac7"
       },
-      "created_at": "2026-12-20T17:37:11.690608+00:00",
-      "started_at": "2026-12-20T17:37:11.691729+00:00",
-      "ended_at": "2026-12-20T17:37:12.047955+00:00",
+      "created_at": "2026-12-25T14:35:40.517792+00:00",
+      "started_at": "2026-12-25T14:35:40.518940+00:00",
+      "ended_at": "2026-12-25T14:35:42.992032+00:00",
       "revision": 3,
       "result": {
         "exit_code": 2,
@@ -35,7 +35,9 @@
             "fields": [],
             "diagnostic": "  error: ConfigReferenceError\n    Bundle 'missing' does not exist: /home/user/.local/share/alphaavatar/configs/bundles/missing.yaml",
             "problems": [],
-            "action": "Fix the reported field or reference, then check again"
+            "action": "Fix the reported field or reference, then check again",
+            "configuration": true,
+            "origins": []
           }
         },
         "files": {},
@@ -44,7 +46,7 @@
     },
     "ended": null,
     "journal": {
-      "epoch": "e03ac9c4e6043646",
+      "epoch": "3435804a7556382d",
       "sequence": 1,
       "forgotten_through": 0
     }

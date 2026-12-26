@@ -163,7 +163,7 @@ from pathlib import Path
 
 from alphaavatar.agents.utils import credential
 from alphaavatar.host.configs import load_application, select_configuration
-from alphaavatar.host.configs.credentials import load_environment
+from alphaavatar.host.configs.credentials.sources import load_environment
 
 settings = load_environment()
 load_application(select_configuration(sys.argv[1], (), settings), (), settings)

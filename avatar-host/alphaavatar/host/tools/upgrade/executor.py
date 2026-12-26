@@ -127,7 +127,7 @@ def _requirements(
 
 def _bundles(paths: ApplicationPaths, bundle: str) -> list[str]:
     """The home's bundles by name, ``bundle`` first."""
-    from alphaavatar.host.configs.bundles import NAME
+    from alphaavatar.host.configs.files.names import NAME
 
     found = sorted(paths.configs.bundles_dir.glob("*.yaml"))
     return [bundle, *(p.stem for p in found if NAME.fullmatch(p.stem) and p.stem != bundle)]
@@ -268,9 +268,9 @@ def carry_out(
     with what its check said, and ``unchecked`` each whose check did not tell, with why. A
     configuration leaving what to install unknown stops it:
     ``ConfigurationRefused``, naming the default bundle."""
-    from alphaavatar.host.configs.credentials import (
+    from alphaavatar.host.configs.credentials.needs import default_credentials
+    from alphaavatar.host.configs.credentials.sources import (
         FILE_VALUES,
-        default_credentials,
         fill_credentials,
         read_stored,
     )

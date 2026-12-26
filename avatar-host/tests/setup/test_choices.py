@@ -35,9 +35,15 @@ from setup_catalog import ROOT, catalog_keys, catalog_plugins
 import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.agents.utils.env_utils import server_key
 from alphaavatar.host.configs import ConfigSource, resolve_capabilities, validate_application
-from alphaavatar.host.configs.credentials import configuration_needs
+from alphaavatar.host.configs.credentials.needs import configuration_needs
 from alphaavatar.host.configs.template import create_bundle, render_bundle
-from alphaavatar.host.tools.setup.choices import bundle_requirements, choices, given, server_problem
+from alphaavatar.host.tools.setup.choices import (
+    bundle_requirements,
+    choices,
+    given,
+    parts,
+    server_problem,
+)
 from alphaavatar.host.tools.setup.plan import local_inference, plan_install
 from alphaavatar.host.workspace import ApplicationPaths
 
@@ -475,7 +481,7 @@ def installed_plugins() -> dict[str, dict[str, str]]:
     """What installs each implementation installed here, as a build's catalog records it."""
     from importlib import metadata
 
-    from alphaavatar.host.configs.capabilities import with_extra
+    from alphaavatar.host.configs.diagnosis.capabilities import with_extra
 
     found: dict[str, dict[str, str]] = {}
     for entry in metadata.entry_points():
@@ -720,6 +726,33 @@ def test_the_session_transport_is_a_part_its_catalog_offers_and_installs() -> No
     assert "alpha-avatar-host[livekit]" not in needs
     with pytest.raises(ValueError, match="'relay'; no installed package declares it"):
         validate_session_config(host.rtc)
+
+
+def test_a_part_offers_what_the_catalog_installs_and_what_is_installed_each_as_it_is() -> None:
+    """What an interface offers a part: the catalog's implementations and the installed ones,
+    each saying whether it is installed and what installs it; outside an installed package,
+    what is installed, none of it with a package."""
+    relay = {"livekit": "alpha-avatar-host[livekit]", "relay": "alpha-avatar-relay"}
+    offered = {part["location"]: part for part in parts({"host.rtc": relay})}
+    session = offered["host.rtc.backend"]
+    assert (session["title"], session["module"], session["default"]) == (
+        "Session transport",
+        "host.rtc",
+        "livekit",
+    )
+    assert session["offered"] == [
+        {"name": "livekit", "installed": True, "package": "alpha-avatar-host[livekit]"},
+        {"name": "relay", "installed": False, "package": "alpha-avatar-relay"},
+    ]
+    # Installed here, though this catalog offers it no package.
+    assert {"name": "silero", "installed": True, "package": None} in offered["voice.vad.plugin"][
+        "offered"
+    ]
+
+    alone = {part["location"]: part for part in parts(None)}
+    assert alone["host.rtc.backend"]["offered"] == [
+        {"name": "livekit", "installed": True, "package": None}
+    ]
 
 
 def test_each_host_setting_selecting_an_implementation_has_the_group_it_is_declared_in() -> None:

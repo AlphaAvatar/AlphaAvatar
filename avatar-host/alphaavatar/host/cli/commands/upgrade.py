@@ -208,7 +208,7 @@ def _outcome(installation, before: str | None) -> str:
 
 def _upgrade(args: argparse.Namespace) -> int:
     from alphaavatar.host.configs import application_paths, format_failure
-    from alphaavatar.host.configs.credentials import load_env_file
+    from alphaavatar.host.configs.credentials.sources import load_env_file
     from alphaavatar.host.tools.setup.environment import SetupError
     from alphaavatar.host.tools.setup.plan import PlanError
     from alphaavatar.host.tools.upgrade.upgrade import ExecutorEnded, upgrade as upgrading
@@ -331,7 +331,7 @@ def carried_out(installation, descriptor: int) -> int:
     to say. A failure or a stop is said here, on stderr; then, the executor's last step, what
     the transaction made goes, this build's base last."""
     from alphaavatar.host.configs import application_paths, format_failure
-    from alphaavatar.host.configs.credentials import load_env_file
+    from alphaavatar.host.configs.credentials.sources import load_env_file
     from alphaavatar.host.tools.setup.environment import ConfigurationRefused, SetupError
     from alphaavatar.host.tools.setup.plan import PlanError
     from alphaavatar.host.tools.upgrade.executor import carry_out, finish

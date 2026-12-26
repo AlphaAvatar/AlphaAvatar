@@ -456,7 +456,7 @@ def _interrupted(prefix: Path) -> None:
 
 
 def _default_credential(prefix: Path) -> None:
-    from alphaavatar.host.configs import credentials
+    from alphaavatar.host.configs.credentials import needs as credentials
 
     credentials.default_credentials = lambda: ("UPGRADE_SECRET",)
 
