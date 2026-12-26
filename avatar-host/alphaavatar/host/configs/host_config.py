@@ -17,18 +17,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from alphaavatar.agents.configs.setup_marks import marked, profile
 from alphaavatar.host.log.log_config import LogConfig
+from alphaavatar.host.service.application.health_config import HealthConfig
 from alphaavatar.host.service.execution.execution_config import ExecutionPolicy
 from alphaavatar.host.service.processes.process_config import ProcessConfig
 from alphaavatar.host.service.sessions.session_config import SessionConfig
 from alphaavatar.host.tools.doctor.doctor_config import DoctorConfig
-
-
-class HealthConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    # Unauthenticated status stays local unless a deployment explicitly binds elsewhere.
-    bind: str = "127.0.0.1"
-    port: int | None = Field(default=None, strict=True, ge=0, le=65535)
 
 
 class HostConfig(BaseModel):

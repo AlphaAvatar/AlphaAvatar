@@ -26,8 +26,8 @@ import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.agents.configs import AvatarConfig
 from alphaavatar.agents.runtime.plugin import resolve_plugins
 from alphaavatar.host.configs import ConfigSource, load_application
+from alphaavatar.host.configs.host_config import HostConfig
 from alphaavatar.host.configs.template import create_bundle
-from alphaavatar.host.service.application.host_config import HostConfig
 from alphaavatar.host.service.sessions.factory import session_settings
 from alphaavatar.host.workspace import ApplicationPaths
 

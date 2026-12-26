@@ -33,7 +33,8 @@ def layers() -> dict[str, str]:
     none, stays in the bundle."""
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.configs.setup_marks import mark
-    from alphaavatar.host.service.application.host_config import HostConfig
+
+    from ..host_config import HostConfig
 
     found = {"host": HostConfig.model_config["json_schema_extra"]["layer"]}
     for name, field in AvatarConfig.model_fields.items():

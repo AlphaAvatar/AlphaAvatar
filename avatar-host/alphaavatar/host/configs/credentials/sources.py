@@ -206,9 +206,12 @@ def load_env_file() -> dict[str, str]:
     return values
 
 
-def load_environment(overrides: Sequence[str] = ()) -> Settings:
-    """The .env file start reads (ENV_FILE), then the credentials stored for the home; the
-    settings read, to choose the default bundle from, with the file's values.
+def load_environment(
+    overrides: Sequence[str] = (), paths: ApplicationPaths | None = None
+) -> Settings:
+    """The .env file start reads (ENV_FILE), then the credentials stored for the home, the one
+    ``paths`` is, else the one the overrides choose; the settings read, to choose the default
+    bundle from, with the file's values.
 
     The credentials `alphaavatar setup` stores live in a private file in the application
     home's settings, the one the settings name (``credentials``), read into the environment by
@@ -221,7 +224,7 @@ def load_environment(overrides: Sequence[str] = ()) -> Settings:
     from ..loading.selection import application_paths
 
     file = load_env_file()  # It may set ALPHAAVATAR_HOME, which chooses the home.
-    return load_credentials(application_paths(overrides), file)
+    return load_credentials(application_paths(overrides) if paths is None else paths, file)
 
 
 def write_credentials_locked(

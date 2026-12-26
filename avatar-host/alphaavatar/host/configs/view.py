@@ -32,7 +32,8 @@ from alphaavatar.core.log.records import Redactor
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from .schemas import ApplicationConfig, ConfigSource
+    from .application_config import ApplicationConfig
+    from .schemas import ConfigSource
 
 HIDDEN = "[hidden]"
 REDACTED = "[redacted]"

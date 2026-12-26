@@ -39,7 +39,8 @@ if TYPE_CHECKING:
 
     from alphaavatar.agents.runtime.plugin import UnavailablePlugins
 
-    from ..schemas import ApplicationConfig, ConfigSource
+    from ..application_config import ApplicationConfig
+    from ..schemas import ConfigSource
 
 
 class MissingCapabilities(ConfigProblems):

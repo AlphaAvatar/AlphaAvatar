@@ -21,10 +21,10 @@ if TYPE_CHECKING:
 
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.workspace import WorkspacePaths
-    from alphaavatar.host.service.application.host_config import HostConfig
     from alphaavatar.host.workspace import ApplicationPaths
 
-    from .source import ConfigSource
+    from .host_config import HostConfig
+    from .schemas import ConfigSource
 
 
 @dataclass(frozen=True, slots=True)

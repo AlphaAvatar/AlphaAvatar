@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from alphaavatar.agents.runtime.plugin import CredentialNeed
 
-    from ..schemas import ApplicationConfig
+    from ..application_config import ApplicationConfig
 
 
 _VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")  # What ``oc.env`` reads a variable by.

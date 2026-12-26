@@ -276,6 +276,19 @@ def list_configs(paths: ApplicationPaths) -> dict[str, Any]:
     return {"default_bundle": default, "settings_problem": problem, **listed}
 
 
+def config_bytes(paths: ApplicationPaths, kind: str, name: str) -> bytes:
+    """A configuration file's bytes, as its kind and name select it: refused where the name is
+    not one of its kind's or its file is outside its directory (``invalid_name``), where it is
+    not there (``not_found``), and where it cannot be read (``unreadable``)."""
+    path = _path(paths, kind, name)
+    try:
+        return _read(path)
+    except FileNotFoundError:
+        raise ManagementError("not_found", f"No {kind[:-1]} {name!r}") from None
+    except OSError:
+        raise ManagementError("unreadable", f"The {kind[:-1]} {name!r} cannot be read") from None
+
+
 def read_config(
     paths: ApplicationPaths, kind: str, name: str, known: Sequence[str]
 ) -> dict[str, Any]:
@@ -287,13 +300,10 @@ def read_config(
 
     from alphaavatar.host.configs.view import masked_credentials
 
-    path = _path(paths, kind, name)
+    data = config_bytes(paths, kind, name)
     try:
-        data = _read(path)
         text = data.decode("utf-8")
-    except FileNotFoundError:
-        raise ManagementError("not_found", f"No {kind[:-1]} {name!r}") from None
-    except (OSError, UnicodeDecodeError):
+    except UnicodeDecodeError:
         raise ManagementError("unreadable", f"The {kind[:-1]} {name!r} cannot be read") from None
 
     try:

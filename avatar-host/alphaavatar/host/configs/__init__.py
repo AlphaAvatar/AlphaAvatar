@@ -13,6 +13,7 @@
 # limitations under the License.
 """Application configuration: select, load, compose, restore, inspect safely and create."""
 
+from .application_config import ApplicationConfig
 from .diagnosis.capabilities import check_capabilities, resolve_capabilities
 from .diagnosis.problems import (
     ConfigProblems,
@@ -31,16 +32,8 @@ from .loading.loader import (
     validate_application,
     validate_plugin_settings,
 )
-from .loading.selection import application_paths, select_configuration
-from .schemas import (
-    ApplicationConfig,
-    Capabilities,
-    ConfigSource,
-    CreatedBundle,
-    Need,
-    Problem,
-    Settings,
-)
+from .loading.selection import application_paths, select_bundle, select_configuration
+from .schemas import Capabilities, ConfigSource, CreatedBundle, Need, Problem, Settings
 from .settings import read_settings
 from .template import create_bundle, render_bundle
 from .view import describe_application, describe_summary, output_scrubber
@@ -73,6 +66,7 @@ __all__ = [
     "render_bundle",
     "resolve_capabilities",
     "restore_application",
+    "select_bundle",
     "select_configuration",
     "validate_application",
     "validate_plugin_settings",

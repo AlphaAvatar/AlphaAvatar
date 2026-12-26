@@ -24,10 +24,11 @@ connects or downloads. With ``left_out``, an existing bundle is read as an upgra
 each setting this version does not have left out, and named (``left_out`` in the answer);
 with ``installed`` too, everything its settings select must be installed, and the answer
 counts the inference runners they plan (``runners``), as config check does. With ``form``, an
-existing bundle is read strictly, as start reads it, and answered as a form shows it
-(``form``): the management service's Setup answers it. A failure answers ``{"error": ...}``
-as ``describe_error`` describes it, for an existing bundle with where its settings at fault
-are written; exit 1.
+existing bundle is read as start reads it, in the request's home: the .env file and the
+credentials stored there first, the bundle selected as start selects it, then loaded strictly;
+and answered as a form shows it (``form``): the management service's Setup answers it. A
+failure answers ``{"error": ...}`` as ``describe_error`` describes it, for an existing bundle
+with where its settings at fault are written; exit 1.
 """
 
 from __future__ import annotations
@@ -45,7 +46,8 @@ if TYPE_CHECKING:
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
     from alphaavatar.host.configs import ConfigSource
-    from alphaavatar.host.configs.schemas import ApplicationConfig
+    from alphaavatar.host.configs.application_config import ApplicationConfig
+    from alphaavatar.host.configs.host_config import HostConfig
 
 
 def _task(path: tuple[str, ...], task: ProviderTaskConfig) -> dict[str, Any]:
@@ -105,6 +107,26 @@ def _own(config: AvatarConfig) -> list[tuple[str, tuple[str, ...], BaseModel, st
         if (settings := plugin.factory.settings(getattr(section, "init_config", {}))) is not None:
             keys = (*location.split(".")[:-1], "init_config")
             found.append((location, keys, settings, section.plugin))
+    return found
+
+
+def _hosted(config: HostConfig) -> list[tuple[str, tuple[str, ...], BaseModel, str]]:
+    """The Host's selected parts' own settings, as ``_own`` has the Avatar's: each section
+    selecting a session backend, its settings as that backend's installed package reads them
+    (``session_settings``), by the keys of its ``init_config`` in a bundle."""
+    from alphaavatar.host.configs.host_config import HostConfig
+    from alphaavatar.host.service.sessions.factory import session_settings
+    from alphaavatar.host.service.sessions.session_config import SessionConfig
+
+    found = []
+    for location in HostConfig.selections():
+        *keys, _ = location.split(".")
+        section: Any = config
+        for key in keys[1:]:
+            section = getattr(section, key)
+        if isinstance(section, SessionConfig):
+            settings = session_settings(section.backend).model_validate(section.init_config)
+            found.append((location, (*keys, "init_config"), settings, section.backend))
     return found
 
 
@@ -290,23 +312,24 @@ def _at(view: dict[str, Any], location: str) -> Any:
 
 def form(config: ApplicationConfig, source: ConfigSource, files: dict[Path, bytes]) -> dict:
     """An existing bundle as a form shows it, loaded from ``source`` (its load read ``files``):
-    where each section is written, and the bundles naming each file, a profile shared by several
-    included, besides those whose references cannot be read; what each part selects, offered or
-    not, among what this Host offers; the configuration as loaded, credentials masked, each
-    selected part's own settings as its implementation reads them, with their schemas; each key
-    written, with its line; the capabilities, models and servers as setup asks them, each value
-    as written, one outside the options offered included; the credentials the parts read; and
-    what the selections need installed, with what this environment misses of it."""
+    where each section is written, and the bundles reading each file, whatever name each gives
+    a profile they share, besides those whose references cannot be read; what each part
+    selects, offered or not, among what this Host offers; the configuration as loaded,
+    credentials masked, each selected part's own settings as its implementation reads them, the
+    Host's session backend's among them, with their schemas; each key written, with its line;
+    the capabilities, models and servers as setup asks them, each value as written, one outside
+    the options offered included; the credentials the parts read; and what the selections need
+    installed, with what this environment misses of it."""
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.host.configs import describe_application, layers, resolve_capabilities
     from alphaavatar.host.configs.diagnosis.capabilities import missing_requirements, offered
-    from alphaavatar.host.configs.loading.origins import referencing, written
-    from alphaavatar.host.service.application.host_config import HostConfig
+    from alphaavatar.host.configs.host_config import HostConfig
+    from alphaavatar.host.configs.loading.origins import profile_file, referencing, written
 
     from .choices import parts
 
     avatar = config.avatar
-    own = _own(avatar)
+    own = [*_hosted(config.host), *_own(avatar)]
     view = describe_application(config, {keys: settings for _, keys, settings, _ in own})
     sections, found = written(source, files)
     unread: list[str] = []
@@ -331,7 +354,9 @@ def form(config: ApplicationConfig, source: ConfigSource, files: dict[Path, byte
         "files": [
             {
                 "name": file,
-                "bundles": list(naming.get(file.removeprefix("profiles/"), ()))
+                "bundles": list(
+                    naming.get(profile_file(config.paths, file.removeprefix("profiles/")), ())
+                )
                 if file.startswith("profiles/")
                 else [source.bundle],
             }
@@ -368,6 +393,21 @@ def form(config: ApplicationConfig, source: ConfigSource, files: dict[Path, byte
     }
 
 
+def _form(request: dict[str, Any]) -> dict[str, Any]:
+    """A form request's answer: the .env file, then the credentials stored for the request's
+    home, read as start reads them; the bundle selected in that home as start selects it; then
+    loaded strictly, the credentials it names filled, every file it reads kept."""
+    from alphaavatar.host.configs import load_application, select_bundle
+    from alphaavatar.host.configs.credentials.sources import load_environment
+    from alphaavatar.host.workspace import ApplicationPaths
+
+    paths = ApplicationPaths.from_root(Path(request["home"]))
+    settings = load_environment(paths=paths)
+    source = select_bundle(paths, request["bundle"], settings)
+    files: dict[Path, bytes] = {}
+    return form(load_application(source, (), settings, files=files), source, files)
+
+
 def _source(request: dict[str, Any]) -> ConfigSource | None:
     """The existing bundle a request names, in its home; None for a new one."""
     from alphaavatar.host.configs import ConfigSource
@@ -394,11 +434,9 @@ def describe(request: dict[str, Any], source: ConfigSource | None = None) -> dic
     from alphaavatar.host.configs.template import bundle_settings, render_bundle
 
     home = Path(request["home"])
+    if request.get("form"):
+        return _form(request)
     if source is not None or (source := _source(request)) is not None:
-        if request.get("form"):  # Read as start reads it: strictly, every file it reads kept.
-            files: dict[Path, bytes] = {}
-            return form(load_application(source, files=files), source, files)
-
         unknown: list | None = [] if request.get("left_out") else None
         config = load_application(source, unknown=unknown)
         avatar = config.avatar

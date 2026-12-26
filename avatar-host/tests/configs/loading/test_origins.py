@@ -440,3 +440,24 @@ def test_a_file_given_that_is_not_there_is_named(
         str(missing),
         "cannot be read (No such file or directory)",
     )
+
+
+@pytest.mark.parametrize("fault", ["setting", "file"])
+def test_a_profile_reached_through_a_linked_directory_names_every_bundle_reading_it(
+    bundles: Path, capsys: pytest.CaptureFixture, fault: str
+) -> None:
+    """beta names alpha's voice profile through a directory linked to alpha's: the same file,
+    so what is at fault in it is named with both bundles, whichever is checked."""
+    profiles = bundles / "configs/profiles"
+    (profiles / "linked").symlink_to(profiles / "alpha", target_is_directory=True)
+    beta = bundles / "configs/bundles/beta.yaml"
+    beta.write_text(f"avatar:\n  id: beta\nprofiles:\n  voice: linked/{LAYOUT['voice']}\n")
+    if fault == "setting":
+        inserted(bundles, profile("voice"), "stt:", "  model_size: large")
+    else:
+        (bundles / profile("voice")).write_text("stt: [\n")
+
+    for target in ("alpha", "beta"):
+        assert main(["config", "check", target, "--json"]) == 2
+        (found,) = json.loads(capsys.readouterr().out)["error"]["origins"]
+        assert found["bundles"] == ["alpha", "beta"], target

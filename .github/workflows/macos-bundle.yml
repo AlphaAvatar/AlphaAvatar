@@ -76,7 +76,7 @@ on:
       - "avatar-host/alphaavatar/host/main.py"
       - "avatar-host/alphaavatar/host/service/__init__.py"
       - "avatar-host/alphaavatar/host/service/application/__init__.py"
-      - "avatar-host/alphaavatar/host/service/application/host_config.py"
+      - "avatar-host/alphaavatar/host/service/application/health_config.py"
       - "avatar-host/alphaavatar/host/service/application/signals.py"
       - "avatar-host/alphaavatar/host/service/execution/__init__.py"
       - "avatar-host/alphaavatar/host/service/execution/enums/**"

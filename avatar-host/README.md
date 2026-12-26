@@ -17,6 +17,8 @@ alphaavatar/host/
 │   ├── credentials/    # The credentials a configuration reads, and where their values come from.
 │   ├── diagnosis/      # What a refused configuration says, and the packages it misses.
 │   ├── schemas/        # Data types.
+│   ├── host_config.py  # The bundle's host section, composed of its parts' configurations.
+│   ├── application_config.py  # A configuration as loaded: Host, Avatar and their paths.
 │   ├── settings.py     # The user's settings: the default bundle and stored credentials.
 │   ├── template.py     # Bundles and profiles written from the schemas.
 │   └── view.py         # Safe views and summaries.

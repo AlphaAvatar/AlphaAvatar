@@ -827,7 +827,8 @@
         "config_refused",
         "version_mismatch",
         "rate_limited",
-        "internal"
+        "internal",
+        "unreadable"
       ],
       "headers": [],
       "id": "setup.form",
@@ -2078,7 +2079,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "9d5a7bf88564f8cb",
+  "protocol": "cfb2185c5b126d7a",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },

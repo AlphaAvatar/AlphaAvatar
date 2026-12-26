@@ -17,6 +17,8 @@ alphaavatar/host/
 │   ├── credentials/    # 配置读取哪些凭据，以及它们的值从哪里来。
 │   ├── diagnosis/      # 配置被拒绝时说明什么，以及缺少哪些包。
 │   ├── schemas/        # 数据类型。
+│   ├── host_config.py  # bundle 的 host 部分，由其中各部分的配置组成。
+│   ├── application_config.py  # 加载后的配置：Host、Avatar 及其路径。
 │   ├── settings.py     # 用户设置：默认 bundle 和已存凭据。
 │   ├── template.py     # 按 schema 生成 bundle 和 profile。
 │   └── view.py         # 安全的配置视图和摘要。

@@ -305,3 +305,95 @@ def test_a_form_masks_credentials_and_marks_what_loading_resolves(tmp_path: Path
     assert written[("voice", "stt", "init_config", "prompt")] is True
     assert written[("voice", "stt", "init_config", "model")] is False
     assert form["values"]["voice"]["stt"]["init_config"]["prompt"] == "Names: Ada"
+
+
+def test_a_form_reads_the_session_backends_own_settings_by_their_schema(tmp_path: Path) -> None:
+    """The Host's session backend's settings as its installed package declares them: each
+    value as written, by its schema, never hidden as an untyped mapping's; its credentials,
+    which only the environment holds, nowhere."""
+    import json
+    from unittest import mock
+
+    from alphaavatar.host.configs.template import create_bundle
+    from alphaavatar.host.tools.setup.describe import describe
+
+    paths = ApplicationPaths.from_root(tmp_path / "home")
+    create_bundle(paths, "alpha", avatar_id="alpha")
+    _edited(
+        paths.configs.profiles_dir / "alpha/host/host.yaml",
+        "    connection_mode: dispatch\n    room_name: null\n    device_id: null\n",
+        "    connection_mode: direct\n    room_name: studio-7\n    device_id: kitchen-display\n",
+    )
+
+    with mock.patch.dict(
+        os.environ, {"LIVEKIT_API_KEY": "lk-key-0042", "LIVEKIT_API_SECRET": SECRET}
+    ):
+        form = describe({"home": str(paths.root), "bundle": "alpha", "form": True})
+    session = form["values"]["host"]["rtc"]["init_config"]
+    assert (session["connection_mode"], session["room_name"], session["device_id"]) == (
+        "direct",
+        "studio-7",
+        "kitchen-display",
+    )
+    own = {tuple(found["path"]): found for found in form["settings"]}
+    settings = own[("host", "rtc", "init_config")]
+    assert (settings["location"], settings["implementation"]) == ("host.rtc.backend", "livekit")
+    assert {"connection_mode", "room_name", "device_id"} <= set(settings["schema"]["properties"])
+    assert SECRET not in json.dumps(form) and "lk-key-0042" not in json.dumps(form)
+
+
+def test_a_form_refuses_a_bundle_whose_file_is_outside_the_homes_bundles(tmp_path: Path) -> None:
+    """Chosen as start chooses it, whoever asks: a link out of the home's bundles is refused,
+    and what it leads to is never read."""
+    from alphaavatar.host.configs import ConfigReferenceError
+    from alphaavatar.host.configs.template import create_bundle
+    from alphaavatar.host.tools.setup.describe import describe
+
+    paths = ApplicationPaths.from_root(tmp_path / "home")
+    create_bundle(paths, "alpha", avatar_id="alpha")
+    outside = tmp_path / "outside.yaml"
+    outside.write_bytes((paths.configs.bundles_dir / "alpha.yaml").read_bytes())
+    (paths.configs.bundles_dir / "linked.yaml").symlink_to(outside)
+
+    with pytest.raises(ConfigReferenceError, match="resolves outside"):
+        describe({"home": str(paths.root), "bundle": "linked", "form": True})
+
+
+# beta's voice profile: alpha's by its own name, alpha's through a directory linked to alpha's,
+# or a copy of its own; and the bundles alpha's form, then beta's, list as reading their file,
+# each form naming it as its bundle does. A bundle linked out of the home, which start refuses
+# to select, reads none.
+SHARING = {
+    "shared": ("alpha/plugins/foundation/voice", ["alpha", "beta"], ["alpha", "beta"]),
+    "through-a-link": ("linked/plugins/foundation/voice", ["alpha", "beta"], ["alpha", "beta"]),
+    "not-shared": ("other/plugins/foundation/voice", ["alpha"], ["beta"]),
+}
+
+
+@pytest.mark.parametrize("case", list(SHARING))
+def test_a_profile_lists_every_bundle_reading_its_file_by_the_name_each_gives_it(
+    tmp_path: Path, case: str
+) -> None:
+    from alphaavatar.host.configs.template import create_bundle
+    from alphaavatar.host.tools.setup.describe import describe
+
+    reference, *sharing = SHARING[case]
+    paths = ApplicationPaths.from_root(tmp_path / "home")
+    create_bundle(paths, "alpha", avatar_id="alpha")
+    profiles = paths.configs.profiles_dir
+    (profiles / "linked").symlink_to(profiles / "alpha", target_is_directory=True)
+    voice = profiles / "alpha/plugins/foundation/voice.yaml"
+    (profiles / "other/plugins/foundation").mkdir(parents=True)
+    (profiles / "other/plugins/foundation/voice.yaml").write_bytes(voice.read_bytes())
+    (paths.configs.bundles_dir / "beta.yaml").write_text(
+        f"avatar: {{id: beta}}\nprofiles: {{voice: {reference}}}\n"
+    )
+    outside = tmp_path / "outside.yaml"
+    outside.write_bytes((paths.configs.bundles_dir / "alpha.yaml").read_bytes())
+    (paths.configs.bundles_dir / "escape.yaml").symlink_to(outside)
+
+    references = ("alpha/plugins/foundation/voice", reference)
+    for bundle, name, expected in zip(("alpha", "beta"), references, sharing, strict=True):
+        form = describe({"home": str(paths.root), "bundle": bundle, "form": True})
+        files = {file["name"]: file["bundles"] for file in form["files"]}
+        assert files[f"profiles/{name}"] == expected, bundle

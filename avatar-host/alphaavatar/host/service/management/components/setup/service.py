@@ -18,9 +18,6 @@ import json
 import sys
 from typing import TYPE_CHECKING, Any
 
-from alphaavatar.host.configs.files.names import check_bundle_name
-from alphaavatar.host.configs.files.reading import ConfigReferenceError
-
 from ...errors import ManagementError
 from ...security.access import permit
 from ...security.enums import Action
@@ -70,19 +67,22 @@ class SetupService:
 
     async def form(self, principal: Principal, name: str) -> dict[str, Any]:
         """The bundle ``name`` as a form shows it (``tools.setup.describe``), read in a child
-        process as start reads it, with the revision of each file it read and where a start
-        would read each credential it needs. Its files changing meanwhile refuse it, as either
-        revision may have been read; so does a configuration that does not load, with its
-        settings at fault located as ``config check`` locates them."""
+        process as start reads it: in this home, after the .env file and the credentials stored
+        there, the bundle selected as start selects it; with the revision of each file it read
+        and where a start would read each credential it needs. One that is not there, is not
+        readable or is outside the home's bundles is refused as reading it is
+        (``config_bytes``); its files changing meanwhile refuse it, as either revision may have
+        been read; so does a configuration that does not load, with its settings at fault
+        located as ``config check`` locates them."""
         permit(principal, Action.CONFIGS_READ)
-        try:
-            check_bundle_name(name)
-        except ConfigReferenceError as error:
-            raise ManagementError("invalid_name", str(error)) from None
+        # Refused as reading it is: no bundle by that name, its file outside the home's
+        # bundles, not there, or not readable.
+        await asyncio.to_thread(files.config_bytes, self._paths, "bundles", name)
 
         before = await asyncio.to_thread(files.snapshot, self._paths, name)
-        if f"bundles/{name}" not in before:
-            raise ManagementError("not_found", f"No bundle {name!r}")
+        if f"bundles/{name}" not in before:  # Gone, or no longer readable, since.
+            message = f"The bundle {name!r} changed as it was read"
+            raise ManagementError("config_changed", message, result=before)
         request = {"home": str(self._paths.root), "bundle": name, "form": True}
         finished = await run_command(
             DESCRIBE,

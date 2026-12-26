@@ -705,7 +705,7 @@ def test_the_session_transport_is_a_part_its_catalog_offers_and_installs() -> No
     records packages declaring (entry points ``alphaavatar.host.rtc``), never a name the Host
     knows; one no installed package declares is refused by its setting."""
     from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.host.service.application.host_config import HostConfig
+    from alphaavatar.host.configs.host_config import HostConfig
     from alphaavatar.host.service.sessions.factory import validate_session_config
 
     relay = {"livekit": "alpha-avatar-host[livekit]", "relay": "alpha-avatar-relay"}
@@ -762,7 +762,7 @@ def test_each_host_setting_selecting_an_implementation_has_the_group_it_is_decla
     group, and the setting's default is declared there."""
     from importlib.metadata import entry_points
 
-    from alphaavatar.host.service.application.host_config import HostConfig
+    from alphaavatar.host.configs.host_config import HostConfig
     from alphaavatar.host.service.sessions import factory
 
     groups = {f"alphaavatar.{kind}": at for at, kind in HostConfig.selections().items()}

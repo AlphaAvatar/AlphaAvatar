@@ -415,7 +415,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/setup/bundles/{name}",
         Action.CONFIGS_READ,
         SetupForm,
-        errors=("not_found", "invalid_name", "config_changed", "config_refused"),
+        errors=("not_found", "invalid_name", "unreadable", "config_changed", "config_refused"),
     ),
     # Credentials
     Endpoint("credentials.get", "GET", "/api/credentials", Action.CREDENTIALS_READ, Credentials),

@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "9d5a7bf88564f8cb";
+export const PROTOCOL = "cfb2185c5b126d7a";
 export const SEMANTIC_REVISION = 10;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
@@ -1636,7 +1636,8 @@ export const ENDPOINTS = {
       "config_refused",
       "version_mismatch",
       "rate_limited",
-      "internal"
+      "internal",
+      "unreadable"
     ],
     "idempotency": null,
     "cancellation": null

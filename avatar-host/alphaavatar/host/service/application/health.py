@@ -22,7 +22,7 @@ from alphaavatar.core.lifecycle import LifecycleComponent
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from .host_config import HealthConfig
+    from .health_config import HealthConfig
 
 
 class HealthServer(LifecycleComponent):

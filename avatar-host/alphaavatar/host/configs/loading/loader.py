@@ -26,7 +26,6 @@ from uuid import UUID
 from pydantic import SecretStr, ValidationError
 
 from alphaavatar.agents.workspace import WorkspacePaths
-from alphaavatar.host.service.application.host_config import HostConfig
 from alphaavatar.host.service.sessions.factory import validate_session_config
 from alphaavatar.host.workspace import (
     ApplicationPaths,
@@ -34,8 +33,10 @@ from alphaavatar.host.workspace import (
     resolve_application_paths,
 )
 
+from ..application_config import ApplicationConfig
 from ..files.reading import ConfigFileError, ConfigReferenceError, read_config, read_overrides
-from ..schemas import ApplicationConfig, ConfigSource
+from ..host_config import HostConfig
+from ..schemas import ConfigSource
 from .composing import compose_profiles
 
 if TYPE_CHECKING:

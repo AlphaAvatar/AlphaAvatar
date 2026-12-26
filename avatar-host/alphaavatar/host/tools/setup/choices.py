@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
 
     from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.host.service.application.host_config import HostConfig
+    from alphaavatar.host.configs.host_config import HostConfig
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
@@ -69,7 +69,7 @@ def selections() -> dict[str, str]:
     """Each setting a bundle's schemas mark as selecting an implementation (``SELECTS``), by its
     path in the bundle, with its capability type: the Host's, then the Avatar's."""
     from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.host.service.application.host_config import HostConfig
+    from alphaavatar.host.configs.host_config import HostConfig
 
     avatar = {location: kind.value for location, kind in AvatarConfig.selections().items()}
     return HostConfig.selections() | avatar
@@ -78,7 +78,7 @@ def selections() -> dict[str, str]:
 def _field(location: str) -> tuple[FieldInfo, FieldInfo | None]:
     """The field a setting is in a bundle's schemas, and the field holding its section."""
     from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.host.service.application.host_config import HostConfig
+    from alphaavatar.host.configs.host_config import HostConfig
 
     keys = location.split(".")
     model, keys = (HostConfig, keys[1:]) if keys[0] == "host" else (AvatarConfig, keys)
@@ -232,7 +232,7 @@ def bundle_requirements(
     from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
     from alphaavatar.agents.runtime.plugin import AvatarModule
     from alphaavatar.agents.utils.vdb.backend import vdb_embeddings
-    from alphaavatar.host.service.application.host_config import HostConfig
+    from alphaavatar.host.configs.host_config import HostConfig
 
     needs: dict[str, str] = {}
     unserved: dict[str, str] = {}

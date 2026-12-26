@@ -32,8 +32,8 @@ from typing import TYPE_CHECKING, Any
 
 from alphaavatar.host.workspace import platform_application_root, resolve_application_paths
 
-from ..files.names import NAME, PROFILE, profile_path
-from ..files.reading import ConfigFileError, read_config, read_overrides
+from ..files.names import NAME, PROFILE, check_inside, profile_path
+from ..files.reading import ConfigFileError, ConfigReferenceError, read_config, read_overrides
 from ..schemas.origin import Origin
 
 if TYPE_CHECKING:
@@ -101,15 +101,27 @@ def _part(section: str | None) -> str | None:
     return field.title if field is not None and field.title else section
 
 
+def profile_file(paths: ApplicationPaths, name: str) -> Path:
+    """The file a profile name reads, wherever the links on its way lead: what bundles naming
+    it by other names share with it."""
+    return profile_path(paths, name).resolve()
+
+
 def referencing(
     paths: ApplicationPaths, unread: list[str] | None = None
-) -> dict[str, tuple[str, ...]]:
-    """Each profile name with the bundles of the home that name it, by their ``profiles``; a
-    bundle that does not read as a mapping names none. One loading cannot read is added to
-    ``unread`` when given: which profiles it names is not known."""
-    found: dict[str, list[str]] = {}
+) -> dict[Path, tuple[str, ...]]:
+    """Each profile file with the bundles of the home that name it, by their ``profiles``,
+    whatever name each gives it (``profile_file``); a bundle that does not read as a mapping
+    names none, nor does one whose file is outside the home's bundles, which start refuses to
+    select. One loading cannot read is added to ``unread`` when given: which profiles it names
+    is not known."""
+    found: dict[Path, list[str]] = {}
     for path in sorted(paths.configs.bundles_dir.glob("*.yaml")):
         if not NAME.fullmatch(path.stem):
+            continue
+        try:
+            check_inside(paths, path, paths.configs.bundles_dir, path.stem)
+        except ConfigReferenceError:
             continue
         try:
             _, document = read_config(path)
@@ -119,9 +131,12 @@ def referencing(
             continue
         references = document.get("profiles") if isinstance(document, dict) else None
         for name in references.values() if isinstance(references, dict) else ():
-            if isinstance(name, str) and path.stem not in found.setdefault(name, []):
-                found[name].append(path.stem)
-    return {name: tuple(bundles) for name, bundles in found.items()}
+            if not (isinstance(name, str) and PROFILE.fullmatch(name)):
+                continue
+            named = found.setdefault(profile_file(paths, name), [])
+            if path.stem not in named:
+                named.append(path.stem)
+    return {file: tuple(bundles) for file, bundles in found.items()}
 
 
 def _overridden(
@@ -275,7 +290,7 @@ def locate(
         reference = references.get(section) if section is not None else None
         if isinstance(reference, str) and PROFILE.fullmatch(reference):
             path, inside = profile_path(paths, reference), keys[1:]
-            where, bundles = f"profiles.{section}", named.get(reference, ())
+            where, bundles = f"profiles.{section}", named.get(profile_file(paths, reference), ())
         else:
             path, inside, where, bundles = source.path, keys, None, ()
 
@@ -307,9 +322,7 @@ def locate_file(error: ConfigFileError, source: ConfigSource | None) -> Origin:
     section = error.reference.removeprefix("profiles.") if error.reference else None
     bundles: tuple[str, ...] = ()
     if section is not None and paths is not None:
-        with suppress(ValueError):
-            name = error.path.relative_to(paths.configs.profiles_dir).with_suffix("").as_posix()
-            bundles = referencing(paths).get(name, ())
+        bundles = referencing(paths).get(error.path.resolve(), ())
     return Origin(
         "",
         error.problem,

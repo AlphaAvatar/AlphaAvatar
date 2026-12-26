@@ -2779,3 +2779,119 @@ Host 都是真实进程。用例：
 **证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-25-setup-unit-a/`（README 逐项说明）。本轮用完的沙箱、安装包、导出、克隆和备份都已删除。
 
 **下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B。用户推送后，按那个提交的 SHA 核对 CI；本单元的改动会触发 macOS bundle 和 iOS App，能否执行取决于是否分配到 runner。
+
+### 19.3 03e84ddb 复审：表单的选择与环境读取、Host 会话后端的设置、共用 profile 的实际影响范围（2026-12-26）
+
+**来由。** 用户推送单元 A 与 §19.2 的目录调整，提交为 03e84ddb。独立复审结论：Upgrade 收尾的结论保留；单元 A 还有三组 P2，修复后再次 review，暂不开始单元 B。另要求把 profile 候选的交接缺口记录清楚。
+
+**03e84ddb 的 CI**（按它自己的 SHA 核对；证据 `ci/`）。
+- Docs site（51915354732）：通过。
+- Linux package（51915354426）：app、build、verify 三个作业都通过。
+- macOS bundle（51915354411）：在 macos-15-arm64 上执行并通过；装进 Applications 后运行真实 Host 的测试（RealHostTests）通过。
+- Quality（51915354464）：通过；离线测试 1941 项通过（16 分 43 秒），测试前后 checkout 比较通过；App 的单元、合约和 UI 测试 1514 项通过。
+- iOS App（51915354369）：第 1 次尝试即分配到 runner 并通过（macos-26-arm64，Xcode 26.6）：为模拟器编译 07:36:37–08:14:40；从这份源码启动真实 Host，在 iPhone 17 Pro 模拟器中分别在 App 运行中和冷启动时打开邀请链接。
+- 五项都按 03e84ddb 自己的 SHA 通过。
+
+**问题与复现**（修复前的源码即 03e84ddb；回归测试在其上的结果见“测试”）。
+1. 表单的子进程直接 `load_application(source, files=files)`：没有读取 .env 文件和已存凭据，也没有把它们传给加载。凭据只在 .env 或已存凭据中时（例如 MCP 服务器头部 `Bearer ${oc.env:GITHUB_PAT}`），正常启动能够加载，表单却返回 422 `config_refused`。
+2. `SetupService.form()` 用读取前的快照判断 bundle 是否存在；`snapshot()` 把读取错误（如 `PermissionError`）也当作空快照，存在但不可读的 bundle 因此被报成 404 `not_found`。
+3. 表单直接构造 `ConfigSource`，跳过了正常选择流程的 `check_inside`：通过链接指向应用主目录之外的 bundle 照样被读取。这是选择检查的缺失，与已登记的 O-39（检查与读取之间的时序竞态）不同。
+4. `_own(avatar)` 只处理 Avatar 的实现，没有 Host 的会话后端：`host.rtc.init_config` 按不分类型的映射处理，`connection_mode`、`room_name`、`device_id` 等普通字符串都显示为 `[hidden]`，表单也没有它的设置 schema。
+5. `referencing()` 按 profile 的逻辑名称汇总引用者：alpha 引用 `shared/voice`、beta 引用 `alias/voice`（`alias` 是指向 `shared` 的合法目录链接），两者读的是同一个文件，表单却只列出 alpha。`config check` 定位出错设置时用同一函数，“引用该文件的 bundle”也少列了 beta。
+
+**修复。**
+- 选择：从 `select_configuration` 抽出 `select_bundle(paths, target, settings)`，即 bundle 部分的标准选择（默认 bundle、不存在即拒绝、`check_inside`）；`select_configuration` 先判断是否为文件参数，再在 overrides 选定的主目录中调用它，行为不变。
+- 环境：`load_environment(overrides, paths=None)` 可以直接给出主目录；不给时仍按 overrides 选定，行为不变。
+- 子进程（`tools/setup/describe.py` 的 `_form`）：在请求所属的 Host 主目录中，先 `load_environment(paths=...)`（.env 文件，然后是该主目录的已存凭据，与 start 相同的读取和优先级：进程环境、.env、已存凭据，空值或空白视为未设置），再 `select_bundle`，最后 `load_application(source, (), settings, files=...)`，配置中引用的凭据按 start 的方式填入并对日志隐藏。读取不写任何文件、不改设置，进程环境的改动只在子进程中。
+- 管理服务：`files.config_bytes(paths, kind, name)` 是 `configs.read` 原有的读取与分类（名称不合法或文件在所属目录之外为 `invalid_name`，不存在为 `not_found`，无法读取为 `unreadable`），`read_config` 改为调用它；`SetupService.form()` 读取前先用它分类，之后的快照里没有这个 bundle（期间被删除或变得不可读）时按 `config_changed` 拒绝。契约中 `setup.form` 的错误加上 `unreadable`，协议修订变为 cfb2185c5b126d7a。
+- Host 会话后端：新增 `_hosted(config.host)`，按 `HostConfig.selections()` 找到每个选择会话后端的部分（类型为 `SessionConfig`），用已有的 `session_settings(backend)` 读取并校验其设置；表单的 `values` 中 `host.rtc.init_config` 按该类型显示（普通设置显示实际值，按键名判断为凭据的仍遮蔽），`settings` 中多出 `host.rtc.init_config` 一项，给出实现和 JSON Schema。没有写 LiveKit 专用的字段表。
+- 共用 profile：`origins.profile_file(paths, name)` 给出一个 profile 名称实际读取的文件（解析路径上的链接）；`referencing()` 改为按实际文件汇总引用它的 bundle；表单、`locate`、`locate_file` 都按实际文件查找。显示仍用各 bundle 写下的逻辑名称（表单中文件的名称、`config check` 中的文件路径都不变），只是引用者按实际文件判断；目录链接仍是合法用法，没有禁止。
+- 真实安装包中又发现一处（见下）：`referencing()` 经链接读取 bundle 时不做选择检查，指向主目录之外的 bundle 链接（start 拒绝选择它）也被算作读取该 profile 的 bundle。改为与选择一样先 `check_inside`，这样的 bundle 不再计入。
+
+**profile 候选的交接缺口（记录，本轮不实现）。**
+- 已有：
+  - 各部分的 schema 用 `profile(layer)` 标记声明哪些部分可以由 profile 填写，以及它的层（`composing.layers()`、`profile_sections()`，共 12 个部分）；
+  - `GET /api/configs` 列出主目录中所有 profile 的名称和修订；
+  - 表单给出每个部分现在写在哪个文件（`sections`，附层）、每个文件的修订和实际读取它的全部 bundle（`files`），以及每个部分的 JSON Schema（`schemas`）。
+- 缺少的契约：哪些 profile 可以填入某个部分，以及每个候选的适用信息（它选择的实现、需要安装的包、哪些 bundle 在用）。设计说明第 18 节要求 Host 提供这些，App 只显示，且不得从目录名拼出选项。
+- 不能只靠校验判断：12 个可由 profile 填写的部分全部接受空 profile（`{}` 按默认值校验通过），所以“能按该部分的 schema 校验通过”会把同一个 profile 列为所有部分的候选。§19.1 中提到的这个判定方式因此不够，需要另外的声明。
+- 后续补齐位置：
+  - 声明由各模块给出，Host 不维护 profile 文件名清单，例如在部分的 schema 标记中声明它的 profile 须满足的约束；具体声明方式待定。
+  - Host 据声明在 `host/configs` 中计算通用候选，由 Setup 的管理 API 答复。
+  - App 只显示结果。
+  - 设计文件的相应画框由设计 agent 修订。
+- 这项契约须在单元 B、C 接入前补齐。当前表单只按原样读取每个部分的来源，不能写成已完整支持 profile 切换；Roadmap CFG-01 和 Host 指南已按此改写。
+
+**本轮发现、只报告未修复。**
+- 表单和 Setup CLI 的 `needs` 都只列出各部分声明的凭据（`configuration_needs`）和会话后端的凭据；MCP 服务器头部插值读取的凭据（如 `GITHUB_PAT`）不在其中，表单无法提示需要它、它从哪里读取。
+- MCP 的 `servers` 是不分类型的映射，表单的 `values` 中它的每个字符串（包括 `url`）都显示为 `[hidden]`，目前无法回填 MCP 服务器。
+- bundle 本身经链接共用（`bundles/b.yaml` 指向 `a.yaml`）时，表单中 bundle 文件的引用者只列出所选的 bundle；本轮只处理了 profile。
+- 所选部分的包没有安装时（例如手工加上 MCP 服务器，而 setup 当时因为没有服务器而没装 MCP），表单子进程的严格加载报 `MissingCapabilities`；它不算配置本身的问题，服务因此返回 500 `internal`，表单读不到这个 bundle。在 03e84ddb 上同样如此。
+- `GET /api/configs`（`files.list_configs`）逐个 `read_bytes()` 计算修订，没有处理读取错误：主目录中只要有一个 bundle 不可读，整个列表就返回 500。它还会把指向主目录之外的 bundle 链接列为 bundle，而 start 拒绝选择它。两处都是既有问题，代码本轮没有改动。
+- 表单之外的 `describe` 请求（Setup CLI、upgrade 读取已有 bundle）仍直接构造 `ConfigSource`；它们的调用方是否都先按 start 的方式选择，本轮没有核对。
+
+**测试**（离线；新增 7 个测试函数，共 13 项）。
+- `tests/management/setup/test_forms.py`（真实子进程）：
+  - 凭据只在 .env 文件中、只在已存凭据中、在 Host 环境中为空值而 .env 中有值，三种情况表单都能加载；答复中没有任何凭据值；读取前后所有文件逐字节不变。
+  - 无法读取的 bundle 返回 `unreadable`，不再是 `not_found`。
+  - 指向主目录之外的 bundle 链接返回 `invalid_name`；指向主目录内另一个 bundle 的链接照常读取，按选择时的名称显示。
+- `tests/setup/test_describe.py`：
+  - Host 会话后端的设置按其 schema 显示实际值，`settings` 中有它的实现和 JSON Schema，环境中的 LiveKit 凭据不出现在答复中；
+  - 子进程自身的选择同样拒绝指向主目录之外的 bundle，不读取链接指向的文件；
+  - 普通共用、经目录链接共用、互不共用三种情况，各自的表单列出实际读取该文件的 bundle；另有一个指向主目录之外的 bundle 链接读取 alpha 的 voice profile，三种情况下都不被列出。
+- `tests/configs/loading/test_origins.py`：beta 经目录链接引用 alpha 的 voice profile，profile 中的设置出错、profile 文件本身无法解析，两种情况下 `config check alpha` 和 `config check beta` 都列出 alpha 和 beta。
+- 修复前（生产代码取 03e84ddb，本轮修改和删除的生产文件按 03e84ddb 放回，测试为本轮最终版本）：12 项失败，原因都是对应的问题（422、`not_found`、越界链接未被拒绝、`[hidden]`、少列 beta、多列主目录之外的 bundle 链接）；1 项保持类用例通过（主目录内指向另一个 bundle 的链接）。
+- 变异：14 项全部被拦下，逐项检查了失败原因：
+  - 加载不传凭据读取的结果；
+  - 不读 .env；
+  - 环境读取忽略给定的主目录；
+  - 子进程的选择不经检查；
+  - 选择去掉 `check_inside`；
+  - 服务不先分类；
+  - 不可读报成不存在；
+  - 表单不含 Host 的设置；
+  - Host 设置的类型判断反转；
+  - 引用者按逻辑名称汇总；
+  - 引用者计入主目录之外的 bundle 链接；
+  - `locate` 按逻辑路径查找；
+  - `locate_file` 按逻辑路径查找；
+  - 表单的文件按逻辑路径查找。
+- 第一次变异有 2 项未被拦下：最初的用例同时存了凭据，`load_credentials` 已经按已存凭据的名称从 .env 填入，加载时传不传 `settings`、读不读 .env 都看不出差别。于是把用例拆成三种互不重叠的情况，并给子进程的环境加上 `HOME`，使“忽略给定主目录”的变异读到的是测试自己的空目录，而不是这台机器用户真实的应用主目录。
+
+**其他验证（本地，都在 §19.4 的移动之后）。**
+- Host 的全部测试（`avatar-host/tests`）：移动之后 1357 项通过（13 分 06 秒）；`referencing()` 的修复之后再跑一次，1357 项通过（13 分 09 秒）。`git status --porcelain --ignored` 前后比较：第一次只差测试期间我编辑的 App `generated.ts` 和本日志，第二次完全相同；checkout 中没有 `__pycache__`。
+- 静态检查：ruff check、ruff format（1012 个文件）、`uv lock --check`、check_workspace、`version.py check`、协议导出检查（cfb2185c5b126d7a）、`git diff --check` 都通过；check_docs：108 个文档，0 个问题。
+- App：`pnpm protocol` 重新生成 `generated.ts`（协议修订和 `setup.form` 的 `unreadable`），`--check`、typecheck、lint 通过；重新录制前 `pnpm test` 有 2 项因录制的答复带着旧协议修订而失败；`ALPHAAVATAR_RECORD_FIXTURES=1 pnpm test:integration` 重新录制 13 个文件（变化只有每次录制都不同的值和协议修订），87 项通过、1 项失败（§19.1 已报告的那一项）；之后 `pnpm test` 1514 项通过。
+- 文档站从克隆构建：站点测试 76 项通过，858 个地址；Host 指南、Roadmap、编码规范和 Host 架构页的新内容在中英页面中都已生成；alphaavatar-docs 的受跟踪文件没有改动；克隆已删除。
+
+**真实安装包验证**（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据）。
+- 场景：用新安装程序安装，`config init reference`；setup 之前写入一个 MCP 服务器，头部读取只在 Host 工作目录 .env 中的 `GITHUB_PAT`，会话后端改为直接连接房间 `studio-7`、设备 `kitchen-display`；关掉人脸识别后 `alphaavatar setup reference`。之后另加：bundle `stored`，它的 MCP 服务器读取 `CODE_PAT`；bundle `second`，经指向 reference 目录的链接 `profiles/linked` 读取 voice profile；不可读的 `locked`；指向主目录之外文件的 `escape`；指向 `reference.yaml` 的 `alias`。然后 `host start`，经本机 socket 请求，最后 `host stop`。
+- 第一次（`ur1`）把 MCP 服务器加在 setup 之后，setup 没有安装 MCP，表单返回 500（`MissingCapabilities`，见“只报告”）；调整顺序后第二次（`ur2`）结果都符合预期，只有 voice profile 的引用者里多了 `escape`，于是修复 `referencing()`（见“修复”），由最终工作区重新构建后再跑一次（`ur3`）。
+- 最终安装包 `0.6.9-03e84ddbebab-dirty.20261226083518` 的结果：
+  - `reference`：200；会话后端设置读回 `direct`、`studio-7`、`kitchen-display`，`settings` 中有它的实现和 JSON Schema；`GITHUB_PAT` 既不在 Host 的环境中，也没有存储，只在 .env 中；voice profile 的引用者为 `alias`、`reference`、`second`；`locked` 列为读不了；各文件修订与 `GET /api/configs` 一致（13 个文件）。
+  - `stored`：存入 `CODE_PAT` 之前 422 `config_refused`，定位到 `tools.mcp.servers.docs.headers.Authorization`；经 `PATCH /api/credentials` 存入之后 200。
+  - `second` 200（经目录链接）；`alias` 200；`locked` 500 `unreadable`；`escape` 400 `invalid_name`；`absent` 404 `not_found`。
+  - 任何答复和 Host 日志中都没有凭据值；主目录中的配置文件前后逐字节相同，变化的只有凭据存储写入的设置和 Host 第一次启动写下的身份与操作记录。
+- 每次构建前后 checkout 不变（导出留下的 `avatar-app/dist/` 已删除）；三个沙箱和两个安装包用完即删。
+
+**平台验证。** 本轮改的是 Host、文档、工作流的路径过滤和 App 生成的协议类型；平台 CI 待推送后按新提交的 SHA 核对，与 03e84ddb 的结果分开记录；本机无法执行 macOS/iOS 验证。
+
+**证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-26-setup-unit-a-review/`（README 逐项说明）。
+
+**下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B。用户推送后，按那个提交的 SHA 核对 CI，与 03e84ddb 的结果分开记录。
+
+### 19.4 `ApplicationConfig` 与 `HostConfig` 的位置（与 §19.3 一起完成）
+
+**来由。** 用户指出 `configs/schemas/application.py` 和 `service/application/host_config.py` 的位置不符合已定的规则（`docs/coding-conventions.md`“数据类型、枚举和配置”：配置不属于 schema，配置对象留在其所有者处，被其他配置组合的以 `<主题>_config.py` 命名）。
+- `ApplicationConfig` 在 4f25a882 是 `configs/application_config.py`。§19.2 调整目录时，我把它当作数据类型移进了 `configs/schemas/`，而规则正是拿它作反例：这是 §19.2 的错误。
+- `HostConfig` 是 bundle 的整个 `host` 部分：由 `ApplicationConfig` 组合，由 `host/configs` 的加载器读取，又组合了 sessions、processes、execution、log、tools/doctor 各自的配置。放在 `service/application/` 中像是 application 服务私有的配置，而这个目录只读取其中的 health。规范原来的说法“Host 应用旁的 `host_config.py`”也含糊。
+
+**调整**（用户确认后，与 §19.3 一起完成；用文件系统移动，不留旧路径别名）。
+- `configs/schemas/application.py` → `configs/application_config.py`，并从 `configs/schemas/__init__` 去掉；`alphaavatar.host.configs` 照旧导出 `ApplicationConfig`。
+- `service/application/host_config.py` → `configs/host_config.py`（`HostConfig`），与 `agents/configs/avatar_config.py` 对应。
+- `HealthConfig` 拆出为 `service/application/health_config.py`，放在唯一读取它的 `health.py` 旁边，与 `session_config.py`、`process_config.py`、`execution_config.py` 的放法一致。
+- 导入全部改为新路径：生产代码 16 个模块，测试 2 个；ruff 重新排序导入。
+- iOS App 和 macOS bundle 工作流的路径过滤列的是运行中的 Host 加载的模块：其中的 `service/application/host_config.py` 改为 `health_config.py`，`configs/host_config.py` 已包含在 `configs/**` 中。`test_the_host_modules_a_running_host_loads_start_both_apple_bundle_checks` 核对通过。
+- 文档：规范中英文第 48 行改为：`host_config.py`、`application_config.py` 在 `alphaavatar.host.configs`，只由 Host 某个部分读取的配置（如 `health_config.py`、`session_config.py`）留在该部分的目录中；Host README 中英文的结构树加上这两个文件。§19.2 的记录不改写，以本节为准。
+
+**验证。** 只搬移代码、不改行为，没有另做变异检查。移动之前开始的一次 Host 全量测试在 31% 时停止（移动文件会让它的子进程测试失败）；全量测试、静态检查、App、文档站和真实安装包都在移动之后进行（§19.3）。

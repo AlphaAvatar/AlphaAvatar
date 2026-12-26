@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from alphaavatar.agents.runtime import AvatarRuntime, StateRuntime
     from alphaavatar.agents.workspace import SessionPath, WorkspacePaths
     from alphaavatar.core.session import SessionRuntime
-    from alphaavatar.host.configs.schemas import ApplicationConfig
+    from alphaavatar.host.configs.application_config import ApplicationConfig
     from alphaavatar.host.service.execution.stop import ExecutionStop
     from alphaavatar.host.service.sessions.attachment import SessionAttachment
     from alphaavatar.host.service.sessions.schemas import SessionContext, SessionEnd, SessionRequest

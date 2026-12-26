@@ -137,8 +137,9 @@ def section_settings(
     as that implementation's own schema makes them of what is given, where its package is
     installed."""
     from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.host.service.application.host_config import HostConfig
     from alphaavatar.host.service.sessions.factory import session_settings
+
+    from .host_config import HostConfig
 
     model = (
         HostConfig if section == "host" else _model(AvatarConfig.model_fields[section].annotation)
@@ -269,7 +270,8 @@ def render_bundle(
     """Bundle and profile texts by path under ``configs``, validated before any file exists:
     the settings ``bundle_settings`` gives."""
     from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.host.service.application.host_config import HostConfig
+
+    from .host_config import HostConfig
 
     check_bundle_name(name)
     sections = bundle_settings(avatar_id, given)

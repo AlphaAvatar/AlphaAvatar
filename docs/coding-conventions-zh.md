@@ -45,7 +45,7 @@ class PerceptionRuntime:
 - 枚举（`Enum`、`StrEnum`、`IntEnum`）以同样方式放在包的 `enums/` 子包中。固定的一组状态或种类用枚举表示，而不是字符串的 `Literal`。
 - 每个子包的 `__init__.py` 用 `__all__` 重新导出其中的名称，其他模块从子包导入：`from .schemas import Report`、`from ..enums import CheckStatus`。
 - 有行为的类和异常留在拥有它们的模块中。
-- 配置不属于 schema：配置模型，以及由它们构建的配置对象（如 `ApplicationConfig`），留在其所有者处。只服务于本目录的配置（例如某个 processor 的配置）就是该目录的 `config.py`；被其他配置组合、或需要与其他配置区分的，以所配置的内容命名为 `<主题>_config.py`，例如 `alphaavatar.agents.configs` 中的 `avatar_config.py`、`runtime_config.py`，以及 Host 应用旁的 `host_config.py`。
+- 配置不属于 schema：配置模型，以及由它们构建的配置对象（如 `ApplicationConfig`），留在其所有者处。只服务于本目录的配置（例如某个 processor 的配置）就是该目录的 `config.py`；被其他配置组合、或需要与其他配置区分的，以所配置的内容命名为 `<主题>_config.py`，例如 `alphaavatar.agents.configs` 中的 `avatar_config.py`、`runtime_config.py`，`alphaavatar.host.configs` 中的 `host_config.py`、`application_config.py`；只由 Host 某个部分读取的配置（如 `health_config.py`、`session_config.py`）留在该部分的目录中。
 - 以 `config.py` 或 `<主题>_config.py` 命名的模块定义配置，除此之外只放处理这些配置的逻辑，例如读取或规范化其中的值。其他处理操作不放在这里：包含这类操作、或不定义任何配置的模块，按它做的事情命名，例如 `utils/vdb/backend.py`（向量库的后端、所需的包、嵌入来源和目录），而不是 `utils/vdb/config.py`。
 
 `alphaavatar.core.session` 和 `alphaavatar.host.tools.doctor` 就是这样组织的。

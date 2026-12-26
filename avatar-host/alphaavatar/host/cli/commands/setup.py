@@ -585,9 +585,9 @@ def _setup(args: argparse.Namespace) -> int:
     )
     from alphaavatar.host.configs.diagnosis.problems import path
     from alphaavatar.host.configs.files.names import check_bundle_name
+    from alphaavatar.host.configs.host_config import HostConfig
     from alphaavatar.host.configs.settings import read_settings, set_default_bundle
     from alphaavatar.host.configs.template import create_bundle
-    from alphaavatar.host.service.application.host_config import HostConfig
     from alphaavatar.host.tools.setup import choices
     from alphaavatar.host.tools.setup.environment import (
         Installation,

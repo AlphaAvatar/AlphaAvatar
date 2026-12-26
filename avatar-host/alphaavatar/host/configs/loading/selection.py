@@ -54,19 +54,12 @@ def is_file_argument(target: str) -> bool:
     )
 
 
-def select_configuration(
-    target: str | None, overrides: Sequence[str] = (), settings: Settings | None = None
+def select_bundle(
+    paths: ApplicationPaths, target: str | None, settings: Settings | None = None
 ) -> ConfigSource:
-    """A path-like argument is a file, any other is a bundle name, none is the default bundle.
-
-    The spelling alone decides: a missing bundle never falls back to a file, nor the reverse.
-    ``settings`` is the read the credentials were loaded from: the default comes from the
-    same one, whatever a setup commits meanwhile.
-    """
-    if target is not None and is_file_argument(target):
-        return ConfigSource(Path(target).expanduser().absolute())
-
-    paths = application_paths(overrides)
+    """The bundle ``target`` names in the home ``paths``, or its default bundle with none, taken
+    from ``settings``, the read the credentials were loaded from, else from the settings as they
+    are now. Refused when it is not there, or its real file is outside the home's bundles."""
     default = target is None
     if default:
         values = read_settings(paths) if settings is None else settings.checked()
@@ -84,3 +77,18 @@ def select_configuration(
 
     check_inside(paths, path, paths.configs.bundles_dir, label)
     return ConfigSource(path, target, default=default, home=paths.root)
+
+
+def select_configuration(
+    target: str | None, overrides: Sequence[str] = (), settings: Settings | None = None
+) -> ConfigSource:
+    """A path-like argument is a file, any other is a bundle name, none is the default bundle,
+    each bundle in the home the overrides choose (``select_bundle``).
+
+    The spelling alone decides: a missing bundle never falls back to a file, nor the reverse.
+    ``settings`` is the read the credentials were loaded from: the default comes from the
+    same one, whatever a setup commits meanwhile.
+    """
+    if target is not None and is_file_argument(target):
+        return ConfigSource(Path(target).expanduser().absolute())
+    return select_bundle(application_paths(overrides), target, settings)

@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from alphaavatar.agents.runtime.plugin import CredentialNeed
-    from alphaavatar.host.configs.schemas import ApplicationConfig
+    from alphaavatar.host.configs.application_config import ApplicationConfig
     from alphaavatar.host.service.execution.execution import HostExecution
     from alphaavatar.host.service.execution.manager import ExecutionManager
 
