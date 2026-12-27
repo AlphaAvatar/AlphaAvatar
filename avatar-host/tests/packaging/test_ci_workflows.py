@@ -329,6 +329,193 @@ def test_a_change_runs_the_tests_of_each_package_it_reaches_and_no_others(
     assert checked is app
 
 
+# Git with no configuration of this machine's, committing as nobody in particular.
+GIT = {
+    "GIT_AUTHOR_NAME": "check",
+    "GIT_AUTHOR_EMAIL": "check@example.invalid",
+    "GIT_COMMITTER_NAME": "check",
+    "GIT_COMMITTER_EMAIL": "check@example.invalid",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_SYSTEM": os.devnull,
+}
+
+
+def _git(root: Path, *arguments: str) -> str:
+    done = subprocess.run(
+        ["git", *arguments],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+        env=os.environ | GIT,
+    )
+    return done.stdout.strip()
+
+
+def _commit(root: Path, changes: dict[str, str], message: str) -> str:
+    for path, text in changes.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", message)
+    return _git(root, "rev-parse", "HEAD")
+
+
+@pytest.fixture(scope="module")
+def changes(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, str]]:
+    """A repository of a workspace as this one is made, holding this selection script as a
+    checkout does. On main: A, the workspace; B, a plugin's and the App's files; R, B's plugin
+    file moved into the Host. On A: L, the records alone; C beside B, the Host's file; Q, a
+    plugin's file of a name git quotes. M: B merged into L, as GitHub merges a pull request."""
+    root = tmp_path_factory.mktemp("history")
+    _workspace(root)
+    (root / "scripts/quality").mkdir(parents=True)
+    (root / "scripts/quality/test_scope.py").write_bytes(
+        (ROOT / "scripts/quality/test_scope.py").read_bytes()
+    )
+    _git(root, "init", "-q", "-b", "main")
+    a = _commit(root, {}, "A")
+    b = _commit(root, {"plugins/a/x.py": "changed\n", "avatar-app/src/x.ts": "changed\n"}, "B")
+    (root / "plugins/a/x.py").unlink()
+    r = _commit(root, {"host/alphaavatar/host/x.py": "changed\n"}, "R")
+    _git(root, "checkout", "-q", "-b", "quoted", a)
+    q = _commit(root, {"plugins/a/说明 x.py": "changed\n"}, "Q")
+    _git(root, "checkout", "-q", "-b", "rewrite", a)
+    c = _commit(root, {"host/alphaavatar/host/x.py": "changed\n"}, "C")
+    _git(root, "checkout", "-q", "-b", "records", a)
+    records = {"docs/agent-logs/x.md": "a record\n", "docs/ROADMAP/README.md": "a plan\n"}
+    tip = _commit(root, records, "L")
+    _git(root, "merge", "-q", "--no-ff", "-m", "M", b)
+    merge = _git(root, "rev-parse", "HEAD")
+    return root, {"A": a, "B": b, "R": r, "Q": q, "C": c, "L": tip, "M": merge}
+
+
+def _runs(condition: str, outputs: dict[str, str]) -> bool:
+    """A job's ``if:`` over the scope job's outputs, as GitHub evaluates the comparison it is."""
+    found = re.fullmatch(r"needs\.scope\.outputs\.(\w+) (==|!=) '([^']*)'", condition.strip())
+    assert found, condition
+    key, compared, literal = found.groups()
+    return (outputs[key] == literal) is (compared == "==")
+
+
+def _scope_step(root: Path, tmp_path: Path, event: str, payload: dict, head: str):
+    """The scope job's step run as GitHub runs it: its shell (``bash`` is with pipefail), its
+    event's name and payload, its outputs' and summary's files; ``python3`` this Python."""
+    step = next(s for s in _workflow("quality")["jobs"]["scope"]["steps"] if s.get("id") == "scope")
+    shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail"]
+    if step.get("shell") != "bash":  # None given runs with -e alone.
+        shell = ["bash", "-e"]
+    tools = tmp_path / "tools"
+    tools.mkdir(exist_ok=True)
+    (tools / "python3").symlink_to(sys.executable)
+    (tmp_path / "event.json").write_text(json.dumps(payload))
+    environ = os.environ | {
+        "PATH": f"{tools}:{os.environ['PATH']}",
+        "GITHUB_EVENT_NAME": event,
+        "GITHUB_EVENT_PATH": str(tmp_path / "event.json"),
+        "GITHUB_SHA": head,
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+    }
+    command = [*shell, "-c", step["run"]]
+    return subprocess.run(command, cwd=root, env=environ, capture_output=True, text=True)
+
+
+def _test_step(root: Path, tmp_path: Path, tests: str) -> list[str]:
+    """The test directories Quality's test step gives pytest for the scope's ``tests``: its own
+    script run as GitHub runs it, ``uv`` a stand-in writing down what it was given."""
+    install = _workflow("quality")["jobs"]["install"]
+    step = next(s for s in install["steps"] if s.get("name") == "Run deterministic offline tests")
+    assert step["env"]["TESTS"] == "${{ needs.scope.outputs.tests }}"
+    tools, given = tmp_path / "tools", tmp_path / "given.txt"
+    tools.mkdir(exist_ok=True)
+    (tools / "uv").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {given}\n')
+    (tools / "uv").chmod(0o755)
+    environ = {
+        "PATH": f"{tools}:{os.environ['PATH']}",
+        "TESTS": tests,
+        "RUNNER_TEMP": str(tmp_path),
+    }
+    done = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=root, env=environ, check=False)
+    assert done.returncode == 0
+    return [word for word in given.read_text().split() if word.endswith("/tests")]
+
+
+def _resolved(payload: object, commits: dict[str, str]) -> object:
+    """A payload whose commits are given by name, given by their hashes."""
+    if isinstance(payload, dict):
+        return {key: _resolved(value, commits) for key, value in payload.items()}
+    return commits.get(payload, payload) if isinstance(payload, str) else payload
+
+
+def _push(before: str, ref: str = "refs/heads/main") -> tuple[str, dict]:
+    return "push", {"ref": ref, "before": before}
+
+
+def _pull_request(base: str) -> tuple[str, dict]:
+    return "pull_request", {"pull_request": {"base": {"sha": base}}}
+
+
+PLUGIN_A = ["agents", "host", "plugins/a", "plugins/b"]
+# The run's event and payload (commits by name above), its head, the tests chosen (None: every
+# one) and the App's checks.
+HISTORIES = {
+    "a push": (_push("A"), "B", PLUGIN_A, True),
+    "a pull request, its merge over its base": (_pull_request("L"), "M", PLUGIN_A, True),
+    "the records alone": (_push("A"), "L", [], False),
+    "a file moved out of a package": (_push("B"), "R", PLUGIN_A, False),
+    "a name git quotes": (_push("A"), "Q", PLUGIN_A, False),
+    "rolled back to an ancestor": (_push("B"), "A", None, True),
+    "rewritten beside what was pushed": (_push("B"), "C", None, True),
+    "a pull request whose base is not under its merge": (_pull_request("C"), "M", None, True),
+    "a base the checkout does not hold": (_push("1" * 40), "B", None, True),
+    "a new branch": (_push("0" * 40), "B", None, True),
+    "a tag pushed, as a release is": (_push("A", "refs/tags/v1"), "B", None, True),
+    "a run by hand": (("workflow_dispatch", {}), "B", None, True),
+}
+
+
+@pytest.mark.parametrize("case", list(HISTORIES))
+def test_what_a_push_or_a_pull_request_brought_decides_the_jobs_and_what_is_unknown_runs_all(
+    changes: tuple[Path, dict[str, str]], tmp_path: Path, case: str
+) -> None:
+    """A branch push is compared with its tip before it, a pull request's merge with its base,
+    where that is an ancestor of the head: what was brought, a move's both sides. History rolled
+    back or rewritten, a base not held or none, a tag or a run of no push, runs every test and
+    the App's checks, never nothing. What the scope step writes for GitHub decides the jobs, as
+    the workflow's conditions read it, and the test step runs what was chosen."""
+    root, commits = changes
+    (event, payload), head, tests, app = HISTORIES[case]
+    run = _scope_step(root, tmp_path, event, _resolved(payload, commits), commits[head])
+    assert run.returncode == 0, run.stderr
+    written = dict(line.split("=", 1) for line in (tmp_path / "output").read_text().splitlines())
+    chosen = None if tests is None else [f"{path}/tests" for path in tests]
+    expected = "every" if chosen is None else " ".join(chosen) or "none"
+    assert written == {"tests": expected, "app": "true" if app else "false"}, run.stdout
+    assert run.stdout in (tmp_path / "summary").read_text()
+
+    jobs = _workflow("quality")["jobs"]
+    assert _runs(jobs["app"]["if"], written) is app
+    assert _runs(jobs["install"]["if"], written) is (chosen != [])
+    if chosen != []:
+        assert _test_step(root, tmp_path, written["tests"]) == (chosen or [])
+
+
+def test_the_scope_step_fails_when_its_script_does(
+    changes: tuple[Path, dict[str, str]], tmp_path: Path
+) -> None:
+    """A selection that cannot be made fails its step, never leaving the jobs it decides to read
+    outputs it did not write."""
+    root, commits = changes
+    broken = tmp_path / "repo"
+    _git(root, "worktree", "add", "-q", "--detach", str(broken), commits["B"])
+    (broken / "scripts/quality/test_scope.py").write_text("raise SystemExit(1)\n")
+    event, payload = _push(commits["A"])
+    run = _scope_step(broken, tmp_path, event, payload, commits["B"])
+    assert run.returncode != 0
+    assert not (tmp_path / "output").exists()
+
+
 def test_a_run_cut_short_shows_how_far_it_got_and_the_test_it_was_in(tmp_path: Path) -> None:
     spec = spec_from_file_location("test_progress", ROOT / "scripts/quality/test_progress.py")
     progress = module_from_spec(spec)

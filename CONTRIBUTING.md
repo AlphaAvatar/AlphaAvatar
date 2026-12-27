@@ -327,11 +327,15 @@ its `pyproject.toml` declares (optional dependencies too), a package its tests i
 package whose code loads entry points (Agents, the Host), a plugin. A file outside the packages
 runs the Host's tests, which read the workflows, packaging, scripts, examples and documented
 commands, except the agents' records, the Roadmap and the release notes, which no test reads;
-the App's files and the Host's contract run the App's job. What every test reads (the
-workspace's `pyproject.toml`, `uv.lock`, `.python-version`, `conftest.py`, `tests/`,
-`scripts/quality/`, the Quality workflow), a run of no push and a base the checkout does not
-hold run everything. The scope job's summary says what ran; a job it skipped did not run for
-that commit, and its packages' last run is that of the commit that last reached them.
+the App's files and the Host's contract run the App's job. What changed is what the run's head
+brought: a branch push is compared with the branch's tip before it, a pull request's merge with
+its base, and only where that tip or base is an ancestor of the head. Everything runs when that
+cannot be told: a new branch, a push that rolled history back or rewrote it, a base the checkout
+does not hold, a tag pushed (a release) or a run of no push; so does a change of what every test
+reads (the workspace's `pyproject.toml`, `uv.lock`, `.python-version`, `conftest.py`, `tests/`,
+`scripts/quality/`, the Quality workflow). The scope job's summary gives the base and what ran;
+a job it skipped did not run for that commit, and its packages' last run is that of the commit
+that last reached them.
 
 A check that waits for a runner it is never given, or is cancelled, has not run: it is no pass.
 

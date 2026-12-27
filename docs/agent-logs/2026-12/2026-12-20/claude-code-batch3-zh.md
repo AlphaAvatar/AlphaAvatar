@@ -3574,3 +3574,63 @@ P2-2：候选版本扫描越过路径边界。
 证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-explicit-file-identity/`（README 逐项说明）。
 
 下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B、C，不做桌面或真机核验。用户推送后，按那个提交的 SHA 核对 CI，与 6e91f512 的结果分开记录；profile 候选单元在这组修复复审通过、对应提交的 CI 通过后收尾。
+
+**247e158f 复审：scope 的比较规则、中文页面中的动态英文（2026-12-27）。** 用户推送上文为 247e158f。复审确认一项 P2：`scripts/quality/test_scope.py` 的 `changed_paths()` 不论两端的历史关系，一律用 `git diff base...head` 比较，推送回退到祖先提交时会跳过全部测试。另有一项 P3：App 中文页面的检查跳过消息函数，动态生成的英文检查不到。本轮的测试精简和性能优化保留；上一轮的显式文件身份和 profile 新布局维持原方案。
+
+**247e158f 的 CI**（按它自己的 SHA；证据 `ci/`）。
+- Docs site（52110053721）、Linux package（52110053248）、iOS App（52110053199，模拟器 12:46–13:24）：第 1 次即通过。
+- Quality（52110053209）：第 1 次即通过。scope 写明 `Changed: 104 paths / Tests: every / App: yes`（工作流和 `scripts/quality/` 本身有改动）；离线测试 1995 项通过，用时 25 分 05 秒，在新的 45 分钟上限之内；App 的测试 1482 项通过。
+- macOS bundle（52110053317）：
+  - 第 1 次没有分配到 runner（runner 名为空，0 个步骤，15 分钟后取消），属于未执行。
+  - 第 2 次在 runner 上执行。运行真实 Host 的那一步在 10 分钟时超时：13:15:59 打印 `Build complete!` 之后，直到 13:25:36 都没有输出。进度文件记录的最后一步是 “The Host started again: the same Host, read through the same link”，之后没有 tear down，即卡在最后一个测试的停止、读取、再启动、读取之间。这一步平时只要 39–63 秒（0f917b3d 至 6e91f512）。
+  - 排查：247e158f 没有改 Host 的启动和停止路径，也没有改 `packaging/macos`（生产代码的改动只有配置加载、profile 布局、Setup 表单和契约）。在 Linux 上用开发环境重放这个测试中 Host 的一侧（启动、`host stop`、再启动），连续 5 轮：每轮约 1 秒启动，0.6 秒停下，启动进程以 0 退出，没有复现（`macos/`）。同一步在 a0e00fe5 第 1 次也卡在同一个测试的停止前后（§19.5）。结论：这是 247e158f 之前就有的偶发卡住，原因不明。§19.5 写过再出现时要在收尾时拿到进程状态，但工作流至今没有这样做；这需要修改 macOS 作业，超出本轮范围，只报告，没有改。
+  - 第 3 次通过：真实 Host 测试 41 秒；打开、退出、再打开 17 秒。
+  - 247e158f 的 CI 最终全部通过，其中 macOS bundle 是第 3 次。
+
+**问题与复现**（修复前即 247e158f；证据 `prefix/`）。
+1. scope 的比较。三点比较的是 head 与两者的共同祖先：回退到祖先提交时共同祖先就是 head，结果为空；改写历史时只得到新提交自己的改动，被撤掉的旧提交涉及的包不会运行测试。复现：在真实仓库的克隆中，B 在 247e158f（A）上改一个 Python 文件和一个 App 文件；以 B 为基准、A 为 head，输出 `Changed: 0 paths / Tests: none / App: no`，与复审结果一致。此外：
+   - 基准由工作流中的 GitHub 表达式选择，推送和 PR 的区别没有测试能检查。
+   - 这一步通过 `| tee` 输出，没有 pipefail。脚本失败时这一步照样成功，outputs 却为空，结果是 App 作业被跳过，离线测试运行全部。
+   - 编写回归时又发现同一函数中的两个问题：`git diff --name-only` 默认跟踪重命名，文件移出某个包时只列出新路径，原来的包不运行测试；不加 `-z` 时，git 会给非 ASCII 路径加引号，路径以引号开头，匹配不到任何包，只运行 Host 的测试。
+2. 中文页面的检查。英文目录中有 452 个消息函数，检查全部跳过。例如 Preferences 的 `languageDetail.failed()`（“Display changed · Not saved”）和 `note.unknown(names)`（“We can’t confirm whether Language was saved. …”），用真实文案测试时结果都为 `[]`。按猜测的参数调用函数也不可靠：接收名称列表的 6 个函数收到字符串时会抛出异常；另有分支由字面选择（`"start" | "stop"`）、日期对象或数量决定。
+
+**修复。**
+- scope（`scripts/quality/test_scope.py`、Quality 工作流）：
+  - `base_of(event, payload)`：分支推送（`ref` 在 `refs/heads/` 下）取推送前的末端 `before`；pull request 取 `pull_request.base.sha`，它的 head 是 GitHub 生成的合并提交；其他运行没有基准，运行全部，包括推送的标签（发布经 `workflow_call` 运行 Quality）、手动运行和其他工作流的调用。
+  - `changed_paths`：只有基准是 head 的祖先时（`git merge-base --is-ancestor`，checkout 中没有该基准时同样失败）才比较，用 `git diff --name-only --no-renames -z base head`，即 head 带来的改动；否则返回 None，运行全部。
+  - 脚本参数改为事件名、事件 payload 文件和 head，输出中多一行 `Base:`。工作流这一步改用 `shell: bash`（带 pipefail），调用为 `"$GITHUB_EVENT_NAME" "$GITHUB_EVENT_PATH" "$GITHUB_SHA"`，去掉 `BASE` 表达式。
+  - CONTRIBUTING（中英）写明比较规则以及运行全部的情形。
+- 中文检查（`avatar-app/tests/support/no-english.ts`）：
+  - 新增 `written(source)`，读取消息函数自己的源码：它的字符串，以及模板中占位符之间的部分，包括所有分支和占位符内的字符串。Jest 转换后的源码与原文一致；目录中的函数除 `listed` 的逗号和 “and” 之外，文字都写在函数自己的源码中。
+  - 字符串和函数中多于一个词的文字作为短语，整句匹配只用于字符串。中文消息写法相同的文字不算残留英文（如 Host ID、AlphaAvatar Host）。曾试过按整个中文目录排除，探测表明没有短语需要它，已去掉。
+  - 新测试 `tests/unit/no-english.test.tsx`，共 4 项：
+    - 静态英文：Preferences 的标题。
+    - 函数写出的英文：Preferences 的行说明（无参数函数）、保存失败说明（英文只在占位符内的字符串中），以及 Language 页的失败说明。最后这句不含任何静态短语，只有模板文字能检出它。
+    - 函数围绕参数写出的英文：Preferences 的未确认说明（参数是列表）和行说明。
+    - 中文：同样两种状态下的两个页面都为 `[]`；一个标签同时含两种语言写法相同的名称和个人自定的名称（“Studio Mac 上的 AlphaAvatar Host，” 加上中文目录的 `host.facts.identity.hostId`）。
+
+**测试与证据。**
+- scope 的回归（`test_ci_workflows.py`）建了一个真实的 Git 仓库，工作区与本仓库的结构相同，其中放着这个选择脚本。测试用 GitHub 的 shell、事件名和 payload、`GITHUB_OUTPUT` 和 `GITHUB_STEP_SUMMARY` 运行 scope 作业自己的命令，读出写入的 outputs，按工作流的 `if:` 判断 App 作业和离线测试作业是否运行，并运行离线测试那一步（`uv` 用替身记下收到的参数），核对交给 pytest 的目录。
+  - 12 种情况：
+    - 普通推送；PR 的合并提交对比其基准；只改日志和 Roadmap（不运行测试，App 否，离线测试作业跳过）；文件移出某个包；git 会加引号的文件名。
+    - 以下都运行全部测试和 App：回退到祖先；在已推送的提交旁改写；PR 的基准不在合并提交之下；checkout 中没有的基准；新分支；推送的标签；手动运行。
+  - 另 1 项：脚本失败时这一步失败，不写 outputs。
+- 修复前：
+  - scope：回归的第一种形式（247e158f 的接口，直接把 base 和 head 交给脚本）中，回退、改写和脚本失败 3 项失败，6 项通过。最终形式用事件驱动这一步，247e158f 的这一步接收不了。
+  - 克隆中的复现与复审一致。
+  - 中文检查：最终的 4 项中，两项动态英文失败，静态英文和中文页面两项通过。
+- 修复后：工作流测试 61 项通过；同一克隆中，回退时运行全部测试和 App，正常推送仍按包选择；App 的 lint、类型检查、`pnpm protocol --check`、测试 1486 项通过（新增 4 项）。
+- 变异：scope 11 项（不查祖先关系、回到三点比较、非祖先当作没有改动、祖先方向颠倒、跟踪重命名、按空白分割路径、标签当作分支推送、PR 不比较、去掉 pipefail，以及 App 和离线测试两个作业的条件），中文检查 8 项（跳过函数、丢掉模板文字、不按占位符分开、不读占位符内的字符串、不排除写法相同的文字（字符串、函数各一项）、忽略测试给的数据、单个词也当短语），全部被拦下。其中两项第一次没被拦下，都已补测试：丢掉模板文字时，行说明还能被静态短语 “Not confirmed” 匹配到，因此加入 Language 页的失败说明；函数中写法相同的名称没有任何中文页面显示过，因此标签改用中文目录的 `hostId`。
+- 静态检查：ruff check、ruff format（1015 个文件）、`git diff --check`、`uv lock --check`、check_workspace、check_docs（108 个文档，0 个问题）都通过。生产代码没有改动，本地没有运行整个工作区；本轮改了 `scripts/quality/` 和 Quality 工作流，下次推送 CI 会运行全部测试。
+- Linux 重放按安装包的方式用 `python -I` 运行 Host，`-I` 会忽略 `PYTHONDONTWRITEBYTECODE`，因此把字节码写进了源码树：60 个目录，时间都是重放进行时的 21:31:57；另有一个 19:52 的，也是本会话较早的运行写的，共 202 个 `.pyc`。已按列出的路径删除；之后再运行 docs 检查，没有写入字节码。checkout 中只有本轮的改动。
+
+**剩余限制。**
+- 测试判断作业的 `if:` 时，只认这两个作业所用的一种比较形式（`needs.scope.outputs.X ==/!= '…'`）；换成其他形式时测试的断言会失败，不会去求值。GitHub 自己怎样求值，只有 CI 能验证。
+- PR 的 `base.sha` 是事件发生时的基准；基准分支之后又有提交时，比较中也包含这些提交（只会多运行，不会少运行）。
+- 中文检查：组合文字中的单个英文词（如名称后的 “· Confirmed”）检查不到，能检出的只有多词短语和整句静态文字。函数在自身之外写出的英文（目前只有 `listed` 的逗号和 “and”）不读取。只有同一条中文消息写法相同时，名称才不算残留英文。
+- macOS 真实 Host 测试的偶发卡住：已出现两次（a0e00fe5 第 1 次、247e158f 第 2 次），原因不明，Linux 上没有复现。建议（未做，等用户决定）：这一步失败时，在清理之前打印进程树（Host、`host` 命令和 `swift test`）以及 `host locate` 的结果，必要时用 `sample` 取调用栈。
+- App 的页面集成测试那一项过时的期望（§19.1）仍未处理。
+
+证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-scope-ancestry/`（README 逐项说明）。
+
+下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B、C，不做桌面或真机核验。用户推送后，按那个提交的 SHA 核对 CI，与 247e158f 的结果分开记录。

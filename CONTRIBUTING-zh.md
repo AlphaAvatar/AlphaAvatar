@@ -240,8 +240,9 @@ Quality 的离线测试有 45 分钟，在整个作业的 60 分钟之内。
 
 Quality 只运行这次改动涉及的包的测试（它的 `scope` 作业，`scripts/quality/test_scope.py`）：包本身改了，或者它的代码按 `pyproject.toml` 声明（包括可选依赖）所依赖的包改了，或者它的测试导入的包改了；代码中会加载 entry point 的包（Agents、Host），任何插件改了都算。
 包之外的文件会运行 Host 的测试，因为 Host 的测试读取工作流、打包、脚本、examples 和文档中写明的命令；但 agent 工作记录、Roadmap 和发布说明没有任何测试读取，不运行测试。App 的文件和 Host 的契约会运行 App 的作业。
-所有测试都会读到的文件（工作区的 `pyproject.toml`、`uv.lock`、`.python-version`、`conftest.py`、`tests/`、`scripts/quality/` 和 Quality 工作流）有改动、不是由推送触发的运行，以及 checkout 中没有对比基准的情况，都运行全部测试。
-scope 作业的摘要写明运行了什么；被它跳过的作业对这个提交没有运行，相应包最后一次运行，是最近一次涉及它们的提交的那次。
+改动指这次运行的 head 带来的内容：分支推送与该分支推送前的末端比较，pull request 的合并提交与它的基准比较，而且只在该末端或基准是 head 的祖先时才比较。
+无法判断时运行全部测试：新分支、回退或改写了历史的推送、checkout 中没有的基准、推送的标签（发布）以及不是由推送触发的运行；所有测试都会读到的文件（工作区的 `pyproject.toml`、`uv.lock`、`.python-version`、`conftest.py`、`tests/`、`scripts/quality/` 和 Quality 工作流）有改动时也是如此。
+scope 作业的摘要写明对比基准和运行了什么；被它跳过的作业对这个提交没有运行，相应包最后一次运行，是最近一次涉及它们的提交的那次。
 
 等待 runner 却一直没有分配到，或者被取消的检查，并没有运行，不算通过。
 

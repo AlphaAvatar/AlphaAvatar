@@ -17,7 +17,8 @@ concurrency:
 jobs:
   # Which packages' tests, and whether the App's checks, what this change touched needs: a
   # package's tests run when it changed or something its code or tests use did
-  # (scripts/quality/test_scope.py); every test when that is not known.
+  # (scripts/quality/test_scope.py). A branch push is compared with its tip before it, a pull
+  # request's merge with its base, where that is an ancestor; any other run, every test.
   scope:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -30,9 +31,10 @@ jobs:
           fetch-depth: 0
       - name: What the change needs checked
         id: scope
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
-        run: python3 -I scripts/quality/test_scope.py "$BASE" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash # With pipefail: a selection that cannot be made fails here, read by no job
+        run: >-
+          python3 -I scripts/quality/test_scope.py "$GITHUB_EVENT_NAME" "$GITHUB_EVENT_PATH" "$GITHUB_SHA"
+          | tee -a "$GITHUB_STEP_SUMMARY"
 
   lint:
     runs-on: ubuntu-latest

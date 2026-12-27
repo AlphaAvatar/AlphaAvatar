@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import json
 import os
 import re
 import subprocess
@@ -177,19 +178,34 @@ def scope(root: Path, paths: list[str] | None) -> tuple[list[str] | None, bool]:
     return tests, any(_matches(path, APP) for path in paths)
 
 
+def base_of(event: str, payload: dict) -> str:
+    """What a run's head is compared with: a branch push's tip before it; a pull request's base,
+    its head being the merge GitHub made of it. None for any other run, so that every test runs:
+    a tag pushed (a release), a run by hand or from another workflow."""
+    if event == "push" and str(payload.get("ref", "")).startswith("refs/heads/"):
+        return payload.get("before") or ""
+    if event == "pull_request":
+        return (payload.get("pull_request") or {}).get("base", {}).get("sha") or ""
+    return ""
+
+
 def changed_paths(root: Path, base: str, head: str) -> list[str] | None:
-    """The paths changed from ``base`` to ``head``; None when ``base`` is not known here (a new
-    branch, a force push, a run of no push), so that every test runs."""
+    """What ``head`` brought over ``base``: the paths that differ between them, both sides of a
+    rename, where ``base`` is an ancestor of ``head``. None, so that every test runs, where that
+    cannot be told: no base (a new branch, a run of no push), one this checkout does not hold, or
+    one ``head`` does not descend from (a push that rolled history back or rewrote it)."""
     if not base or set(base) == {"0"}:
         return None
-    run = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...{head}"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return run.stdout.split() if run.returncode == 0 else None
+
+    def git(*arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *arguments], cwd=root, capture_output=True, text=True, check=False
+        )
+
+    if git("merge-base", "--is-ancestor", base, head).returncode != 0:  # Not one, or not held
+        return None
+    run = git("diff", "--name-only", "--no-renames", "-z", base, head)
+    return [path for path in run.stdout.split("\0") if path] if run.returncode == 0 else None
 
 
 def main() -> int:
@@ -197,11 +213,14 @@ def main() -> int:
         description="Which packages' tests, and whether the App's checks, what changed needs: "
         "written as GitHub outputs (tests: every, none or the directories; app: true or false)."
     )
-    parser.add_argument("base", help="The commit before the change; empty: unknown, every test")
-    parser.add_argument("head", help="The commit checked")
+    parser.add_argument("event", help="The run's event, as GitHub names it")
+    parser.add_argument("payload", help="The file GitHub writes the event's payload to")
+    parser.add_argument("head", help="The commit checked: a push's head, a pull request's merge")
     arguments = parser.parse_args()
 
-    paths = changed_paths(ROOT, arguments.base, arguments.head)
+    payload = json.loads(Path(arguments.payload).read_text(encoding="utf-8"))
+    base = base_of(arguments.event, payload)
+    paths = changed_paths(ROOT, base, arguments.head)
     tests, app = scope(ROOT, paths)
     selected = "every" if tests is None else " ".join(tests) or "none"
     lines = [f"tests={selected}", f"app={'true' if app else 'false'}"]
@@ -209,7 +228,9 @@ def main() -> int:
         with open(output, "a", encoding="utf-8") as stream:
             stream.write("\n".join(lines) + "\n")
     changed = "not known" if paths is None else f"{len(paths)} paths"
-    print(f"Changed: {changed}\nTests: {selected}\nApp: {'yes' if app else 'no'}")
+    print(
+        f"Base: {base or 'none'}\nChanged: {changed}\nTests: {selected}\nApp: {'yes' if app else 'no'}"
+    )
     return 0
 
 
