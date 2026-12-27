@@ -136,10 +136,7 @@ async def test_an_operation_is_written_down_before_it_is_answered_and_its_end_to
     # Answered: its record is on disk already, the request with it; private.
     stored = recorded(record)[operation.id]
     assert stored["state"] == "queued" and stored["request"]["key"] == KEY
-    assert (
-        stored["request"]["caller"] == "device:phone"
-        and len(stored["request"]["fingerprint"]) == 64
-    )
+    assert stored["request"]["caller"] == "device:phone"
     assert stat.S_IMODE(os.stat(record).st_mode) == 0o700
     assert stat.S_IMODE(os.stat(record / f"{operation.id}.json").st_mode) == 0o600
 

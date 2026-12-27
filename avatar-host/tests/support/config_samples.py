@@ -48,18 +48,18 @@ CONFIG = {
 
 # config init's layout: each section's profile under configs/profiles/<bundle>/.
 LAYOUT = {
-    "host": "host/host",
-    "runtime": "agent/runtime",
-    "context": "plugins/foundation/context",
-    "loop": "plugins/foundation/loop",
-    "voice": "plugins/foundation/voice",
-    "vision": "plugins/foundation/vision",
-    "status": "plugins/perception/status",
-    "router": "plugins/perception/router",
-    "character": "plugins/perception/character",
-    "memory": "plugins/perception/memory",
-    "persona": "plugins/perception/persona",
-    "tools": "plugins/tools/tools",
+    "host": "host/host/main",
+    "runtime": "agent/runtime/main",
+    "context": "plugins/foundation/context/main",
+    "loop": "plugins/foundation/loop/main",
+    "voice": "plugins/foundation/voice/main",
+    "vision": "plugins/foundation/vision/main",
+    "status": "plugins/perception/status/main",
+    "router": "plugins/perception/router/main",
+    "character": "plugins/perception/character/main",
+    "memory": "plugins/perception/memory/main",
+    "persona": "plugins/perception/persona/main",
+    "tools": "plugins/tools/tools/main",
 }
 SECTIONS = tuple(LAYOUT)
 

@@ -109,9 +109,11 @@ class Configuration(Body):
 
 class StartAvatar(Configuration):
     """Start an Avatar from a configuration, bound to what its caller reviewed: ``reviewed``
-    names files by their name in the home (``bundles/<name>``, ``profiles/<name>``) or their
-    path, each with the revision it was reviewed at. Each must be read at that revision when
-    the start loads it, else the start fails (``configuration_changed``) and nothing runs."""
+    names files as the configuration chose them, a bundle by its name (``bundles/<name>``) and
+    a file by its path wherever it is, its profiles by name (``profiles/<name>``), as a check's
+    ``files`` names them, each with the revision it was reviewed at. Each must be read at that
+    revision when the start loads it, else the start fails (``configuration_changed``) and
+    nothing runs."""
 
     reviewed: dict[str, str] = Field(default_factory=dict)
 

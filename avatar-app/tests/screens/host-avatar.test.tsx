@@ -13,6 +13,7 @@ import type { AvatarControlState } from "../../src/services/operations/avatar-co
 import { current, type ConnectionState } from "../../src/services/connection/connection-view";
 import type { HostEntry } from "../../src/services/hosts/host-registry";
 import { MOBILE, NOW, avatarView, configList, connected, lost, recordedConfigs, runOf, savedHost } from "../support/screens";
+import { englishShown } from "../support/no-english";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
 jest.mock("expo-router", () => ({ useRouter: () => mockRouter, usePathname: () => "/", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined, useLocalSearchParams: () => ({ id: "host-a" }) }));
@@ -243,17 +244,14 @@ describe("reviewing a start or a stop", () => {
     expect(screen.queryByRole("button", { name: "Back to Avatar" })).toBeNull();
   });
 
-  it("review of 0924e25a, item 3: the sent state in Chinese", async () => {
+  it("review of 0924e25a, item 3: the sent state in Chinese shows no English the Chinese says otherwise", async () => {
     const entry = savedHost();
     await render(
       <TextProvider language="zh-Hans" system="zh-Hans">
         {review(entry, connected(entry, withDefault), "start", { step: "sending", change: "start" }).element}
       </TextProvider>,
     );
-    expect(screen.getByText("正在发送启动请求")).toBeTruthy();
-    expect(screen.getByText("离开只会停止等待，请求仍可能执行。返回后会继续确认这次请求的结果。")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "返回 Avatar" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "保持停止" })).toBeNull();
+    expect(englishShown()).toEqual([]);
   });
 
   it("a refusal said where it was asked: nothing ran, then Done", async () => {

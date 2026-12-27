@@ -35,6 +35,7 @@ export const zhHans: Messages = {
     closeMenu: "关闭菜单",
     pages: "页面",
   },
+  controls: { on: "开", off: "关" },
   settings: {
     title: "设置",
     backToApp: "返回 App",
@@ -163,7 +164,7 @@ export const zhHans: Messages = {
       lines: (display, saved) => [`界面仍使用${display}。上次确认保存的是${saved}，本次保存结果尚未确认。继续检查即可，无需重新选择语言；连接、输入和正在处理的请求会保留。`],
       action: "继续检查",
     },
-    note: "仅更改此 App 的菜单和提示。不会改变 Avatar 对话、远程主机或其他设备的语言。",
+    note: "仅更改此 App 的菜单和提示。不会改变 Avatar 对话、远程 Host 或其他设备的语言。",
     notKnown: "未知",
     done: "完成",
   },

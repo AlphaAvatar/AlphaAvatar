@@ -203,7 +203,7 @@ def _loading(paths, *, during=None):
         source, files = select_configuration(target, overrides), {}
         with mock.patch.object(Path, "resolve", resolving):
             config = load_application(source, overrides, files=files)
-        return LoadedAvatar(config, source, files_read(config.paths, files))
+        return LoadedAvatar(config, source, files_read(config.paths, source, files))
 
     return load
 
@@ -358,7 +358,7 @@ async def test_a_running_avatar_s_profile_linked_since_is_checked_where_it_leads
     from alphaavatar.host.service.management.components.configuration import files as home
 
     home.create_bundle(paths, "demo", "demo")
-    voice = paths.configs.profiles_dir / "demo/plugins/foundation/voice.yaml"
+    voice = paths.configs.profiles_dir / "demo/plugins/foundation/voice/main.yaml"
     avatar, operations, _ = service(paths, load=_loading(paths))
     await operations.settled(await avatar.start(OWNER, "demo", []))
     copy = (
@@ -373,9 +373,70 @@ async def test_a_running_avatar_s_profile_linked_since_is_checked_where_it_leads
     with recorded() as names:
         view = await avatar.describe(OWNER)
     assert opened(copy, names) is (leads == "inside")
-    changed = [] if leads == "inside" else ["profiles/demo/plugins/foundation/voice"]
+    changed = [] if leads == "inside" else ["profiles/demo/plugins/foundation/voice/main"]
     assert (view["restart_required"], view["changed_files"]) == (bool(changed), changed)
     await operations.settled(await avatar.stop(OWNER))
+
+
+@pytest.mark.parametrize("leads", ["outside", "inside"])
+async def test_a_file_given_by_its_path_in_the_bundles_is_recorded_and_bound_by_that_path(
+    paths, tmp_path, leads, monkeypatch
+):
+    """Review of 6e91f512: ``bundles/external.yaml``, a link to a configuration outside the home
+    or to a bundle inside it, given by its path, is that path, as it was chosen: running, it is
+    read where it leads, unchanged until it is changed; checked, a start bound to the check's
+    revisions runs, and fails once it changed after the check. Chosen by its bundle name, a link
+    outside is refused before anything opens where it leads."""
+    from alphaavatar.host.service.management.components.configuration import (
+        ConfigurationService,
+        commands,
+        files as home,
+    )
+
+    home.create_bundle(paths, "original", "demo")
+    original = paths.configs.bundles_dir / "original.yaml"
+    external = paths.configs.bundles_dir / "external.yaml"
+    target = tmp_path / "outside.yaml" if leads == "outside" else original
+    if leads == "outside":
+        target.write_bytes(original.read_bytes())
+    external.symlink_to(target)
+    given = str(external)
+
+    avatar, operations, _ = service(paths, load=_loading(paths))
+    await operations.settled(await avatar.start(OWNER, given, []))
+    view = await avatar.describe(OWNER)
+    assert (view["restart_required"], view["changed_files"]) == (False, [])
+    assert view["run"]["files"][given] == home.revision(target.read_bytes())
+    target.write_text(target.read_text() + "# saved since\n")
+    view = await avatar.describe(OWNER)
+    assert (view["restart_required"], view["changed_files"]) == (True, [given])
+    await operations.settled(await avatar.stop(OWNER))
+
+    async def checked(target, overrides, **_):
+        return {"exit_code": 0, "check": {"valid": True}}
+
+    monkeypatch.setattr(commands, "check_configuration", checked)
+    checks = Operations()
+    configuration = ConfigurationService(paths, checks, environ={})
+    reviewed = (await checks.settled(await configuration.check(OWNER, given, []))).result["files"]
+    avatar, operations, built = service(paths, load=_loading(paths))
+    started = await operations.settled(await avatar.start(OWNER, given, [], reviewed=reviewed))
+    assert started.state == OperationState.SUCCEEDED and len(built) == 1, started.error
+    await operations.settled(await avatar.stop(OWNER))
+
+    target.write_text(target.read_text() + "# saved after the check\n")
+    avatar, operations, built = service(paths, load=_loading(paths))
+    failed = await operations.settled(await avatar.start(OWNER, given, [], reviewed=reviewed))
+    assert failed.error["code"] == "configuration_changed" and built == []
+
+    if leads == "outside":  # By its bundle name: refused before where it leads is opened.
+        avatar, operations, built = service(paths, load=_loading(paths))
+        with recorded() as names:
+            failed = await operations.settled(await avatar.start(OWNER, "external", []))
+        assert failed.state == OperationState.FAILED and built == []
+        assert "ConfigReferenceError" in avatar.run.failure["message"]  # As start selects one
+        assert avatar.run.files == {}
+        assert not opened(target, names)
 
 
 async def test_stopping_the_avatar_leaves_the_home_and_workspace_as_they_were(paths):

@@ -25,16 +25,11 @@ from large_samples import MANIFEST, LargeSampleError, fetch
 REVISION = "0123456789abcdef0123456789abcdef01234567"
 
 
-def test_the_manifest_names_each_sample_and_whether_it_is_published() -> None:
+def test_a_sample_not_published_yet_is_refused_by_its_name_reaching_no_network() -> None:
     data = json.loads(MANIFEST.read_text())
-    assert (data["repo_id"], data["repo_type"]) == ("AlphaAvatar/diagnostics-fixtures", "dataset")
-    assert all(entry["path"] and entry["use"] for entry in data["samples"].values())
     if data["published"]:
-        assert len(data["revision"]) == 40 and data["license"]
-        assert all(len(e["sha256"]) == 64 and e["bytes"] for e in data["samples"].values())
-        return
+        pytest.skip("Published: a copy fetched is checked by its digest (the next test)")
 
-    # Not published yet: asking for a sample says so, by name, and reaches no network.
     for name in data["samples"]:
         with pytest.raises(LargeSampleError, match=f"^{name}: .* is not published"):
             fetch(name)

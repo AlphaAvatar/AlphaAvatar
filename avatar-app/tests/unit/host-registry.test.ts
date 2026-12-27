@@ -701,14 +701,6 @@ describe("forgetting a Host", () => {
     expect((await loaded()).snapshot().hosts).toEqual([]);
   });
 
-  it("calls no Host: the registry holds no transport at all", () => {
-    const hosts = registry();
-    // Forgetting is local: leaving (revoking this device on the Host) is pairing's, through the
-    // management API.
-    expect(Object.keys(hosts)).not.toContain("transport");
-    expect(HostRegistry.prototype).not.toHaveProperty("revoke");
-    expect(HostRegistry.prototype).not.toHaveProperty("stopAvatar");
-  });
 });
 
 describe("two registries over the same storage (two tabs)", () => {

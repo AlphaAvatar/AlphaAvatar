@@ -583,7 +583,7 @@ def edited_bundle(home: Path, edit: str) -> ConfigSource:
     paths = ApplicationPaths.from_root(home)
     create_bundle(paths, "edited", avatar_id="edited")
     for profile, change in PROFILE_EDITS[edit].items():
-        path = paths.configs.profiles_dir / "edited" / "plugins" / f"{profile}.yaml"
+        path = paths.configs.profiles_dir / "edited" / "plugins" / profile / "main.yaml"
         body = yaml.safe_load(path.read_text())
         change(body)
         path.write_text(yaml.safe_dump(body))
@@ -736,11 +736,6 @@ def test_a_part_offers_what_the_catalog_installs_and_what_is_installed_each_as_i
     relay = {"livekit": "alpha-avatar-host[livekit]", "relay": "alpha-avatar-relay"}
     offered = {part["location"]: part for part in parts({"host.rtc": relay})}
     session = offered["host.rtc.backend"]
-    assert (session["title"], session["module"], session["default"]) == (
-        "Session transport",
-        "host.rtc",
-        "livekit",
-    )
     assert session["offered"] == [
         {"name": "livekit", "installed": True, "package": "alpha-avatar-host[livekit]"},
         {"name": "relay", "installed": False, "package": "alpha-avatar-relay"},

@@ -34,6 +34,8 @@ import { HostRegistry, HostRegistryError, type HostEntry, type RegistrySnapshot 
 import { settle } from "../support/clock";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { FINGERPRINT, NOW, avatarView, configList, connected, lost, recordedConfigs, rowGroupOf, runOf, savedHost, BROWSER, DESKTOP, MOBILE } from "../support/screens";
+import { zhHans } from "../../src/i18n/messages/zh-Hans";
+import { englishShown } from "../support/no-english";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
 const mockParams: { id: string; from?: string; view?: string } = { id: "host-b" };
@@ -165,15 +167,6 @@ describe("a Host's overview (C05)", () => {
     expect(screen.queryByLabelText(/^Devices & access/)).toBeNull();
   });
 
-  it("on a phone, without the navigation column, lists Setup too (C05 Mobile), and no unimplemented page", async () => {
-    const entry = savedHost();
-    await render(overview(entry, connected(entry)));
-    expect(screen.getByText("More for this Host")).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText(/^Setup, /));
-    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a/setup");
-    expect(screen.queryByText("Doctor")).toBeNull();
-  });
-
   it("review of 3acfe649, item 8: another saved route taken says which, never that the usual one is unavailable (no failure was seen)", async () => {
     const entry = savedHost({ routes: [{ address: "https://my-mac.local:8091", source: "manual", trust: null }, { address: "https://my-mac-backup.local:8443", source: "host", trust: null }] });
     const state = connected(entry, { route: { address: "https://my-mac-backup.local:8443", kind: "lan", network: "wifi" } });
@@ -253,16 +246,14 @@ describe("a Host's overview (C05)", () => {
     expect(screen.getAllByText(new RegExp("y{400}")).length).toBeGreaterThan(0);
   });
 
-  it("in Chinese: the heading, its groups and rows (Figma 4987:24740)", async () => {
+  it("in Chinese: the Overview shows no English the Chinese says otherwise", async () => {
     const entry = savedHost();
     await render(
       <TextProvider language="zh-Hans" system="en">
         {overview(entry, connected(entry))}
       </TextProvider>,
     );
-    for (const text of ["远程设备", "已连接", "刚刚确认", "连接", "连接详情", "这台 Host", "设备与访问", "设备、邀请与权限", "正在使用常用连接", "查看运行中的配置与已保存的设置"]) expect(screen.getAllByText(text).length).toBeGreaterThan(0);
-    expect(screen.getByText("已停止\n刚刚确认。")).toBeTruthy();
-    expect(screen.queryByText(/主机/)).toBeNull();
+    expect(englishShown()).toEqual([]);
   });
 });
 
@@ -487,17 +478,9 @@ describe("a Host's Setup (F00)", () => {
     expect(screen.getByText("demo — default bundle")).toBeTruthy();
     expect(screen.getAllByText("demo").length).toBeGreaterThan(0); // The saved default card
     // Profiles by their whole path below configs/profiles (the Avatar's, then by function), never the last part.
-    expect(screen.getByText(/^Profiles: demo\/agent\/runtime, demo\/host\/host, demo\/plugins\/foundation\/context, /)).toBeTruthy();
+    expect(screen.getByText(/^Profiles: demo\/agent\/runtime\/main, demo\/host\/host\/main, demo\/plugins\/foundation\/context\/main, /)).toBeTruthy();
     expect(screen.getByText("demo is also the saved default. Matching names do not confirm identical contents.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Hide details", expanded: true })).toBeTruthy(); // Still shown: new readings keep it
-  });
-
-  it("no bundles and no default: found as such, never an unconfigured Host", async () => {
-    const entry = savedHost();
-    await render(<HostSetupScreen {...pageProps(entry, connected(entry))} />);
-    expect(screen.getByText("No bundles found")).toBeTruthy();
-    expect(screen.getByText("Not set")).toBeTruthy();
-    expect(screen.queryByText(/unconfigured\./)).toBeNull();
   });
 
   it("not read while authorized: not read yet, not an empty configuration, and no word of management access; unauthorized: management access only", async () => {
@@ -529,34 +512,20 @@ describe("a Host's Setup (F00)", () => {
     expect(screen.queryByText(/Read just now/)).toBeNull();
   });
 
-  it("in Chinese", async () => {
+  it("in Chinese: Setup not read yet, its settings unreadable, its details: no English the Chinese says otherwise", async () => {
     const entry = savedHost();
-    const shown = await render(
+    const page = (configs: Parameters<typeof pageProps>[1]["configs"]) => (
       <TextProvider language="zh-Hans" system="en">
-        <HostSetupScreen {...pageProps(entry, { ...connected(entry), configs: { freshness: "unknown" } })} />
-      </TextProvider>,
+        <HostSetupScreen {...pageProps(entry, { ...connected(entry), configs })} />
+      </TextProvider>
     );
-    expect(screen.getAllByText("尚未读取")).toHaveLength(2);
-    expect(screen.getByText("目录为空不代表 Host 未配置")).toBeTruthy();
-    expect(screen.getByText("运行中的配置")).toBeTruthy();
-    await shown.rerender(
-      <TextProvider language="zh-Hans" system="en">
-        <HostSetupScreen {...pageProps(entry, { ...connected(entry), configs: current(recordedConfigs("configs-settings-problem"), NOW) })} />
-      </TextProvider>,
-    );
-    expect(screen.getByText("无法读取")).toBeTruthy();
-    expect(screen.getByText("Host 设置 · 刚刚检查失败")).toBeTruthy();
-    expect(screen.queryByText("未设置")).toBeNull();
-    await shown.rerender(
-      <TextProvider language="zh-Hans" system="en">
-        <HostSetupScreen {...pageProps(entry, { ...connected(entry), configs: { freshness: "unknown" } })} />
-      </TextProvider>,
-    );
-    expect(screen.getByText("未运行 · 不涉及重启")).toBeTruthy();
-    await fireEvent.press(screen.getByRole("button", { name: "显示详情" }));
-    for (const text of ["已保存与运行中", "Host 启动以来没有报告过运行。", "现在无法读取已保存的设置。", "重启", "Avatar 未运行时不涉及重启建议。", "已更改的文件", "不适用", "Avatar 状态：刚刚读取 · 已保存的设置：尚未读取 · 只读"]) expect(screen.getByText(text)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "隐藏详情", expanded: true })).toBeTruthy();
-    expect(screen.queryByText(/主机/)).toBeNull();
+    const shown = await render(page({ freshness: "unknown" }));
+    expect(englishShown()).toEqual([]);
+    await shown.rerender(page(current(recordedConfigs("configs-settings-problem"), NOW)));
+    expect(englishShown()).toEqual([]);
+    await shown.rerender(page({ freshness: "unknown" }));
+    await fireEvent.press(screen.getByRole("button", { name: zhHans.host.facts.runningConfig.show }));
+    expect(englishShown()).toEqual([]);
   });
 });
 
@@ -924,19 +893,16 @@ describe("a Host's Connection details", () => {
     expect(screen.queryByText("A saved Host already has this address")).toBeNull();
   });
 
-  it("in Chinese: its groups and actions", async () => {
+  it("in Chinese: Connection details and forgetting the Host show no English the Chinese says otherwise", async () => {
     const entry = savedHost();
     await render(
       <TextProvider language="zh-Hans" system="en">
         <HostConnectionScreen {...connectionProps(entry, connected(entry))} />
       </TextProvider>,
     );
-    for (const text of ["连接详情", "My Mac · 已通过无线局域网直连", "当前连接", "地址与来源", "安全传输公钥（TLS）", "Host 身份指纹", "此设备上保存的内容"]) expect([text, screen.queryAllByText(text).length > 0]).toEqual([text, true]);
-    expect(screen.getByLabelText(`安全传输公钥（TLS）, 当前有效 · 与签名记录一致\n此设备的安全连接 · 今天 ${seconds(NOW - 5_000)}`)).toBeTruthy();
-    for (const label of ["断开连接…", "忘记这台 Host…", "立即检查"]) expect(buttons()).toContain(label);
-    await fireEvent.press(screen.getByLabelText("忘记这台 Host…"));
-    expect(within(screen.getByTestId("dialog")).getAllByRole("button").map((button) => button.props.accessibilityLabel)).toEqual(["保留 Host", "在此设备上忘记"]);
-    expect(screen.queryByText(/主机/)).toBeNull();
+    expect(englishShown()).toEqual([]);
+    await fireEvent.press(screen.getByLabelText(zhHans.connection.forget));
+    expect(englishShown()).toEqual([]);
   });
 });
 

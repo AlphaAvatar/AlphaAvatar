@@ -217,7 +217,7 @@ def test_a_variable_holding_no_value_is_named_at_the_setting_that_reads_it(
     as written, nor a validation message."""
     assert main(["config", "init", "alpha", "--avatar-id", "alpha"]) == 0
     capsys.readouterr()
-    (home / "configs/profiles/alpha/plugins/tools/tools.yaml").write_text(MCP)
+    (home / "configs/profiles/alpha/plugins/tools/tools/main.yaml").write_text(MCP)
     env_file = tmp_path / "chosen.env"
     env_file.write_text("")
     environ = {"ENV_FILE": str(env_file), "COLUMNS": "1000"}
@@ -382,7 +382,7 @@ def test_an_enabled_stt_without_a_model_fails_validation_at_its_field_in_each_co
     and Doctor passed it and start refused it as the session was assembled."""
     assert main(["config", "init", "alpha", "--avatar-id", "alpha"]) == 0
     capsys.readouterr()
-    voice = home / "configs/profiles/alpha/plugins/foundation/voice.yaml"
+    voice = home / "configs/profiles/alpha/plugins/foundation/voice/main.yaml"
     settings = yaml.safe_load(voice.read_text())
     assert settings["stt"]["plugin"] is not None
     settings["stt"]["init_config"]["model"] = model

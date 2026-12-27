@@ -243,7 +243,7 @@ def test_in_an_mcp_server_only_authorization_interpolates_a_credential(tmp_path:
     paths = ApplicationPaths.from_root(tmp_path / "home")
     kept = {"GITHUB_PAT": "gh-stored", "CODE_PAT": "code-stored"}  # The file's comes first.
     create_bundle(paths, "alpha", avatar_id="alpha", make_default=True, credentials=kept)
-    (paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml").write_text(
+    (paths.configs.profiles_dir / "alpha/plugins/tools/tools/main.yaml").write_text(
         "mcp:\n  plugin: default\n  servers:\n"
         "    docs:\n      url: https://mcp.invalid/\n"
         "      headers:\n        Authorization: Bearer ${oc.env:GITHUB_PAT}\n"
@@ -297,7 +297,7 @@ def test_an_mcp_not_created_requires_no_credential_of_its_servers(tmp_path: Path
 
     paths = ApplicationPaths.from_root(tmp_path / "home")
     create_bundle(paths, "alpha", avatar_id="alpha", make_default=True)
-    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml"
+    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools/main.yaml"
     tools.write_text(NOT_CREATED)
     with mock.patch.dict(os.environ, {"ALPHAAVATAR_HOME": str(paths.root), "GITHUB_PAT": ""}):
         os.environ.pop("MCP_PAT", None)
@@ -370,7 +370,7 @@ def test_an_authorization_default_stands_in_only_for_an_unset_credential(
     paths = ApplicationPaths.from_root(tmp_path / "home")
     kept = {"AUTH_TOKEN": stored} if stored else None
     create_bundle(paths, "alpha", avatar_id="alpha", make_default=True, credentials=kept)
-    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml"
+    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools/main.yaml"
     tools.write_text(WITH_DEFAULT.format(default=default))
     lines = [f"ALPHAAVATAR_HOME={paths.root}", *([f"AUTH_TOKEN={file}"] if file else [])]
     (tmp_path / "chosen.env").write_text("\n".join(lines))
@@ -443,7 +443,7 @@ def test_a_nested_default_is_taken_as_omegaconf_evaluates_it(
 
     paths = ApplicationPaths.from_root(tmp_path / "home")
     create_bundle(paths, "alpha", avatar_id="alpha", make_default=True)
-    (paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml").write_text(NESTED)
+    (paths.configs.profiles_dir / "alpha/plugins/tools/tools/main.yaml").write_text(NESTED)
     lines = [f"ALPHAAVATAR_HOME={paths.root}", *([f"PRIMARY_PAT={file}"] if file else [])]
     (tmp_path / "chosen.env").write_text("\n".join(lines))
     with mock.patch.dict(os.environ, {"ENV_FILE": str(tmp_path / "chosen.env")}):

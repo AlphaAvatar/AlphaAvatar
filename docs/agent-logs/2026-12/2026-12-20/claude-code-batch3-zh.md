@@ -3474,3 +3474,103 @@ P2-2：候选版本扫描越过路径边界。
 证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-shared-revision-boundary/`（README 逐项说明）。
 
 下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B、C，不做桌面或真机核验。用户推送后，按那个提交的 SHA 核对 CI，与 96aee88c 的结果分开记录；profile 候选单元在这组修复复审通过、对应提交的 CI 通过后收尾。
+
+**6e91f512 复审：显式文件的身份、按部分目录选择 profile（2026-12-27）。** 用户推送上文为 6e91f512。复审确认一项 P2：`bundles/external.yaml` 是指向主目录之外合法配置的链接，用户按显式路径启动时，启动成功，但没有修改任何文件，状态就显示 `restart_required=true`，重新启动也消除不了。同源的还有上文已报告的问题：显式文件位于 bundles 目录中时，配置检查与启动记录的文件键不一致。同时，用户在对话中决定改变 profile 的布局，取代 fd1bd2fc 复审时“保留跨部分候选”的决定：
+- 每个部分的 profile 放在自己的目录中，即 `<组>/<层>/<部分>/<名称>.yaml`，层取自各部分 schema 的声明；`config init` 把每个命名为 `main`。不用 plugin 的值命名，因为 12 个部分中只有 7 个有单一的 `plugin`，关闭时没有值，而且改了实现，文件名就过时了。
+- Setup 只把 profile 作为所在目录对应部分的选项，去掉按内容判断部分的规则，保留按 start 方式的加载检查；加载不强制这个布局；不在任何部分目录中的 profile 仍列出并写明原因，但不作为选项。
+- 不考虑兼容（快速开发中）：旧布局 `<组>/<层>/<部分>.yaml` 不再识别。
+
+6e91f512 的 CI（按它自己的 SHA，与 96aee88c 分开记录；证据 `/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-explicit-file-identity/ci/`）：
+- Docs site（52089938906）、macOS bundle（52089938414）、Linux package（52089938484）：第 1 次即通过。
+- iOS App（52089938501）：第 1 次分到了 runner（macos-26），在“The App's dependencies”步骤失败。原始日志显示，corepack 从 registry.npmjs.org 下载 pnpm 10.26.2 的 tarball 时，TLS 连接被对方关闭（`SocketError: other side closed`），读到 0 字节。判断为一次下载失败，依据：96aee88c 以来工作流和 App 都没有改动；96aee88c 的 iOS 用同一个固定版本的 pnpm 安装成功；同一提交的 Linux package 的 App 作业 09:44 从同一份 lockfile 安装成功。所以只重跑了失败的作业，第 2 次：通过（macos-26-arm64，09:59:44–10:44:49，pnpm 10.26.2 的安装用了 2 分 46 秒）。
+- Quality（52089938451）：第 1 次 build、lint、app（App 的测试）通过；install 的离线测试步骤超过了它的 30 分钟上限。到期时已结束 1523 项（共 2021 项），最后一项在 1801.6 秒才开始，没有卡住的测试。这一提交没有改动的测试文件，在这台 runner 上比 fd1bd2fc 那台慢 1.4–1.8 倍（Doctor 的会话测试 198→282 秒，macOS 校验 58→95 秒，清理 27→49 秒）；表单测试在最近两轮从 251 秒增加到 535 秒。整套测试在 fd1bd2fc 的 runner 上用了 19 分 55 秒，在 96aee88c 的上用了 27 分 23 秒，已经接近上限。为取得 6e91f512 自己的测试结果，重跑了失败的作业，第 2 次：同样在 30 分钟上限处停止，已结束 1380 项，最后一项在 1803.3 秒才开始（表单测试 614 秒，Doctor 的会话测试 297 秒）。两次运行中已经跑过的测试（约为全部的 75% 和 68%）都没有失败。6e91f512 的 Quality 因此记为失败（超时），没有它自己完整的测试结果。工作流的小修复在本轮源码中（`quality.yml`：这一步 45 分钟，作业 60 分钟），只能在下次推送后由 CI 验证。
+
+修复一：文件按选择它的方式记录（`configuration/files.py`、`avatar/loading.py`）。
+- `files_read(paths, source, files)` 接收这次加载的 `ConfigSource`：配置本身按选择它的方式命名，按名称选择的 bundle 为 `bundles/<名称>`，按路径指定的文件为这个路径，不论它位于哪个目录；profile 按名称命名（`profiles/<名称>`）。原来的 `_named()` 按所在目录命名，丢失了选择来源，现在只用于 profile（`_profile()`）。
+- 名称就是之后读取它的规则（`current_files()`）：按路径记录的文件按显式文件的规则在原处读取，按名称记录的 bundle、profile 仍在读取前检查边界。命名路径被拒绝后不会改用显式读取，也没有隐藏重启提示。
+- 配置检查的 `files`（`snapshot()`）本来就按这个规则命名，所以检查结果可以直接作为同一配置启动的 `reviewed`。
+- 启动请求的说明（`StartAvatar`）写明了 `reviewed` 怎样命名文件。
+
+修复二：按部分目录选择 profile（`configs/loading/composing.py`、`configs/template.py`、`tools/setup/describe.py`）。
+- `profile_name(group, section, name=MAIN)` 给出 `<组>/<层>/<部分>/<名称>`，`profile_section(name)` 给出名称所在目录对应的部分（没有则为空），层都取自 `layers()`，没有写死任何部分。`claimed_sections()` 和 `_section_settings()` 已删除。
+- `config init` 按 `profile_name()` 写出 `<bundle>/<层>/<部分>/main.yaml`，模板中 bundle 的注释也说明了这个布局。
+- 表单的 `_profiles()`：先按 `profile_section()` 确定部分，不在任何部分目录中的为 `undetermined`，不作检查（Host 的版本扫描仍读取它，给出版本号）；其余照旧读取（`outside`、`unreadable`），再在这一个部分检查一次，能加载的进 `fits`，被拒绝的进 `refused`。表单不再需要各设置可选的实现。
+- API 的说明（`ProfileChoice`、`ProfileProblem`、`ProfileRefusal`）按新规则改写。
+
+契约：答复结构没有变化，但行为变了，按契约规则把 `SEMANTIC_REVISION` 增为 12，协议变为 511f5661b692a1f7。6e91f512 的路径边界（列表不列出、`files` 中的 `outside`、运行中 Avatar 算作有变化）也是结构不显示的行为变化，当时应该增加而没有增加，这次一并写进 12 的说明。已重新生成 App 的 `generated.ts`，并按 CONTRIBUTING 的做法从真实 Host 重新录制 App 的契约答复：变化的只有 profile 的名称、它们的版本号（每个 profile 头部的注释写着自己的引用名，内容随之变化）、协议和每次录制都不同的值。录制时集成测试 87 项通过、1 项失败，就是 §19.1 报告过的那一项（期望 `construct Host`，Host 报告 `check the credentials`），此前每次录制都是这个结果，在 4f25a882 上也失败，与本轮无关。
+
+文档：配置指南（布局表、bundle 示例、按部分目录的说明、目录树和示例输出）、Host 指南（候选规则和 profile 名称示例）、应用主目录、Doctor、升级指南，中英文同步；App 中 profile 名称的示例注释；Roadmap CFG-01。
+
+测试：
+- `test_avatar_service.py`（经过真实加载链：选择、加载、`files_read()`）：`bundles/external.yaml` 链接到主目录之外的配置副本，或链接到主目录内的 bundle（两种情况）。按显式路径启动，记录中是这个路径，没有修改时不提示重启；修改目标后检测到变化。配置检查取得的修订用于显式路径启动，没有修改时能启动；检查之后修改，绑定的启动失败（`configuration_changed`）。指向外部时，按 bundle 名选择会在打开外部目标之前被拒绝，什么也不记录。
+- 上一轮的回归仍在：已加载的命名 profile 后来改为指向外部时，仍报告变化，且不读取外部目标；内部合法链接和普通 bundle 照常。
+- `test_profiles.py`：每个部分的目录（任意名称、多段组名）只属于该部分；缺少组名、只有部分名作文件名（旧布局）、另一层的目录，都不属于任何部分。取代按内容判断的测试。
+- `test_forms.py`：每个 profile 只作为所在目录对应部分的选项。`plugin: default` 放在 context 目录中只是 context 的选项；Host 的设置放在 loop 目录中被 loop 拒绝，不会提供给 Host；空 profile 是该部分的默认值；不在任何部分目录中的（包括旧布局的名称）为 `undetermined`。其余候选测试改为把 profile 放在对应部分的目录中。环境隔离的三种情况改为用组名决定检查顺序：新布局下 `host/` 总排在 `plugins/` 之前，原来按文件名前缀排序的“先查 MCP”实际上先查了 Host，这是变异检查发现的（见下）。
+- 其余测试中 `config init` 写出的 profile 名称都改为新布局，共 13 个文件。
+
+修复前：
+- 显式路径（生产文件按 6e91f512）：两种情况都失败。指向外部时，没有修改任何文件，就显示 `restart_required` 为 true，`changed_files` 为 `bundles/external`，即复审报告的问题；指向内部时，记录中没有它被启动时用的路径，即文件键不一致。另有 2 项拆卸时报错：断言失败后没有停止 Avatar。
+- 布局（把 6e91f512 的 `composing.py`、`template.py`、`describe.py` 临时放回，测试后恢复，diff 前后一致）：表单测试和新建 bundle 的测试失败，因为 `config init` 写出的是旧名称；规则测试无法导入 `profile_name`。另用一个探测脚本直接读取表单：在 6e91f512 上，写着 `plugin: default` 的 profile 不论放在哪里，都是 context、status、router、memory、persona 五个部分的选项；修复后，放在 context 目录中的只是 context 的选项，不在任何部分目录中的为 `undetermined`。
+
+变异：34 项全部被拦下。本轮 8 项：
+- 显式文件按所在目录命名；bundle 不按名称命名；
+- 不在部分目录中的也作为选项；忽略层，只看部分名；识别旧布局；组名可省略；`config init` 写旧名称；被拒绝的也列为能加载。
+
+上一轮的 12 项（测试 ID 按新名称更新）和更早仍适用的 14 项在新代码上重跑。按内容判断部分的 5 项随规则一起删除，因为它们改的代码已经不存在。第一次运行中，“检查既不从 start 的环境开始、也不放回”一项没能让“先查 MCP”那个用例失败；原因是这个用例在新布局下实际先查了 Host，测试已改为用组名决定顺序，这 4 项环境隔离的变异重跑后都被拦下。
+
+精简测试与按包运行（用户在本轮中的要求）：用户要求只保留有必要的测试，删除没有意义的（例如长度检查），并且每个包的测试只在这个包有改动时才运行。
+- 合并（覆盖不变，次数减少）：
+  - 表单的凭据来源测试，原来 20 个组合、1 个普通变量、3 个“一个变量两种读法”，共 24 次读取表单，每次还要另起一个进程按 start 加载；合并为一个主目录，每种组合一个变量和一个 MCP 服务器，读一次表单、加载一次，约 130 秒降到 6 秒。第 5 轮针对它们的 14 项变异在合并后的测试上全部被拦下。
+  - 环境隔离从 3 个用例合为 2 个（一个主目录中两个 Host profile，分别排在 MCP 之前和之后；另一个主目录中 bundle 自己也读这个变量），按 start 加载的核对只做一次；21 秒降到 11 秒，4 项隔离变异都被拦下。
+  - 表单测试文件从 49 项、227 秒降到 24 项、约 86 秒（本机）。
+- 审查：5 个只读的子 agent 分组读完全部测试（Core、Agents、RTC 150 项；插件 212 项；Host 两组共 764 项；App 1401 项），按标准列出候选：只固定一个常量、默认值或写法而不检验行为；只核对数量或长度；只检查存在；与另一个测试重复；只测试测试工具。每个候选我都读过再删。
+- 删除的整个测试（Python 11 项和 1 个参数用例）：测试框架 `--stress-seconds` 参数的解析；Doctor 测试辅助函数自己的测试；`SEMANTIC_REVISION >= 7` 的常量核对；策略表覆盖所有动作（参数化测试已覆盖）；`loopback` 属性（TLS 测试已覆盖）；仓库版本一致（`version.py check` 的测试和 lint 已覆盖）；podspec 版本（已并入命令测试，保留“检查确实读到 podspec”这一行）；安装脚本与执行器的交接常量（行为测试已覆盖）；CLI 升级的 .env 优先于已存凭据（目标端测试已覆盖）；表单中两个“未安装也能读取”的测试（describe 的测试已覆盖）；链接 bundle 测试中链接在内部的用例（链接共用的测试已覆盖）；persona 中与另一个测试步骤相同的 `cancelled-source` 用例。
+- 删除的单条断言（约 30 处）：长度核对（host_id 32 位、pin 32 字节、指纹 64 位、revision 40 位和 sha256 64 位）、默认值核对（TTS 速度、Voice AI 的模型和语言、请求并发 4、健康检查绑定地址、中继的主机上限、存储格式版本）、示例文字和提示词、`--help` 的命令列表和已移除命令的退出码、本测试自己构造的数据的求和、恒等式（`layers()` 与 `profile_sections()`）、只检查文件存在或以 `{` 开头，以及与其他测试重复的几处（`start absent`、overrides 的 400、能力未安装的提示）。
+- App 删除 15 项、精简 15 个参数用例（1514 项降到 1484 项）：只列出 fixture 文件名、只复述常量、只检查属性不存在、与其他测试同一路径重复的若干页面和流程测试；错误类型的用例按状态码各留一个（`kindOf` 只按状态码决定，两个代码例外）。
+- 保留并说明理由：防止测试联网的 harness 自检（`owned_addresses`）、压力测试（`--stress-seconds` 下有意义）、App 的无障碍门槛和 SPKI 算法的独立校验（测试工具的测试，但前者是每个页面测试的门槛，后者是唯一独立于 Swift 的校验）、44 点触控目标、CLI 输出和终端颜色（用户读到的内容）、`ExecutionView` 的字段集合（保证执行视图不带配置）。
+- 用户的后续决定：App 中设计样式数值的核对（如 hairline、填充色、主题常量）保留；其余改掉：
+  - 只核对中文措辞的 12 个测试，改为每页检查“页面上没有残留英文”：新的 `tests/support/no-english.ts` 取页面上所有文字和无障碍标签，找出英文目录中、中文目录说法不同的文字（整段相同，或含有其中两个词以上的一句），测试自己放到页面上的数据（如测试外壳用英文写的路径 Access）除外。需要导航的测试改为用目录中的文字找按钮，不再写死中文。
+  - 这个检查第一次运行就发现一个产品缺陷：开关组件（`src/components/controls/inputs.tsx`）把状态写死为英文 “On/Off”，中文界面下也显示英文（如偏好设置的两个开关）。经用户同意一并修复：目录新增 `controls`（中文“开/关”），开关读当前语言的文字；加了开关在中文下显示“开/关”的回归。
+  - 原来几页测试都检查页面上没有“主机”（App 的用词是 Host），但这条规则在目录中已经被违反：语言页的说明写着“远程主机”，那一页没有这样的检查。改为一个检查整份中文目录的测试（函数消息中的文字也读），并把这句改为“远程 Host”。
+  - `host-remote-access.test.tsx` 中 RA07 的标题承诺了读回，测试实际检查的是“结果不明、不当作已完成、只发送一次”，标题改为这样；读回由其他三个测试覆盖。
+  - 修复前（把 6e91f512 的开关组件和中英文目录临时放回，测试后恢复）：中文的偏好设置页出现 “Off”，开关没有中文状态，目录检查指出 `zhHans.language.note`，3 项都失败。
+- 按包运行：
+  - 新的 `scripts/quality/test_scope.py` 从改动的文件推出要运行哪些包的测试，规则全部从声明和代码推出，没有写死包名：
+    - 一个包本身改了，或者它的代码按 `pyproject.toml` 依赖的包（包括可选依赖）改了；
+    - 它的测试导入的包改了，只影响导入者自己的测试，不再向下传递；
+    - 代码中加载 entry point 的包（Agents、Host），任何插件改了都算；
+    - 包之外的文件运行 Host 的测试，因为 Host 的测试读取工作流、打包、脚本、examples 和文档中的命令；agent 工作记录、Roadmap 和发布说明没有测试读取；
+    - App 的文件和 Host 的契约运行 App 的作业；
+    - 所有测试共用的文件改了、不是推送触发的运行，或者找不到对比基准时，运行全部。
+  - `quality.yml` 新增 `scope` 作业，install 和 app 作业按它的结果运行或跳过，发布调用时没有基准，全部运行。CONTRIBUTING 中英文已写明。
+  - 测试只保留一个：在一个小的仿造工作区上核对 10 种改动选中的包。原来那个只抄写工作流时限数值的测试已删除。8 项变异都被拦下：其中一项最初没有被拦下，因为仿造工作区中没有“测试导入了别的包、自己又被其他包依赖”的包，补上之后被拦下。
+  - 例：只改 Host 时只运行 Host 的测试；改 memory 插件时运行 memory、persona（测试导入 memory）、Agents 和 Host 的测试；只改日志或 Roadmap 时不运行测试。
+
+其他验证（本地）：
+- 整个工作区的离线测试：精简前 2026 项通过（18 分 07 秒），精简后 1995 项通过（15 分 28 秒）。两次测试前后 `git status --porcelain --ignored` 都相同，代码的 diff 也相同。精简前的第一次运行有 1 项失败，是固定工作流时限的那个测试（已删除）。
+- App：`pnpm protocol --check`、类型检查、lint、单元/契约/界面测试，精简前 1514 项通过，精简后 1484 项通过；中文措辞测试改写、开关和用词修复之后 1482 项通过。
+- 变异：本轮修复 34 项、合并后的凭据测试 14 项、环境隔离 4 项、按包选择 8 项，全部被拦下。
+- 静态检查：ruff check、ruff format（1015 个文件）、`git diff --check`、`uv lock --check`、check_workspace、`version.py check`、协议导出检查（511f5661b692a1f7）、App 的 `pnpm protocol --check` 都通过；check_docs：108 个文档，0 个问题。
+- 文档站从克隆构建：站点测试 76 项通过，858 个地址；配置指南和 Host 指南的新内容在中英页面中都已生成；alphaavatar-docs 的受跟踪文件没有改动；克隆已删除。
+- 本轮改动了 Quality 工作流和 `scripts/quality/`，属于所有测试共用的文件，所以下次推送会运行全部测试；之后的提交按包选择。
+
+真实安装包验证（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据）：
+- 构建：`0.6.9-6e91f512a879-dirty.20261227112826`，由本轮修复后的源码构建（`--max-glibc 2.32`）；构建前后 checkout 相同，App 的 Web 导出用完已删除。之后只改了测试、工作流和 CONTRIBUTING，生产代码与构建时相同（diff 核对一致）。
+- `config init reference` 写出的 12 个 profile 都在各部分的目录中，名为 `main`（如 `reference/plugins/foundation/context/main.yaml`）。这个包在 setup 之前写的 context 和 router profile 仍只有 `plugin: default` 和 `init_config: {}`，即上一轮在五个部分都成为选项的那两个；现在 Setup 表单中它们分别只是 context 和 router 的选项。另放了一个 `plugin: default` 在 context 目录中，只是 context 的选项；一个不在任何部分目录中的，为 `undetermined`。
+- `bundles/external.yaml` 链接到主目录之外的配置（各有一行自己的内容）：
+  - Host 在 `strace -f -y` 下运行（7 个进程、57343 次打开调用）：列表、表单和按 bundle 名的配置检查都没有打开外部目标（0 次，按链接名也是 0 次）；按名检查退出码 2，`files` 为空；列表中没有 `external`。
+  - 另起一次 Host，按路径检查（沙箱主目录中的路径）：退出码 0、有效，`files` 中按这个路径记录，没有 `bundles/external`；外部目标经链接照常读取（显式文件的规则）。
+  - 包自己的 start 加载和状态检查（探测脚本，运行时用替身；探测脚本用审计钩子记录它在不应打开外部目标的步骤中打开的文件）：按路径启动成功，记录中是这个路径，没有修改时 `restart_required` 为 false；修改目标后为 true，`changed_files` 列出这个路径；`config check`（包自己的命令）的修订用于绑定启动，能启动；检查之后修改，绑定的启动失败（`configuration_changed`）；按 bundle 名启动，在 `select application configuration` 阶段失败，什么也不记录，外部目标没有被打开；已加载的 voice profile 改为链接到外部副本后，`restart_required` 为 true，副本没有被打开（strace 中 0 次）。
+- 读取前后、探测前后（探测自己改的链接放回之后），配置文件的内容和链接都相同（16 个文件和链接）。经 API 存入的凭据值只出现在 Host 的私有凭据文件中；答复和命令输出中没有 CI 的占位凭据值。
+- 沙箱和安装包用完已删除。
+
+剩余限制：
+- 删除重复测试时，依据的是审查指出的覆盖测试，逐项读过，但不是每一项都另做了变异证明；合并的两组测试和按包选择做了变异证明。
+- 按包运行后，没有涉及某个包的提交不会运行它的测试，它最后一次运行就是上一个涉及它的提交；按 SHA 核对 CI 时，要同时看 scope 作业写明运行了什么。
+- 先检查位置再读取，两步之间链接被改为指向外部的竞态，与加载本身相同；拒绝外链 profile 时，错误信息照旧写出链接指向的位置；列表不列出外链文件但不说明原因（需要协议字段，留给单元 C）。
+- 加载不强制目录布局：手写的 bundle 仍可以把某个部分目录中的 profile 用于另一个部分，Setup 不会这样提供。
+- App 的页面集成测试那一项过时的期望（§19.1）仍未处理。
+
+证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-explicit-file-identity/`（README 逐项说明）。
+
+下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B、C，不做桌面或真机核验。用户推送后，按那个提交的 SHA 核对 CI，与 6e91f512 的结果分开记录；profile 候选单元在这组修复复审通过、对应提交的 CI 通过后收尾。

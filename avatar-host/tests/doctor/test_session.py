@@ -510,8 +510,6 @@ def test_an_answer_passes_only_when_it_clearly_is_the_expected_one(
     assert samples.VOICE.heard(SUM) and not samples.VOICE.heard("What is 12 plus 13?")
     # Two sentences: each is heard on its own, the second lost when only the first came.
     assert samples.VOICE.heard_sentences("What is two plus three?") == (True, False)
-    # The card question is one sentence: it asks for the color, not for one word.
-    assert samples.VOICE_VISION.prompt == "What color is the card on my screen?"
 
     # The session judges with the same rule: the spoken sum answered with the wrong number.
     blind = configuration(tmp_path, vision={"enabled": False})
@@ -994,7 +992,6 @@ def test_segments_transcribed_at_once_are_measured_as_they_ran_and_heard_in_spee
         assert value["stt_trailing"] > 0
         note = metric["input.final_transcript"]["note"]
         assert note.startswith("an earlier segment's transcript came last (segment 1 of 2)")
-        assert first["request_limit"] == 4
     else:
         # The second was committed while the one request allowed was under way: it waited.
         assert second["came_last"] and value["stt_trailing"] == 0

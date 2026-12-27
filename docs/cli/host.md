@@ -642,7 +642,7 @@ hash of all of it.
 | `GET /api/avatar` | manage | The Avatar's state, its run (what it loaded, the revision of each file read, its failure), the runtime's status while it runs, and `restart_required` when a file it read has been saved since |
 | `POST /api/avatar/start`, `/api/avatar/stop` | manage | Start (`target`, `overrides`) or stop the Avatar, as an operation; a start's operation names its `run`, and a stop given `run` stops that run only. A start given `reviewed` (each file's revision as its caller reviewed it, by the name it is chosen by, such as `{"bundles/home": "sha256:…"}`; a bundle reached through a link inside the home keeps its own name) checks the bytes it loads against them: one saved since, even after the start was accepted, fails it (`configuration_changed`) before anything runs |
 | `GET /api/configs` | manage | Bundles and profiles with their revisions (one a link leads outside its directory is not one), and the default bundle |
-| `GET`, `PUT /api/configs/{bundles\|profiles}/{name}` | manage | A file as written, or saved over the `base_revision` it was read at; a profile's `{name}` is its whole path, such as `my-avatar/plugins/foundation/voice` |
+| `GET`, `PUT /api/configs/{bundles\|profiles}/{name}` | manage | A file as written, or saved over the `base_revision` it was read at; a profile's `{name}` is its whole path, such as `my-avatar/plugins/foundation/voice/main` |
 | `POST /api/configs/bundles` | manage | Create a bundle and its profiles, as `config init` does |
 | `PUT /api/configs/default` | manage | Choose the default bundle |
 | `POST /api/configs/check` | manage | `config check` of a configuration, as an operation |
@@ -752,30 +752,25 @@ hash of all of it.
   a link also says what it leads to and which bundles read through it (`link`), as a save by that
   name replaces the link and reaches those alone. For a bundle that cannot be read
   (`unread_bundles`), whether it reads a profile is not known. Every profile of the home is
-  listed as a choice for this bundle's sections (`profiles`), by its name in the home, at the
-  revision read (null: one that cannot be read), with who shares it as `files` says (`bundles`,
-  `link`). The sections it can fill are those it says it fills by what it writes there, as their
-  schemas declare them: a setting only that section has (the Host's `log`, the runtime's
-  `engine`, the voice's `stt`), or the setting selecting its implementation (`plugin`) naming one
-  of that type, installed or offered, or null (Off) where the section may be off. That it
-  validates says nothing, as every section takes an empty profile by its defaults. Each is then
-  checked as a new start would load this bundle with it in that section's place, whether the
-  bundle writes the section itself or names another profile, from the environment start has
-  before it loads a bundle, so that nothing the bundle's own load or another profile's check
-  filled is there: `fits` lists the sections it loads in
-  (`loads`), loads in but for a selection no installed package serves (`not_installed`, with
-  `unavailable`; its own settings unchecked) or could not be checked in (`unchecked`), each
-  with what it selects there (`selects`) and what that needs installed (`dependencies`). A
-  profile naming an implementation several types have, such as `plugin: default`, fits each
-  section it loads in, selecting there that section's own implementation of the name. Where it fits none, each section it says it fills refuses it, with the
-  settings at fault located as `config check` locates them (`refused`). A profile that says no
-  section (empty, or writing only what several sections have), is not read as one (not YAML, not
-  a mapping, naming profiles itself, not readable) or leads outside the home's profiles by a link
-  is listed with why (`problem`: `undetermined`, `unreadable` with its line where known,
+  listed (`profiles`), by its name in the home, at the revision read (null: one that cannot be
+  read), with who shares it as `files` says (`bundles`, `link`), as the choice of the section
+  whose directory holds it (`<group>/<layer>/<section>/<name>`, the layer the section's schema
+  declares, as the [configuration guide](config.md#bundles-and-profiles) says), and of no other,
+  whatever its settings would also suit. It is checked as a new start would load this bundle with
+  it in that section's place, whether the bundle writes the section itself or names another
+  profile, from the environment start has before it loads a bundle, so that nothing the bundle's
+  own load or another profile's check filled is there: `fits` names the section where it loads
+  (`loads`), loads but for a selection no installed package serves (`not_installed`, with
+  `unavailable`; its own settings unchecked) or could not be checked (`unchecked`), with what it
+  selects there (`selects`) and what that needs installed (`dependencies`); otherwise the section
+  refuses it, with the settings at fault located as `config check` locates them (`refused`). A
+  profile no section's directory holds, never checked, one not read as a profile (not YAML, not a
+  mapping, naming profiles itself, not readable) and one leading outside the home's profiles by
+  a link are listed with why (`problem`: `undetermined`, `unreadable` with its line where known,
   `outside`: never read, by the Host's check of revisions either, its revision null), and the
   others are read all the same. Reading changes no file and answers no
   value; the bundle's own profiles are listed as any other, `sections` keeping where each
-  section is written, whether or not its profile says it fills it. A file saved meanwhile, any
+  section is written, whether or not its profile is in that section's directory. A file saved meanwhile, any
   profile of the home included, refuses the form (`config_changed`, 409, the revisions now in
   `details`), as either could have been read; a bundle that does not load is refused with its
   settings at fault located (`config_refused`, 422, as `config check --json` gives them).

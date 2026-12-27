@@ -10,7 +10,7 @@ reference and may share. Both live in the application home:
 | File | Holds |
 | --- | --- |
 | `<home>/configs/bundles/<name>.yaml` | `avatar` (and any section set inline), plus `profiles` |
-| `<home>/configs/profiles/<avatar_name>/…` | One Avatar's profiles by function, one section's body each: `agent/runtime.yaml`, `host/host.yaml`, `plugins/<layer>/<section>.yaml` |
+| `<home>/configs/profiles/<avatar_name>/…` | One Avatar's profiles by function, each section's in a directory of its own, one section's body each: `host/host/<name>.yaml`, `agent/runtime/<name>.yaml`, `plugins/<layer>/<section>/<name>.yaml` |
 | `<home>/settings/settings.yaml` | `default_bundle`, the stored credentials' file (`credentials`) and other user settings |
 | `<home>/settings/host/settings.yaml` | The Host's `management` settings ([host](host.md#settings)) |
 | `<home>/settings/credentials-<id>.env` | Credentials [`alphaavatar setup`](setup.md) stored, readable only by you |
@@ -20,23 +20,30 @@ reference and may share. Both live in the application home:
 avatar:
   id: my-avatar
 profiles:
-  host: my-avatar/host/host                     # configs/profiles/my-avatar/host/host.yaml
-  runtime: my-avatar/agent/runtime
-  voice: my-avatar/plugins/foundation/voice
-  memory: my-avatar/plugins/perception/memory
+  host: my-avatar/host/host/main                     # configs/profiles/my-avatar/host/host/main.yaml
+  runtime: my-avatar/agent/runtime/main
+  voice: my-avatar/plugins/foundation/voice/main
+  memory: my-avatar/plugins/perception/memory/main
 ```
 
 - `profiles` maps a section to a profile name: `host`, `runtime`, or a plugin section
   (`context`, `loop`, `voice`, `vision`, `status`, `router`, `character`, `memory`, `persona`,
   `tools`). `avatar`, the Avatar's identity, stays in the bundle.
-- Profiles are kept per Avatar, then by function: `<avatar_name>/host/`, `<avatar_name>/agent/`
-  (`runtime`), and `<avatar_name>/plugins/foundation/`, `plugins/perception/` and
-  `plugins/tools/`. `<avatar_name>` is the name the Avatar's configuration was created under, its
-  bundle's too: one directory for each Avatar, never one shared by all. `config init` and
-  `alphaavatar setup` write them this way and `config check` reports in the same layers; any
-  other name works too.
+- Profiles are kept per Avatar, then by function, then in a directory for each section:
+  `<avatar_name>/host/host/`, `<avatar_name>/agent/runtime/`, and
+  `<avatar_name>/plugins/<layer>/<section>/` for the plugins, by the layer each section's
+  schema declares (`foundation`: context, loop, voice, vision; `perception`: status, router,
+  character, memory, persona; `tools`: tools). `<avatar_name>` is the name the Avatar's
+  configuration was created under, its bundle's too: one directory for each Avatar, never one
+  shared by all. `config init` names each section's profile `main`
+  (`my-avatar/plugins/perception/memory/main`); a section's directory may hold several, each
+  named as you like (`my-avatar/plugins/perception/memory/work`). `config check` reports in the
+  same layers.
+- Setup offers a profile only for the section whose directory holds it, so a profile is never
+  offered for another section that happens to accept its settings. A bundle written by hand may
+  still name any profile for any section, and loading reads it there.
 - A profile's name is its whole path below `configs/profiles`, without `.yaml`
-  (`my-avatar/plugins/foundation/voice`), in a bundle, in the configuration list and in the
+  (`my-avatar/plugins/foundation/voice/main`), in a bundle, in the configuration list and in the
   [management API](host.md#the-management-api): two Avatars' `voice` profiles never mix, and a
   bundle may name another Avatar's profile to share it.
 - A profile file is that section's body. It references nothing, so references never form a
@@ -194,11 +201,11 @@ Next
 ```text
 configs/bundles/my-avatar.yaml                 avatar, plus the profiles below
 configs/profiles/my-avatar/
-  host/host.yaml                               RTC transport, health, logs, doctor
-  agent/runtime.yaml                           inference runners
-  plugins/foundation/{context,loop,voice,vision}.yaml
-  plugins/perception/{status,router,character,memory,persona}.yaml
-  plugins/tools/tools.yaml                     deepresearch, rag, mcp
+  host/host/main.yaml                          RTC transport, health, logs, doctor
+  agent/runtime/main.yaml                      inference runners
+  plugins/foundation/{context,loop,voice,vision}/main.yaml
+  plugins/perception/{status,router,character,memory,persona}/main.yaml
+  plugins/tools/tools/main.yaml                deepresearch, rag, mcp
 ```
 - Writes no credentials and no machine paths.
 - In the Linux package before `alphaavatar setup` has run, it names `alphaavatar setup <name>`
@@ -330,12 +337,12 @@ ERROR Configuration and read-only path checks failed
     at alphaavatar.host.configs.loading.loader:145 in _strictly
 
   Vision configuration is not compatible with AlphaAvatar 0.6.9; repair it:
-    configs/profiles/reference/plugins/foundation/vision.yaml
+    configs/profiles/reference/plugins/foundation/vision/main.yaml
       profiles.vision of bundle reference
       line 13  frame_budget is not a setting of this version
 
   Memory configuration is not compatible with AlphaAvatar 0.6.9; repair it:
-    configs/profiles/reference/plugins/perception/memory.yaml
+    configs/profiles/reference/plugins/perception/memory/main.yaml
       profiles.memory of bundles reference, second
       line 45  recall_depth is not a setting of this version
 ```
@@ -345,7 +352,7 @@ AlphaAvatar / Config check
 ERROR Configuration and read-only path checks failed
 
   error: ConfigReferenceError
-    Bundle 'my-avatar': profiles.voice references missing profile 'my-avatar/plugins/foundation/voice': /home/me/.local/share/alphaavatar/configs/profiles/my-avatar/plugins/foundation/voice.yaml
+    Bundle 'my-avatar': profiles.voice references missing profile 'my-avatar/plugins/foundation/voice/main': /home/me/.local/share/alphaavatar/configs/profiles/my-avatar/plugins/foundation/voice/main.yaml
 ```
 
 A variable that holds no value is named at the setting that reads it, the MCP server and the

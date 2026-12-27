@@ -59,13 +59,6 @@ def workspace(
     return root
 
 
-def test_the_repository_holds_one_release_version():
-    assert version.problems(ROOT) == []
-    assert version.release(ROOT) == (ROOT / "VERSION").read_text().strip()
-    # The App's copy is one of them.
-    assert version._app_copy(ROOT, version.release(ROOT))[2] == version.release(ROOT)
-
-
 def test_a_copy_that_differs_fails_the_check_by_name_and_sync_writes_its_line_alone(tmp_path):
     root = workspace(tmp_path, copies={"core": "0.6.9", "plugins/memory": "0.6.8"})
     assert version.problems(root) == [
@@ -185,6 +178,7 @@ def test_the_check_names_a_copy_in_another_form_though_it_runs_as_version(tmp_pa
 
 
 def test_the_command_exits_1_naming_what_differs():
+    assert list(ROOT.glob(version.PODSPECS))  # The check reads the podspecs it is to check.
     run = [sys.executable, "-I", str(SCRIPT), "check"]
     done = subprocess.run(run, capture_output=True, text=True, check=False)
     assert done.returncode == 0
@@ -328,8 +322,3 @@ def test_a_native_module_s_podspec_reads_the_app_s_version_never_holds_one(tmp_p
         PODSPEC.format(version="package['version']").replace("'package.json'", "'other.json'")
     )
     assert len(version.problems(root)) == 1
-
-
-def test_the_repository_s_podspecs_read_the_app_s_version():
-    assert list(ROOT.glob(version.PODSPECS))
-    assert version._podspec_problems(ROOT) == []

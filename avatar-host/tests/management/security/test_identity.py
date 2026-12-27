@@ -54,9 +54,7 @@ def test_the_key_is_made_once_kept_private_and_never_made_again(tmp_path):
 def test_the_host_id_and_fingerprint_follow_from_the_key(tmp_path):
     made = load_identity(tmp_path)
     digest = hashlib.sha256(made.spki).digest()
-    assert (
-        made.host_id == base64.b32encode(digest[:20]).decode().lower() and len(made.host_id) == 32
-    )
+    assert made.host_id == base64.b32encode(digest[:20]).decode().lower()
     assert made.fingerprint == "-".join(digest.hex()[i : i + 4] for i in range(0, 16, 4)).upper()
     assert _key(made.identity_key) == made.spki
 

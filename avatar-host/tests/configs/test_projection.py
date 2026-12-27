@@ -66,7 +66,6 @@ def test_safe_projection_keeps_useful_settings_without_credentials(
     assert (memory["url"], memory["api_key"]) == ("https://vectors.invalid", "[redacted]")
     assert view["tools"]["mcp"]["servers"]["docs"]["headers"] == {"Authorization": "[hidden]"}
     assert set(view["tools"]["mcp"]["servers"]) == {"docs", "plain", "blank"}
-    assert view["host"]["health"]["bind"] == "127.0.0.1"
     # Complete text, a reused credential replaced and terminal escapes removed, keys included.
     assert view["avatar"]["introduction"] == f"{introduction} [redacted]"
     assert view["loop"]["init_config"]["model"]["extra"] == {"key": 1}

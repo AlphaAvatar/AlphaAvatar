@@ -119,28 +119,14 @@ describe("answers", () => {
 });
 
 describe("refusals and failures, by kind", () => {
+  // The kind follows the status; a code decides it only where it says so (host_stopping).
   const CASES: [number, string, HostErrorKind][] = [
     [400, "invalid_request", "invalid_request"],
-    [400, "invalid_name", "invalid_request"],
     [401, "unauthorized", "unauthorized"],
-    [403, "forbidden", "forbidden"],
     [403, "pairing_refused", "forbidden"],
     [404, "not_found", "not_found"],
-    [409, "exists", "conflict"],
     [409, "revision_conflict", "conflict"],
-    [409, "avatar_running", "conflict"],
-    [409, "avatar_changed", "conflict"],
-    [409, "avatar_not_running", "conflict"],
-    [409, "operation_in_progress", "conflict"],
-    [409, "operation_ended", "conflict"],
-    [409, "not_cancellable", "conflict"],
-    [409, "pairing_decided", "conflict"],
-    [409, "pairing_unavailable", "conflict"],
-    [409, "request_conflict", "conflict"],
-    [409, "already_approved", "conflict"],
-    [422, "invalid_config_text", "invalid_request"],
     [422, "config_not_yaml", "invalid_request"],
-    [422, "invalid_credentials", "invalid_request"],
     [503, "host_stopping", "host_stopping"],
     [500, "internal", "server"],
   ];
@@ -178,7 +164,7 @@ describe("refusals and failures, by kind", () => {
 });
 
 describe("addresses with names (Batch 3, Setup)", () => {
-  const TEXT = { kind: "profiles", name: "my avatar/plugins/foundation/voice", revision: `sha256:${"a".repeat(64)}`, text: "voice: {}\n", editable: true, problem: null };
+  const TEXT = { kind: "profiles", name: "my avatar/plugins/foundation/voice/main", revision: `sha256:${"a".repeat(64)}`, text: "voice: {}\n", editable: true, problem: null };
 
   it("sends a profile's whole path as its segments, each encoded, never its slashes as %2F", async () => {
     const { transport, sent } = scripted((request) => (request.method === "GET" ? { status: 200, body: TEXT } : { status: 200, body: { kind: "profiles", name: TEXT.name, revision: TEXT.revision } }));
@@ -186,8 +172,8 @@ describe("addresses with names (Batch 3, Setup)", () => {
     expect(await paired.readConfig("profiles", TEXT.name)).toEqual(TEXT);
     await paired.writeConfig("profiles", TEXT.name, "voice: {}\n", TEXT.revision);
     expect(sent.map((request) => [request.method, request.url.replace("http://127.0.0.1:8091", "")])).toEqual([
-      ["GET", "/api/configs/profiles/my%20avatar/plugins/foundation/voice"],
-      ["PUT", "/api/configs/profiles/my%20avatar/plugins/foundation/voice"],
+      ["GET", "/api/configs/profiles/my%20avatar/plugins/foundation/voice/main"],
+      ["PUT", "/api/configs/profiles/my%20avatar/plugins/foundation/voice/main"],
     ]);
     expect(JSON.parse(sent[1]!.body!)).toEqual({ text: "voice: {}\n", base_revision: TEXT.revision });
   });

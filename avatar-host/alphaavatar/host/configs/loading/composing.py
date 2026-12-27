@@ -20,10 +20,12 @@ from ..files.names import NAMING, PROFILE, check_inside, profile_path
 from ..files.reading import ConfigFileError, ConfigReferenceError, read_config
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
     from pathlib import Path
 
     from alphaavatar.host.workspace import ApplicationPaths
+
+
+MAIN = "main"  # The name each section's profile has in its directory as `config init` writes it
 
 
 @cache
@@ -49,44 +51,24 @@ def profile_sections() -> frozenset[str]:
     return frozenset(layers())
 
 
-@cache
-def _section_settings() -> dict[str, frozenset[str]]:
-    """The settings each section a profile may fill has at its top level, as its schema names
-    them, in the order of ``layers``."""
-    from alphaavatar.agents.configs import AvatarConfig
-
-    from ..host_config import HostConfig
-
-    models = {"host": HostConfig} | {n: f.annotation for n, f in AvatarConfig.model_fields.items()}
-    return {section: frozenset(models[section].model_fields) for section in layers()}
+def profile_name(group: str, section: str, name: str = MAIN) -> str:
+    """A profile's name in ``section``'s directory of ``group``: ``<group>/<layer>/<section>/
+    <name>``, its layer the section's (``layers``), where `config init` writes each (``MAIN``)
+    and Setup offers it for that section alone (``profile_section``)."""
+    return f"{group}/{layers()[section]}/{section}/{name}"
 
 
-def claimed_sections(
-    body: Mapping[str, Any], implementations: Mapping[str, Collection[str | None]]
-) -> list[str]:
-    """The sections a profile's ``body`` says it fills, by what it writes at their top level, as
-    their schemas declare them: a setting only that section has (the Host's ``log``, the
-    runtime's ``engine``, the voice's ``stt``), or the setting selecting its implementation
-    (``plugin``) naming one of the type it selects, installed or offered, or none where it may
-    be off (``implementations``, by that setting's location: ``loop.plugin``; None, Off). Each
-    section a profile may fill takes an empty one by its defaults, so that it loads says
-    nothing of which it is for: a profile writing nothing, or only what several sections have
-    without such a selection (``init_config``), says none; one naming an implementation of
-    several types (``default``) says each."""
-    from alphaavatar.agents.configs import AvatarConfig
-
-    settings, selecting = _section_settings(), AvatarConfig.selections()
-    claimed = []
-    for section, own in settings.items():
-        shared = frozenset().union(*(keys for other, keys in settings.items() if other != section))
-        for key, value in body.items():
-            at = f"{section}.{key}"
-            offered = implementations.get(at, ())
-            named = (value is None or isinstance(value, str)) and value in offered
-            if key in own and (key not in shared or (at in selecting and named)):
-                claimed.append(section)
-                break
-    return claimed
+def profile_section(name: str) -> str | None:
+    """The section a profile's name places it in, by the directory holding it (``<group>/
+    <layer>/<section>/<name>``, ``profile_name``), or none where no section's directory holds
+    it. Setup offers a profile for that section alone; loading takes any profile in any section
+    a bundle names it for."""
+    *directories, _ = name.split("/")
+    for section, layer in layers().items():
+        place = [*layer.split("/"), section]
+        if len(directories) > len(place) and directories[-len(place) :] == place:
+            return section
+    return None
 
 
 def compose_profiles(
@@ -101,8 +83,8 @@ def compose_profiles(
     A bundle's ``profiles`` mapping places one profile under each section a profile may fill::
 
         profiles:
-          # configs/profiles/my-avatar/plugins/foundation/voice.yaml
-          voice: my-avatar/plugins/foundation/voice
+          # configs/profiles/my-avatar/plugins/foundation/voice/main.yaml
+          voice: my-avatar/plugins/foundation/voice/main
 
     A profile is one section body and references nothing, so references cannot form a cycle.
     A section comes from the configuration file or from one profile, never both. Reading is

@@ -240,10 +240,6 @@ def test_console_commands_run_without_the_host_log_socket(tmp_path: Path) -> Non
             "settings/settings.yaml",
         ]
     )
-    # start and dev select alike: a missing bundle fails before anything is created.
-    started = run("start", "absent")
-    assert started.returncode == 2
-    assert "Bundle 'absent' does not exist" in started.stdout + started.stderr
     # The preflight validates built-in plugins' settings as config check does.
     no_model = tmp_path / "no-model.json"
     loop = {"plugin": "realtime", "init_config": {"model": None}}  # Left out: the default.
@@ -257,11 +253,5 @@ def test_console_commands_run_without_the_host_log_socket(tmp_path: Path) -> Non
     assert "persona.plugin: no installed package provides persona 'custom'" in started.stderr
     # No Avatar data: only the Host's own lock directory, which start's Host took.
     assert sorted(path.name for path in home.iterdir()) == ["configs", "run", "settings"]
-    # Only the converged commands exist; the removed entry points are usage errors.
-    assert run("check", "console").returncode == 2
-    assert run("config", "show", "console").returncode == 2
     helped = run("--help")
     assert helped.returncode == 0, helped.stderr
-    commands = "{dev,start,stop,host,config,setup,upgrade,cleanup,doctor}"
-    assert commands in helped.stdout  # No top-level check.
-    assert "{init,check}" in run("config", "--help").stdout

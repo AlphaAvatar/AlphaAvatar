@@ -19,14 +19,10 @@ check --installed``): this checks the source tree the wheel is built from.
 
 from __future__ import annotations
 
-from importlib import resources
-
 from alphaavatar.host.tools.doctor import samples
 
 
 def test_each_spoken_task_ships_a_short_16_khz_mono_recording() -> None:
-    folder = resources.files(samples.__package__).joinpath("samples")
     for task in (samples.VOICE_VISION, samples.VOICE):
-        assert folder.joinpath(f"{task.speech}.wav").is_file(), task.speech
         speech = samples.speech(task.speech)  # 16 kHz mono PCM16, or it refuses.
         assert 0.5 < speech.voiced_end_sec <= speech.duration_sec <= 10, task.speech

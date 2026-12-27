@@ -35,6 +35,8 @@ export const en = {
     /** The section menu's name when no page listed is the one shown. */
     pages: "Pages",
   },
+  /** Words a control shows of its own: a switch's state. */
+  controls: { on: "On", off: "Off" },
   settings: {
     /** Settings itself: its overview's title, the first crumb of every path. */
     title: "Settings",

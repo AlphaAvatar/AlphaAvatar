@@ -42,17 +42,17 @@ def paths(tmp_path: Path) -> ApplicationPaths:
 
 def test_a_created_bundle_is_listed_read_and_saved_over_its_own_revision(paths):
     created = home.create_bundle(paths, "demo", "demo")
-    assert created["default_bundle"] == "demo" and "demo/host/host" in created["profiles"]
+    assert created["default_bundle"] == "demo" and "demo/host/host/main" in created["profiles"]
     listed = home.list_configs(paths)
     assert listed["default_bundle"] == "demo" and [b["name"] for b in listed["bundles"]] == ["demo"]
 
-    read = home.read_config(paths, "profiles", "demo/host/host", [])
+    read = home.read_config(paths, "profiles", "demo/host/host/main", [])
     saved = home.write_config(
-        paths, "profiles", "demo/host/host", read["text"] + "# saved\n", read["revision"]
+        paths, "profiles", "demo/host/host/main", read["text"] + "# saved\n", read["revision"]
     )
     assert saved["revision"] != read["revision"]
     with pytest.raises(ManagementError) as refused:  # Saved meanwhile: never overwritten
-        home.write_config(paths, "profiles", "demo/host/host", "{}\n", read["revision"])
+        home.write_config(paths, "profiles", "demo/host/host/main", "{}\n", read["revision"])
     assert refused.value.code == "revision_conflict" and refused.value.result == saved["revision"]
     with pytest.raises(ManagementError) as refused:
         home.write_config(paths, "bundles", "demo", "{}\n", None)
@@ -175,15 +175,17 @@ def test_the_files_a_load_read_are_what_it_records_overrides_included(paths):
     other = paths.configs.profiles_dir / "other" / "voice.yaml"
     other.parent.mkdir(parents=True)
     other.write_bytes(
-        (paths.configs.profiles_dir / "demo/plugins/foundation/voice.yaml").read_bytes()
+        (paths.configs.profiles_dir / "demo/plugins/foundation/voice/main.yaml").read_bytes()
     )
     overrides = ["profiles.voice=other/voice"]
     files = {}
     source = ConfigSource(paths.configs.bundles_dir / "demo.yaml", "demo", home=paths.root)
     load_application(source, overrides, files=files)
 
-    read = home.files_read(paths, files)
-    assert "profiles/other/voice" in read and "profiles/demo/plugins/foundation/voice" not in read
+    read = home.files_read(paths, source, files)
+    assert (
+        "profiles/other/voice" in read and "profiles/demo/plugins/foundation/voice/main" not in read
+    )
     assert read["bundles/demo"] == home.revision(
         (paths.configs.bundles_dir / "demo.yaml").read_bytes()
     )
@@ -205,9 +207,10 @@ def test_a_bundle_reached_through_a_link_in_the_home_is_recorded_by_its_name(pat
 
     alias, data = _linked(paths)
     files = {}
-    load_application(ConfigSource(alias, "alias", home=paths.root), files=files)
+    source = ConfigSource(alias, "alias", home=paths.root)
+    load_application(source, files=files)
 
-    read = home.files_read(paths, files)
+    read = home.files_read(paths, source, files)
     assert read["bundles/alias"] == home.revision(data) and "bundles/original" not in read
     assert home.snapshot(paths, "alias") == read
 
@@ -223,7 +226,7 @@ def test_a_home_reached_through_an_alias_records_its_files_by_their_names(paths,
     source = ConfigSource(aliased.configs.bundles_dir / "demo.yaml", "demo", home=aliased.root)
     load_application(source, files=files)
 
-    read = home.files_read(aliased, files)
+    read = home.files_read(aliased, source, files)
     assert "bundles/demo" in read and any(name.startswith("profiles/demo/") for name in read)
     assert home.snapshot(aliased, "demo") == read
 
@@ -241,7 +244,7 @@ def test_a_directory_linked_to_another_kind_never_renames_a_file_matched_as_name
     source = ConfigSource(paths.configs.bundles_dir / "demo.yaml", "demo", home=paths.root)
     load_application(source, files=files)
 
-    read = home.files_read(paths, files)
+    read = home.files_read(paths, source, files)
     bundle = (paths.configs.bundles_dir / "demo.yaml").read_bytes()
     assert read["bundles/demo"] == home.revision(bundle) and "profiles/demo" not in read
     assert any(name.startswith("profiles/demo/") for name in read)
@@ -265,13 +268,13 @@ def test_a_link_repointed_while_its_bundle_loads_records_what_was_loaded(paths):
             alias.symlink_to("other.yaml")  # Saved meanwhile, after this load resolved it
         return resolved
 
-    files = {}
+    files, source = {}, ConfigSource(alias, "alias", home=paths.root)
     with mock.patch.object(Path, "resolve", repointing):
-        config = load_application(ConfigSource(alias, "alias", home=paths.root), files=files)
+        config = load_application(source, files=files)
 
     assert alias.readlink() == Path("other.yaml")  # It changed while it loaded
     assert config.avatar.avatar.id == "demo"  # What was loaded: the original
-    read = home.files_read(paths, files)
+    read = home.files_read(paths, source, files)
     assert read["bundles/alias"] == home.revision(data) != home.revision(other)
 
 
@@ -344,21 +347,21 @@ def test_a_quoted_profile_override_is_in_the_snapshot_as_loading_reads_it(paths)
 
     home.create_bundle(paths, "demo", "demo")
     other = paths.configs.profiles_dir / "demo" / "other.yaml"
-    other.write_bytes((paths.configs.profiles_dir / "demo/host/host.yaml").read_bytes())
+    other.write_bytes((paths.configs.profiles_dir / "demo/host/host/main.yaml").read_bytes())
     overrides = ['profiles.host="demo/other"']
     files = {}
     source = ConfigSource(paths.configs.bundles_dir / "demo.yaml", "demo", home=paths.root)
     load_application(source, overrides, files=files)
 
-    read = home.files_read(paths, files)
-    assert "profiles/demo/other" in read and "profiles/demo/host/host" not in read
+    read = home.files_read(paths, source, files)
+    assert "profiles/demo/other" in read and "profiles/demo/host/host/main" not in read
     assert home.snapshot(paths, "demo", overrides) == read
 
 
 @pytest.mark.parametrize("suffix", [".yaml", ".json"])
 def test_a_configuration_file_s_snapshot_holds_the_profiles_it_names(paths, tmp_path, suffix):
     home.create_bundle(paths, "demo", "demo")
-    voice, other = "demo/plugins/foundation/voice", "demo/plugins/foundation/loop"
+    voice, other = "demo/plugins/foundation/voice/main", "demo/plugins/foundation/loop/main"
     file = tmp_path / f"avatar{suffix}"
     document = {"avatar": {"id": "demo"}, "profiles": {"voice": voice}}
     file.write_text(json.dumps(document) if suffix == ".json" else yaml.safe_dump(document))
@@ -367,7 +370,7 @@ def test_a_configuration_file_s_snapshot_holds_the_profiles_it_names(paths, tmp_
     assert set(files) == {str(file), f"profiles/{voice}", f"profiles/{other}"}
 
 
-VOICE = "demo/plugins/foundation/voice"
+VOICE = "demo/plugins/foundation/voice/main"
 
 
 def _away(paths: ApplicationPaths, tmp_path: Path, name: str) -> Path:
@@ -401,7 +404,7 @@ def test_a_bundle_or_profile_linked_outside_the_home_is_never_opened_for_a_revis
         now = home.current_files(paths, {name: loaded})
 
     assert not opened(outside, names)
-    assert opened(paths.configs.profiles_dir / "demo/host/host.yaml", names)  # Others are read
+    assert opened(paths.configs.profiles_dir / "demo/host/host/main.yaml", names)  # Others are read
     kind, _, rest = name.partition("/")
     if kind == "bundles":
         assert snapshot == {}

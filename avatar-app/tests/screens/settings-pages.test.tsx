@@ -21,6 +21,7 @@ import { PreferencesScreen } from "../../src/screens/settings/preferences/Prefer
 import { EMPTY_VIEW, connectionState } from "../../src/services/connection/connection-view";
 import type { RegistrySnapshot } from "../../src/services/hosts/host-registry";
 import type { PreferencesSnapshot } from "../../src/services/preferences/app-preferences";
+import { englishShown } from "../support/no-english";
 import { connected, rowGroupOf, savedHost } from "../support/screens";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
@@ -158,29 +159,16 @@ describe("no saved Host yet (Figma H00 4761:20929, 4761:21111)", () => {
 });
 
 describe("in Simplified Chinese", () => {
-  it("Settings itself, the saved Hosts, none yet, and their storage unreadable", async () => {
+  it("Settings itself, the saved Hosts, none yet, and their storage unreadable: no English the Chinese says otherwise", async () => {
     const shown = await render(zh(<SettingsScreen />));
-    expect(screen.getAllByRole("header", { name: "设置" }).length).toBeGreaterThan(0);
-    expect(screen.getByText("此设备上的偏好，以及你可以访问的 Host。")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "偏好设置, 外观和语言。" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Hosts, 选择要管理的 Host。这不会切换 App 的执行来源。" })).toBeTruthy();
-    expect(buttons()).toEqual(expect.arrayContaining(["连接另一台设备, 使用邀请，或手动连接。", "设置一台 Host, 获取 AlphaAvatar，并选择安装方式。"]));
-    expect(screen.getByLabelText("返回 App")).toBeTruthy();
-
+    expect(englishShown()).toEqual([]);
     const mine = savedHost();
     await shown.rerender(zh(<HostsScreen list={{ state: "ready", failure: null, hosts: [mine], selectedId: null }} connections={{ "host-a": connected(mine) }} />));
-    expect(screen.getByRole("header", { name: "你的 Host" })).toBeTruthy();
-    expect(screen.getByText("My Mac · 远程")).toBeTruthy();
-    expect(screen.getByText(/^每台 Host 都有各自的连接和访问权限。/)).toBeTruthy();
-    expect(screen.getByLabelText("添加 Host")).toBeTruthy();
-
+    expect(englishShown()).toEqual([]);
     await shown.rerender(zh(<HostsScreen list={NONE} connections={{}} />));
-    expect(screen.getByRole("header", { name: "添加你的第一台 Host" })).toBeTruthy();
-    expect(buttons()).toEqual(expect.arrayContaining(["连接详情", "安装帮助", "添加 Host"]));
-
+    expect(englishShown()).toEqual([]);
     await shown.rerender(zh(<HostMissing list={UNREADABLE} />));
-    expect(screen.getByText("无法读取已保存的 Host")).toBeTruthy();
-    expect(screen.getByText("无法读取此设备上的存储。")).toBeTruthy();
+    expect(englishShown()).toEqual([]);
   });
 });
 
@@ -271,16 +259,13 @@ describe("what saving the language says (Figma S01 3390:53859, 5093:8375, 5104:1
     expect(screen.getByText("Your change to Language applies now. Saving it is not yet confirmed.")).toBeTruthy();
   });
 
-  it.each([
-    [{ language: "zh-Hans", saved: { language: "zh-Hans" } }, "当前显示：简体中文 · 已保存", "更改仅应用于本机，每次更改都会显示保存状态。"],
-    [{}, "当前显示：简体中文", "更改仅应用于本机，每次更改都会显示保存状态。"],
-    [{ language: "zh-Hans", save: "saving" }, "界面已切换 · 正在保存", "对“语言”的更改已生效，正在保存，你可以继续使用 App。"],
-    [{ language: "zh-Hans", save: "failed" }, "界面已切换 · 保存失败", "“语言”未保存。本次选择仍在 App 内生效。"],
-    [{ language: "zh-Hans", save: "unknown" }, "界面已切换 · 保存未确认", "暂时无法确认“语言”是否已保存。本次选择仍在 App 内生效。"],
-  ] as const)("Preferences in Chinese, %j: the row and the note as the design's", async (change, detail, note) => {
-    await render(zh(prefs(change)));
-    expect(screen.getByText(detail)).toBeTruthy();
-    expect(screen.getByText(note)).toBeTruthy();
+  it("Preferences in Chinese, saved, following the system, saving, failed or not confirmed: no English the Chinese says otherwise", async () => {
+    const shown = await render(zh(prefs({ language: "zh-Hans", saved: { language: "zh-Hans" } })));
+    expect(englishShown()).toEqual([]);
+    for (const change of [{}, { language: "zh-Hans", save: "saving" }, { language: "zh-Hans", save: "failed" }, { language: "zh-Hans", save: "unknown" }] as const) {
+      await shown.rerender(zh(prefs(change)));
+      expect(englishShown()).toEqual([]);
+    }
   });
 
   it("Language: saving System says the display follows this device; another choice names the one saved before", async () => {

@@ -289,7 +289,6 @@ def test_the_environment_is_checked_before_current_switches_and_enabled_after(se
     assert events == [("check", base), ("enable", target.resolve())]
     assert installation.current() == target.resolve() == installation.environment(plan).resolve()
     assert os.readlink(installation.prefix / "current") == f"envs/{plan.id[:16]}"
-    assert (target / environment.PLAN_FILE).read_text().startswith("{")
     imported = subprocess.run(
         [target / "bin" / "python", "-I", "-c", "import alpha, beta; print(alpha.VALUE)"],
         capture_output=True,

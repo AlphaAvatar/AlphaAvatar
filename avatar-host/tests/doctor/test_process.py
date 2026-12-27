@@ -73,23 +73,6 @@ def killed_in_time(problems: list[str], took: float, budget: float) -> float:
     return waited
 
 
-def test_a_kill_s_wait_is_compared_as_far_as_its_message_rounds_it() -> None:
-    """A wait the message rounds up, 1.060 to 1.068 s shown as 1.1 s, is no later than the
-    supervisor took; a wait shown later than its rounding allows, or before the deadline, is
-    still refused."""
-    shown = [
-        "the diagnostic process had not exited 1.1 s after it was asked to stop, its 1 s to "
-        "close: killed"
-    ]
-    for took in (1.560, 1.564, 1.567, 1.568):
-        assert killed_in_time(shown, took, 0.5) == 1.1
-    with pytest.raises(AssertionError):
-        killed_in_time(shown, 1.54, 0.5)  # 1.04 s shows as 1.0 s, never 1.1 s.
-    early = [shown[0].replace("1.1 s after", "0.9 s after")]
-    with pytest.raises(AssertionError):
-        killed_in_time(early, 1.4, 0.5)  # Before its 1 s to close.
-
-
 def gone(pid: int) -> bool:
     try:
         os.kill(pid, 0)

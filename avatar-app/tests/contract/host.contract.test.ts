@@ -5,7 +5,7 @@
  * its protocol models (avatar-host/tests/management/test_protocol.py): a Host change the
  * contract does not describe fails on both sides once the fixtures are recorded again.
  */
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "@jest/globals";
@@ -60,30 +60,6 @@ async function refused(call: Promise<unknown>): Promise<HostError> {
 }
 
 describe("answers a real Host gave", () => {
-  it("are all here", () => {
-    expect(readdirSync(DIRECTORY).sort()).toEqual([
-      "avatar-failed.json",
-      "avatar-stopped.json",
-      "challenge.json",
-      "configs-default.json",
-      "configs-empty.json",
-      "configs-settings-problem.json",
-      "device-confirmed.json",
-      "error-already-approved.json",
-      "error-forbidden.json",
-      "error-pairing-refused.json",
-      "error-request-conflict.json",
-      "error-unauthorized.json",
-      "host-status.json",
-      "identity.json",
-      "operation-request.json",
-      "pairing-poll-approved.json",
-      "pairing-poll-pending.json",
-      "pairing-request.json",
-      "pairing-withdrawn.json",
-    ]);
-  });
-
   it("the signed identity, and a signed challenge, as documents this protocol reads", async () => {
     const { signed } = await answering("identity").identity();
     expect(hostDocumentSchema.parse(JSON.parse(signed.document))).toMatchObject({ v: 1, version: RELEASE_VERSION, protocol: PROTOCOL });

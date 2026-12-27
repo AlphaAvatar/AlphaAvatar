@@ -13,6 +13,7 @@ import type { RecoveryStep } from "../../src/services/pairing/host-recovery";
 import { TextProvider } from "../../src/i18n";
 import { colors } from "../../src/theme";
 import { HOST_INFO } from "../support/host-bridge";
+import { englishShown } from "../support/no-english";
 
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), usePathname: () => "/host-window", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
@@ -125,14 +126,13 @@ describe("Devices & access", () => {
     expect(actions.allowBrowser).not.toHaveBeenCalled();
   });
 
-  it("in Chinese: recovery in the App's terms", async () => {
+  it("in Chinese: recovery shows no English the Chinese says otherwise", async () => {
     await render(
       <TextProvider language="zh-Hans" system="zh-Hans">
         <HostRecoveryScreen step={{ step: "verified" }} actions={recoveryActions()} host="Studio Mac" onReview={jest.fn()} onHome={jest.fn()} onDevices={jest.fn()} onClose={jest.fn()} />
       </TextProvider>,
     );
-    expect(screen.getByText("恢复访问权限")).toBeTruthy();
-    for (const label of ["查看设备", "浏览器访问（高级）", "邀请设备", "返回恢复", "关闭"]) expect(screen.getByLabelText(label)).toBeTruthy();
+    expect(englishShown()).toEqual([]);
   });
 
   it("O61: the prompt can be cancelled", async () => {

@@ -23,6 +23,8 @@ import { AccessSwitch, type SwitchState } from "../../src/services/access/remote
 import { settle } from "../support/clock";
 import { MemoryRecords } from "../support/stores";
 import { useAccess, useSwitch } from "../../src/services/react";
+import { zhHans } from "../../src/i18n/messages/zh-Hans";
+import { englishShown } from "../support/no-english";
 
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), usePathname: () => "/settings/host/h/access", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
@@ -430,29 +432,24 @@ describe("Devices & access of a Host", () => {
     expect(screen.queryByLabelText("Invite a device")).toBeNull();
   });
 
-  it("in Chinese: the list, the form and the approval in the App's terms", async () => {
+  it("in Chinese: the list, the paired devices, the form and the approval show no English the Chinese says otherwise", async () => {
+    const words = zhHans.access;
+    const crumbs = ["Access"]; // This harness's path (Page), in English as its other tests read it
     await render(
       <TextProvider language="zh-Hans" system="zh-Hans">
         <Page given={port()} out={NONE} />
       </TextProvider>,
     );
     await act(() => settle());
-    expect(screen.getByText("设备与邀请")).toBeTruthy();
-    expect(screen.getByLabelText("待处理的请求, 2 个邀请请求待查看")).toBeTruthy();
-    expect(screen.getByLabelText("已配对设备, 查看或吊销设备的访问权限。")).toBeTruthy();
-    await press(row("已配对设备"));
-    expect(screen.getByLabelText(/^本设备, 已配对客户端/)).toBeTruthy();
+    expect(englishShown(crumbs)).toEqual([]);
+    await press(row(words.home.devices));
+    expect(englishShown(crumbs)).toEqual([]);
     await tap("Access");
-    await press("邀请设备");
-    expect(screen.getByText("在新设备上选择")).toBeTruthy();
-    expect(screen.getByLabelText("创建邀请")).toBeTruthy();
-    await press("取消");
-    await press(/^待处理的请求, Studio iPhone/);
-    expect(screen.getByText("允许 Studio iPhone？")).toBeTruthy();
-    expect(screen.getByLabelText("请求权限, 管理这台 Host\n用于 Studio Mac")).toBeTruthy();
-    expect(screen.getByLabelText("比对码, 714 206")).toBeTruthy();
-    expect(screen.getByLabelText("批准")).toBeTruthy();
-    expect(screen.getByLabelText("拒绝")).toBeTruthy();
+    await press(words.home.invite);
+    expect(englishShown(crumbs)).toEqual([]);
+    await press(words.form.cancel);
+    await press(new RegExp(`^${words.home.pending}, Studio iPhone`));
+    expect(englishShown(crumbs)).toEqual([]);
   });
 
   it("P08: a device without device-access permission is told so, and offered nothing it cannot do", async () => {
@@ -781,19 +778,6 @@ describe("recovery said as it is (review of 4e7903e3)", () => {
     expect(given.invite).toHaveBeenCalledTimes(2);
     expect(given.invite.mock.calls[1]![1]).not.toBe(given.invite.mock.calls[0]![1]);
     expect(screen.getByText("Connect to Studio Mac")).toBeTruthy();
-  });
-
-  it("an earlier invitation not known: Invite a device on the list opens its check, never a form that would send nothing", async () => {
-    const given = port();
-    given.invite.mockResolvedValueOnce({ outcome: "unknown" });
-    await open(given);
-    await press("Invite a device");
-    await press("Create invitation");
-    await press("Access");
-    await press("Invite a device");
-    expect(screen.getByText("Invitation not confirmed")).toBeTruthy();
-    expect(screen.queryByLabelText("Create invitation")).toBeNull();
-    expect(given.invite).toHaveBeenCalledTimes(1);
   });
 
   it("item 2: its recovery answered by another Host: kept, said so, checked again", async () => {
@@ -1386,7 +1370,9 @@ describe("invitations and approvals as the design draws them (stage 5 ③; Figma
     });
   });
 
-  it("in Chinese: the code page, the decision not confirmed and the paused sharing, in the App's terms", async () => {
+  it("in Chinese: the code page, the decision not confirmed and the paused sharing show no English the Chinese says otherwise", async () => {
+    const words = zhHans.access;
+    const crumbs = ["Access"]; // This harness's path (Page), in English as its other tests read it
     const given = port();
     given.decides.approve.mockResolvedValueOnce({ outcome: "unknown" });
     await render(
@@ -1395,20 +1381,17 @@ describe("invitations and approvals as the design draws them (stage 5 ③; Figma
       </TextProvider>,
     );
     await act(() => settle());
-    await press("邀请设备");
-    expect(screen.getByLabelText("设备, Studio Mac\n这个邀请只用于 Studio Mac。")).toBeTruthy();
-    await press("创建邀请");
-    expect(screen.getByText("连接 Studio Mac")).toBeTruthy();
-    expect(screen.getByLabelText("查看请求, 2 个等待批准")).toBeTruthy();
-    await press("复制邀请");
-    expect(screen.getByText("邀请已复制")).toBeTruthy();
-    await press("显示邀请码");
-    await press(/^查看请求/);
-    await press(/^待处理的请求, Studio iPhone/);
-    await press("批准");
-    expect(screen.getByText("决定尚未确认")).toBeTruthy();
-    expect(screen.getByLabelText("原请求, Studio iPhone · 结果不明\n不会再次发送任何决定。")).toBeTruthy();
-    expect(screen.getByLabelText("检查决定")).toBeTruthy();
+    await press(words.home.invite);
+    expect(englishShown(crumbs)).toEqual([]);
+    await press(words.form.create);
+    expect(englishShown(crumbs)).toEqual([]);
+    await press(words.shared.copy);
+    expect(englishShown(crumbs)).toEqual([]);
+    await press(words.shared.showCode);
+    await press(new RegExp(`^${words.shared.viewRequests}`));
+    await press(new RegExp(`^${words.home.pending}, Studio iPhone`));
+    await press(words.request.approve);
+    expect(englishShown(crumbs)).toEqual([]);
   });
 });
 

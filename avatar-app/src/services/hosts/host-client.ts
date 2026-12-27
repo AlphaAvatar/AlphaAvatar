@@ -487,7 +487,7 @@ export class HostClient {
   }
 
   /** `GET /api/configs/{kind}/{name}` (scope `manage`): a bundle or a profile as written, a
-   * profile named by its whole path (`my-avatar/plugins/foundation/voice`). */
+   * profile named by its whole path (`my-avatar/plugins/foundation/voice/main`). */
   readConfig(kind: ConfigText["kind"], name: string, options: CallOptions = {}): Promise<ConfigText> {
     return this.#call("configs.read", this.#timeouts.read, { ...options, auth: true, params: { kind, name } });
   }

@@ -149,7 +149,7 @@ def home_files() -> list[str]:
 
 def profile(name: str, section: str) -> Path:
     home = Path.home() / ".local/share/alphaavatar/configs/profiles"
-    return next(home.glob(f"{name}/**/{section}.yaml"))
+    return next(home.glob(f"{name}/**/{section}/main.yaml"))
 
 
 def edit(path: Path, *keys: str, value: object) -> None:
@@ -218,7 +218,7 @@ def test_setup_needs_a_package_and_a_terminal_or_a_bundle(capsys: pytest.Capture
 def _voice(package: environment.Installation, old: str, new: str) -> tuple[str, Path, int]:
     """Bundle reference's voice profile, ``old`` replaced with ``new``: the file, relative to
     the home and its path, and the line ``old`` ends on."""
-    file = "configs/profiles/reference/plugins/foundation/voice.yaml"
+    file = "configs/profiles/reference/plugins/foundation/voice/main.yaml"
     path = Path.home() / ".local/share/alphaavatar" / file
     text = path.read_text()
     assert text.count(old) == 1
@@ -272,7 +272,7 @@ def test_a_plan_refused_for_the_configuration_names_where_it_is_written(
             path.write_text(text.replace("stt:\n", "stt:\n  model: retired\n"))
             section, line, others = "voice", line + 1, ["voice.stt.model"]
         else:
-            file = "configs/profiles/reference/plugins/perception/character.yaml"
+            file = "configs/profiles/reference/plugins/perception/character/main.yaml"
             path = home / file
             text = path.read_text()
             old, key = "plugin: null", "plugin"
@@ -321,7 +321,7 @@ def test_a_plan_refused_for_a_file_that_is_not_yaml_names_the_file(
         file = (
             "configs/bundles/reference.yaml"
             if where == "bundle"
-            else "configs/profiles/reference/plugins/foundation/voice.yaml"
+            else "configs/profiles/reference/plugins/foundation/voice/main.yaml"
         )
         path = Path.home() / ".local/share/alphaavatar" / file
         path.write_text(text)
@@ -956,9 +956,9 @@ def test_a_name_whose_profiles_exist_is_never_written_over_even_shared(
     configs = application_paths().configs.root
     create(package, "keeper")
     # The keeper's memory profile moved under "orphan" and named there by its bundle.
-    shared = configs / "profiles/orphan/plugins/perception/memory.yaml"
+    shared = configs / "profiles/orphan/plugins/perception/memory/main.yaml"
     shared.parent.mkdir(parents=True)
-    (configs / "profiles/keeper/plugins/perception/memory.yaml").rename(shared)
+    (configs / "profiles/keeper/plugins/perception/memory/main.yaml").rename(shared)
     bundle = configs / "bundles/keeper.yaml"
     text = bundle.read_text()
     bundle.write_text(text.replace("memory: keeper/plugins/", "memory: orphan/plugins/"))
@@ -968,7 +968,7 @@ def test_a_name_whose_profiles_exist_is_never_written_over_even_shared(
     with setting_up(package, terminal=True):
         with person.answering():
             assert main(["setup"]) == 1
-        assert f"Profiles named 'orphan' exist: {shared.parents[2]}" in capsys.readouterr().out
+        assert f"Profiles named 'orphan' exist: {shared.parents[3]}" in capsys.readouterr().out
         assert person.rules == [] and len(person.asked("Bundle name")) == 2
         given = Person()
         with given.answering():
@@ -996,15 +996,15 @@ def test_an_existing_bundle_set_up_again_keeps_every_file_as_a_person_left_it(
     configs = paths.configs.root
     # Edited in place, comments and layout of a person's own; memory is the other bundle's.
     edits = {
-        "profiles/mine/plugins/foundation/loop.yaml": (
+        "profiles/mine/plugins/foundation/loop/main.yaml": (
             "    model: gpt-5.6-luna",
             "    model: gpt-4.1  # mine",
         ),
-        "profiles/mine/plugins/foundation/voice.yaml": (
+        "profiles/mine/plugins/foundation/voice/main.yaml": (
             "    speed: 1.15",
             "    speed: 1.3\n\n    # Slower, for me.",
         ),
-        "profiles/other/plugins/perception/memory.yaml": (
+        "profiles/other/plugins/perception/memory/main.yaml": (
             "audio and video by a model.\n    enabled: true",
             "audio and video by a model.\n    enabled: false  # Not mine.",
         ),
@@ -1075,7 +1075,7 @@ def _recorded_default(package, paths, *, named: bool) -> tuple[Path, dict]:
         "client_path": str(default) if named else None,
     }
     (default / "memory.embedding.json").write_text(json.dumps(record))
-    memory = paths.configs.root / "profiles/mine/plugins/perception/memory.yaml"
+    memory = paths.configs.root / "profiles/mine/plugins/perception/memory/main.yaml"
     memory.write_text(memory.read_text().replace(OPENAI_EMBEDDING, GOOGLE_EMBEDDING))
     return default, record
 
@@ -1135,7 +1135,7 @@ def test_a_bundle_naming_another_embedding_for_the_vectors_its_avatar_keeps_is_r
         store="memory", setting="memory.vdb_config.collection_name"
     )
     (store / "memory.embedding.json").write_text(json.dumps(record))
-    memory = paths.configs.root / "profiles/mine/plugins/perception/memory.yaml"
+    memory = paths.configs.root / "profiles/mine/plugins/perception/memory/main.yaml"
     memory.write_text(memory.read_text().replace(OPENAI_EMBEDDING, GOOGLE_EMBEDDING))
     kept = {p: p.read_bytes() for p in paths.root.rglob("*") if p.is_file()}
 

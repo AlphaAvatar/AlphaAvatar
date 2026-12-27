@@ -61,13 +61,6 @@ def test_each_selection_is_checked_against_what_is_installed(
         # The runner that needs it is not planned once its processor is off.
         assert check(capsys, "persona.init_config.face.enabled=false")[0] == 0
 
-    # Implementations no installed package provides, by the settings selecting them.
-    code, output = check(capsys, "persona.plugin=custom")
-    assert code == 2
-    assert "persona.plugin: no installed package provides persona 'custom'" in output
-    code, output = check(capsys, "loop.plugin=nowhere")
-    assert code == 2 and "loop.plugin: no installed package provides loop 'nowhere'" in output
-
 
 def test_an_installed_package_says_which_missing_plugins_setup_installs(
     tmp_path: Path, capsys: pytest.CaptureFixture

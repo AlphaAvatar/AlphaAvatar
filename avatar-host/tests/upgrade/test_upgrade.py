@@ -168,7 +168,7 @@ def test_a_capability_switched_on_after_setup_has_its_packages_installed_by_the_
     installation = installed(prefix, first, ("alpha", "host", *off))
     previous = os.readlink(prefix / "current")
 
-    persona = paths.root / "configs/profiles/avatar/plugins/perception/persona.yaml"
+    persona = paths.root / "configs/profiles/avatar/plugins/perception/persona/main.yaml"
     settings = yaml.safe_load(persona.read_text())
     settings["init_config"]["face"]["enabled"] = True
     persona.write_text(yaml.safe_dump(settings))

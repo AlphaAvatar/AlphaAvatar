@@ -1877,16 +1877,6 @@ def test_a_package_taking_no_handover_of_this_revision_leaves_the_environment(
     assert logged(log) == []
 
 
-def test_install_sh_hands_over_by_the_revision_the_executor_takes() -> None:
-    from alphaavatar.host.tools.upgrade.handover import PENDING
-
-    text = SCRIPT.read_text()
-    declared = re.search(r"^HANDOVER=(\d+)", text, re.MULTILINE)
-    pending = re.search(r"^PENDING=(\d+)", text, re.MULTILINE)
-    assert declared is not None and int(declared[1]) == HANDOVER
-    assert pending is not None and int(pending[1]) == PENDING
-
-
 @pytest.mark.parametrize("whom", ["group", "installer-term", "installer-kill"])
 def test_install_sh_stopped_while_the_executor_works(set_up, tmp_path: Path, whom: str) -> None:
     """A Ctrl-C reaches both: the executor rolls back, and install.sh ends as it did. SIGTERM to

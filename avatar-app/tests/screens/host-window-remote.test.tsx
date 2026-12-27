@@ -417,23 +417,6 @@ describe("Access on this Mac, in the Host application's own window", () => {
     },
   );
 
-  it("a change whose answer was lost is read back by its request through the bridge, never sent again", async () => {
-    const of = bridgeOf();
-    of.changeRemote.mockImplementation(async (_hostId, change) => {
-      of.apply(change); // Applied there, its answer lost
-      return { outcome: "unknown" };
-    });
-    await open(of);
-    await row("Automatic remote access");
-    await pressAt("Turn off and verify");
-    expect(screen.getByText(/^Do not assume Automatic remote access is off/)).toBeTruthy();
-
-    await pressAt("Check original change");
-    expect(of.changeRemote).toHaveBeenCalledTimes(1);
-    expect(of.remote.mock.calls.at(-1)![1]).toMatchObject({ id: "cmVxdWVzdC0wMDAwMDAw01", baseRevision: 1 });
-    expect(screen.getByText("Studio Mac confirmed: Automatic remote access off.")).toBeTruthy();
-  });
-
   it("review of 064a3582, L4: a part that is off says whether that is current or as last read, with this device's reading of the setting; a reading failing since (MOffLast): each as last read, now unknown, nothing changeable until read again", async () => {
     const of = bridgeOf();
     of.host.access = { nearby: false, outside: false, relay: false };

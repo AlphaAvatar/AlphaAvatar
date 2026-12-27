@@ -6,6 +6,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Animated, Easing, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 
+import { useText } from "../../i18n";
 import { colors, fonts, radius, size, space, type } from "../../theme";
 import { useReducedMotion } from "../shell/layout";
 import { Icon, type IconName } from "./icons";
@@ -348,6 +349,7 @@ export function Toggle({
   readonly note?: string;
   readonly inset?: boolean;
 }) {
+  const t = useText();
   const { focused, handlers } = useInteraction();
   const onKeyDown = (event: { readonly nativeEvent: { readonly key?: string; readonly repeat?: boolean }; preventDefault(): void }) => {
     const { key, repeat } = event.nativeEvent;
@@ -374,7 +376,7 @@ export function Toggle({
         <View style={[styles.track, value && styles.trackOn]}>
           <View style={[styles.knob, value && styles.knobOn]} />
         </View>
-        <Text style={styles.switchState}>{value ? "On" : "Off"}</Text>
+        <Text style={styles.switchState}>{value ? t.controls.on : t.controls.off}</Text>
       </View>
     </Pressable>
   );

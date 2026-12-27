@@ -15,43 +15,26 @@ from __future__ import annotations
 
 import pytest
 
-from alphaavatar.host.configs.loading.composing import claimed_sections
-
-# What each setting selecting an implementation can select here, None where it may be Off: as
-# the form gives it from the parts this Host offers.
-OFFERED = {
-    "context.plugin": {"default"},
-    "loop.plugin": {"realtime"},
-    "status.plugin": {"default"},
-    "router.plugin": {"default"},
-    "character.plugin": {"airi", None},
-    "memory.plugin": {"default"},
-    "persona.plugin": {"default"},
-}
-DEFAULTS = ["context", "status", "router", "memory", "persona"]  # Each has a ``default``.
-# A profile's body, and the sections it says it fills.
-CLAIMS = {
-    "empty": ({}, []),
-    "only what several sections have": ({"init_config": {}, "vdb_config": {}}, []),
-    "a selection of no implementation known here": ({"plugin": "elsewhere"}, []),
-    "Off, which only one section may be": ({"plugin": None, "init_config": {}}, ["character"]),
-    "an implementation of one type": ({"plugin": "realtime", "init_config": {}}, ["loop"]),
-    "an implementation of several types": ({"plugin": "default"}, DEFAULTS),
-    "a Host setting": ({"log": {"level": "DEBUG"}}, ["host"]),
-    "a runtime setting": ({"engine": {}}, ["runtime"]),
-    "a vision setting": ({"enabled": False}, ["vision"]),
-    "a voice setting, its selection unknown": ({"stt": {"plugin": "typo"}}, ["voice"]),
-    "a memory setting": ({"maximum_memory_num": 3, "vdb_config": {}}, ["memory"]),
-    "two sections' settings": ({"plugin": "realtime", "maximum_memory_num": 3}, ["loop", "memory"]),
-    "a setting no section has": ({"unknown": 1}, []),
-}
+from alphaavatar.host.configs.loading.composing import layers, profile_name, profile_section
 
 
-@pytest.mark.parametrize("case", list(CLAIMS))
-def test_a_profile_says_the_sections_it_fills_by_what_only_they_have_or_select(case):
-    """A profile says it fills a section by a setting only that section has, or by the setting
-    selecting its implementation naming one of that type, or Off where it may be off; not by
-    what several sections have, which every one of them takes by its defaults as it takes an
-    empty profile, nor by validating."""
-    body, claimed = CLAIMS[case]
-    assert claimed_sections(body, OFFERED) == claimed
+@pytest.mark.parametrize("section", list(layers()))
+def test_each_section_s_profiles_are_those_its_own_directory_holds(section):
+    """A profile is the section's whose directory, by its layer, holds it: ``<group>/<layer>/
+    <section>/<name>``, any name, any group, and nowhere else."""
+    assert profile_section(profile_name("demo", section)) == section
+    assert profile_section(profile_name("work/home", section, "other")) == section
+    assert profile_section(profile_name("demo", section).removeprefix("demo/")) is None
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "demo/plugins/perception/memory",  # The section's name as a file, not its directory
+        "demo/plugins/foundation/memory/main",  # Another layer's directory
+        "mine/a-mcp",
+        "main",
+    ],
+)
+def test_a_profile_no_section_s_directory_holds_is_none_s(name):
+    assert profile_section(name) is None

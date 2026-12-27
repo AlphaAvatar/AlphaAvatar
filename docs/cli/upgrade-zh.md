@@ -119,7 +119,7 @@ Configuration to repair
   Bundle reference
     Voice configuration is not compatible with AlphaAvatar 0.6.9-94fad4f7c031-dirty.20261224153227;
     repair it:
-      configs/profiles/reference/plugins/foundation/voice.yaml
+      configs/profiles/reference/plugins/foundation/voice/main.yaml
         profiles.voice of bundle reference
         line 7  vad.min_speech_duration is not a setting of this version
         …
@@ -128,7 +128,7 @@ Configuration to repair
 
     Memory configuration is not compatible with AlphaAvatar 0.6.9-94fad4f7c031-dirty.20261224153227;
     repair it:
-      configs/profiles/reference/plugins/perception/memory.yaml
+      configs/profiles/reference/plugins/perception/memory/main.yaml
         profiles.memory of bundles reference, second
         line 17  init_config.retrieval.enabled is not a setting of this version
 
@@ -165,13 +165,13 @@ WARN  Upgrade pending; AlphaAvatar 0.6.9-94fad4f7c031-dirty.20261224152522 stays
 
       Vision configuration is not compatible with AlphaAvatar
       0.6.9-94fad4f7c031-dirty.20261224153227; repair it:
-        configs/profiles/reference/plugins/foundation/vision.yaml
+        configs/profiles/reference/plugins/foundation/vision/main.yaml
           profiles.vision of bundle reference
           line 13  frame_budget is not a setting of this version
 
       Memory configuration is not compatible with AlphaAvatar
       0.6.9-94fad4f7c031-dirty.20261224153227; repair it:
-        configs/profiles/reference/plugins/perception/memory.yaml
+        configs/profiles/reference/plugins/perception/memory/main.yaml
           profiles.memory of bundles reference, second
           line 9  maximum_memory_num is not of the type it takes
 

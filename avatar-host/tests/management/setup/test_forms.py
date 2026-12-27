@@ -84,7 +84,7 @@ async def test_a_form_names_the_revision_of_each_file_read_and_where_each_creden
 
 
 async def test_a_bundle_that_does_not_load_is_refused_with_its_settings_located(paths):
-    voice = paths.configs.profiles_dir / "alpha/plugins/foundation/voice.yaml"
+    voice = paths.configs.profiles_dir / "alpha/plugins/foundation/voice/main.yaml"
     text = voice.read_text()
     edited = text.replace("stt:\n", "stt:\n  model_size: written-value\n", 1)
     voice.write_text(edited)
@@ -95,7 +95,7 @@ async def test_a_bundle_that_does_not_load_is_refused_with_its_settings_located(
     (origin,) = refused.value.result["origins"]
     assert (origin["location"], origin["file"], origin["line"]) == (
         "voice.stt.model_size",
-        "configs/profiles/alpha/plugins/foundation/voice.yaml",
+        "configs/profiles/alpha/plugins/foundation/voice/main.yaml",
         text.splitlines().index("stt:") + 2,
     )
     assert voice.read_text() == edited and "written-value" not in json.dumps(refused.value.result)
@@ -118,24 +118,27 @@ async def test_a_file_saved_as_the_form_is_read_refuses_the_form(paths, monkeypa
     assert refused.value.result["bundles/alpha"] == files.revision(bundle.read_bytes())
 
 
-# What the Host's environment holds for the variable, and where else it is held.
+# Where a variable is held: the Host's environment (its own value, empty or blank), the .env
+# file or the stored credentials (its own value).
 HELD = {
-    "set": {"environment": "gh-env", "env_file": "gh-file"},
-    "empty": {"environment": "", "env_file": "gh-file"},
-    "blank": {"environment": "  ", "env_file": "gh-file"},
-    "unset-env-file": {"env_file": "gh-file"},
-    "unset-stored": {"stored": "gh-stored"},
+    "set": {"environment": True, "env_file": True},
+    "empty": {"environment": "", "env_file": True},
+    "blank": {"environment": "  ", "env_file": True},
+    "unset-env-file": {"env_file": True},
+    "unset-stored": {"stored": True},
+    "empty-nowhere-else": {"environment": ""},
 }
 # The header reading it, and how: Authorization or another, by interpolation or placeholder.
 READING = {
-    "authorization-interpolated": ("Authorization", "Bearer ${oc.env:GITHUB_PAT}"),
-    "authorization-placeholder": ("Authorization", "Bearer <GITHUB_PAT>"),
-    "x-token-interpolated": ("X-Token", "${oc.env:GITHUB_PAT}"),
-    "x-token-placeholder": ("X-Token", "<GITHUB_PAT>"),
+    "authorization-interpolated": ("Authorization", "Bearer ${{oc.env:{}}}"),
+    "authorization-placeholder": ("Authorization", "Bearer <{}>"),
+    "x-token-interpolated": ("X-Token", "${{oc.env:{}}}"),
+    "x-token-placeholder": ("X-Token", "<{}>"),
 }
 # Start reads it as a credential (an empty or blank value counting as unset, the next source's
 # taking its place) by placeholder anywhere, and by interpolation in Authorization; an X-Token's
-# interpolation reads an ordinary variable, as the environment holds it, empty or blank too.
+# interpolation reads an ordinary variable, as the environment holds it, empty or blank too,
+# held nowhere else as well. Each case's source and state, a variable and a server of its own.
 EXPECTED = (
     {("set", how): ("environment", "set") for how in READING}
     | {
@@ -147,9 +150,17 @@ EXPECTED = (
     | {
         ("empty", "x-token-interpolated"): ("environment", "blank"),
         ("blank", "x-token-interpolated"): ("environment", "blank"),
+        ("empty-nowhere-else", "x-token-interpolated"): ("environment", "blank"),
     }
 )
-# What start sends: a header of each variable.
+# One variable two servers read in an X-Token, by interpolation (``docs``) and by placeholder
+# (``code``), where it is held: what the form says of each read, by source and state.
+BOTH = {
+    "set": [("environment", "set", ("docs", "code"))],
+    "empty": [("environment", "blank", ("docs",)), ("env_file", "set", ("code",))],
+    "blank": [("environment", "blank", ("docs",)), ("env_file", "set", ("code",))],
+}
+# What start sends: every server's headers.
 SENT = """
 import json, sys
 from alphaavatar.host.configs import load_application, select_bundle
@@ -158,18 +169,17 @@ from alphaavatar.host.workspace import ApplicationPaths
 paths = ApplicationPaths.from_root(sys.argv[1])
 settings = load_environment(paths=paths)
 config = load_application(select_bundle(paths, "alpha", settings), (), settings)
-print(json.dumps(config.avatar.tools.mcp.servers[sys.argv[2]]["headers"][sys.argv[3]]))
+print(json.dumps({n: s["headers"] for n, s in config.avatar.tools.mcp.servers.items()}))
 """
 
 
-def _sent(paths: ApplicationPaths, environ: dict[str, str], header: str, server="docs") -> str:
-    """A server's header as start sends it, loading the bundle in a process of its own as start
-    does."""
+def _sent(paths: ApplicationPaths, environ: dict[str, str]) -> dict[str, dict[str, str]]:
+    """Each server's headers as start sends them, loading the bundle in a process of its own as
+    start does."""
     import subprocess
-    import sys
 
     run = subprocess.run(
-        [sys.executable, "-B", "-c", SENT, str(paths.root), server, header],
+        [sys.executable, "-B", "-c", SENT, str(paths.root)],
         env=environ,
         capture_output=True,
         text=True,
@@ -179,129 +189,98 @@ def _sent(paths: ApplicationPaths, environ: dict[str, str], header: str, server=
     return json.loads(run.stdout)
 
 
-def _reading(paths, tmp_path, held, header, text, *more) -> dict[str, str]:
-    """The bundle's MCP server reading the variable by ``header`` and ``text``, and as many
-    others as ``more`` names, each by its name, header and text; the Host's environment, the
-    .env file and the stored credentials holding it as ``held`` says."""
-    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml"
+def _variable(case: str) -> str:
+    return "PAT_" + case.upper().replace("-", "_")
+
+
+def _held(variable: str, where: str) -> dict[str, str]:
+    """What each source holds of ``variable`` as ``where`` says: a value of its own, or one
+    empty or blank."""
+    return {
+        source: f"{variable.lower()}-{source}" if held is True else held
+        for source, held in HELD[where].items()
+    }
+
+
+def _reading(paths, tmp_path, reads) -> dict[str, str]:
+    """The bundle's MCP servers, each reading one variable (``reads``: the server, the variable,
+    where it is held, the header and how it reads it); the Host's environment, the .env file and
+    the stored credentials holding each as its ``where`` says."""
+    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools/main.yaml"
     servers = "".join(
-        f"    {name}:\n      url: https://mcp.invalid/{name}\n      headers:\n"
-        f"        {header}: {text}\n"
-        for name, header, text in (("docs", header, text), *more)
+        f"    {server}:\n      url: https://mcp.invalid/{server}\n      headers:\n"
+        f"        {header}: {text.format(variable)}\n"
+        for server, variable, _, header, text in reads
     )
     _edited(tools, "  servers: {}\n", f"  servers:\n{servers}")
+    held = {variable: _held(variable, where) for _, variable, where, _, _ in reads}
     env_file = tmp_path / "host.env"
-    if "env_file" in held:
-        env_file.write_text(f"GITHUB_PAT={held['env_file']}\n")
-    if "stored" in held:
-        files.update_credentials(paths, {"GITHUB_PAT": held["stored"]}, [])
+    env_file.write_text(
+        "".join(f"{v}={h['env_file']}\n" for v, h in held.items() if "env_file" in h)
+    )
+    stored = {v: h["stored"] for v, h in held.items() if "stored" in h}
+    if stored:
+        files.update_credentials(paths, stored, [])
     # The Host's own environment names no home: its children read the home it serves.
     environ = ENVIRON | {"ENV_FILE": str(env_file), "HOME": os.environ["HOME"]}
-    if "environment" in held:
-        environ["GITHUB_PAT"] = held["environment"]
+    environ |= {v: h["environment"] for v, h in held.items() if "environment" in h}
     return environ
 
 
-@pytest.mark.parametrize(
-    ("where", "how"), list(EXPECTED), ids=[f"{where}-{how}" for where, how in EXPECTED]
-)
-async def test_a_form_says_where_start_reads_each_credential_and_what_it_holds(
-    paths, tmp_path, where, how
-):
-    """A credential an MCP server's header reads, Authorization or another, by interpolation or
-    placeholder, the Host's environment holding it, empty, blank or not at all, and the .env
-    file or the stored credentials holding it too: the form says where start reads its value
-    and whether that holds one, as start sends it; never a value, and every file as it was."""
-    held, (header, text) = HELD[where], READING[how]
-    environ = _reading(paths, tmp_path, held, header, text)
+async def test_a_form_says_where_start_reads_each_credential_and_what_it_holds(paths, tmp_path):
+    """Credentials MCP servers' headers read, Authorization or another, by interpolation or
+    placeholder, the Host's environment holding each, empty, blank or not at all, and the .env
+    file or the stored credentials holding it too, each case a variable and a server of its own,
+    in one bundle: the form says where start reads each value and whether that holds one, as
+    start sends it; one variable two servers read, by interpolation and by placeholder, is said
+    of each read as that read reads it, once where they read the same. Never a value, and every
+    file as it was."""
+    reads = [
+        (f"{where}-{how}", _variable(f"{where}-{how}"), where, *READING[how])
+        for where, how in EXPECTED
+    ]
+    reads += [
+        (f"both-{where}-{server}", _variable(f"both-{where}"), where, "X-Token", text)
+        for where in BOTH
+        for server, text in (("docs", "${{oc.env:{}}}"), ("code", "<{}>"))
+    ]
+    environ = _reading(paths, tmp_path, reads)
     before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
 
     form = await _setup(paths, environ).form(OWNER, "alpha")
     SetupForm.model_validate(form)
-    needs = {need["name"]: need for need in form["needs"]}
-    found = needs["GITHUB_PAT"]
-    source, state = EXPECTED[where, how]
-    assert found["source"] == source
-    assert found["purpose"] == f"tools.mcp.servers.docs.headers.{header}"
-    assert found["stored"] is ("stored" in held)
-    assert not any(value.strip() and value in json.dumps(form) for value in held.values())
+    sent = _sent(paths, environ)  # As start sends each server's header.
+    needs: dict[str, list[dict]] = {}
+    for need in form["needs"]:
+        needs.setdefault(need["name"], []).append(need)
+
+    for (where, how), (source, state) in EXPECTED.items():
+        case, (header, _) = f"{where}-{how}", READING[how]
+        variable, held = _variable(case), _held(_variable(case), where)
+        (found,) = needs[variable]
+        assert (found["source"], found["state"]) == (source, state), case
+        assert found["purpose"] == f"tools.mcp.servers.{case}.headers.{header}", case
+        assert found["stored"] is ("stored" in held), case
+        prefix = "Bearer " if header == "Authorization" else ""
+        assert sent[case][header] == prefix + held[source], case
+    for where, said in BOTH.items():
+        variable, held = _variable(f"both-{where}"), _held(_variable(f"both-{where}"), where)
+        found = needs[variable]  # Each once, as first read.
+        assert {(n["source"], n["state"], frozenset(n["purpose"].split(", "))) for n in found} == {
+            (
+                source,
+                state,
+                frozenset(f"tools.mcp.servers.both-{where}-{s}.headers.X-Token" for s in uses),
+            )
+            for source, state, uses in said
+        }, where
+        assert len(found) == len(said) and all(not n["stored"] and n["required"] for n in found)
+        for source, _, uses in said:
+            assert all(sent[f"both-{where}-{s}"]["X-Token"] == held[source] for s in uses), where
+
+    values = {value for _, v, where, _, _ in reads for value in _held(v, where).values()}
+    assert not any(value.strip() and value in json.dumps(form) for value in values)
     assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
-
-    # As start sends it: the value of the source the form names, holding one or not.
-    prefix = "Bearer " if header == "Authorization" else ""
-    assert _sent(paths, environ, header) == prefix + held[source]
-    assert found["state"] == state
-
-
-async def test_an_ordinary_variable_set_empty_and_held_nowhere_else_is_read_empty(paths, tmp_path):
-    """An X-Token's interpolation reads an ordinary variable: set empty in the Host's
-    environment and held nowhere else, the bundle loads, its header sent empty, and the form
-    says so; no source holds a value it could have taken."""
-    environ = _reading(paths, tmp_path, {"environment": ""}, *READING["x-token-interpolated"])
-    form = await _setup(paths, environ).form(OWNER, "alpha")
-    found = {need["name"]: need for need in form["needs"]}["GITHUB_PAT"]
-    assert (found["source"], found["stored"]) == ("environment", False)
-    assert _sent(paths, environ, "X-Token") == ""
-    assert found["state"] == "blank"
-
-
-# One variable two servers read, by interpolation and by placeholder, in a header other than
-# Authorization: the Host's environment holding it, empty or blank, the .env file too; what the
-# form says of each server's header, as start sends it.
-BOTH = {
-    "set": [("environment", "set", ("docs", "code"))],
-    "empty": [("environment", "blank", ("docs",)), ("env_file", "set", ("code",))],
-    "blank": [("environment", "blank", ("docs",)), ("env_file", "set", ("code",))],
-}
-
-
-@pytest.mark.parametrize("where", list(BOTH))
-async def test_one_variable_read_two_ways_is_said_of_each_use_as_that_use_reads_it(
-    paths, tmp_path, where
-):
-    """An ordinary interpolation reads the variable as the environment holds it, empty or blank
-    too, before a placeholder's reading it as a credential fills it from the .env file: the form
-    says each value read with the uses reading it, as start sends each; the variable once where
-    they read the same. Never a value, and every file as it was."""
-    held = HELD[where]
-    environ = _reading(
-        paths, tmp_path, held, *READING["x-token-interpolated"], ("code", "X-Token", "<GITHUB_PAT>")
-    )
-    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
-    for source, _, uses in BOTH[where]:  # As start sends each server's header.
-        assert all(_sent(paths, environ, "X-Token", server) == held[source] for server in uses)
-
-    form = await _setup(paths, environ).form(OWNER, "alpha")
-    SetupForm.model_validate(form)
-    found = [need for need in form["needs"] if need["name"] == "GITHUB_PAT"]
-    assert {(n["source"], n["state"], frozenset(n["purpose"].split(", "))) for n in found} == {
-        (source, state, frozenset(f"tools.mcp.servers.{s}.headers.X-Token" for s in uses))
-        for source, state, uses in BOTH[where]
-    }
-    assert len(found) == len(BOTH[where])  # Each once, in the order first read.
-    assert all(not need["stored"] and need["required"] for need in found)
-    assert not any(value.strip() and value in json.dumps(form) for value in held.values())
-    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
-
-
-async def test_a_bundle_whose_session_backend_is_not_installed_is_read_not_refused(paths):
-    """The Host's session transport edited by hand to a backend no installed package declares:
-    read, never a failure of the Host's, the selection named; every file as it was."""
-    host = paths.configs.profiles_dir / "alpha/host/host.yaml"
-    _edited(host, "  backend: livekit\n", "  backend: not_installed\n")
-    before = {path: path.read_bytes() for path in paths.root.rglob("*") if path.is_file()}
-
-    form = await _setup(paths).form(OWNER, "alpha")
-    SetupForm.model_validate(form)
-    (unserved,) = form["unavailable"]
-    assert (unserved["location"], unserved["module"], unserved["implementation"]) == (
-        "host.rtc.backend",
-        "host.rtc",
-        "not_installed",
-    )
-    own = {tuple(found["path"]): found for found in form["settings"]}
-    assert own[("host", "rtc", "init_config")]["available"] is False
-    assert {path: path.read_bytes() for path in paths.root.rglob("*") if path.is_file()} == before
 
 
 async def test_a_bundle_the_host_cannot_read_is_refused_as_unreadable_not_absent(paths):
@@ -315,28 +294,17 @@ async def test_a_bundle_the_host_cannot_read_is_refused_as_unreadable_not_absent
     assert refused.value.code == "unreadable"
 
 
-@pytest.mark.parametrize("target", ["outside", "inside"])
-async def test_a_bundle_linked_outside_the_home_is_refused_one_inside_is_read(
-    paths, tmp_path, target
-):
+async def test_a_bundle_linked_outside_the_home_is_refused_by_its_name(paths, tmp_path):
     """As start selects a bundle: one whose file is outside the home's bundles is refused by its
-    name, never read; one linked to another bundle there is read by the name it is chosen by."""
+    name, never read. (One linked inside is read by the name it is chosen by: the links test.)"""
     bundles = paths.configs.bundles_dir
-    real = bundles / "alpha.yaml"
-    if target == "outside":
-        real = tmp_path / "outside.yaml"
-        real.write_bytes((bundles / "alpha.yaml").read_bytes())
+    real = tmp_path / "outside.yaml"
+    real.write_bytes((bundles / "alpha.yaml").read_bytes())
     (bundles / "linked.yaml").symlink_to(real)
 
-    if target == "outside":
-        with pytest.raises(ManagementError) as refused:
-            await _setup(paths).form(OWNER, "linked")
-        assert refused.value.code == "invalid_name"
-        return
-    form = await _setup(paths).form(OWNER, "linked")
-    shared = {file["name"]: file for file in form["files"]}["bundles/linked"]
-    assert shared["bundles"] == ["alpha", "linked"]
-    assert shared["link"] == {"target": "bundles/alpha", "bundles": ["linked"]}
+    with pytest.raises(ManagementError) as refused:
+        await _setup(paths).form(OWNER, "linked")
+    assert refused.value.code == "invalid_name"
 
 
 @pytest.mark.parametrize(
@@ -346,26 +314,6 @@ async def test_a_form_of_no_bundle_is_refused_by_its_name(paths, name, code):
     with pytest.raises(ManagementError) as refused:
         await _setup(paths).form(OWNER, name)
     assert refused.value.code == code
-
-
-async def test_a_bundle_selecting_an_implementation_not_installed_is_read_not_refused(paths):
-    """Edited by hand to select an implementation no installed package serves: read, never a
-    failure of the Host's, that selection named; every file as it was."""
-    voice = paths.configs.profiles_dir / "alpha/plugins/foundation/voice.yaml"
-    _edited(voice, "  plugin: silero\n", "  plugin: nowhere\n")
-    before = {path: path.read_bytes() for path in paths.root.rglob("*") if path.is_file()}
-
-    form = await _setup(paths).form(OWNER, "alpha")
-    SetupForm.model_validate(form)
-    (unserved,) = form["unavailable"]
-    assert (unserved["location"], unserved["implementation"], unserved["missing"]) == (
-        "voice.vad.plugin",
-        "nowhere",
-        True,
-    )
-    own = {tuple(found["path"]): found for found in form["settings"]}
-    assert own[("voice", "vad", "init_config")]["available"] is False
-    assert {path: path.read_bytes() for path in paths.root.rglob("*") if path.is_file()} == before
 
 
 def _state(root: Path) -> dict[str, object]:
@@ -388,7 +336,7 @@ async def test_a_file_shared_through_links_names_who_a_change_and_who_a_save_by_
     bundles, profiles = paths.configs.bundles_dir, paths.configs.profiles_dir
     (bundles / "beta.yaml").symlink_to("alpha.yaml")
     (bundles / "gamma.yaml").symlink_to("beta.yaml")
-    voice = "plugins/foundation/voice"
+    voice = "plugins/foundation/voice/main"
     (profiles / f"delta/{voice}.yaml").parent.mkdir(parents=True)
     (profiles / f"delta/{voice}.yaml").symlink_to(profiles / f"alpha/{voice}.yaml")
     delta = f"avatar: {{id: delta}}\nprofiles: {{voice: delta/{voice}}}\n"
@@ -439,15 +387,15 @@ async def test_a_file_shared_through_links_names_who_a_change_and_who_a_save_by_
     assert (bundles / "gamma.yaml").read_text().endswith("# Beta's\n")
 
 
-# Profiles beside the bundle's own, and the sections each fits (None: it says none).
+# Profiles beside the bundle's own, by their names under other/, their text, and what each is:
+# the section its directory names fitting or refusing it, or none where no section's holds it.
 OTHERS = {
-    "bare": (
-        "plugin: default\n",
-        [(s, "loads") for s in ("context", "status", "router", "memory", "persona")],
-    ),
-    "host": ("log:\n  level: DEBUG\n", [("host", "loads")]),
-    "empty": ("", None),
-    "shared": ("init_config: {}\n", None),
+    "plugins/foundation/context/bare": ("plugin: default\n", ("context", "fits")),
+    "plugins/foundation/loop/debug": ("log:\n  level: DEBUG\n", ("loop", "refused")),
+    "host/host/debug": ("log:\n  level: DEBUG\n", ("host", "fits")),
+    "plugins/perception/memory/empty": ("", ("memory", "fits")),
+    "plugins/perception/memory": ("init_config: {}\n", None),
+    "loose": ("plugin: default\n", None),
 }
 
 
@@ -459,18 +407,22 @@ def _fits(choice: dict) -> list[tuple[str, str]]:
     return [(fit["section"], fit["state"]) for fit in choice["fits"]]
 
 
-async def test_each_profile_is_a_choice_for_the_sections_it_says_it_fills_and_loads_in(paths):
-    """Every profile of the home, at its revision, with the bundles reading it: each of a
-    bundle's own fits its section alone, though another section's validates there too; one
-    selecting an implementation several types have fits each it loads in; one writing nothing,
-    or only what several sections have, which every one of them would take, fits none. The
-    bundle's sections stay where they are; nothing is changed, no value answered."""
+async def test_each_profile_is_the_choice_of_the_section_whose_directory_holds_it(paths):
+    """Every profile of the home, at its revision, with the bundles reading it, is the choice of
+    the section whose directory holds it and of no other, whatever else its settings suit: one
+    selecting an implementation several types have (``default``) fits the context alone in the
+    context's directory; Host settings in the loop's are refused by the loop, never offered to
+    the Host; an empty one is its section's defaults; one no section's directory holds, the old
+    layout's name included, is no section's, never checked. Each of a bundle's own fits its
+    section. The bundle's sections stay where they are; nothing is changed, no value
+    answered."""
     files.update_credentials(paths, {"OPENAI_API_KEY": SECRET}, [])
-    (paths.configs.profiles_dir / "other").mkdir()
     for name, (text, _) in OTHERS.items():
-        (paths.configs.profiles_dir / f"other/{name}.yaml").write_text(text)
+        path = paths.configs.profiles_dir / f"other/{name}.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
     create_bundle(paths, "beta", avatar_id="beta")
-    context = "plugins/foundation/context"
+    context = "plugins/foundation/context/main"
     _edited(paths.configs.bundles_dir / "beta.yaml", f"beta/{context}", f"alpha/{context}")
     before = _state(paths.root)
 
@@ -494,31 +446,38 @@ async def test_each_profile_is_a_choice_for_the_sections_it_says_it_fills_and_lo
             )
     assert choices[f"profiles/alpha/{context}"]["bundles"] == ["alpha", "beta"]
     assert choices[f"profiles/beta/{context}"]["bundles"] == []
-    for name, (_, fits) in OTHERS.items():
+    for name, (_, placed) in OTHERS.items():
         choice = choices[f"profiles/other/{name}"]
-        assert (choice["bundles"], choice["link"], choice["refused"]) == ([], None, [])
-        if fits is None:
-            assert (choice["fits"], choice["problem"]["kind"]) == ([], "undetermined")
+        assert (choice["bundles"], choice["link"]) == ([], None)
+        if placed is None:
+            assert (choice["fits"], choice["refused"]) == ([], [])
+            assert choice["problem"]["kind"] == "undetermined"
+        elif placed[1] == "fits":
+            assert (_fits(choice), choice["refused"], choice["problem"]) == (
+                [(placed[0], "loads")],
+                [],
+                None,
+            )
         else:
-            assert (_fits(choice), choice["problem"]) == (fits, None)
+            assert (choice["fits"], [r["section"] for r in choice["refused"]]) == ([], [placed[0]])
     assert SECRET not in json.dumps(form)
     assert _state(paths.root) == before
 
 
 async def test_a_profile_written_or_changed_by_hand_is_judged_by_what_it_holds_now(paths):
-    """A profile made or edited by hand is judged again by what it holds, at that revision: a
-    copy of the loop's fits the loop; a key the loop's implementation does not read refuses it
-    there, located by its file and line, with no other section to fit; rewritten with Host
-    settings, it fits the Host alone."""
-    loop = paths.configs.profiles_dir / "alpha/plugins/foundation/loop.yaml"
-    mine = paths.configs.profiles_dir / "mine/loop.yaml"
-    mine.parent.mkdir()
+    """A profile made or edited by hand in the loop's directory is judged again by what it holds,
+    at that revision: a copy of the loop's fits the loop; a key the loop's implementation does
+    not read refuses it there, located by its file and line; rewritten with Host settings, the
+    loop refuses it still, never offered to the Host, whose directory it is not in."""
+    loop = paths.configs.profiles_dir / "alpha/plugins/foundation/loop/main.yaml"
+    mine = paths.configs.profiles_dir / "mine/plugins/foundation/loop/mine.yaml"
+    mine.parent.mkdir(parents=True)
     mine.write_bytes(loop.read_bytes())
 
     async def judged() -> dict:
         form = await _setup(paths).form(OWNER, "alpha")
         SetupForm.model_validate(form)
-        choice = _choices(form)["profiles/mine/loop"]
+        choice = _choices(form)["profiles/mine/plugins/foundation/loop/mine"]
         assert choice["revision"] == files.revision(mine.read_bytes())
         return choice
 
@@ -535,7 +494,7 @@ async def test_a_profile_written_or_changed_by_hand_is_judged_by_what_it_holds_n
                 {
                     "location": "loop.init_config.unknown_key",
                     "problem": "is not a setting of this version",
-                    "file": "configs/profiles/mine/loop.yaml",
+                    "file": "configs/profiles/mine/plugins/foundation/loop/mine.yaml",
                     "line": line,
                 }
             ],
@@ -543,10 +502,11 @@ async def test_a_profile_written_or_changed_by_hand_is_judged_by_what_it_holds_n
     ]
 
     mine.write_text("log:\n  level: DEBUG\n")
-    assert _fits(await judged()) == [("host", "loads")]
+    choice = await judged()
+    assert (choice["fits"], [r["section"] for r in choice["refused"]]) == ([], ["loop"])
 
 
-# Profiles not read as one, by their names under bad/, and why each is no section's choice.
+# Profiles not read as one, by their names in bad/'s loop directory, and why each is no choice.
 PROBLEMS = {
     "yaml": {"kind": "unreadable", "detail": "is not valid YAML", "line": 2},
     "list": {"kind": "unreadable", "detail": "must be a mapping", "line": None},
@@ -565,33 +525,36 @@ async def test_a_profile_not_read_as_one_or_leading_outside_is_named_and_spoils_
     one linked inside is read, its link said; a selection no installed package serves fits,
     but not installed, its own settings unread."""
     profiles = paths.configs.profiles_dir
-    bad = profiles / "bad"
-    bad.mkdir()
+    bad = profiles / "bad/plugins/foundation/loop"
+    bad.mkdir(parents=True)
     (bad / "yaml.yaml").write_text("plugin: [unclosed\n")
     (bad / "list.yaml").write_text("- plugin: default\n")
-    (bad / "nested.yaml").write_text("profiles:\n  loop: alpha/plugins/foundation/loop\n")
+    (bad / "nested.yaml").write_text("profiles:\n  loop: alpha/plugins/foundation/loop/main\n")
     (bad / "locked.yaml").write_text("plugin: default\n")
     (bad / "locked.yaml").chmod(0)
     assert not os.access(bad / "locked.yaml", os.R_OK)  # Not as root, which reads it anyway.
     outside = tmp_path / "outside.yaml"
     outside.write_text("log:\n  level: DEBUG\n")
     (bad / "away.yaml").symlink_to(outside)
-    (bad / "near.yaml").symlink_to(profiles / "alpha/plugins/foundation/loop.yaml")
-    (bad / "voice.yaml").write_text("tts:\n  plugin: elsewhere\n")
+    (bad / "near.yaml").symlink_to(profiles / "alpha/plugins/foundation/loop/main.yaml")
+    voice = profiles / "bad/plugins/foundation/voice/elsewhere.yaml"
+    voice.parent.mkdir()
+    voice.write_text("tts:\n  plugin: elsewhere\n")
 
     form = await _setup(paths).form(OWNER, "alpha")
     SetupForm.model_validate(form)
     choices = _choices(form)
-    problems = {name: choices[f"profiles/bad/{name}"]["problem"] for name in PROBLEMS}
+    loop = "profiles/bad/plugins/foundation/loop"
+    problems = {name: choices[f"{loop}/{name}"]["problem"] for name in PROBLEMS}
     assert problems == PROBLEMS
-    assert all(choices[f"profiles/bad/{name}"]["fits"] == [] for name in PROBLEMS)
-    assert choices["profiles/bad/locked"]["revision"] is None
+    assert all(choices[f"{loop}/{name}"]["fits"] == [] for name in PROBLEMS)
+    assert choices[f"{loop}/locked"]["revision"] is None
     assert str(outside) not in json.dumps(form)
 
-    near = choices["profiles/bad/near"]
+    near = choices[f"{loop}/near"]
     assert (_fits(near), near["bundles"]) == ([("loop", "loads")], ["alpha"])
-    assert near["link"] == {"target": "profiles/alpha/plugins/foundation/loop", "bundles": []}
-    voice = choices["profiles/bad/voice"]
+    assert near["link"] == {"target": "profiles/alpha/plugins/foundation/loop/main", "bundles": []}
+    voice = choices["profiles/bad/plugins/foundation/voice/elsewhere"]
     assert _fits(voice) == [("voice", "not_installed")]
     (fit,) = voice["fits"]
     assert fit["selects"] == {"voice.tts.plugin": "elsewhere"}
@@ -602,32 +565,32 @@ async def test_a_profile_not_read_as_one_or_leading_outside_is_named_and_spoils_
     )
     assert unavailable["missing"] is True
     assert all(need["location"].startswith("voice.") for need in fit["dependencies"])
-    assert _fits(choices["profiles/alpha/plugins/foundation/loop"]) == [("loop", "loads")]
+    assert _fits(choices["profiles/alpha/plugins/foundation/loop/main"]) == [("loop", "loads")]
 
 
 async def test_a_section_the_bundle_writes_itself_stays_so_and_a_profile_is_checked_in_it(paths):
     """A section written in the bundle itself stays its source; a profile is checked in its
     place, as in place of a referenced one: the loop's profile fits there. Another section's
     selection no installed package serves is that section's alone: the loop's still loads;
-    the character's own profile, naming an implementation nothing here knows of, says no
-    section it fills, and stays the character's source all the same."""
+    the character's own profile, naming an implementation nothing here knows of, fits it but
+    not installed, and stays the character's source all the same."""
     bundle = paths.configs.bundles_dir / "alpha.yaml"
-    _edited(bundle, "  loop: alpha/plugins/foundation/loop\n", "")
+    _edited(bundle, "  loop: alpha/plugins/foundation/loop/main\n", "")
     _edited(bundle, "\navatar:\n", "\nloop:\n  plugin: realtime\n\navatar:\n")
-    character = paths.configs.profiles_dir / "alpha/plugins/perception/character.yaml"
+    character = paths.configs.profiles_dir / "alpha/plugins/perception/character/main.yaml"
     _edited(character, "plugin: null\n", "plugin: elsewhere\n")
 
     form = await _setup(paths).form(OWNER, "alpha")
     SetupForm.model_validate(form)
     sections = {s["section"]: s["file"] for s in form["sections"]}
     assert sections["loop"] == "bundles/alpha"
-    assert sections["character"] == "profiles/alpha/plugins/perception/character"
+    assert sections["character"] == "profiles/alpha/plugins/perception/character/main"
     assert [part["location"] for part in form["unavailable"]] == ["character.plugin"]
     choices = _choices(form)
-    loop = choices["profiles/alpha/plugins/foundation/loop"]
+    loop = choices["profiles/alpha/plugins/foundation/loop/main"]
     assert (_fits(loop), loop["bundles"]) == ([("loop", "loads")], [])
-    character = choices["profiles/alpha/plugins/perception/character"]
-    assert (character["fits"], character["problem"]["kind"]) == ([], "undetermined")
+    character = choices["profiles/alpha/plugins/perception/character/main"]
+    assert (_fits(character), character["problem"]) == ([("character", "not_installed")], None)
 
 
 async def test_a_profile_reading_a_credential_is_checked_with_it_never_answering_it(paths):
@@ -635,18 +598,19 @@ async def test_a_profile_reading_a_credential_is_checked_with_it_never_answering
     nothing holds is refused at the header reading it, by the variable's name; no value is
     answered."""
     files.update_credentials(paths, {"GITHUB_PAT": SECRET}, [])
-    tools = (paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml").read_text()
-    (paths.configs.profiles_dir / "mcp").mkdir()
+    tools = (paths.configs.profiles_dir / "alpha/plugins/tools/tools/main.yaml").read_text()
+    mcp = paths.configs.profiles_dir / "mcp/plugins/tools/tools"
+    mcp.mkdir(parents=True)
     for name, variable in (("held", "GITHUB_PAT"), ("unheld", "NOWHERE_PAT")):
         server = f"    docs:\n      url: https://mcp.invalid/\n      headers:\n        X-Token: <{variable}>\n"
         text = tools.replace("  servers: {}\n", f"  servers:\n{server}")
-        (paths.configs.profiles_dir / f"mcp/{name}.yaml").write_text(text)
+        (mcp / f"{name}.yaml").write_text(text)
 
     form = await _setup(paths).form(OWNER, "alpha")
     SetupForm.model_validate(form)
     choices = _choices(form)
-    assert _fits(choices["profiles/mcp/held"]) == [("tools", "loads")]
-    unheld = choices["profiles/mcp/unheld"]
+    assert _fits(choices["profiles/mcp/plugins/tools/tools/held"]) == [("tools", "loads")]
+    unheld = choices["profiles/mcp/plugins/tools/tools/unheld"]
     assert unheld["fits"] == []
     ((section, problems),) = [(r["section"], r["problems"]) for r in unheld["refused"]]
     assert section == "tools"
@@ -676,14 +640,12 @@ async def test_a_profile_saved_as_the_form_is_read_refuses_the_form(paths, monke
 
 
 # A variable the Host's environment holds empty and the .env file a level: an MCP profile reads
-# it by placeholder (a credential, filled from the file: it loads), a Host profile by
-# interpolation (an ordinary variable, read as it is, empty: refused); by their names under
-# mine/, in the order checked, and whether the bundle reads it too.
-ISOLATION = {
-    "the MCP profile first": ("a-mcp", "b-host", False),
-    "the Host profile first": ("b-mcp", "a-host", False),
-    "the bundle reading it too": ("a-mcp", "b-host", True),
-}
+# it by placeholder (a credential, filled from the file: it loads), Host profiles by
+# interpolation (an ordinary variable, read as it is, empty: refused), one checked before the
+# MCP profile and one after, by the groups holding them (``profile_files`` sorts by name); and
+# whether the bundle reads it too.
+ISOLATION = {"in either order": False, "the bundle reading it too": True}
+MCP, HOSTS = "b/plugins/tools/tools/mcp", ("a/host/host/before", "c/host/host/after")
 SERVER = "  servers:\n    docs:\n      url: https://mcp.invalid/\n      headers:\n        X-Token: <TOKEN>\n"
 # What a new start makes of the bundle with the overrides given: it loads, or the failure's type.
 STARTED = """
@@ -723,17 +685,17 @@ async def test_each_profile_is_checked_as_a_new_start_reads_it_whatever_was_read
 ):
     """Each profile is checked from the environment the Host began with, as a new start reads
     it: neither one checked before it nor the bundle's own read leaves the variable an MCP
-    placeholder fills for a Host interpolation reading it as it is, in either order; each
-    checked as start, loading the bundle with it there, makes of it."""
-    mcp, host, bundle_reads = ISOLATION[case]
-    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml"
-    (paths.configs.profiles_dir / "mine").mkdir()
+    placeholder fills for a Host interpolation reading it as it is, the Host profiles checked
+    before and after the MCP's refused alike; each as start, loading the bundle with it there,
+    makes of it."""
+    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools/main.yaml"
+    for name in (MCP, *HOSTS):
+        (paths.configs.profiles_dir / name).parent.mkdir(parents=True, exist_ok=True)
     text = tools.read_text().replace("  servers: {}\n", SERVER)
-    (paths.configs.profiles_dir / f"mine/{mcp}.yaml").write_text(text)
-    (paths.configs.profiles_dir / f"mine/{host}.yaml").write_text(
-        "log:\n  level: ${oc.env:TOKEN}\n"
-    )
-    if bundle_reads:
+    (paths.configs.profiles_dir / f"{MCP}.yaml").write_text(text)
+    for host in HOSTS:
+        (paths.configs.profiles_dir / f"{host}.yaml").write_text("log:\n  level: ${oc.env:TOKEN}\n")
+    if ISOLATION[case]:
         _edited(tools, "  servers: {}\n", SERVER)
     (tmp_path / "host.env").write_text("TOKEN=INFO\n")
     environ = ENVIRON | {"ENV_FILE": str(tmp_path / "host.env"), "HOME": os.environ["HOME"]}
@@ -742,14 +704,15 @@ async def test_each_profile_is_checked_as_a_new_start_reads_it_whatever_was_read
     form = await _setup(paths, environ).form(OWNER, "alpha")
     SetupForm.model_validate(form)
     choices = _choices(form)
-    assert _fits(choices[f"profiles/mine/{mcp}"]) == [("tools", "loads")]
-    refused = choices[f"profiles/mine/{host}"]
-    assert (refused["fits"], [r["section"] for r in refused["refused"]]) == ([], ["host"])
-    assert [p["location"] for p in refused["refused"][0]["problems"]] == ["host.log.level"]
+    assert _fits(choices[f"profiles/{MCP}"]) == [("tools", "loads")]
+    for host in HOSTS:
+        refused = choices[f"profiles/{host}"]
+        assert (refused["fits"], [r["section"] for r in refused["refused"]]) == ([], ["host"]), host
+        assert [p["location"] for p in refused["refused"][0]["problems"]] == ["host.log.level"]
 
-    # As a new start makes of each, the bundle loading it there.
-    assert _started(paths, environ, f"profiles.tools=mine/{mcp}") == "loads"
-    assert _started(paths, environ, f"profiles.host=mine/{host}") == "ValidationError"
+    if not ISOLATION[case]:  # As a new start makes of each, the bundle loading it there.
+        assert _started(paths, environ, f"profiles.tools={MCP}") == "loads"
+        assert _started(paths, environ, f"profiles.host={HOSTS[1]}") == "ValidationError"
 
 
 async def test_a_profile_linked_outside_the_home_is_never_opened_nor_given_a_revision(
@@ -761,16 +724,17 @@ async def test_a_profile_linked_outside_the_home_is_never_opened_nor_given_a_rev
     nor its contents' digest answered. A profile linked inside is read, its revision checked."""
     outside = tmp_path / "outside.yaml"
     outside.write_text("log:\n  level: DEBUG\n")
-    host = paths.configs.profiles_dir / "alpha/host/host.yaml"
-    (paths.configs.profiles_dir / "mine").mkdir()
-    (paths.configs.profiles_dir / "mine/away.yaml").symlink_to(outside)
-    (paths.configs.profiles_dir / "mine/near.yaml").symlink_to(host)
+    host = paths.configs.profiles_dir / "alpha/host/host/main.yaml"
+    mine = paths.configs.profiles_dir / "mine/host/host"  # The Host's directory: each is read.
+    mine.mkdir(parents=True)
+    (mine / "away.yaml").symlink_to(outside)
+    (mine / "near.yaml").symlink_to(host)
 
     with recorded() as scanned:  # The Host's own reads.
         form = await _setup(paths).form(OWNER, "alpha")
     SetupForm.model_validate(form)
     choices = _choices(form)
-    away, near = choices["profiles/mine/away"], choices["profiles/mine/near"]
+    away, near = choices["profiles/mine/host/host/away"], choices["profiles/mine/host/host/near"]
     assert (away["problem"]["kind"], away["revision"], away["fits"]) == ("outside", None, [])
     assert (_fits(near), near["revision"]) == (
         [("host", "loads")],
@@ -783,9 +747,8 @@ async def test_a_profile_linked_outside_the_home_is_never_opened_nor_given_a_rev
     # The form's own read, the child's, here: it opens the inside one only, too.
     with recorded() as read, mock.patch.dict(os.environ, {"ENV_FILE": str(tmp_path / "none.env")}):
         answer = describe._form({"home": str(paths.root), "bundle": "alpha"})
-    assert {c["name"]: c["problem"] for c in answer["profiles"]}["profiles/mine/away"][
-        "kind"
-    ] == "outside"
+    problems = {c["name"]: c["problem"] for c in answer["profiles"]}
+    assert problems["profiles/mine/host/host/away"]["kind"] == "outside"
     assert opened(host, read) and not opened(outside, read)
 
 
@@ -797,7 +760,7 @@ async def test_a_bundle_naming_a_profile_linked_outside_is_refused_never_reading
     is refused as loading refuses it, and the Host's revisions of what it reads, before the read
     and after, never open where the link leads; nor, with a file saved meanwhile, do the
     revisions answered then hold anything of it: ``outside``, never its contents' digest."""
-    host = paths.configs.profiles_dir / "alpha/host/host.yaml"
+    host = paths.configs.profiles_dir / "alpha/host/host/main.yaml"
     outside = tmp_path / "outside.yaml"
     outside.write_bytes(host.read_bytes())
     host.unlink()
@@ -817,7 +780,7 @@ async def test_a_bundle_naming_a_profile_linked_outside_is_refused_never_reading
         await _setup(paths).form(OWNER, "alpha")
     assert refused.value.code == ("config_changed" if meanwhile else "config_refused")
     if meanwhile:
-        assert refused.value.result["profiles/alpha/host/host"] == "outside"
+        assert refused.value.result["profiles/alpha/host/host/main"] == "outside"
     assert not opened(outside, names)
     assert files.revision(outside.read_bytes()) not in json.dumps(refused.value.result)
 
@@ -833,7 +796,7 @@ def test_a_check_puts_the_environment_back_as_it_found_it_whatever_happens(
     from alphaavatar.host.configs import select_bundle
     from alphaavatar.host.configs.credentials.sources import load_environment
 
-    tools = (paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml").read_text()
+    tools = (paths.configs.profiles_dir / "alpha/plugins/tools/tools/main.yaml").read_text()
     mcp = tools.replace("  servers: {}\n", SERVER)
     (paths.configs.profiles_dir / "mine").mkdir()
     (paths.configs.profiles_dir / "mine/mcp.yaml").write_text(mcp)

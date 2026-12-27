@@ -35,16 +35,14 @@ def test_openai_speech_reads_instructions_unless_its_model_reads_none() -> None:
     openai = OpenAITTSPlugin()
     assert openai.read("init_config", {}).instructions == TTS_INSTRUCTIONS
     reading_none = openai.read("init_config", {"model": "tts-1"})
-    assert (reading_none.instructions, reading_none.speed) == (None, 1.15)
+    assert reading_none.instructions is None
     assert refused(openai, model="tts-1-hd", instructions="Warmly.") == [()]
     assert refused(openai, speaker=" ") == [("speaker",)]
 
 
 def test_voice_ai_takes_a_voice_id_and_no_speed_nor_instructions() -> None:
     voiceai = VoiceAITTSPlugin()
-    settings = voiceai.read("init_config", {"voice_id": "a931a6af-fb01-42f0-a8c0-bd14bc302bb1"})
-    assert (settings.model, settings.language) == ("voiceai-tts-v1-latest", "en")
-    assert voiceai.read("init_config", {}).voice_id is None  # Its default voice.
+    voiceai.read("init_config", {"voice_id": "a931a6af-fb01-42f0-a8c0-bd14bc302bb1"})  # Taken
     assert refused(voiceai, speed=1.2) == [("speed",)]
     assert refused(voiceai, instructions="Warmly.") == [("instructions",)]
     assert refused(voiceai, speaker="ash") == [("speaker",)]

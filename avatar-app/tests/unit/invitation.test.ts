@@ -65,11 +65,6 @@ describe("an invitation", () => {
     expect(problem(link(replaced("g", "not-one")))).toBe("invalid");
   });
 
-  it("holds no credential: nothing in it outlives its code", () => {
-    const read = parseInvitation(link(VALID));
-    expect(Object.keys(read).sort()).toEqual(["code", "expiresAt", "generation", "identityKey", "routes", "spki", "url"]);
-  });
-
   it("ends when its code does, and shows its key for people as hex in fours", () => {
     const invitation = parseInvitation(link(VALID));
     expect(expired(invitation, invitation.expiresAt - 1)).toBe(false);

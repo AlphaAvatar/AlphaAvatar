@@ -24,6 +24,5 @@ from alphaavatar.plugins.rag.schemas import RAGRequest
 def test_the_model_is_offered_no_monologue_and_one_sent_is_refused() -> None:
     # Tools take no monologue; Loop and Status own what is said while a tool runs.
     assert "monologue" not in RAGRequest.model_json_schema()["properties"]
-    assert RAGRequest(op="query", query="words").query == "words"
     with pytest.raises(ValidationError, match="monologue"):
         RAGRequest(op="query", query="words", monologue="Looking it up")

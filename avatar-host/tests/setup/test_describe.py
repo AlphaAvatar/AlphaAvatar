@@ -199,7 +199,7 @@ def test_a_bundle_edited_by_hand_reads_back_as_written_and_where_each_setting_is
 
     paths = ApplicationPaths.from_root(tmp_path / "home")
     create_bundle(paths, "alpha", avatar_id="alpha")
-    voice = paths.configs.profiles_dir / "alpha/plugins/foundation/voice.yaml"
+    voice = paths.configs.profiles_dir / "alpha/plugins/foundation/voice/main.yaml"
     # By hand: a model outside its options, a server of one's own, a parameter, a comment, and
     # a setting taken out, which its default then holds.
     _edited(voice, "    model: gpt-4o-transcribe\n", "    # Mine.\n    model: my-transcriber\n")
@@ -217,7 +217,7 @@ def test_a_bundle_edited_by_hand_reads_back_as_written_and_where_each_setting_is
         "    <<: {max_retries: 3, retry_interval: 0.3}\n    max_retries: 1\n",
     )
     # A part switched off, against its schema's default.
-    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml"
+    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools/main.yaml"
     _edited(
         tools,
         "deepresearch:\n  # Tool plugin name. Set to null to disable this tool.\n  plugin: default\n",
@@ -226,7 +226,7 @@ def test_a_bundle_edited_by_hand_reads_back_as_written_and_where_each_setting_is
     # Another bundle sharing the voice profile, and one that does not read.
     bundles = paths.configs.bundles_dir
     (bundles / "beta.yaml").write_text(
-        "avatar: {id: beta}\nprofiles: {voice: alpha/plugins/foundation/voice}\n"
+        "avatar: {id: beta}\nprofiles: {voice: alpha/plugins/foundation/voice/main}\n"
     )
     (bundles / "gamma.yaml").write_text("avatar: [\n")
 
@@ -264,11 +264,11 @@ def test_a_bundle_edited_by_hand_reads_back_as_written_and_where_each_setting_is
     assert written[(*tts_keys, "retry_interval")]["line"] == _line(voice, "<<: {max_retries")
     assert written[("avatar", "id")]["line"] == _line(bundles / "alpha.yaml", "  id: alpha")
     sections = {section["section"]: section for section in form["sections"]}
-    assert sections["voice"]["file"] == "profiles/alpha/plugins/foundation/voice"
+    assert sections["voice"]["file"] == "profiles/alpha/plugins/foundation/voice/main"
     assert sections["voice"]["layer"] == "plugins/foundation"
     assert sections["avatar"]["file"] == "bundles/alpha"
     files = {file["name"]: file["bundles"] for file in form["files"]}
-    assert files["profiles/alpha/plugins/foundation/voice"] == ["alpha", "beta"]
+    assert files["profiles/alpha/plugins/foundation/voice/main"] == ["alpha", "beta"]
     assert files["bundles/alpha"] == ["alpha"] and form["unread_bundles"] == ["gamma"]
 
     # A part's own settings, by their schema, as its implementation declares them.
@@ -290,9 +290,11 @@ def test_a_form_masks_credentials_and_marks_what_loading_resolves(tmp_path: Path
     paths = ApplicationPaths.from_root(tmp_path / "home")
     create_bundle(paths, "alpha", avatar_id="alpha")
     profiles = paths.configs.profiles_dir / "alpha/plugins"
-    _edited(profiles / "perception/persona.yaml", "  api_key: null\n", f"  api_key: {SECRET}\n")
     _edited(
-        profiles / "foundation/voice.yaml",
+        profiles / "perception/persona/main.yaml", "  api_key: null\n", f"  api_key: {SECRET}\n"
+    )
+    _edited(
+        profiles / "foundation/voice/main.yaml",
         "    prompt: null\n",
         "    prompt: ${oc.env:ALPHA_PROMPT}\n",
     )
@@ -320,7 +322,7 @@ def test_a_form_reads_the_session_backends_own_settings_by_their_schema(tmp_path
     paths = ApplicationPaths.from_root(tmp_path / "home")
     create_bundle(paths, "alpha", avatar_id="alpha")
     _edited(
-        paths.configs.profiles_dir / "alpha/host/host.yaml",
+        paths.configs.profiles_dir / "alpha/host/host/main.yaml",
         "    connection_mode: dispatch\n    room_name: null\n    device_id: null\n",
         "    connection_mode: direct\n    room_name: studio-7\n    device_id: kitchen-display\n",
     )
@@ -364,9 +366,13 @@ def test_a_form_refuses_a_bundle_whose_file_is_outside_the_homes_bundles(tmp_pat
 # each form naming it as its bundle does. A bundle linked out of the home, which start refuses
 # to select, reads none.
 SHARING = {
-    "shared": ("alpha/plugins/foundation/voice", ["alpha", "beta"], ["alpha", "beta"]),
-    "through-a-link": ("linked/plugins/foundation/voice", ["alpha", "beta"], ["alpha", "beta"]),
-    "not-shared": ("other/plugins/foundation/voice", ["alpha"], ["beta"]),
+    "shared": ("alpha/plugins/foundation/voice/main", ["alpha", "beta"], ["alpha", "beta"]),
+    "through-a-link": (
+        "linked/plugins/foundation/voice/main",
+        ["alpha", "beta"],
+        ["alpha", "beta"],
+    ),
+    "not-shared": ("other/plugins/foundation/voice/main", ["alpha"], ["beta"]),
 }
 
 
@@ -382,9 +388,9 @@ def test_a_profile_lists_every_bundle_reading_its_file_by_the_name_each_gives_it
     create_bundle(paths, "alpha", avatar_id="alpha")
     profiles = paths.configs.profiles_dir
     (profiles / "linked").symlink_to(profiles / "alpha", target_is_directory=True)
-    voice = profiles / "alpha/plugins/foundation/voice.yaml"
-    (profiles / "other/plugins/foundation").mkdir(parents=True)
-    (profiles / "other/plugins/foundation/voice.yaml").write_bytes(voice.read_bytes())
+    voice = profiles / "alpha/plugins/foundation/voice/main.yaml"
+    (profiles / "other/plugins/foundation/voice").mkdir(parents=True)
+    (profiles / "other/plugins/foundation/voice/main.yaml").write_bytes(voice.read_bytes())
     (paths.configs.bundles_dir / "beta.yaml").write_text(
         f"avatar: {{id: beta}}\nprofiles: {{voice: {reference}}}\n"
     )
@@ -392,7 +398,7 @@ def test_a_profile_lists_every_bundle_reading_its_file_by_the_name_each_gives_it
     outside.write_bytes((paths.configs.bundles_dir / "alpha.yaml").read_bytes())
     (paths.configs.bundles_dir / "escape.yaml").symlink_to(outside)
 
-    references = ("alpha/plugins/foundation/voice", reference)
+    references = ("alpha/plugins/foundation/voice/main", reference)
     for bundle, name, expected in zip(("alpha", "beta"), references, sharing, strict=True):
         form = describe({"home": str(paths.root), "bundle": bundle, "form": True})
         files = {file["name"]: file for file in form["files"]}
@@ -421,13 +427,13 @@ def test_a_form_reads_a_bundle_selecting_implementations_not_installed(
     profiles = paths.configs.profiles_dir / "alpha/plugins"
     research = "  # Tool plugin name. Set to null to disable this tool.\n  plugin: default\n"
     _edited(
-        profiles / "tools/tools.yaml",
+        profiles / "tools/tools/main.yaml",
         f"deepresearch:\n{research}  # Custom initialization parameters for this tool plugin.\n"
         "  init_config: {}\n",
         f"deepresearch:\n{research.replace('default', 'elsewhere')}"
         "  init_config: {depth: 3, region: eu-west-zz9}\n",
     )
-    _edited(profiles / "foundation/voice.yaml", "  plugin: silero\n", "  plugin: nowhere\n")
+    _edited(profiles / "foundation/voice/main.yaml", "  plugin: silero\n", "  plugin: nowhere\n")
     package = "alpha-avatar-plugins-elsewhere"
     catalog = {"tools.deepresearch": {"elsewhere": package}}
     monkeypatch.setattr(capabilities, "offered", lambda: catalog)
@@ -480,7 +486,7 @@ def test_a_form_shows_mcp_servers_by_their_schema_and_masks_what_may_be_a_creden
     paths = ApplicationPaths.from_root(tmp_path / "home")
     create_bundle(paths, "alpha", avatar_id="alpha")
     _edited(
-        paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml",
+        paths.configs.profiles_dir / "alpha/plugins/tools/tools/main.yaml",
         "  servers: {}\n",
         "  servers:\n"
         "    docs:\n"
@@ -537,7 +543,7 @@ def test_a_form_shows_mcp_servers_by_their_schema_and_masks_what_may_be_a_creden
     assert not any(value in text for value in (*held.values(), "eu-west-zz9", "q-0042"))
 
     # MCP off, nothing creates its servers: what they read is needed no longer.
-    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml"
+    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools/main.yaml"
     mcp = "  # MCP tool plugin name. Set to null to disable MCP tool creation.\n"
     _edited(tools, f"{mcp}  plugin: default\n", f"{mcp}  plugin: null\n")
     with mock.patch.dict(os.environ, held):
@@ -609,7 +615,7 @@ def test_a_form_reads_a_bundle_whose_session_backend_is_not_installed(
         monkeypatch.syspath_prepend(str(site))
     paths = ApplicationPaths.from_root(tmp_path / "home")
     create_bundle(paths, "alpha", avatar_id="alpha")
-    host = paths.configs.profiles_dir / "alpha/host/host.yaml"
+    host = paths.configs.profiles_dir / "alpha/host/host/main.yaml"
     _edited(host, "  backend: livekit\n", f"  backend: {backend}\n")
     _edited(host, "    room_name: null\n", "    room_name: studio-zz9\n")
     monkeypatch.setattr(capabilities, "offered", lambda: {"host.rtc": {"not_installed": PACKAGE}})

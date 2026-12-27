@@ -144,7 +144,13 @@ if TYPE_CHECKING:
 #     at another revision fails it (``configuration_changed``) before anything runs.
 # 11: a Setup form's ``needs`` lists a variable once for each source and state its reads find,
 #     not once in all: an interpolation and a placeholder of it may read different values.
-SEMANTIC_REVISION = 11
+# 12: a bundle or profile a link leads outside its directory is never opened for a revision:
+#     the configurations listed leave it out, a check's and Doctor's ``files`` say ``outside``
+#     (``missing``: gone or unreadable), and a running Avatar counts it as changed. A start's
+#     record and its ``reviewed`` name the configuration as it was chosen, a file given by its
+#     path by that path wherever it lies. A Setup form offers a profile only for the section
+#     whose directory holds it (``<group>/<layer>/<section>/<name>``); ``undetermined``: none.
+SEMANTIC_REVISION = 12
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"

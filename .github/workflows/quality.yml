@@ -15,6 +15,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which packages' tests, and whether the App's checks, what this change touched needs: a
+  # package's tests run when it changed or something its code or tests use did
+  # (scripts/quality/test_scope.py); every test when that is not known.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tests: ${{ steps.scope.outputs.tests }}
+      app: ${{ steps.scope.outputs.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: What the change needs checked
+        id: scope
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
+        run: python3 -I scripts/quality/test_scope.py "$BASE" "$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -50,6 +69,8 @@ jobs:
         run: git diff --exit-code
 
   app:
+    needs: scope
+    if: needs.scope.outputs.app == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -119,8 +140,10 @@ jobs:
           "$python" -I scripts/quality/doctor_samples.py check --installed
 
   install:
+    needs: scope
+    if: needs.scope.outputs.tests != 'none'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       ALPHAAVATAR_MODEL_OFFLINE: "1"
     steps:
@@ -192,17 +215,21 @@ jobs:
               print(f"Lifecycle contract verified: {module}.{name}")
           PYCODE
       - name: Run deterministic offline tests
-        timeout-minutes: 30
+        # Hosted runners differ in speed: the same tests have taken half again as long on one.
+        timeout-minutes: 45
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           # Each test's start and end, written as they happen (conftest.py): a run this step's
           # limit cuts short still shows how far it got and which test had not ended.
           ALPHAAVATAR_TEST_PROGRESS: ${{ runner.temp }}/pytest-progress.log
+          TESTS: ${{ needs.scope.outputs.tests }}
         run: |
           git status --porcelain --ignored > "$RUNNER_TEMP/checkout-before.txt"
+          [[ "$TESTS" == every ]] && TESTS=""  # Every package's: the configured test paths.
           # A test still running after 300 s has every thread's stack written out: where it waits.
+          # shellcheck disable=SC2086 # The test directories, one word each.
           uv run --no-sync pytest -p no:cacheprovider --basetemp="$RUNNER_TEMP/pytest" --durations=10 \
-            -o faulthandler_timeout=300
+            -o faulthandler_timeout=300 $TESTS
           git status --porcelain --ignored > "$RUNNER_TEMP/checkout-after.txt"
           diff -u "$RUNNER_TEMP/checkout-before.txt" "$RUNNER_TEMP/checkout-after.txt"
       - name: How far the offline tests got

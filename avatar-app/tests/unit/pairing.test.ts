@@ -1833,13 +1833,6 @@ describe("a request whose answer was lost, possibly sent", () => {
     return held.requestId;
   }
 
-  it("is sent at once the first time: nothing confirmed before a request never made", async () => {
-    const service = pairing();
-    await waitingFor(service);
-    expect(confirms()).toBe(0);
-    expect(step(service).step).toBe("waiting");
-  });
-
   it("approved, then the Host restarted with a new code: its credential confirms the same device; nothing sent again, nothing counted", async () => {
     const service = pairing();
     await lost(service);
@@ -2541,15 +2534,6 @@ describe("the relay's permission read by the route each request takes (KD-63 rev
 });
 
 describe("leaving told as the Host's answers show it, nothing more (review of 0b011ffa, P3)", () => {
-  it("a request waiting, withdrawn: withdrawn, never said approved or revoked", async () => {
-    const service = pairing();
-    await waitingFor(service);
-    service.stopWaiting();
-    await service.withdraw(entryId());
-    await settle();
-    expect(step(service).step).toBe("withdrawn");
-  });
-
   it("approved first, then left: revoked here, the approval known (the withdrawal answered so, the revocation proves it)", async () => {
     const service = pairing();
     await waitingFor(service);

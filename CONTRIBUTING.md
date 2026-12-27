@@ -314,12 +314,24 @@ pages and logic, or to the rest of the Host, Agents or the plugins, starts no Ap
 checks it on Ubuntu. No daily check signs with a Developer ID, notarizes, uploads a build or needs
 the release Mac: a release's builds are the [Release workflow](#-release-process)'s.
 
-Quality's offline tests have 30 minutes, within the job's 45. Each test's start and end are
+Quality's offline tests have 45 minutes, within the job's 60. Each test's start and end are
 written as they happen (`ALPHAAVATAR_TEST_PROGRESS`, read by `conftest.py`), so a run cut short
 still says how far it got, the test it was in and the test files that took longest
 (`scripts/quality/test_progress.py`, in the job's summary; the file itself is the
 `pytest-progress-<sha>` artifact); a test still running after 300 s has every thread's stack
 written out. A run that ends lists its ten slowest tests (`--durations=10`).
+
+Quality runs a package's tests only when the change reaches them (its `scope` job,
+`scripts/quality/test_scope.py`): when the package changed, or something its code depends on as
+its `pyproject.toml` declares (optional dependencies too), a package its tests import, or, for a
+package whose code loads entry points (Agents, the Host), a plugin. A file outside the packages
+runs the Host's tests, which read the workflows, packaging, scripts, examples and documented
+commands, except the agents' records, the Roadmap and the release notes, which no test reads;
+the App's files and the Host's contract run the App's job. What every test reads (the
+workspace's `pyproject.toml`, `uv.lock`, `.python-version`, `conftest.py`, `tests/`,
+`scripts/quality/`, the Quality workflow), a run of no push and a base the checkout does not
+hold run everything. The scope job's summary says what ran; a job it skipped did not run for
+that commit, and its packages' last run is that of the commit that last reached them.
 
 A check that waits for a runner it is never given, or is cancelled, has not run: it is no pass.
 

@@ -453,29 +453,27 @@ def _profiles(
     config: ApplicationConfig,
     source: ConfigSource,
     reading: tuple[Settings, Mapping[str, str]],
-    implementations: Mapping[str, Collection[str | None]],
     read: Sequence[tuple[str, Path]],
 ) -> list[dict[str, Any]]:
     """Each profile of the home (``profile_files``), by its name in it (``profiles/<name>``), as
-    a section's choice: who shares it, as ``files`` says (``sharing``, from the files the
-    bundles ``read``); each section it says it fills (``claimed_sections``, by what it writes
-    and the ``implementations`` each setting can select) in which, checked as a new start would
-    load this bundle with it there, from what start reads before any bundle (``reading``;
-    ``_checked``), it loads, loads but for a selection no installed package serves, or could
-    not be checked (``fits``); where it fits none, each it says it fills, refusing it
-    (``refused``, ``_refusal``); and where it says none or is not read as a profile, why
-    (``problem``): it leads outside the home's profiles (``outside``), refused before anything
-    reads it, it is not one (``unreadable``: a file loading cannot read, not a mapping, or
-    naming profiles itself), or it writes nothing saying which section it fills
-    (``undetermined``). Each is only read, never changed; a bundle's current one as any other,
-    ``sections`` saying where it is."""
+    the choice of the section whose directory holds it (``profile_section``): who shares it, as
+    ``files`` says (``sharing``, from the files the bundles ``read``); and, checked as a new
+    start would load this bundle with it in that section, from what start reads before any
+    bundle (``reading``; ``_checked``), whether it loads there, loads but for a selection no
+    installed package serves, or could not be checked (``fits``), or the section refuses it
+    (``refused``, ``_refusal``). One no section's directory holds is no section's choice, never
+    checked (``problem``: ``undetermined``); one not read as a profile says why: it leads outside
+    the home's profiles (``outside``), refused before anything reads it, or it is not one
+    (``unreadable``: a file loading cannot read, not a mapping, or naming profiles itself).
+    Each is only read, never changed; a bundle's current one as any other, ``sections`` saying
+    where it is."""
     from alphaavatar.host.configs.files.names import check_inside, profile_files
     from alphaavatar.host.configs.files.reading import (
         ConfigFileError,
         ConfigReferenceError,
         read_config,
     )
-    from alphaavatar.host.configs.loading.composing import claimed_sections
+    from alphaavatar.host.configs.loading.composing import profile_section
     from alphaavatar.host.configs.loading.origins import sharing
 
     paths = config.paths
@@ -484,6 +482,9 @@ def _profiles(
         choice = {"name": f"profiles/{name}", **sharing(paths, path, read)}
         choice |= {"fits": [], "refused": [], "problem": None}
         found.append(choice)
+        if (section := profile_section(name)) is None:
+            choice["problem"] = {"kind": "undetermined", "detail": None, "line": None}
+            continue
         try:
             check_inside(paths, path, paths.configs.profiles_dir, name)
             _, body = read_config(path)
@@ -500,14 +501,12 @@ def _profiles(
             )
             choice["problem"] = {"kind": "unreadable", "detail": detail, "line": None}
             continue
-        if not (claimed := claimed_sections(body, implementations)):
-            choice["problem"] = {"kind": "undetermined", "detail": None, "line": None}
-            continue
 
-        checked = [_checked(source, reading, name, section, body) for section in claimed]
-        choice["fits"] = [each for each in checked if each["state"] != "refused"]
-        if not choice["fits"]:
-            choice["refused"] = [_refusal(source, name, each) for each in checked]
+        checked = _checked(source, reading, name, section, body)
+        if checked["state"] == "refused":
+            choice["refused"] = [_refusal(source, name, checked)]
+        else:
+            choice["fits"] = [checked]
     return found
 
 
@@ -579,14 +578,7 @@ def form(
         for (_, source, state), found in readings.items()
         for n in merged_needs(found)
     ]
-    offers = {
-        part["location"]: {
-            *(o["name"] for o in part["offered"]),
-            *((None,) if part["optional"] else ()),
-        }
-        for part in selectable
-    }
-    profiles = _profiles(config, source, (settings, prepared), offers, read)
+    profiles = _profiles(config, source, (settings, prepared), read)
 
     layer = layers()
     fields = AvatarConfig.model_fields

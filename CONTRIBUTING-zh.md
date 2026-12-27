@@ -233,10 +233,15 @@ iOS App 检查见上文。
 只改 App 的页面和逻辑，或 Host、Agents、插件的其他部分，不会触发任何 Apple 检查，由 Quality 在 Ubuntu 上检查。
 日常检查不使用 Developer ID 签名、不公证、不上传构建，也不需要发布用的 Mac：正式发布的构建属于 [Release 工作流](#-发布流程)。
 
-Quality 的离线测试有 30 分钟，在整个作业的 45 分钟之内。
+Quality 的离线测试有 45 分钟，在整个作业的 60 分钟之内。
 每个测试的开始和结束都会即时写出（`ALPHAAVATAR_TEST_PROGRESS`，由 `conftest.py` 读取）：即使运行被中途结束，也能看出进行到哪里、当时在哪个测试，以及耗时最长的测试文件（`scripts/quality/test_progress.py`，写在作业摘要中；文件本身是 `pytest-progress-<sha>` 产物）。
 测试运行超过 300 秒时，会输出所有线程的调用栈。
 正常结束的运行会列出最慢的十个测试（`--durations=10`）。
+
+Quality 只运行这次改动涉及的包的测试（它的 `scope` 作业，`scripts/quality/test_scope.py`）：包本身改了，或者它的代码按 `pyproject.toml` 声明（包括可选依赖）所依赖的包改了，或者它的测试导入的包改了；代码中会加载 entry point 的包（Agents、Host），任何插件改了都算。
+包之外的文件会运行 Host 的测试，因为 Host 的测试读取工作流、打包、脚本、examples 和文档中写明的命令；但 agent 工作记录、Roadmap 和发布说明没有任何测试读取，不运行测试。App 的文件和 Host 的契约会运行 App 的作业。
+所有测试都会读到的文件（工作区的 `pyproject.toml`、`uv.lock`、`.python-version`、`conftest.py`、`tests/`、`scripts/quality/` 和 Quality 工作流）有改动、不是由推送触发的运行，以及 checkout 中没有对比基准的情况，都运行全部测试。
+scope 作业的摘要写明运行了什么；被它跳过的作业对这个提交没有运行，相应包最后一次运行，是最近一次涉及它们的提交的那次。
 
 等待 runner 却一直没有分配到，或者被取消的检查，并没有运行，不算通过。
 

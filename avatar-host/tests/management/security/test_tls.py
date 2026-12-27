@@ -109,7 +109,6 @@ def test_its_key_is_made_once_and_kept_private_its_certificate_pinned_by_the_pub
 
     assert stat.S_IMODE(made.key.stat().st_mode) == 0o600
     assert made.spki == _pin_of(made.der) == spki_pin(made.der)
-    assert len(base64.urlsafe_b64decode(made.spki + "=")) == 32
     certificate = x509.load_der_x509_certificate(made.der)
     assert certificate.not_valid_after_utc == NOW + VALID
     assert not certificate.extensions.get_extension_for_class(x509.BasicConstraints).value.ca

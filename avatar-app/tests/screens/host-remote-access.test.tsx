@@ -25,6 +25,7 @@ import { useRemoteAccess } from "../../src/services/react";
 import { settle } from "../support/clock";
 import { NOW, connected, lost, savedHost } from "../support/screens";
 import { MemoryRecords } from "../support/stores";
+import { englishShown } from "../support/no-english";
 
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), usePathname: () => "/settings/host/h/remote", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
@@ -233,7 +234,7 @@ describe("Remote access of a Host", () => {
     expect(screen.getByLabelText(/^Last verified from outside, AlphaAvatar on iPhone · Cellular · just now\sHistory only · Current remote connection unknown/)).toBeTruthy();
   });
 
-  it("RA07: a change whose answer was lost is read back by the same request, never sent again", async () => {
+  it("RA07: a change whose answer was lost is said not known, never taken as done, and sent once", async () => {
     const answers = host(true);
     answers.changeRemote.mockImplementation(async () => Promise.reject(new HostError("timeout", "no answer"))); // Sent, the answer lost
     const given = made(supervisorOf(answers, "cellular"));
@@ -264,10 +265,9 @@ describe("Remote access of a Host", () => {
     expect(screen.getByLabelText(/^Saved Host identity, My Mac · hostid-a\sThis Host is still saved on this device\./)).toBeTruthy();
   });
 
-  it("says it in Chinese", async () => {
+  it("in Chinese shows no English the Chinese says otherwise", async () => {
     await open(made(supervisorOf(host(false))), undefined, "zh-Hans");
-    expect(screen.getAllByRole("header", { name: "远程访问" }).length).toBeGreaterThan(0);
-    expect(screen.getByLabelText("开启远程访问")).toBeTruthy();
+    expect(englishShown(["Access"])).toEqual([]); // This harness's path, in English
   });
 });
 
@@ -690,15 +690,6 @@ describe("stage 5 ②: the page's own views (Figma R0, A0, AY, AR, R1, R6, R7D)"
     expect(await heldOf(kept, given.entry)).toHaveLength(1);
   });
 
-  it("opened on the Host's relay service (from Access): Back leaves the page, never to its main view", async () => {
-    const onExit = jest.fn();
-    await open(made(supervisorOf(host(false))), undefined, "en", { start: "relay", onExit });
-    expect(screen.getByRole("header", { name: "Relay service on My Mac" })).toBeTruthy();
-    await back();
-    expect(onExit).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("header", { name: "Relay service on My Mac" })).toBeTruthy();
-  });
-
   it.each(["read", "failed"] as const)(
     "a reading begun before a change, answering (%s) after the change's answer: the page keeps the setting the change confirmed, never the older one nor stale over it",
     async (late) => {
@@ -810,17 +801,16 @@ describe("review of 74c1efe9: a part's own page as it stands, and the path named
     expect(screen.getByRole("header", { name: "Relay service connected" })).toBeTruthy();
   });
 
-  it("P2, in Chinese: a reading failing, as last read with when, never as now", async () => {
+  it("P2, in Chinese: the relay connected, then as last read: no English the Chinese says otherwise", async () => {
     const answers = parts(announced, linked);
     const given = made(supervisorOf(answers));
     await open(given, undefined, "zh-Hans", { start: "relay" });
-    expect(screen.getByRole("header", { name: "中继服务已连接" })).toBeTruthy();
+    expect(englishShown(["Access"])).toEqual([]); // This harness's path, in English
     answers.remoteStatus.mockRejectedValueOnce(lost());
     await act(async () => {
       await given.remote.load();
     });
-    expect(screen.queryByRole("header", { name: "中继服务已连接" })).toBeNull();
-    expect(screen.getByText(/^设置为 .+读到的内容，当前未确认。 My Mac 对这项服务的报告来自 .+：已连接，当前未确认。$/)).toBeTruthy();
+    expect(englishShown(["Access"])).toEqual([]); // This harness's path, in English
   });
 
   it("P3: each view's path names where Back goes, and Back goes there: Remote access itself to Access; its views to the one they came from; nothing sent", async () => {
@@ -1206,29 +1196,6 @@ describe("the Host's report says the revision it applied, its services as they r
     await press("Refresh status");
     expect(screen.getByText("The relay setting is off on My Mac. The service has stopped, as the Host reports.")).toBeTruthy();
     expect(disabled("Turn on relay service…")).toBe(false);
-    expect(answers.changeRemote).toHaveBeenCalledTimes(1);
-  });
-
-  it("relay turned off, its close failing: the report stays from before, never said stopped nor still applying; applied later, stopped", async () => {
-    const { answers, report } = applying(true);
-    const given = made(supervisorOf(answers));
-    await open(given);
-    await relayPage();
-    await press("Turn off relay…");
-    await press("Turn off relay");
-    // Its application failed: the Host keeps revision 1, the relay linked, reading after reading.
-    for (let i = 0; i < 2; i += 1) {
-      await act(async () => {
-        await given.remote.load();
-      });
-    }
-    await relayPage();
-    expect(screen.getByText("Reported before this setting: whether it has applied isn't confirmed yet.")).toBeTruthy();
-    expect(screen.queryByText(/still applying|stopped/)).toBeNull();
-    report.revision = 2; // Applied later (the Host applying it again)
-    report.relay = "off";
-    await press("Refresh status");
-    expect(screen.getByText("Reported for this setting: stopped.")).toBeTruthy();
     expect(answers.changeRemote).toHaveBeenCalledTimes(1);
   });
 

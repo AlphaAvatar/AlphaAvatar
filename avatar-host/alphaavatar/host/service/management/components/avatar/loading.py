@@ -85,7 +85,7 @@ def _load(
         prepare_workspace(config.workspace)
     except Exception as error:
         raise AvatarLoadError(stage, error, source) from error
-    return LoadedAvatar(config, source, files_read(config.paths, files))
+    return LoadedAvatar(config, source, files_read(config.paths, source, files))
 
 
 def load_avatar(

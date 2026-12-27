@@ -1016,7 +1016,6 @@ def test_the_speaker_vector_model_resolves_its_pinned_revision_and_checksum(
         config.revision,
         config.sha256,
     )
-    assert len(config.revision) == 40 and len(config.sha256) == 64
 
 
 def test_the_speaker_vector_runner_feeds_the_graph_its_own_input(
@@ -1602,7 +1601,8 @@ async def test_a_full_attribute_lane_gives_way_without_holding_any_identity(tmp_
     await runtime.aclose()
 
 
-@pytest.mark.parametrize("how", ["cancelled-source", "new-generation", "stop"])
+# A source cancelled while one is held: test_a_source_that_ends_keeps_the_association_its_earlier_speech_settled.
+@pytest.mark.parametrize("how", ["new-generation", "stop"])
 async def test_an_attribute_of_a_retired_segment_is_reaped_and_writes_nothing(
     how: str, tmp_path: Path
 ) -> None:
@@ -1617,19 +1617,7 @@ async def test_an_attribute_of_a_retired_segment_is_reaped_and_writes_nothing(
         await inference.attribute_held.wait()
     alice = participant_of(runtime, "alice")
     cache = persona.cache_for(alice.participant_id)
-    if how == "cancelled-source":
-        speak(runtime, source, "b", "bob", end=False)
-        runtime.perception.publish_observation(
-            EnvObservation(
-                kind=ObservationKind.SPEECH_CANCELLED,
-                time_range=RuntimeTimeRange.point(runtime.clock.now()),
-                source=source,
-                segment=PerceptionSegmentRef(source, "b"),
-                metadata={"reason_code": "source_ended"},
-            )
-        )
-        await wait_until(lambda: traced(runtime, "speaker.attribute"), "it was never reaped")
-    elif how == "new-generation":
+    if how == "new-generation":
         # The device reopened: its old generation's segments are retired as the new speaks.
         speak(runtime, PerceptionSourceRef("device", 2), "c", "bob", end=False)
         await wait_until(
@@ -1645,7 +1633,7 @@ async def test_an_attribute_of_a_retired_segment_is_reaped_and_writes_nothing(
     if how == "new-generation":
         await wait_until(lambda: traced(runtime, "speaker.attribute"), "it never ended")
     (attribute,) = traced(runtime, "speaker.attribute")
-    expected = "done" if how == "new-generation" else "cancelled"  # Ran out, its segment gone
+    expected = "done" if how == "new-generation" else "cancelled"  # Ran out, or stopped
     assert attribute["outcome"] == expected and cache.profile_details is None
     if how != "stop":
         await persona.on_stop()

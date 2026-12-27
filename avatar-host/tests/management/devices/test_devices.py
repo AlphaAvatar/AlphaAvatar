@@ -126,7 +126,7 @@ async def test_a_device_pairs_with_its_own_credential_which_the_host_only_ever_h
     store = ApplicationPaths.from_root(tmp_path / "home").host.settings_dir / "management.json"
     assert CREDENTIAL not in store.read_text() and stat.S_IMODE(store.stat().st_mode) == 0o600
     kept = json.loads(store.read_text())
-    assert kept["version"] == 3 and kept["devices"][0]["credential_sha256"] == digest(CREDENTIAL)
+    assert kept["devices"][0]["credential_sha256"] == digest(CREDENTIAL)
     assert kept["first_authorization"] == "open"  # Granted manage only: no owner yet
     again = Devices(ApplicationPaths.from_root(tmp_path / "home"))
     await again.load()

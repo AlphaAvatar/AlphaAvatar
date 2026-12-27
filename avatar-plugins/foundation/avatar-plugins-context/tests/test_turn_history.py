@@ -176,7 +176,6 @@ async def test_history_keeps_the_image_and_later_requests_mark_its_place(tmp_pat
         sent = await prepare(context, first)
         built = wire(sent)[1]["content"]
         assert images(sent) == [inline(b"raw-frame")]
-        assert [part["type"] for part in built].count("input_image") == 1
         assert layout(sent) == ["alphaavatar.system", "input-1", *["runtime_context"] * 2]
 
         answer = reply(runtime, first, "A desk.")

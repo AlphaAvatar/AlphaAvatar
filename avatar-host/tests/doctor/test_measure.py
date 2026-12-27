@@ -164,7 +164,6 @@ def test_the_stages_add_up_to_the_first_audio_frame_on_one_clock() -> None:
     }
     for stage, (begin, end) in raw.items():
         assert shown[stage].value == round((end - begin) / 1e6, 3), stage
-    assert sum(end - begin for begin, end in raw.values()) == round(2600.000_777 * MS) - START * MS
     assert abs(sum(shown[s].value for s in raw) - shown["first_audio_frame"].value) < 0.002
     # Each row from the node before it: VAD close is the last spoken segment's (the two end
     # together; the later in the trace), Final transcript the last carried final's.

@@ -843,7 +843,7 @@ async def test_a_one_way_exchange_outlasting_the_idle_limit_goes_on_through_the_
             await writer.wait_closed()
         await entry.close()
     expected = str(CHUNKS * CHUNK).encode() if way == "upload" else b"d" * (CHUNKS * CHUNK)
-    assert len(answer) == len(expected) and answer == expected
+    assert answer == expected
 
 
 async def _pair(owned):

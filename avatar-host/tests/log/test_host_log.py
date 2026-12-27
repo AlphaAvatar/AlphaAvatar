@@ -111,7 +111,7 @@ def test_the_keys_a_configuration_names_never_reach_the_log_output(
     create_bundle(paths, "alpha", avatar_id="alpha", make_default=True)
     # MCP servers as a profile writes them: a placeholder, and an interpolation that reads its
     # variable as the file loads, beside a header that reads an ordinary one, which stays shown.
-    (paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml").write_text(
+    (paths.configs.profiles_dir / "alpha/plugins/tools/tools/main.yaml").write_text(
         "mcp:\n  plugin: default\n  servers:\n"
         "    docs:\n      url: https://mcp.invalid/\n"
         "      headers:\n        Authorization: Bearer <MCP_PAT>\n"

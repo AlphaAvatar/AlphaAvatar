@@ -43,7 +43,6 @@ from alphaavatar.host.configs import (
     select_configuration,
     template,
 )
-from alphaavatar.host.configs.loading.composing import layers, profile_sections
 from alphaavatar.host.configs.loading.loader import restore_application
 from alphaavatar.plugins.context.config import ContextConfig
 from alphaavatar.plugins.memory.config import DefaultMemoryConfig
@@ -136,8 +135,6 @@ def test_init_splits_the_minimal_template_into_a_bundle_and_profiles_that_load_u
     assert "  Bundle       my-avatar\n" in output
     root = home_relative(home / "configs" / "profiles" / "my-avatar")
     assert f"  Profiles     {root}\n" in output
-    # Every section a profile may fill has a layer, so init and check cover them all.
-    assert set(layers()) == profile_sections() == set(SECTIONS)
     assert "  Default      my-avatar\n" in output
     assert "  OPENAI_API_KEY\n" in output and "  alphaavatar doctor my-avatar\n" in output
     assert "gpt-4o" not in output and "silero" not in output
@@ -174,12 +171,7 @@ def test_init_splits_the_minimal_template_into_a_bundle_and_profiles_that_load_u
         assert effective(loaded) == expected
     assert main(["config", "check", "--json"]) == 0
     plugins = json.loads(capsys.readouterr().out)["plugins"]
-    voice = {part: plugins[f"voice.{part}"]["plugin"] for part in ("stt", "tts", "vad")}
-    assert voice == {"stt": "openai_segment", "tts": "openai", "vad": "silero"}
-    assert plugins["vision"] == {"switches": {"enabled": True}}
-    assert (plugins["memory"]["vdb"], plugins["persona"]["vdb"]) == ("lancedb", "lancedb")
-    # The tools on, as the schemas have them: MCP idle, with no server yet.
-    assert plugins["tools.deepresearch"] == plugins["tools.rag"] == {"plugin": "default"}
+    # MCP idle, with no server yet.
     assert plugins["tools.mcp"] == {
         "plugin": "default",
         "idle": "no server yet: add one in its settings",

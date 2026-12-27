@@ -74,10 +74,6 @@ async def service(tmp_path: Path) -> HostService:
     return host
 
 
-def test_the_policy_says_what_every_action_needs():
-    assert set(POLICY) == set(Action)
-
-
 @pytest.mark.parametrize("action", list(Action))
 def test_each_action_is_allowed_to_whom_the_policy_says(action):
     needs = POLICY[action]

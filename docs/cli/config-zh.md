@@ -9,7 +9,7 @@
 | 文件 | 内容 |
 | --- | --- |
 | `<home>/configs/bundles/<name>.yaml` | `avatar`（以及任何内联设置的部分），外加 `profiles` |
-| `<home>/configs/profiles/<avatar_name>/…` | 一个 Avatar 的 profile，按功能分，每个文件是一个部分的正文：`agent/runtime.yaml`、`host/host.yaml`、`plugins/<层>/<部分>.yaml` |
+| `<home>/configs/profiles/<avatar_name>/…` | 一个 Avatar 的 profile，按功能分，每个部分有自己的目录，每个文件是一个部分的正文：`host/host/<名称>.yaml`、`agent/runtime/<名称>.yaml`、`plugins/<层>/<部分>/<名称>.yaml` |
 | `<home>/settings/settings.yaml` | `default_bundle`、已存储凭据的文件（`credentials`）及其他用户设置 |
 | `<home>/settings/host/settings.yaml` | Host 的 `management` 设置（[host](host-zh.md#设置)） |
 | `<home>/settings/credentials-<id>.env` | [`alphaavatar setup`](setup.md) 存储的凭据，只有你可读 |
@@ -19,15 +19,16 @@
 avatar:
   id: my-avatar
 profiles:
-  host: my-avatar/host/host                     # configs/profiles/my-avatar/host/host.yaml
-  runtime: my-avatar/agent/runtime
-  voice: my-avatar/plugins/foundation/voice
-  memory: my-avatar/plugins/perception/memory
+  host: my-avatar/host/host/main                     # configs/profiles/my-avatar/host/host/main.yaml
+  runtime: my-avatar/agent/runtime/main
+  voice: my-avatar/plugins/foundation/voice/main
+  memory: my-avatar/plugins/perception/memory/main
 ```
 
 - `profiles` 将一个部分映射到 profile 名称：`host`、`runtime`，或某个插件部分（`context`、`loop`、`voice`、`vision`、`status`、`router`、`character`、`memory`、`persona`、`tools`）。`avatar` 即 Avatar 的身份，保留在 bundle 中。
-- profile 先按 Avatar 归属，再按功能嵌套：`<avatar_name>/host/`、`<avatar_name>/agent/`（`runtime`），以及 `<avatar_name>/plugins/foundation/`、`plugins/perception/` 和 `plugins/tools/`。`<avatar_name>` 是创建这个 Avatar 的配置时使用的名称，也是它的 bundle 的名称：每个 Avatar 一个目录，没有所有 Avatar 共用的固定目录。`config init` 和 `alphaavatar setup` 按这种方式写出，`config check` 也按相同的层报告；其他任何名称也可以使用。
-- profile 的名称是它在 `configs/profiles` 下的完整路径，不带 `.yaml`（如 `my-avatar/plugins/foundation/voice`）；bundle、配置列表和[管理 API](host-zh.md#管理-api) 中都用这个名称：两个 Avatar 的 `voice` profile 不会混淆，一个 bundle 也可以指定另一个 Avatar 的 profile 来共用。
+- profile 先按 Avatar 归属，再按功能嵌套，每个部分有自己的目录：`<avatar_name>/host/host/`、`<avatar_name>/agent/runtime/`，插件则是 `<avatar_name>/plugins/<层>/<部分>/`，层取自各部分 schema 的声明（`foundation`：context、loop、voice、vision；`perception`：status、router、character、memory、persona；`tools`：tools）。`<avatar_name>` 是创建这个 Avatar 的配置时使用的名称，也是它的 bundle 的名称：每个 Avatar 一个目录，没有所有 Avatar 共用的固定目录。`config init` 把每个部分的 profile 命名为 `main`（如 `my-avatar/plugins/perception/memory/main`）；一个部分的目录中可以有多个 profile，名称自定（如 `my-avatar/plugins/perception/memory/work`）。`config check` 也按相同的层报告。
+- Setup 只把 profile 提供给它所在目录对应的部分，不会因为另一个部分恰好接受它的设置，就把它列为那个部分的选项。手写的 bundle 仍可以为任何部分指定任何 profile，加载时照样在那个部分读取。
+- profile 的名称是它在 `configs/profiles` 下的完整路径，不带 `.yaml`（如 `my-avatar/plugins/foundation/voice/main`）；bundle、配置列表和[管理 API](host-zh.md#管理-api) 中都用这个名称：两个 Avatar 的 `voice` profile 不会混淆，一个 bundle 也可以指定另一个 Avatar 的 profile 来共用。
 - profile 文件就是该部分的正文。它不引用任何东西，因此引用永远不会形成循环；带有自己的 `profiles` 的 profile 会被拒绝。
 - 一个部分要么来自 bundle，要么来自一个 profile，不能同时来自两者。
 - 名称由 1-64 个小写字母、数字、`-` 或 `_` 组成；profile 名称还可以用 `/` 分隔各段。名称从不是路径，无论工作目录是什么，都在应用主目录内解析。
@@ -112,13 +113,13 @@ Next
 - 写入给定的 Avatar ID，并按各设置所属的 schema 写出所有公开设置：Avatar 的各段来自 Agents，Host 的来自 Host，每个所选实现自己的设置来自其已安装的包；每个值取其 schema 的默认值，每条说明作为注释，供编辑。之后从文件中删去的设置，同样取其 schema 的默认值。在 Linux 包中 setup 安装各部分之前，实现自己的设置（`init_config`）写为空，按其 schema 的默认值运行；由 `alphaavatar setup` 创建的 bundle 会写出这些设置。在 Linux 包中，catalog 无法安装的部分按 setup 的提供方式写为关闭；开启后，`config check` 和 `setup` 会在选择它的设置处指出这一点。
 
 ```text
-configs/bundles/my-avatar.yaml                 avatar, plus the profiles below
+configs/bundles/my-avatar.yaml                 avatar，以及下面的 profile
 configs/profiles/my-avatar/
-  host/host.yaml                               RTC transport, health, logs, doctor
-  agent/runtime.yaml                           inference runners
-  plugins/foundation/{context,loop,voice,vision}.yaml
-  plugins/perception/{status,router,character,memory,persona}.yaml
-  plugins/tools/tools.yaml                     deepresearch, rag, mcp
+  host/host/main.yaml                          RTC 传输、健康检查、日志、doctor
+  agent/runtime/main.yaml                      推理 runner
+  plugins/foundation/{context,loop,voice,vision}/main.yaml
+  plugins/perception/{status,router,character,memory,persona}/main.yaml
+  plugins/tools/tools/main.yaml                deepresearch、rag、mcp
 ```
 - 不写入凭据，也不写入本机路径。
 - 在 Linux 包中，`alphaavatar setup` 运行之前，它将 `alphaavatar setup <name>` 列为下一步：bundle 保持写出时的样子（包括之后的修改），在 setup 完成安装之前，`config check` 会指出需要安装的内容。
@@ -204,12 +205,12 @@ ERROR Configuration and read-only path checks failed
     at alphaavatar.host.configs.loading.loader:145 in _strictly
 
   Vision configuration is not compatible with AlphaAvatar 0.6.9; repair it:
-    configs/profiles/reference/plugins/foundation/vision.yaml
+    configs/profiles/reference/plugins/foundation/vision/main.yaml
       profiles.vision of bundle reference
       line 13  frame_budget is not a setting of this version
 
   Memory configuration is not compatible with AlphaAvatar 0.6.9; repair it:
-    configs/profiles/reference/plugins/perception/memory.yaml
+    configs/profiles/reference/plugins/perception/memory/main.yaml
       profiles.memory of bundles reference, second
       line 45  recall_depth is not a setting of this version
 ```
@@ -219,7 +220,7 @@ AlphaAvatar / Config check
 ERROR Configuration and read-only path checks failed
 
   error: ConfigReferenceError
-    Bundle 'my-avatar': profiles.voice references missing profile 'my-avatar/plugins/foundation/voice': /home/me/.local/share/alphaavatar/configs/profiles/my-avatar/plugins/foundation/voice.yaml
+    Bundle 'my-avatar': profiles.voice references missing profile 'my-avatar/plugins/foundation/voice/main': /home/me/.local/share/alphaavatar/configs/profiles/my-avatar/plugins/foundation/voice/main.yaml
 ```
 
 没有值的变量会在读取它的设置项处被指出，包括 MCP 服务器和请求头；凭据（`<NAME>` 占位符，或 `Authorization` 中的 `${oc.env:NAME}`）已在环境、`.env` 文件和已存储的凭据中查找过：

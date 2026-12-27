@@ -54,6 +54,7 @@ from ...errors import ManagementError
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
+    from alphaavatar.host.configs import ConfigSource
     from alphaavatar.host.workspace import ApplicationPaths
 
 KINDS = ("bundles", "profiles")
@@ -197,24 +198,31 @@ def scrubber(paths: ApplicationPaths, environ: Mapping[str, str]) -> Callable[[s
     return scrub
 
 
-def _named(paths: ApplicationPaths, path: Path) -> str:
-    """A file's name in the home, matched first as named in either directory, and only when
-    neither holds it so, as resolved: a directory linked to the other kind's never renames a
-    file of that kind."""
-    for resolved in (False, True):
-        for kind in KINDS:
-            directory = _directory(paths, kind).resolve() if resolved else _directory(paths, kind)
-            if path.is_relative_to(directory) and path.suffix == ".yaml":
-                return f"{kind}/{path.relative_to(directory).with_suffix('').as_posix()}"
+def _profile(paths: ApplicationPaths, path: Path) -> str:
+    """A profile a load read, by its name in the home (``profiles/<name>``): as the load named it
+    in the profiles directory, or as resolved there, a home reached through an alias."""
+    directory = paths.configs.profiles_dir
+    for under in (directory, directory.resolve()):
+        if path.is_relative_to(under):
+            return f"profiles/{path.relative_to(under).with_suffix('').as_posix()}"
     return str(path)
 
 
-def files_read(paths: ApplicationPaths, files: Mapping[Path, bytes]) -> dict[str, str]:
-    """The revision of each file a load read (``load_application(files=...)``), as it read it:
-    a bundle or profile by its name in the home (``bundles/<name>``, ``profiles/<name>``), any
-    other file by its path. A load records each by the path it was named by, so a home reached
-    through an alias matches as named, or as resolved."""
-    return {_named(paths, path): revision(data) for path, data in files.items()}
+def files_read(
+    paths: ApplicationPaths, source: ConfigSource, files: Mapping[Path, bytes]
+) -> dict[str, str]:
+    """The revision of each file the load of ``source`` read (``load_application(files=...)``),
+    as it read it, by what chose it: the configuration as it was given, a bundle by its name
+    (``bundles/<name>``) and a file by its path, wherever that is, as a check names either
+    (``snapshot``); each profile by its name in the home (``profiles/<name>``). The name is the
+    rule its file is read by again (``current_files``): a file given by its path is never taken
+    for a bundle because it lies among them."""
+    given = source.path.expanduser().absolute()
+    named = f"bundles/{source.bundle}" if source.bundle else str(given)
+    return {
+        named if path == given else _profile(paths, path): revision(data)
+        for path, data in files.items()
+    }
 
 
 def _current(paths: ApplicationPaths, path: Path, kind: str | None) -> str:

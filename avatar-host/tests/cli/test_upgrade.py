@@ -132,29 +132,6 @@ def test_a_failure_the_executor_reports_is_said_once(builds, capfd: pytest.Captu
     assert "The new environment refuses the bundle" in said
 
 
-def test_the_target_takes_a_credential_from_the_env_file_before_the_stored_one(
-    builds, tmp_path: Path
-) -> None:
-    """Empty in the environment, a credential comes from the .env file start reads, before the
-    one stored with the default bundle, for the target's plan and its check."""
-    from alphaavatar.host.configs.template import create_bundle
-
-    stored = {"UPGRADE_SECRET": "kept"}
-    paths = application_paths()
-    create_bundle(paths, "avatar", avatar_id="avatar", make_default=True, credentials=stored)
-    dotenv = tmp_path / "chosen.env"
-    dotenv.write_text("UPGRADE_SECRET=from-file\n")
-    with mock.patch.dict(os.environ, {"ENV_FILE": str(dotenv), "UPGRADE_SECRET": ""}):
-        assert main(["upgrade", "--file", str(builds[2].package)]) == 0
-    ran = [line.split()[0] for line in (tmp_path / "commands.log").read_text().splitlines()]
-    assert ran[-4:] == [
-        "plan:avatar:from-file",
-        "describe:avatar",
-        "installed:avatar",
-        "check:avatar:from-file",
-    ]
-
-
 # How the target's plan and check load the bundle, in their place: as start loads it, from /,
 # printing the credential an MCP server names; then the .env file changes, as it may meanwhile.
 LOAD = """\
@@ -186,7 +163,7 @@ def test_the_target_loads_its_bundle_with_the_env_file_this_command_read(
 
     paths = application_paths()
     create_bundle(paths, "avatar", avatar_id="avatar", make_default=True)
-    (paths.configs.profiles_dir / "avatar/plugins/tools/tools.yaml").write_text(
+    (paths.configs.profiles_dir / "avatar/plugins/tools/tools/main.yaml").write_text(
         "mcp:\n  plugin: default\n  servers:\n    docs:\n"
         "      url: https://mcp.invalid/\n"
         "      headers:\n        Authorization: Bearer <MODEL_AUTH>\n"

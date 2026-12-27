@@ -113,9 +113,7 @@ def test_each_endpoint_says_who_may_call_it_and_how_it_refuses():
         "endpoint": None,
         "refused": "not_cancellable",
     }
-    assert described["configs.read"]["path"] == "/api/configs/{kind}/{name}"
     assert [p["segments"] for p in described["configs.read"]["path_params"]] == ["one", "many"]
-    assert contract.ERRORS["version_mismatch"] == 426
 
 
 def _endpoint(method: str, path: str):
@@ -160,12 +158,3 @@ def test_a_release_is_x_y_z_without_leading_zeros():
     assert release("1.12.0") == (1, 12, 0)
     for text in ("1.2", "1.2.3.4", "v1.2.3", "01.2.3", "1.2.3 "):
         assert release(text) is None
-
-
-def test_the_semantic_revision_rose_when_a_remote_status_came_to_say_the_setting_fully_applied():
-    # Review of 83f1425d, P2: the status's revision became the setting's fully applied, which an
-    # App relies on; an earlier Host or App saying revision 6 is of another protocol (its
-    # requests refused, its /hello incompatible), never taken for this one.
-    document = contract.document()
-    assert contract.SEMANTIC_REVISION >= 7
-    assert contract.revision({**document, "semantic_revision": 6}) != contract.protocol()

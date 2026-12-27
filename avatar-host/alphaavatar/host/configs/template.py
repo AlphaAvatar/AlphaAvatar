@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, get_args
 from pydantic import BaseModel
 
 from .files.names import bundle_path, check_bundle_name, check_inside
-from .loading.composing import layers
+from .loading.composing import layers, profile_name
 from .schemas import CreatedBundle
 from .settings import commit_default, create_directories, read_settings
 
@@ -45,8 +45,10 @@ _BUNDLE = """\
 #   start:                    alphaavatar dev {name}
 #   check without starting:   alphaavatar config check {name}
 # Each profiles entry is configs/profiles/<entry>.yaml in this application home and may be
-# shared by several bundles: host, agent runtime, and plugins by layer (foundation,
-# perception, tools). The Avatar identity belongs in this file.
+# shared by several bundles. A section's profiles are in its own directory,
+# <group>/<layer>/<section>/<name>, by layer: host, agent runtime, and plugins (foundation,
+# perception, tools); Setup offers each for that section alone. The Avatar identity belongs
+# in this file.
 # The application home (per platform, or ALPHAAVATAR_HOME) holds this file, so do not set
 # application.home here.
 
@@ -282,7 +284,7 @@ def render_bundle(
     check_bundle_name(name)
     sections = bundle_settings(avatar_id, given)
     avatar, notes = sections.pop("avatar")
-    names = {section: f"{name}/{layers()[section]}/{section}" for section in sections}
+    names = {section: profile_name(name, section) for section in sections}
     texts = {
         f"bundles/{name}.yaml": _BUNDLE.format(
             name=name,

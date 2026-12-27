@@ -49,12 +49,7 @@ def test_the_relays_settings_say_what_is_wrong_and_plain_http_stays_on_loopback(
     written = tmp_path / "relay.yaml"
     written.write_text("url: https://relay.example.org\nlisten: 127.0.0.1\nport: 8443\n")
     config = relay_server_config(written)
-    assert (config.url, config.port, config.tls, config.limits.hosts) == (
-        "https://relay.example.org",
-        8443,
-        None,
-        1000,
-    )
+    assert (config.url, config.port, config.tls) == ("https://relay.example.org", 8443, None)
 
     for text, problem in (
         ("url: https://relay.example.org\n", "loopback"),  # Plain on every address

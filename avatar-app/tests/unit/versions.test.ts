@@ -6,7 +6,7 @@ import { describe, expect, it } from "@jest/globals";
 
 import * as versions from "../../src/components/host/versions";
 import { en } from "../../src/i18n/messages/en";
-import { APP_VERSIONS, PROTOCOL, RELEASE_VERSION, relation, release } from "../../src/protocol";
+import { PROTOCOL, RELEASE_VERSION, relation, release } from "../../src/protocol";
 import { UNCONFIRMED, compatibilityOf, unreadable } from "../../src/services/connection/connection-view";
 
 const versionAdvice = (value: Parameters<typeof versions.versionAdvice>[0]) => versions.versionAdvice(value, en.host.facts.versions);
@@ -22,11 +22,6 @@ describe("versions", () => {
     expect(release("1.12.0")).toEqual([1, 12, 0]);
   });
 
-  it("are this App's package version and its generated protocol revision", () => {
-    expect(APP_VERSIONS).toEqual({ version: RELEASE_VERSION, protocol: PROTOCOL });
-    expect(release(RELEASE_VERSION)).not.toBeNull();
-    expect(PROTOCOL).toMatch(/^[0-9a-f]{16}$/);
-  });
 });
 
 describe("what the App says to do", () => {

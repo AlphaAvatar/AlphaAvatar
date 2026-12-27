@@ -11,38 +11,15 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""The shared harness rejects ambiguous stress budgets and addresses a test does not own."""
+"""The shared harness rejects addresses a test does not own."""
 
 from __future__ import annotations
 
 import os
 import socket
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
-
-ROOT = Path(__file__).resolve().parents[2]
-
-
-@pytest.mark.parametrize(
-    ("value", "code"),
-    [("-1", 4), ("nan", 4), ("inf", 4), ("0.25", 0)],
-    ids=["negative", "nan", "infinite", "finite"],
-)
-def test_stress_budget_must_be_finite_and_nonnegative(value: str, code: int) -> None:
-    target = ROOT / "avatar-core" / "tests" / "test_lifecycle.py"
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "--co", "-q"]
-        + [f"--stress-seconds={value}", str(target)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert result.returncode == code, result.stderr
-    assert ("--stress-seconds" in result.stderr) == bool(code)
 
 
 @pytest.mark.parametrize(

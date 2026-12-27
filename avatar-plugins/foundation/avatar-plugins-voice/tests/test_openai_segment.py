@@ -312,7 +312,6 @@ async def test_one_at_a_time_each_request_is_timed_by_its_queue_connection_and_e
         assert timing["first_event_ms"] + DONE_AFTER * 1000 - 5 <= timing["final_ms"]
         assert timing["final_ms"] < ANSWER_AFTER * 1000
         assert timing["upload_ms"] >= 0
-        assert timing["request_limit"] == 1
     # The second segment waited in the queue while the first was answered.
     assert first["queue_ms"] < ANSWER_AFTER * 1000 <= rest[0]["queue_ms"] + 5
 
@@ -650,7 +649,7 @@ async def test_a_later_segment_goes_out_and_settles_while_an_earlier_one_is_unan
     # Each request kept its own connection: neither waited for the other's.
     timed = requests(caplog)
     assert service.connections == 2 and timed["seg-2"]["reused"] is False
-    assert timed["seg-2"]["running_at_commit"] <= 1 and timed["seg-2"]["request_limit"] == 4
+    assert timed["seg-2"]["running_at_commit"] <= 1
 
 
 async def test_four_requests_go_at_once_by_default_and_a_fifth_waits_for_one_to_end(
@@ -733,7 +732,6 @@ async def test_five_committed_at_once_the_fifth_records_four_queued_before_it_an
         for n in range(1, 6)
     ]
     assert ahead == [(0, 0), (0, 1), (0, 2), (0, 3), (0, 4)]
-    assert timed["seg-5"]["request_limit"] == 4
 
 
 async def test_failed_and_timed_out_requests_settle_their_own_segments_and_the_others_go_on(

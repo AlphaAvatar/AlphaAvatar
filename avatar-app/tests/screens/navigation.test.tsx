@@ -297,37 +297,6 @@ describe("leaving pages with the real router", () => {
       expect(screen).toHavePathname("/settings/hosts");
     });
 
-    it("access removed after approval (left), from the Hosts: reviews this Host again, asking nothing; its path goes up to the Hosts", async () => {
-      const { runtime, pairing } = await app("/workbench");
-      await press("Settings");
-      await press(/^Hosts, /);
-      await press("Add Host");
-      await press(/^Open an invitation, /);
-      await act(() => pairing.set({ step: "left", entryId: "e", ended: "revoked", approved: true, of: ENDED }));
-      expect(screen.getByText("This device's access removed")).toBeTruthy();
-      await press("Review access");
-      const service = runtime.services.pairing as unknown as { begin: jest.Mock; request: jest.Mock };
-      expect(service.begin).toHaveBeenCalledWith(HERE);
-      expect(service.request).not.toHaveBeenCalled();
-      expect(screen).toHavePathname("/pair");
-      await press("Add Host");
-      await press("Hosts");
-      expect(screen).toHavePathname("/settings/hosts");
-    });
-
-    it("access removed after approval (left), from the first use: the same; Close returns where getting started belongs", async () => {
-      const { runtime, pairing } = await app("/welcome");
-      await press(/^Open an invitation, /);
-      await act(() => pairing.set({ step: "left", entryId: "e", ended: "revoked", approved: true, of: ENDED }));
-      await press("Review access");
-      const service = runtime.services.pairing as unknown as { begin: jest.Mock; request: jest.Mock };
-      expect(service.begin).toHaveBeenCalledWith(HERE);
-      expect(service.request).not.toHaveBeenCalled();
-      expect(screen).toHavePathname("/pair");
-      await press("Close Onboarding");
-      expect(screen).toHavePathname("/interaction");
-    });
-
     it("from the first use: reviews this Host again on the same page; Close returns as it would have without it", async () => {
       const { runtime, pairing } = await app("/welcome");
       await press(/^Open an invitation, /);

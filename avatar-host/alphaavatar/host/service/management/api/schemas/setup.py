@@ -256,7 +256,7 @@ class ProfileFit(Answer):
 
 
 class ProfileRefusal(Answer):
-    """A section a profile says it fills, refusing it: the settings at fault."""
+    """The section whose directory holds a profile, refusing it: the settings at fault."""
 
     section: str
     problems: list[LocatedProblem]
@@ -265,7 +265,8 @@ class ProfileRefusal(Answer):
 class ProfileProblem(Answer):
     """Why a profile is no section's choice: ``outside``, it leads outside the home's profiles;
     ``unreadable``, it is not read as a profile (``detail``, at ``line`` where known);
-    ``undetermined``, it writes nothing that says which section it fills."""
+    ``undetermined``, no section's directory holds it (``<group>/<layer>/<section>/<name>``), so
+    it is not checked."""
 
     kind: Literal["outside", "unreadable", "undetermined"]
     detail: str | None
@@ -273,15 +274,13 @@ class ProfileProblem(Answer):
 
 
 class ProfileChoice(Answer):
-    """A profile of the home as a choice for this bundle's sections, by its name in the home
-    (``profiles/<name>``), at the revision read (null: not readable), with who shares it, as a
-    ``FormFile``. The sections it says it fills by what it writes there, as their schemas
-    declare them (a setting only that section has, or the setting selecting its
-    implementation naming one of that type, installed or offered, or Off where it may be off;
-    that it validates says nothing, an empty profile validating as every section): ``fits``,
-    those it loads in, or is not known not to; where it fits none, each refusing it
-    (``refused``). Where it says none or is not read as one, why (``problem``). A bundle's
-    current profile is listed as any other, ``sections`` saying which it is."""
+    """A profile of the home as the choice of the section whose directory holds it
+    (``<group>/<layer>/<section>/<name>``, the layer the section's schema declares), and of no
+    other, by its name in the home (``profiles/<name>``), at the revision read (null: not
+    readable), with who shares it, as a ``FormFile``: ``fits``, that section, where it loads
+    there or is not known not to; else ``refused``, the section refusing it. Where no section's
+    directory holds it or it is not read as one, why (``problem``). A bundle's current profile
+    is listed as any other, ``sections`` saying which it is."""
 
     name: str
     revision: str | None

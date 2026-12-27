@@ -1,11 +1,11 @@
 {
   "method": "GET",
-  "path": "/api/pairing/requests/iTQrWYbuVk5W18Wy99Uq2Q",
+  "path": "/api/pairing/requests/y_WexXC6X7SCtPiZLK9PFw",
   "status": 200,
   "body": {
-    "id": "iTQrWYbuVk5W18Wy99Uq2Q",
+    "id": "y_WexXC6X7SCtPiZLK9PFw",
     "state": "pending",
-    "comparison_code": "640137",
+    "comparison_code": "101153",
     "device_id": null
   }
 }

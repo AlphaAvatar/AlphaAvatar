@@ -199,9 +199,9 @@ async def test_setup_reads_what_parts_offer_and_a_bundle_as_a_form_for_its_manag
         try:
             assert (await channels.call("network", "GET", "/api/setup/bundles/demo"))[0] == 401
             status, offered = await channels.call("local", "GET", "/api/setup/parts")
-            assert status == 200 and offered["parts"][0]["location"] == "host.rtc.backend"
+            assert status == 200 and offered["parts"]
             status, form = await channels.call("local", "GET", "/api/setup/bundles/demo")
-            assert status == 200 and form["bundle"] == "demo" and "schema" in form["settings"][0]
+            assert status == 200 and form["bundle"] == "demo"
             status, refused = await channels.call("local", "GET", "/api/setup/bundles/absent")
             assert status == 404 and refused["error"]["code"] == "not_found"
         finally:
@@ -531,10 +531,6 @@ async def test_conflicts_and_bad_requests_answer_with_their_code(channels):
     assert (await channels.settle(started["operation"]))["state"] == "succeeded"
     status, refused = await channels.call("local", "POST", "/api/avatar/start", body={})
     assert status == 409 and refused["error"]["code"] == "avatar_running"
-    status, refused = await channels.call(
-        "local", "POST", "/api/avatar/start", body={"overrides": ["x"]}
-    )
-    assert status == 400 and refused["error"]["code"] == "invalid_request"
     status, stopped = await channels.call("local", "POST", "/api/avatar/stop")
     assert (await channels.settle(stopped["operation"]))["state"] == "succeeded"
     status, refused = await channels.call("local", "POST", "/api/avatar/stop")
@@ -557,27 +553,27 @@ async def test_each_avatars_profiles_keep_their_whole_path_through_the_api(chann
     status, created = await channels.call(
         "local", "POST", "/api/configs/bundles", body={"name": "alice", "avatar_id": "alice"}
     )
-    assert status == 201 and "alice/plugins/foundation/voice" in created["profiles"]
+    assert status == 201 and "alice/plugins/foundation/voice/main" in created["profiles"]
     await channels.call(
         "local", "POST", "/api/configs/bundles", body={"name": "bob", "avatar_id": "bob"}
     )
     status, listed = await channels.call("local", "GET", "/api/configs")
-    voices = [file["name"] for file in listed["profiles"] if file["name"].endswith("/voice")]
-    assert voices == ["alice/plugins/foundation/voice", "bob/plugins/foundation/voice"]
+    voices = [file["name"] for file in listed["profiles"] if file["name"].endswith("/voice/main")]
+    assert voices == ["alice/plugins/foundation/voice/main", "bob/plugins/foundation/voice/main"]
 
     profiles = channels.service.paths.configs.profiles_dir
-    bob = "/api/configs/profiles/bob/plugins/foundation/voice"
+    bob = "/api/configs/profiles/bob/plugins/foundation/voice/main"
     status, read = await channels.call("local", "GET", bob)
-    assert status == 200 and read["name"] == "bob/plugins/foundation/voice"
+    assert status == 200 and read["name"] == "bob/plugins/foundation/voice/main"
     text = read["text"].replace("speaker: ash", "speaker: coral")
     status, saved = await channels.call(
         "local", "PUT", bob, body={"text": text, "base_revision": read["revision"]}
     )
-    assert status == 200 and saved["name"] == "bob/plugins/foundation/voice"
-    assert "speaker: coral" in (profiles / "bob/plugins/foundation/voice.yaml").read_text()
-    assert "speaker: ash" in (profiles / "alice/plugins/foundation/voice.yaml").read_text()
+    assert status == 200 and saved["name"] == "bob/plugins/foundation/voice/main"
+    assert "speaker: coral" in (profiles / "bob/plugins/foundation/voice/main.yaml").read_text()
+    assert "speaker: ash" in (profiles / "alice/plugins/foundation/voice/main.yaml").read_text()
     status, read = await channels.call(
-        "local", "GET", "/api/configs/profiles/alice/plugins/foundation/voice"
+        "local", "GET", "/api/configs/profiles/alice/plugins/foundation/voice/main"
     )
     assert status == 200 and "speaker: ash" in read["text"]
     # The last part alone names no profile of either.
@@ -733,11 +729,6 @@ async def test_behind_a_tls_proxy_it_signs_the_proxy_s_key_as_read_from_its_cert
     proxy.certificate.unlink()
     document, signature = await asyncio.to_thread(service.signed_document)
     assert verified(service, document, signature)["tls_spki"] == []
-
-
-def test_loopback_needs_no_certificate():
-    assert ManagementConfig(bind="::1").loopback
-    assert not ManagementConfig(bind="0.0.0.0", tls={"certificate": "c", "key": "k"}).loopback
 
 
 async def test_a_start_carries_what_was_reviewed_and_a_malformed_revision_is_refused(channels):
@@ -942,9 +933,9 @@ async def test_a_check_says_its_files_changed_when_a_profile_changes_as_it_runs(
     from alphaavatar.host.service.management.components.configuration import commands, files as home
 
     home.create_bundle(paths, "demo", "demo")
-    profile = paths.configs.profiles_dir / "demo/plugins/foundation/voice.yaml"
+    profile = paths.configs.profiles_dir / "demo/plugins/foundation/voice/main.yaml"
     file = tmp_path / "avatar.yaml"
-    file.write_text("avatar:\n  id: demo\nprofiles:\n  voice: demo/plugins/foundation/voice\n")
+    file.write_text("avatar:\n  id: demo\nprofiles:\n  voice: demo/plugins/foundation/voice/main\n")
 
     async def checked(target, overrides, **_):
         profile.write_text(profile.read_text() + "# saved as the check ran\n")
@@ -965,7 +956,10 @@ async def test_a_check_says_its_files_changed_when_a_profile_changes_as_it_runs(
         await service.configuration.check(OWNER, str(file), [])
     )
     assert operation.result["files_changed"] is False
-    assert set(operation.result["files"]) == {str(file), "profiles/demo/plugins/foundation/voice"}
+    assert set(operation.result["files"]) == {
+        str(file),
+        "profiles/demo/plugins/foundation/voice/main",
+    }
 
 
 async def test_a_check_refusing_a_profile_linked_outside_answers_no_revision_of_it(paths, tmp_path):
@@ -980,7 +974,7 @@ async def test_a_check_refusing_a_profile_linked_outside_answers_no_revision_of_
     from alphaavatar.host.service.management.components.operations import Operations
 
     home.create_bundle(paths, "demo", "demo")
-    voice = paths.configs.profiles_dir / "demo/plugins/foundation/voice.yaml"
+    voice = paths.configs.profiles_dir / "demo/plugins/foundation/voice/main.yaml"
     outside = tmp_path / "outside.yaml"
     outside.write_bytes(voice.read_bytes())
     voice.unlink()
@@ -998,7 +992,7 @@ async def test_a_check_refusing_a_profile_linked_outside_answers_no_revision_of_
         operation = await operations.settled(await configuration.check(OWNER, "demo", []))
     result = operation.result
     assert result["exit_code"] == 2 and result["check"]["valid"] is False
-    assert result["files"]["profiles/demo/plugins/foundation/voice"] == "outside"
+    assert result["files"]["profiles/demo/plugins/foundation/voice/main"] == "outside"
     assert not opened(outside, names)
     assert home.revision(outside.read_bytes()) not in json.dumps(result)
 

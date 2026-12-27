@@ -238,15 +238,95 @@ def test_daily_apple_checks_sign_and_notarize_nothing() -> None:
         )
 
 
-def test_quality_runs_the_tests_for_up_to_30_minutes_and_says_how_far_they_got() -> None:
-    install = _workflow("quality")["jobs"]["install"]
-    assert install["timeout-minutes"] == 45
-    tests = next(s for s in install["steps"] if s.get("name") == "Run deterministic offline tests")
-    assert tests["timeout-minutes"] == 30
-    assert "--durations=10" in tests["run"] and "-o faulthandler_timeout=300" in tests["run"]
-    assert tests["env"]["ALPHAAVATAR_TEST_PROGRESS"].endswith("/pytest-progress.log")
-    after = install["steps"][install["steps"].index(tests) + 1]
-    assert after["if"] == "always()" and "scripts/quality/test_progress.py" in after["run"]
+def _workspace(root: Path) -> None:
+    """A workspace as this one is made: a base, a package on it whose code loads entry points,
+    a Host on both providing the ``alphaavatar`` command, two plugins on the second; the second
+    plugin's tests import the first, and the second package's tests import the second plugin."""
+    (root / "pyproject.toml").write_text(
+        '[tool.uv.workspace]\nmembers = ["core", "agents", "host", "plugins/*"]\n'
+    )
+    packages = {
+        "core": ([], {}, {}, ""),
+        "agents": (["core>=0.1"], {}, {}, "entry_points("),
+        "host": (
+            ["agents", "core"],
+            {"alphaavatar": "m:main"},
+            {"alphaavatar.host.rtc": {}},
+            "entry_points(",
+        ),
+        "plugins/a": (["agents"], {}, {"alphaavatar.a": {"default": "m:A"}}, ""),
+        "plugins/b": (["agents"], {}, {"alphaavatar.b": {"default": "m:B"}}, ""),
+    }
+    for path, (depends, scripts, entry_points, code) in packages.items():
+        name = path.rpartition("/")[2]
+        directory = root / path
+        package = directory / "alphaavatar" / ("plugins/" + name if "plugins" in path else name)
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text(code)
+        (directory / "tests").mkdir()
+        imports = {"b": "alphaavatar.plugins.a", "agents": "alphaavatar.plugins.b"}
+        (directory / "tests" / f"test_{name}.py").write_text(
+            f"import {imports[name]}\n" if name in imports else ""
+        )
+        project = {"name": name, "dependencies": depends, "scripts": scripts}
+        groups = "".join(f'[project.entry-points."{g}"]\ndefault = "m:X"\n' for g in entry_points)
+        (directory / "pyproject.toml").write_text(
+            f"[project]\nname = {json.dumps(project['name'])}\n"
+            f"dependencies = {json.dumps(depends)}\n"
+            + (
+                "[project.scripts]\n" + "".join(f'{k} = "{v}"\n' for k, v in scripts.items())
+                if scripts
+                else ""
+            )
+            + groups
+        )
+
+
+# What a change touches, and whose tests it needs (None: every package's), and the App's checks.
+SCOPES = {
+    "the base": (
+        ["core/alphaavatar/core/x.py"],
+        ["agents", "core", "host", "plugins/a", "plugins/b"],
+        False,
+    ),
+    "a package others depend on": (
+        ["agents/x.py"],
+        ["agents", "host", "plugins/a", "plugins/b"],
+        False,
+    ),
+    "the Host": (["host/alphaavatar/host/x.py"], ["host"], False),
+    "a plugin another's tests import": (
+        ["plugins/a/x.py"],
+        ["agents", "host", "plugins/a", "plugins/b"],
+        False,
+    ),
+    "a plugin": (["plugins/b/x.py"], ["agents", "host", "plugins/b"], False),
+    "a document a test reads": (["docs/DEPLOY.md"], ["host"], False),
+    "records no test reads": (["docs/agent-logs/x.md", "docs/ROADMAP/README.md"], [], False),
+    "the App": (["avatar-app/src/x.ts"], [], True),
+    "what every test reads": (["uv.lock"], None, True),
+    "not known": (None, None, True),
+}
+
+
+@pytest.mark.parametrize("case", list(SCOPES))
+def test_a_change_runs_the_tests_of_each_package_it_reaches_and_no_others(
+    tmp_path: Path, case: str
+) -> None:
+    """A package's tests run when it changes or what its code or tests use does: its declared
+    dependencies, the packages its tests import, and, for one whose code loads entry points, the
+    plugins; a file outside the packages is the Host's, its tests reading the workflows, scripts
+    and documented commands, unless no test reads it or it is the App's."""
+    spec = spec_from_file_location("test_scope", ROOT / "scripts/quality/test_scope.py")
+    scope = module_from_spec(spec)
+    sys.modules[spec.name] = scope  # Its dataclass's module is looked up as it is made.
+    spec.loader.exec_module(scope)
+    _workspace(tmp_path)
+
+    changed, tests, app = SCOPES[case]
+    selected, checked = scope.scope(tmp_path, changed)
+    assert selected == (None if tests is None else [f"{path}/tests" for path in tests])
+    assert checked is app
 
 
 def test_a_run_cut_short_shows_how_far_it_got_and_the_test_it_was_in(tmp_path: Path) -> None:

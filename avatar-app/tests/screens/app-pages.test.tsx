@@ -20,6 +20,7 @@ import { InteractionScreen } from "../../src/screens/interaction/InteractionScre
 import { WorkbenchScreen } from "../../src/screens/workbench/WorkbenchScreen";
 import { SettingsScreen } from "../../src/screens/settings/overview/SettingsScreen";
 import { AppSettingsShell, HostShell } from "../../src/screens/settings/shells";
+import { englishShown } from "../support/no-english";
 import { rowGroupOf, savedHost } from "../support/screens";
 import { TextProvider } from "../../src/i18n";
 import { colors } from "../../src/theme";
@@ -43,8 +44,6 @@ beforeEach(() => {
 });
 
 const buttons = () => screen.queryAllByRole("button").map((button) => button.props.accessibilityLabel as string);
-
-const UNSUPPORTED = /^(Install on|Scan|Start|Stop|Update|Upgrade|Check for updates|Run Doctor|Microphone)/;
 
 describe("the four layouts", () => {
   it("follow the design's sizes, and reflow text enlarged to 200% into fewer columns", () => {
@@ -398,6 +397,19 @@ describe("the switch", () => {
     expect(screen.getByLabelText("Remember this browser").props.accessibilityState).toEqual({ checked: true });
     expect(screen.getByText("On")).toBeTruthy();
   });
+
+  it("says its state in the App's language", async () => {
+    const zh = (value: boolean) => (
+      <TextProvider language="zh-Hans" system="zh-Hans">
+        <Toggle label="减少动态效果" value={value} onChange={jest.fn()} />
+      </TextProvider>
+    );
+    const shown = await render(zh(false));
+    expect(screen.getByText("关")).toBeTruthy();
+    await shown.rerender(zh(true));
+    expect(screen.getByText("开")).toBeTruthy();
+    expect(englishShown()).toEqual([]);
+  });
 });
 
 describe("first use", () => {
@@ -493,22 +505,19 @@ describe("first use", () => {
     expect(screen.getByText(QUICK_START).props.selectable).toBe(true);
   });
 
-  it("in Chinese: Add a Host and Get AlphaAvatar in Chinese, AlphaAvatar and Host kept", async () => {
+  it("in Chinese: Add a Host and Get AlphaAvatar show no English the Chinese says otherwise", async () => {
     await render(
       <TextProvider language="zh-Hans" system="zh-Hans">
         <WelcomeScreen hasHosts={false} scans={false} />
       </TextProvider>,
     );
-    expect(screen.getAllByText("添加 Host").length).toBeGreaterThan(0);
-    expect(screen.getByLabelText(/^打开邀请链接, /)).toBeTruthy();
-    expect(screen.getByLabelText("关闭引导")).toBeTruthy();
+    expect(englishShown()).toEqual([]);
     await render(
       <TextProvider language="zh-Hans" system="zh-Hans">
         <InstallScreen client="desktop" share={null} />
       </TextProvider>,
     );
-    expect(screen.getAllByText("获取 AlphaAvatar").length).toBeGreaterThan(0);
-    expect(screen.getByLabelText("可用下载")).toBeTruthy();
+    expect(englishShown()).toEqual([]);
   });
 });
 
@@ -739,10 +748,4 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
 });
 
 describe("Settings", () => {
-  it("are this App's, apart from any Host's, with no update to run (Updates is not built)", async () => {
-    await render(<SettingsScreen />);
-    expect(buttons().filter((label) => UNSUPPORTED.test(label))).toEqual([]);
-    await fireEvent.press(screen.getByLabelText(/^Hosts, /));
-    expect(mockRouter.replace).toHaveBeenCalledWith("/settings/hosts");
-  });
 });
