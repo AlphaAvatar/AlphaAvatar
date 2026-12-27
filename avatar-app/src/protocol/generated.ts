@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "511f5661b692a1f7";
-export const SEMANTIC_REVISION = 12;
+export const PROTOCOL = "120d6987510577ac";
+export const SEMANTIC_REVISION = 13;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -307,7 +307,7 @@ export const endedOperationViewSchema = z.strictObject({
   error: operationErrorSchema.nullable(),
   id: z.string(),
   key: z.string().nullable(),
-  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "doctor"]),
+  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "doctor"]),
   requested_by: requestedBySchema.nullable(),
   state: operationStateSchema,
 });
@@ -342,6 +342,13 @@ export type FileLink = z.infer<typeof fileLinkSchema>;
 
 export const firstAuthorizationSchema = z.enum(["open", "closed"]);
 export type FirstAuthorization = z.infer<typeof firstAuthorizationSchema>;
+
+export const formChangeSchema = z.strictObject({
+  path: z.array(z.string()).min(1),
+  remove: z.boolean().optional(),
+  value: z.unknown().optional(),
+});
+export type FormChange = z.infer<typeof formChangeSchema>;
 
 export const formFileSchema = z.strictObject({
   bundles: z.array(z.string()),
@@ -422,7 +429,7 @@ export const operationSummarySchema = z.strictObject({
   error: operationErrorSchema.nullable(),
   id: z.string(),
   key: z.string().nullable(),
-  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "doctor"]),
+  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "doctor"]),
   phase: z.string(),
   progress: progressSchema.nullable(),
   requested_by: requestedBySchema.nullable(),
@@ -556,7 +563,7 @@ export const operationViewSchema = z.strictObject({
   error: operationErrorSchema.nullable(),
   id: z.string(),
   key: z.string().nullable(),
-  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "doctor"]),
+  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "doctor"]),
   phase: z.string(),
   progress: progressSchema.nullable(),
   requested_by: requestedBySchema.nullable(),
@@ -595,7 +602,7 @@ export const operationWaitSchema = z.strictObject({
 export type OperationWait = z.infer<typeof operationWaitSchema>;
 
 export const operationsQuerySchema = z.strictObject({
-  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "doctor"]).nullable().optional(),
+  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "doctor"]).nullable().optional(),
 });
 export type OperationsQuery = z.infer<typeof operationsQuerySchema>;
 
@@ -639,6 +646,15 @@ export const partSettingsSchema = z.strictObject({
   schema: z.record(z.string(), z.unknown()).nullable(),
 });
 export type PartSettings = z.infer<typeof partSettingsSchema>;
+
+export const plannedFileSchema = z.strictObject({
+  base_revision: z.string(),
+  bundles: z.array(z.string()),
+  file: z.string(),
+  name: z.string(),
+  revision: z.string(),
+});
+export type PlannedFile = z.infer<typeof plannedFileSchema>;
 
 export const unservedPartSchema = z.strictObject({
   implementation: z.string(),
@@ -826,12 +842,23 @@ export const saveConfigSchema = z.strictObject({
 });
 export type SaveConfig = z.infer<typeof saveConfigSchema>;
 
-export const savedConfigSchema = z.strictObject({
-  kind: z.enum(["bundles", "profiles"]),
-  name: z.string(),
-  revision: z.string(),
+export const saveFormSchema = z.strictObject({
+  changes: z.array(formChangeSchema).optional(),
+  profiles: z.record(z.string(), z.string().nullable()).optional(),
+  reaches: z.array(z.string()).optional(),
+  revisions: z.record(z.string(), z.string()),
 });
-export type SavedConfig = z.infer<typeof savedConfigSchema>;
+export type SaveForm = z.infer<typeof saveFormSchema>;
+
+export const saveReviewSchema = z.strictObject({
+  bundle: z.string(),
+  dependencies: z.array(dependencySchema),
+  files: z.array(plannedFileSchema),
+  reaches: z.array(z.string()),
+  unavailable: z.array(unservedPartSchema),
+  unread_bundles: z.array(z.string()),
+});
+export type SaveReview = z.infer<typeof saveReviewSchema>;
 
 export const serverSettingSchema = z.strictObject({
   kind: z.literal("server"),
@@ -1615,13 +1642,22 @@ export const ENDPOINTS = {
         "segments": "many"
       }
     ],
-    "headers": [],
+    "headers": [
+      {
+        "name": "Idempotency-Key",
+        "required": false
+      },
+      {
+        "name": "AlphaAvatar-Journal",
+        "required": false
+      }
+    ],
     "versioned": true,
     "access": {
       "requires": "scope",
       "scope": "manage"
     },
-    "status": 200,
+    "status": 202,
     "errors": [
       "invalid_name",
       "invalid_request",
@@ -1631,6 +1667,9 @@ export const ENDPOINTS = {
       "origin_refused",
       "not_found",
       "exists",
+      "operation_ended",
+      "request_conflict",
+      "request_expired",
       "revision_conflict",
       "too_large",
       "invalid_media_type",
@@ -1639,10 +1678,32 @@ export const ENDPOINTS = {
       "invalid_config_text",
       "version_mismatch",
       "rate_limited",
-      "internal"
+      "internal",
+      "host_stopping",
+      "operations_unavailable"
     ],
-    "idempotency": null,
-    "cancellation": null
+    "idempotency": {
+      "compares_body": true,
+      "compares_caller": true,
+      "conflict": "request_conflict",
+      "ended_kept": 64,
+      "ended_kept_without_result": 1024,
+      "forgotten_result": "operation_ended",
+      "format": "base64url_22",
+      "header": "Idempotency-Key",
+      "kept": "with_the_record",
+      "read_back": "operations.request",
+      "reading_format": "<epoch>:<sequence>",
+      "reading_header": "AlphaAvatar-Journal",
+      "reading_moved_past": "request_expired",
+      "recorded_before_answer": true,
+      "scope": "host",
+      "survives_restart": true
+    },
+    "cancellation": {
+      "endpoint": null,
+      "refused": "not_cancellable"
+    }
   },
   "setup.parts": {
     "method": "GET",
@@ -1705,6 +1766,131 @@ export const ENDPOINTS = {
     ],
     "idempotency": null,
     "cancellation": null
+  },
+  "setup.review": {
+    "method": "POST",
+    "path": "/api/setup/bundles/{name}/review",
+    "pathParams": [
+      {
+        "name": "name",
+        "schema": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "segments": "one"
+      }
+    ],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "scope",
+      "scope": "manage"
+    },
+    "status": 200,
+    "errors": [
+      "invalid_name",
+      "invalid_request",
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "origin_refused",
+      "not_found",
+      "revision_conflict",
+      "too_large",
+      "invalid_media_type",
+      "misdirected",
+      "other_host",
+      "config_refused",
+      "config_uneditable",
+      "credential_value",
+      "invalid_change",
+      "version_mismatch",
+      "rate_limited",
+      "internal",
+      "unreadable"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
+  "setup.save": {
+    "method": "POST",
+    "path": "/api/setup/bundles/{name}/save",
+    "pathParams": [
+      {
+        "name": "name",
+        "schema": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "segments": "one"
+      }
+    ],
+    "headers": [
+      {
+        "name": "Idempotency-Key",
+        "required": false
+      },
+      {
+        "name": "AlphaAvatar-Journal",
+        "required": false
+      }
+    ],
+    "versioned": true,
+    "access": {
+      "requires": "scope",
+      "scope": "manage"
+    },
+    "status": 202,
+    "errors": [
+      "invalid_name",
+      "invalid_request",
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "origin_refused",
+      "not_found",
+      "impact_changed",
+      "operation_ended",
+      "request_conflict",
+      "request_expired",
+      "revision_conflict",
+      "too_large",
+      "invalid_media_type",
+      "misdirected",
+      "other_host",
+      "config_refused",
+      "config_uneditable",
+      "credential_value",
+      "invalid_change",
+      "version_mismatch",
+      "rate_limited",
+      "internal",
+      "unreadable",
+      "host_stopping",
+      "operations_unavailable"
+    ],
+    "idempotency": {
+      "compares_body": true,
+      "compares_caller": true,
+      "conflict": "request_conflict",
+      "ended_kept": 64,
+      "ended_kept_without_result": 1024,
+      "forgotten_result": "operation_ended",
+      "format": "base64url_22",
+      "header": "Idempotency-Key",
+      "kept": "with_the_record",
+      "read_back": "operations.request",
+      "reading_format": "<epoch>:<sequence>",
+      "reading_header": "AlphaAvatar-Journal",
+      "reading_moved_past": "request_expired",
+      "recorded_before_answer": true,
+      "scope": "host",
+      "survives_restart": true
+    },
+    "cancellation": {
+      "endpoint": null,
+      "refused": "not_cancellable"
+    }
   },
   "credentials.get": {
     "method": "GET",
@@ -2585,9 +2771,11 @@ export const ANSWERS = {
   "configs.set_default": defaultBundleSchema,
   "configs.check": operationAnswerSchema,
   "configs.read": configTextSchema,
-  "configs.write": savedConfigSchema,
+  "configs.write": operationAnswerSchema,
   "setup.parts": setupPartsSchema,
   "setup.form": setupFormSchema,
+  "setup.review": saveReviewSchema,
+  "setup.save": operationAnswerSchema,
   "credentials.get": credentialsSchema,
   "credentials.update": credentialsSchema,
   "doctor.checks": doctorChecksSchema,
@@ -2638,6 +2826,8 @@ export const BODIES = {
   "configs.write": saveConfigSchema,
   "setup.parts": null,
   "setup.form": null,
+  "setup.review": saveFormSchema,
+  "setup.save": saveFormSchema,
   "credentials.get": null,
   "credentials.update": updateCredentialsSchema,
   "doctor.checks": null,
@@ -2677,10 +2867,14 @@ export const ERRORS = {
   config_changed: 409,
   config_not_yaml: 422,
   config_refused: 422,
+  config_uneditable: 422,
+  credential_value: 422,
   exists: 409,
   forbidden: 403,
   host_stopping: 503,
+  impact_changed: 409,
   internal: 500,
+  invalid_change: 422,
   invalid_config_text: 422,
   invalid_credentials: 422,
   invalid_media_type: 415,

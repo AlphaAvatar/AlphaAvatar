@@ -1,12 +1,12 @@
 {
   "method": "GET",
-  "path": "/api/operations/requests/Q-23EyLG72s2T4BiiUPSug",
+  "path": "/api/operations/requests/scxtxfvcvNv9KSOS2vd20g",
   "status": 200,
   "body": {
-    "key": "Q-23EyLG72s2T4BiiUPSug",
+    "key": "scxtxfvcvNv9KSOS2vd20g",
     "found": "operation",
     "operation": {
-      "id": "ddc95d795d642b96",
+      "id": "34a9ff96430dd35a",
       "kind": "config.check",
       "target": {
         "target": "missing",
@@ -17,14 +17,14 @@
       "progress": null,
       "cancellable": false,
       "error": null,
-      "key": "Q-23EyLG72s2T4BiiUPSug",
+      "key": "scxtxfvcvNv9KSOS2vd20g",
       "requested_by": {
         "kind": "device",
-        "device": "0046c406572bef82"
+        "device": "616a22bde92f1be7"
       },
-      "created_at": "2026-12-27T10:34:10.687740+00:00",
-      "started_at": "2026-12-27T10:34:10.688827+00:00",
-      "ended_at": "2026-12-27T10:34:13.121425+00:00",
+      "created_at": "2026-12-27T14:44:02.390335+00:00",
+      "started_at": "2026-12-27T14:44:02.391492+00:00",
+      "ended_at": "2026-12-27T14:44:04.339446+00:00",
       "revision": 3,
       "result": {
         "exit_code": 2,
@@ -46,7 +46,7 @@
     },
     "ended": null,
     "journal": {
-      "epoch": "4f3dd0548a39e8fc",
+      "epoch": "bb2055d178ff0918",
       "sequence": 1,
       "forgotten_through": 0
     }

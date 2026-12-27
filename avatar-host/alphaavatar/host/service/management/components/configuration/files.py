@@ -17,9 +17,10 @@ reads and writes them: the same files, names and commits as ``config init`` and 
 A configuration file is shown as it is written, with a ``revision`` (the SHA-256 of its bytes)
 that a save must name: a file someone changed meanwhile is never overwritten. A bundle or a
 profile is read, for its revision too, only where it really is in its directory, as loading
-reads one: one a link leads elsewhere is never opened, and has no revision. Saving checks only
-that the text is a YAML mapping; whether the configuration is valid is ``config check``'s
-answer, and whether it runs is the Avatar's. Credentials are never returned: a name, where its
+reads one: one a link leads elsewhere is never opened, and has no revision. Saving a file's
+text checks only that it reads as loading reads a file and is a mapping; whether the
+configuration is valid is ``config check``'s answer, and whether it runs is the Avatar's.
+Credentials are never returned: a name, where its
 value would come from, and when the stored ones last changed. Every function here does file
 I/O and runs off the event loop.
 """
@@ -46,7 +47,11 @@ from alphaavatar.host.configs.files.names import (
     profile_files,
     profile_path,
 )
-from alphaavatar.host.configs.files.reading import ConfigReferenceError
+from alphaavatar.host.configs.files.reading import (
+    ConfigFileError,
+    ConfigReferenceError,
+    parse_document,
+)
 from alphaavatar.host.configs.settings import read_settings
 
 from ...errors import ManagementError
@@ -132,24 +137,21 @@ def _read(path: Path) -> bytes:
         return stream.read()
 
 
-def _check_text(text: str) -> None:
-    """A configuration file's text: a YAML mapping, or nothing; a syntax error by its place."""
-    import yaml
-
+def _check_text(path: Path, text: str) -> None:
+    """A configuration file's text, as loading reads ``path`` (``parse_document``): a mapping, or
+    nothing; refused (``invalid_config_text``) larger than ``MAX_TEXT``, not read as YAML (or
+    JSON, by its suffix) or holding a value its YAML type cannot hold, at the line and column
+    the reading stopped at, and holding no mapping. Never the text, which may hold a credential."""
     if len(text.encode("utf-8")) > MAX_TEXT:
         raise ManagementError("invalid_config_text", f"Larger than {MAX_TEXT} bytes")
 
     try:
-        data = yaml.safe_load(text)
-    except yaml.MarkedYAMLError as error:
-        # The problem and its place, never the line: it may hold a credential.
-        mark = error.problem_mark
-        where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
-        raise ManagementError(
-            "invalid_config_text", f"Not valid YAML{where}: {error.problem}"
-        ) from None
-    except yaml.YAMLError:
-        raise ManagementError("invalid_config_text", "Not valid YAML") from None
+        data = parse_document(path, text)
+    except ConfigFileError as error:
+        where = "" if error.line is None else f" at line {error.line}"
+        where += f", column {error.column}" if error.line is not None and error.column else ""
+        place = {"line": error.line, "column": error.column}
+        raise ManagementError("invalid_config_text", f"It {error.problem}{where}", result=place)
     if data is not None and not isinstance(data, dict):
         raise ManagementError("invalid_config_text", "A configuration file holds a mapping")
 
@@ -384,29 +386,47 @@ def read_config(
     }
 
 
+def _over(path: Path, kind: str, name: str, base_revision: str | None) -> None:
+    """Refuse a write over another revision than the file has: ``exists`` for one to create,
+    ``revision_conflict`` for one changed since, each with the revision it has now."""
+    try:
+        current = revision(path.read_bytes())
+    except FileNotFoundError:
+        current = None
+    if current != base_revision:
+        if base_revision is None:
+            raise ManagementError("exists", f"The {kind[:-1]} {name!r} exists", result=current)
+        message = f"The {kind[:-1]} {name!r} changed since {base_revision}"
+        raise ManagementError("revision_conflict", message, result=current)
+
+
+def check_write(
+    paths: ApplicationPaths, kind: str, name: str, text: str, base_revision: str | None
+) -> dict[str, Any]:
+    """A configuration file's text to write over the revision ``base_revision`` names (None:
+    the file created), checked as writing it checks (``_check_text``, ``_over``): what its
+    operation records before it writes, the revision written included, never the text."""
+    path = _path(paths, kind, name)
+    _check_text(path, text)
+    _over(path, kind, name, base_revision)
+    written = revision(text.encode("utf-8"))
+    return {"kind": kind, "name": name, "base_revision": base_revision, "revision": written}
+
+
 def write_config(
     paths: ApplicationPaths, kind: str, name: str, text: str, base_revision: str | None
 ) -> dict[str, str]:
     """Save a configuration file over the revision ``base_revision`` names, or create it when
-    that is None; refused, with the current revision, when the file is not that one."""
+    that is None, under the home's configuration lock, replaced whole and flushed to the disk;
+    refused, with the current revision, when the file is not that one (``_over``)."""
     from alphaavatar.agents.utils.files.atomic import locked_directory, write_text_atomic
 
     path = _path(paths, kind, name)
-    _check_text(text)
+    _check_text(path, text)
     paths.configs.root.mkdir(parents=True, exist_ok=True)
     with locked_directory(paths.configs.root):
-        try:
-            current = revision(path.read_bytes())
-        except FileNotFoundError:
-            current = None
-        if current != base_revision:
-            if base_revision is None:
-                raise ManagementError("exists", f"The {kind[:-1]} {name!r} exists", result=current)
-
-            message = f"The {kind[:-1]} {name!r} changed since {base_revision}"
-            raise ManagementError("revision_conflict", message, result=current)
-
-        write_text_atomic(path, text)
+        _over(path, kind, name, base_revision)
+        write_text_atomic(path, text, durable=True)
     return {"kind": kind, "name": name, "revision": revision(text.encode("utf-8"))}
 
 

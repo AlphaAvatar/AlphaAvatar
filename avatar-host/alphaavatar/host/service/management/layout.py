@@ -133,10 +133,9 @@ def _move(paths: ApplicationPaths, old: Path, new: Path) -> bool:
 
 def host_settings(paths: ApplicationPaths) -> dict[str, Any]:
     """The Host's settings file (``settings/host/settings.yaml``) as a mapping; empty when it
-    is not there."""
-    import yaml
-
-    from alphaavatar.host.configs.files.reading import read_regular
+    is not there. One that does not read as loading reads a file (``parse_document``: not YAML,
+    or a value its YAML type cannot hold) is ``invalid_settings``, at its line."""
+    from alphaavatar.host.configs.files.reading import ConfigFileError, parse_document, read_regular
 
     path = paths.host.settings_file
     try:
@@ -146,9 +145,9 @@ def host_settings(paths: ApplicationPaths) -> dict[str, Any]:
     except (OSError, UnicodeDecodeError) as error:
         raise ManagementError("invalid_settings", f"{path} cannot be read: {error}") from None
     try:
-        read = yaml.safe_load(text)
-    except yaml.YAMLError:
-        raise ManagementError("invalid_settings", f"{path} is not valid YAML") from None
+        read = parse_document(path, text)
+    except ConfigFileError as error:
+        raise ManagementError("invalid_settings", str(error)) from None
     read = {} if read is None else read
     if not isinstance(read, dict):
         raise ManagementError("invalid_settings", f"{path} must be a mapping")

@@ -112,8 +112,8 @@ def _replace_settings_locked(
     text += "\n" if text and not text.endswith("\n") else ""
     text += "".join(f"{key}: {value}\n" for key, value in changes.items())
     try:
-        appended = not changes.keys() & settings.keys() and yaml.safe_load(text) == expected
-    except yaml.YAMLError:
+        appended = not changes.keys() & settings.keys() and parse_document(target, text) == expected
+    except ConfigFileError:  # A value written so reads as another type, or not at all
         appended = False
     if not appended:
         text = yaml.safe_dump(expected, sort_keys=False, allow_unicode=True)
@@ -157,8 +157,8 @@ def remove_setting(paths: ApplicationPaths, key: str) -> None:
         expected = {name: value for name, value in settings.items() if name != key}
         text = _without(target.read_text(encoding="utf-8"), key)
         try:
-            kept = yaml.safe_load(text) or {}
-        except yaml.YAMLError:
+            kept = parse_document(target, text) or {}
+        except ConfigFileError:
             kept = None
         if kept != expected:
             text = yaml.safe_dump(expected, sort_keys=False, allow_unicode=True) if expected else ""

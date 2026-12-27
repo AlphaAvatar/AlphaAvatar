@@ -15,7 +15,8 @@
 #   AlphaAvatar application runs: none is this run's, so a Mac whose own AlphaAvatar is in use is
 #   never touched.
 # realhost: the installed application's runtime runs a real Host for this source's HostCore
-#   RealHostTests, each step they reach written to ALPHAAVATAR_TEST_PROGRESS as it happens.
+#   RealHostTests, each step they reach written to ALPHAAVATAR_TEST_PROGRESS as it happens; past
+#   REALHOST_LIMIT seconds (420), what they are doing is written down, then they are stopped.
 # open: the application installed from DIR, opened, starts the management service it owns, and
 #   the App in its window connects this computer's Host by itself (no browser, no command, no
 #   pairing); quit, the service stops; opened again over the same data, the same Host and the
@@ -147,12 +148,77 @@ install() {
   [[ -z "$(running)" ]] || die "a Host runs for $(cat "$state/home") already"
 }
 
+bounded() {
+  # A command given $1 seconds, then stopped: what it wrote by then is kept.
+  local seconds="$1" pid
+  shift
+  "$@" &
+  pid=$!
+  for _ in $(seq 1 "$((seconds * 5))"); do kill -0 "$pid" 2> /dev/null || break; sleep 0.2; done
+  if kill -0 "$pid" 2> /dev/null; then
+    kill -TERM "$pid" 2> /dev/null || true
+    sleep 1
+    kill -KILL "$pid" 2> /dev/null || true
+  fi
+  wait "$pid" 2> /dev/null || true
+}
+
+descendants() {
+  # $1 and every process under it, as their parents are now.
+  local pid
+  echo "$1"
+  for pid in $(pgrep -P "$1" || true); do descendants "$pid"; done
+}
+
+diagnose() {
+  # What the real-Host tests ($1) are doing, written to $2: their processes and each under them
+  # (each sampled for 3 s, with its open files), the Host pids they noted, and, for each home they
+  # noted (ALPHAAVATAR_TEST_PROGRESS), its Host as `host locate` finds it there: the tests' own
+  # Hosts, never the installed application's home. Every command bounded.
+  local tests="$1" dir="$2" progress="${ALPHAAVATAR_TEST_PROGRESS:-}" pid home n=0
+  local python="$app/Contents/Resources/runtime/python/bin/python3"
+  mkdir -p "$dir"
+  [[ -s "$progress" ]] && cp "$progress" "$dir/progress.log"
+  ps -axo pid,ppid,pgid,stat,etime,command > "$dir/processes.txt" 2>&1 || true
+  descendants "$tests" > "$dir/tests-processes.txt"
+  grep -o 'Host pid [0-9]*' "$dir/progress.log" 2> /dev/null | cut -d " " -f 3 >> "$dir/tests-processes.txt" || true
+  sort -u -o "$dir/tests-processes.txt" "$dir/tests-processes.txt"
+  while read -r pid; do
+    ps -o pid,ppid,stat,etime,command -p "$pid" >> "$dir/tests-tree.txt" 2>&1 || true
+    bounded 10 sample "$pid" 3 -file "$dir/sample-$pid.txt" > /dev/null 2>&1
+    bounded 10 lsof -nP -p "$pid" > "$dir/lsof-$pid.txt" 2>&1
+  done < "$dir/tests-processes.txt"
+  while read -r home; do
+    n=$((n + 1))
+    echo "$home" > "$dir/home-$n.txt"
+    ls -la "$home" "$home/run" >> "$dir/home-$n.txt" 2>&1 || true
+    bounded 15 env ALPHAAVATAR_HOME="$home" "$python" -I -m alphaavatar.host.main host locate \
+      > "$dir/locate-$n.json" 2>&1
+  done < <(sed -n 's/^RealHostTests: home //p' "$dir/progress.log" 2> /dev/null || true)
+}
+
 realhost() {
   { owns home && [[ -x "$executable" ]]; } || die "nothing installed by install"
   # Each step the real-Host tests reach is saved on its own, flushed at once: a hang cut short at
-  # the step's timeout still leaves the last one.
+  # the step's timeout still leaves the last one. Built and run, they end within about a minute;
+  # one still running past REALHOST_LIMIT seconds (well inside the step's limit) has what it is
+  # doing written down (`diagnose`, in RUNNER_TEMP or the run's state) before it is stopped.
+  local limit="${REALHOST_LIMIT:-420}" diagnostics="${RUNNER_TEMP:-$state}/realhost-diagnostics"
+  local tests waited=0 pid
   ALPHAAVATAR_HOST_PYTHON="$app/Contents/Resources/runtime/python/bin/python3" \
-    swift test --package-path "$here/AlphaAvatar" --filter RealHostTests
+    swift test --package-path "$here/AlphaAvatar" --filter RealHostTests &
+  tests=$!
+  while kill -0 "$tests" 2> /dev/null && ((waited < limit)); do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if kill -0 "$tests" 2> /dev/null; then
+    diagnose "$tests" "$diagnostics"
+    for pid in $(descendants "$tests"); do kill -TERM "$pid" 2> /dev/null || true; done
+    wait "$tests" 2> /dev/null || true
+    die "the real-Host tests had not ended after $limit s: what they were doing is in $diagnostics"
+  fi
+  wait "$tests"
 }
 
 open_checks() {

@@ -666,6 +666,49 @@ def _form(request: dict[str, Any]) -> dict[str, Any]:
     return form(config, source, files, unserved, named, reading=(started, settings, prepared))
 
 
+def _save(request: dict[str, Any]) -> dict[str, Any]:
+    """A save's check: the bundle in the request's home loaded as a new start would load it,
+    after the .env file and the stored credentials, each file the save writes read as the text
+    it writes there (``save``, by the file each is wherever links lead), a selection no
+    installed package serves kept rather than refused, as the form reads it; with each such
+    selection, and what the selections need installed with what this environment misses of
+    it. A configuration refused is answered as the error, its settings at fault located in the
+    texts the save writes."""
+    from alphaavatar.host.configs import (
+        describe_error,
+        load_application,
+        resolve_capabilities,
+        select_bundle,
+    )
+    from alphaavatar.host.configs.credentials.sources import load_environment
+    from alphaavatar.host.configs.diagnosis.capabilities import missing_requirements, unserved_parts
+    from alphaavatar.host.workspace import ApplicationPaths
+
+    paths = ApplicationPaths.from_root(Path(request["home"]))
+    settings = load_environment(paths=paths)
+    source = select_bundle(paths, request["bundle"], settings)
+    texts = {Path(file): text.encode("utf-8") for file, text in request["save"].items()}
+    unserved: list[Unserved] = []
+    try:
+        config = load_application(source, (), settings, unserved=unserved, texts=texts)
+        capabilities = resolve_capabilities(config)
+    except Exception as error:
+        return {"error": describe_error(error, source, texts=texts)}
+
+    missing = missing_requirements(capabilities)
+    return {
+        "unavailable": unserved_parts(unserved),
+        "dependencies": [
+            {
+                "location": need.location,
+                "requirement": need.requirement,
+                "missing": missing.get(need, []),
+            }
+            for need in capabilities.needs
+        ],
+    }
+
+
 def _source(request: dict[str, Any]) -> ConfigSource | None:
     """The existing bundle a request names, in its home; None for a new one."""
     from alphaavatar.host.configs import ConfigSource
@@ -694,6 +737,8 @@ def describe(request: dict[str, Any], source: ConfigSource | None = None) -> dic
     home = Path(request["home"])
     if request.get("form"):
         return _form(request)
+    if "save" in request:
+        return _save(request)
     if source is not None or (source := _source(request)) is not None:
         unknown: list | None = [] if request.get("left_out") else None
         config = load_application(source, unknown=unknown)

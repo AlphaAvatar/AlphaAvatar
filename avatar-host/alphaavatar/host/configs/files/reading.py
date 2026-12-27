@@ -20,7 +20,7 @@ from functools import cache
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
 
@@ -128,16 +128,23 @@ def parse_document(
 
 
 def read_config(
-    path: Path, *, reference: str | None = None, origin: str | None = None
+    path: Path,
+    *,
+    reference: str | None = None,
+    origin: str | None = None,
+    texts: Mapping[Path, bytes] | None = None,
 ) -> tuple[bytes, Any]:
     """``path``'s bytes as read and its document (``parse_document``); a file that cannot be read
-    as one fails as ``ConfigFileError``."""
+    as one fails as ``ConfigFileError``. With ``texts``, each file's bytes by the file it is
+    wherever links lead, a file there is read as those bytes in place of what it holds: what
+    the file would be once saved."""
 
     def failed(problem: str) -> ConfigFileError:
         return ConfigFileError(path, problem, reference=reference, origin=origin)
 
     try:
-        data = path.read_bytes()
+        data = texts.get(path.resolve()) if texts else None
+        data = path.read_bytes() if data is None else data
     except OSError as error:
         raise failed(f"cannot be read ({error.strerror or type(error).__name__})") from None
     try:

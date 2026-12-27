@@ -524,6 +524,13 @@ class Operations:
         operation = Operation(secrets.token_hex(8), kind, target or {}, cancellable, request)
         return await asyncio.shield(self._spawn(self._accepted(operation, work, check, started)))
 
+    def repeated(self, request: OperationRequest | None) -> Operation | None:
+        """The operation ``request`` started, when it repeats one, else None; refused as a
+        repeat is (``request_conflict``, ``operation_ended``). For work that checks what it asks
+        before it is accepted: a repeat answers its operation without checking again what that
+        operation has since changed. ``start`` looks again, under its lock."""
+        return self._repeat(request)
+
     def get(self, operation_id: str) -> Operation | None:
         return self._records.get(operation_id)
 

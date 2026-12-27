@@ -3,7 +3,7 @@
   "path": "/api/host/identity",
   "status": 200,
   "body": {
-    "document": "{\"expires_at\":\"2026-12-28T10:34:30.409020+00:00\",\"host_id\":\"abcdefghijklmnopqrstuvwxyz234567\",\"identity_key\":\"fixture-identity-key-not-a-real-one\",\"issued_at\":\"2026-12-27T10:34:30.409020+00:00\",\"protocol\":\"511f5661b692a1f7\",\"routes\":[\"http://127.0.0.1:8091\"],\"sequence\":1,\"tls_spki\":[],\"v\":1,\"version\":\"0.6.9\"}",
+    "document": "{\"expires_at\":\"2026-12-28T14:43:43.766788+00:00\",\"host_id\":\"abcdefghijklmnopqrstuvwxyz234567\",\"identity_key\":\"fixture-identity-key-not-a-real-one\",\"issued_at\":\"2026-12-27T14:43:43.766788+00:00\",\"protocol\":\"120d6987510577ac\",\"routes\":[\"http://127.0.0.1:8091\"],\"sequence\":1,\"tls_spki\":[],\"v\":1,\"version\":\"0.6.9\"}",
     "signature": "fixture-signature-not-a-real-one"
   }
 }

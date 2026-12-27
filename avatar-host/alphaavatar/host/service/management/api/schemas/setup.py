@@ -17,7 +17,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from .base import Answer
+from .base import Answer, Body
 
 """Parts"""
 
@@ -310,3 +310,56 @@ class SetupForm(Answer):
     needs: list[NeededCredential]
     dependencies: list[Dependency]
     profiles: list[ProfileChoice]
+
+
+"""Saving a bundle's form"""
+
+
+class FormChange(Body):
+    """A setting set to ``value``, or removed (``remove``), by the keys leading to it in the
+    configuration, as the form's ``written`` and ``values`` name them: the section first."""
+
+    path: list[str] = Field(min_length=1)
+    value: Any = None
+    remove: bool = False
+
+
+class SaveForm(Body):
+    """What a bundle's form changes, over the revision of each file as the form read it
+    (``revisions``, by the form's ``files`` names; the bundle's always, and each file the save
+    writes): settings by their paths (``changes``), and a section's profile chosen
+    (``profiles``: by its name in the home, as the form's ``profiles`` offer it for that
+    section; null for none). For a save, ``reaches``: the bundles the caller showed as reached,
+    as the review answered them; a save reaching another is refused."""
+
+    revisions: dict[str, str]
+    changes: list[FormChange] = []
+    profiles: dict[str, str | None] = {}
+    reaches: list[str] = []
+
+
+class PlannedFile(Answer):
+    """A file a save writes: as the form names it, the file written by its name in the home (a
+    link's target: what shares it goes on sharing it), the revision it is written over and the
+    one written, and every bundle reading it, whom the save reaches."""
+
+    name: str
+    file: str
+    base_revision: str
+    revision: str
+    bundles: list[str]
+
+
+class SaveReview(Answer):
+    """A save checked and not made: the files it writes (none where every change is already
+    written), the bundles it reaches, those whose files cannot be read, so whether it reaches
+    them is not known; and, as the configuration would then load, each selection no installed
+    package serves and what the selections need installed, with what this environment misses
+    of it."""
+
+    bundle: str
+    files: list[PlannedFile]
+    reaches: list[str]
+    unread_bundles: list[str]
+    unavailable: list[UnservedPart]
+    dependencies: list[Dependency]

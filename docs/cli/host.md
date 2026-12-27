@@ -642,12 +642,13 @@ hash of all of it.
 | `GET /api/avatar` | manage | The Avatar's state, its run (what it loaded, the revision of each file read, its failure), the runtime's status while it runs, and `restart_required` when a file it read has been saved since |
 | `POST /api/avatar/start`, `/api/avatar/stop` | manage | Start (`target`, `overrides`) or stop the Avatar, as an operation; a start's operation names its `run`, and a stop given `run` stops that run only. A start given `reviewed` (each file's revision as its caller reviewed it, by the name it is chosen by, such as `{"bundles/home": "sha256:…"}`; a bundle reached through a link inside the home keeps its own name) checks the bytes it loads against them: one saved since, even after the start was accepted, fails it (`configuration_changed`) before anything runs |
 | `GET /api/configs` | manage | Bundles and profiles with their revisions (one a link leads outside its directory is not one), and the default bundle |
-| `GET`, `PUT /api/configs/{bundles\|profiles}/{name}` | manage | A file as written, or saved over the `base_revision` it was read at; a profile's `{name}` is its whole path, such as `my-avatar/plugins/foundation/voice/main` |
+| `GET`, `PUT /api/configs/{bundles\|profiles}/{name}` | manage | A file as written, or its text saved over the `base_revision` it was read at, as an operation; a profile's `{name}` is its whole path, such as `my-avatar/plugins/foundation/voice/main` |
 | `POST /api/configs/bundles` | manage | Create a bundle and its profiles, as `config init` does |
 | `PUT /api/configs/default` | manage | Choose the default bundle |
 | `POST /api/configs/check` | manage | `config check` of a configuration, as an operation |
 | `GET /api/setup/parts` | manage | Each setting that selects an implementation, with what it can select here: each implementation, whether it is installed and the package that installs it |
 | `GET /api/setup/bundles/{name}` | manage | A bundle as Setup's form shows it (Setup's form, below) |
+| `POST /api/setup/bundles/{name}/review`, `.../save` | manage | A form's changes checked, or saved as an operation (Saving a form, below) |
 | `GET`, `PATCH /api/credentials` | manage | Where each credential comes from; store (`set`) or remove (`remove`) stored ones in one commit |
 | `GET /api/doctor/checks`, `POST /api/doctor` | manage | Doctor's checks; run Doctor (`metrics`, `rounds`, `authorize`), as an operation |
 | `GET /api/operations`, `GET /api/operations/{id}`, `POST .../cancel` | manage | Long operations: list (with where the Host's record of them stands), read (`?wait=` seconds for the next change), cancel |
@@ -714,10 +715,16 @@ hash of all of it.
   nothing; a running Avatar counts it as changed (`restart_required`). Neither is a revision a
   start can be bound to (`reviewed`). A file given by its path is read where it is, a link out of
   the home too.
-- **Saved is not running.** Saving a file checks only that it is a YAML mapping; whether it is
-  valid is the check's answer, and a running Avatar keeps what it loaded until it starts again.
+- **Saved is not running.** Saving a file's text checks only that it reads as loading reads a
+  file (YAML, or JSON by its suffix, every value one its type can hold) and is a mapping: one that
+  does not is refused with its line (`invalid_config_text`, 422), never its text; whether it is
+  valid is the check's answer. A text is saved as an operation (`config.write`): checked, then
+  recorded with the revision it is written over and the one it writes before it writes, under
+  the caller's request ID when given, as every operation. No save starts or restarts the Avatar:
+  a running one keeps what it loaded until it starts again, its `restart_required` and
+  `changed_files` saying what it read has changed.
 - **Setup's form** reads a bundle as start reads it, in a process of its own with this Host's
-  packages, for a form to fill in and edit; it saves nothing. In this Host's application home, the
+  packages, for a form to fill in and edit (saving it is below); reading saves nothing. In this Host's application home, the
   .env file and the credentials stored there are read first, then the bundle is chosen as start
   chooses it: one that is not there is refused as `not_found` (404), one that cannot be read as
   `unreadable` (500), and one whose file, through a link, is outside the home's bundles as
@@ -774,6 +781,46 @@ hash of all of it.
   profile of the home included, refuses the form (`config_changed`, 409, the revisions now in
   `details`), as either could have been read; a bundle that does not load is refused with its
   settings at fault located (`config_refused`, 422, as `config check --json` gives them).
+- **Saving a form** writes its changes alone, each where its key is written: a setting by its path
+  in the configuration (`changes`: `path`, from the section down, as `written` and `values` name
+  it, and a `value` or `remove`), in the file holding its section, the bundle or the profile its
+  `profiles` places there; and a section's profile chosen (`profiles`: by its name in the home,
+  one in that section's directory, as the form offers it, written as the bundle's reference; null
+  for none), never with changes to that section's settings in the same save; choosing one for a
+  section the bundle writes itself takes the section's removal with it. Every other character of
+  each file is kept: comments, blank lines, quoting, keys the form does not show and their order.
+  A value of one line is replaced in place, its line's comment kept; one of several lines, or
+  becoming several, has its entry written again from its key's line; a key added goes after its
+  mapping's last entry at its column; a key removed takes its lines. A change a file cannot take
+  so (a mapping on the path written inline or merging another, an anchor or alias it would
+  reach, a key written twice, a file with other hard links, or a text that would not read back as
+  the file with exactly these changes) is refused, nothing written (`config_uneditable`, 422,
+  naming the file, the line and the change's path), its text to be edited instead. It is made
+  over the revision of each file as the form read it (`revisions`, by the form's `files` names;
+  the bundle's always, and each file it writes): a file changed since refuses it
+  (`revision_conflict`, 409, `details` naming the files changed and every file as it is now, a
+  revision or `missing`, `outside`), for the form to be read again and the changes made anew
+  where they overlap. A file named through a link is written in the file the link leads to, by
+  that file's name (`file`), so that what shares it goes on sharing it. `.../review` checks a
+  save without making it, as a new start would load the bundle with the files as the save would
+  write them (`config_refused`, 422, its settings at fault located in those texts): the files it
+  writes, with the revision each is written over and the one written (none where every change is
+  already written), every bundle reading one (`reaches`), the bundles that cannot be read
+  (`unread_bundles`, whether it reaches them not known), each selection no installed package
+  serves and what the selections need installed. `.../save` checks it again and refuses it where
+  it reaches a bundle its caller did not show (`reaches`, as the review answered it;
+  `impact_changed`, 409, with whom it reaches); then it is an operation (`setup.save`) that records,
+  before it writes anything, each file with the revision it is written over and the one it writes
+  (`target.files`), and writes each only while it is still at its revision (`revision_conflict`
+  otherwise, nothing written), the bundle last; a file that cannot be written ends it
+  (`config_unwritable`, with the files written before it). A save the Host stopped under is
+  `interrupted`; its target tells file by file what it did: a file whose revision now is the one
+  it writes was written, one still at the revision it was written over was not, and one at
+  another was changed since. A value the form showed masked, sent back as shown, is refused
+  (`invalid_change`), and so is a credential's value (`credential_value`, 422): a credential is
+  stored as one (`PATCH /api/credentials`), its own commit, never joined to a file's save, and
+  named in the file. A save asks nothing of the request beyond its hash (the operations' record
+  keeps no body), and its target holds no text.
 - **Credentials** are never answered: a name, where its value comes from (`environment`,
   `env_file` or `stored`, in that order, as loading reads them), and when the stored ones changed.
   A file that holds a credential's value (written in it under a key such as `api_key`, or one this

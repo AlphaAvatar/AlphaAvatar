@@ -95,7 +95,8 @@ from .schemas import (
     RemoteStatus,
     RunDoctor,
     SaveConfig,
-    SavedConfig,
+    SaveForm,
+    SaveReview,
     SetupForm,
     SetupParts,
     SignedChallenge,
@@ -150,7 +151,13 @@ if TYPE_CHECKING:
 #     record and its ``reviewed`` name the configuration as it was chosen, a file given by its
 #     path by that path wherever it lies. A Setup form offers a profile only for the section
 #     whose directory holds it (``<group>/<layer>/<section>/<name>``); ``undetermined``: none.
-SEMANTIC_REVISION = 12
+# 13: a file's text is saved as an operation (``config.write``), its target the revision it is
+#     written over and the one it writes; a text holding a value its YAML type cannot hold is
+#     refused (``invalid_config_text``, at its line). A form is saved by its changes alone
+#     (``setup.save``, after ``setup.review``), each written where its key is, all else kept,
+#     through a link to the file it leads to; a save the Host stopped under tells file by file
+#     whether it was written, by its target's revisions.
+SEMANTIC_REVISION = 13
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"
@@ -171,6 +178,7 @@ ERRORS: dict[str, int] = {
     "exists": 409,
     "revision_conflict": 409,
     "config_changed": 409,
+    "impact_changed": 409,
     "request_conflict": 409,
     "request_expired": 409,
     "already_approved": 409,
@@ -194,6 +202,9 @@ ERRORS: dict[str, int] = {
     "invalid_config_text": 422,
     "config_not_yaml": 422,
     "config_refused": 422,
+    "config_uneditable": 422,
+    "invalid_change": 422,
+    "credential_value": 422,
     "invalid_credentials": 422,
     "version_mismatch": 426,
     "rate_limited": 429,
@@ -214,6 +225,9 @@ SIGNED: dict[str, type[BaseModel]] = {"host_document": HostDocument, "challenge"
 OPERATION_ERRORS = (
     "canceled",
     "interrupted",
+    "revision_conflict",
+    "exists",
+    "config_unwritable",
     "command_failed",
     "command_output",
     "avatar_configuration",
@@ -264,6 +278,19 @@ _KEY = Header("Idempotency-Key", required=False)
 _READING = Header(JOURNAL_HEADER, required=False)
 # A pairing request's own credential, before it is a device's: proof of who made the request.
 _CREDENTIAL = Header("Authorization", required=True)
+# What refuses a form's save, checked or made: its bundle, a file changed since the form read it,
+# a change the form cannot make, a credential's value, a file that cannot take it as written,
+# and a configuration that would not load.
+_SAVE_REFUSALS = (
+    "not_found",
+    "invalid_name",
+    "unreadable",
+    "revision_conflict",
+    "invalid_change",
+    "credential_value",
+    "config_uneditable",
+    "config_refused",
+)
 
 ENDPOINTS: tuple[Endpoint, ...] = (
     Endpoint("hello", "GET", HELLO, Action.HELLO, Hello, versioned=False),
@@ -411,9 +438,24 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "PUT",
         "/api/configs/{kind}/{name:.+}",
         Action.CONFIGS_WRITE,
-        SavedConfig,
+        OperationAnswer,
+        status=202,
         body=SaveConfig,
-        errors=("not_found", "invalid_name", "exists", "revision_conflict", "invalid_config_text"),
+        headers=(_KEY, _READING),
+        errors=(
+            "not_found",
+            "invalid_name",
+            "exists",
+            "revision_conflict",
+            "invalid_config_text",
+            "request_conflict",
+            "request_expired",
+            "operation_ended",
+            "host_stopping",
+            "operations_unavailable",
+        ),
+        idempotency=IDEMPOTENT,
+        cancellation=UNCANCELABLE,
     ),
     # Setup
     Endpoint("setup.parts", "GET", "/api/setup/parts", Action.CONFIGS_READ, SetupParts),
@@ -424,6 +466,36 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         Action.CONFIGS_READ,
         SetupForm,
         errors=("not_found", "invalid_name", "unreadable", "config_changed", "config_refused"),
+    ),
+    Endpoint(
+        "setup.review",
+        "POST",
+        "/api/setup/bundles/{name}/review",
+        Action.CONFIGS_WRITE,
+        SaveReview,
+        body=SaveForm,
+        errors=_SAVE_REFUSALS,
+    ),
+    Endpoint(
+        "setup.save",
+        "POST",
+        "/api/setup/bundles/{name}/save",
+        Action.CONFIGS_WRITE,
+        OperationAnswer,
+        status=202,
+        body=SaveForm,
+        headers=(_KEY, _READING),
+        errors=(
+            *_SAVE_REFUSALS,
+            "impact_changed",
+            "request_conflict",
+            "request_expired",
+            "operation_ended",
+            "host_stopping",
+            "operations_unavailable",
+        ),
+        idempotency=IDEMPOTENT,
+        cancellation=UNCANCELABLE,
     ),
     # Credentials
     Endpoint("credentials.get", "GET", "/api/credentials", Action.CREDENTIALS_READ, Credentials),

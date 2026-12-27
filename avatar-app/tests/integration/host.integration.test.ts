@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 
 import { fetchTransport } from "../../src/platform/http";
 import { DeviceCredential, HostError, RELEASE_VERSION, readChallenge, readDocument } from "../../src/protocol";
-import { HostClient } from "../../src/services/hosts/host-client";
+import { HostClient, type OperationAsk } from "../../src/services/hosts/host-client";
 import { webTestCrypto } from "../support/fake-hosts";
 import { Recorder } from "./support/fixtures";
 import { startHost, type RunningHost } from "./support/host";
@@ -201,15 +201,19 @@ describe("a real Host with no configuration", () => {
     const read = reads.find((one) => one.editable)!;
     expect(read.name).toMatch(/^demo\/[^/]+\/[^/]+/);
 
+    // Saved as an operation under a request ID, recorded with the revision it writes.
     const text = `${read.text}# Saved through the App's client\n`;
-    const saved = await paired.writeConfig("profiles", read.name, text, read.revision);
-    expect(saved.revision).toBe(`sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`);
-    expect(await paired.readConfig("profiles", read.name)).toMatchObject({ revision: saved.revision, text });
+    const write = (body: { text: string; base_revision: string }): OperationAsk => ({ endpoint: "configs.write", params: { kind: "profiles", name: read.name }, body });
+    let saved = await paired.startOperation(write({ text, base_revision: read.revision }), requestId(), null);
+    while (!["succeeded", "failed", "canceled", "interrupted"].includes(saved.state)) saved = await paired.operation(saved.id, { seconds: 5, after: saved.revision });
+    const revision = `sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`;
+    expect([saved.state, saved.target.revision, (saved.result as { revision: string }).revision]).toEqual(["succeeded", revision, revision]);
+    expect(await paired.readConfig("profiles", read.name)).toMatchObject({ revision, text });
 
-    // Over the revision it was first read at, now gone: refused, nothing written.
-    const refused = await failure(paired.writeConfig("profiles", read.name, read.text, read.revision));
+    // Over the revision it was first read at, now gone: refused before it is recorded, nothing written.
+    const refused = await failure(paired.startOperation(write({ text: read.text, base_revision: read.revision }), requestId(), null));
     expect([refused.kind, refused.detail.code]).toEqual(["conflict", "revision_conflict"]);
-    expect((await paired.readConfig("profiles", read.name)).revision).toBe(saved.revision);
+    expect((await paired.readConfig("profiles", read.name)).revision).toBe(revision);
   });
 
   it("lists the bundles while its settings cannot be read: no default read, and why (review of a6a8c379)", async () => {

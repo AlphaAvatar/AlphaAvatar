@@ -327,6 +327,15 @@ def test_management_settings_in_both_places_that_differ_are_refused_by_name(path
     assert "9999" in paths.host.settings_file.read_text()
 
 
+def test_host_settings_holding_a_value_their_yaml_type_cannot_hold_are_refused_at_its_line(paths):
+    paths.host.settings_dir.mkdir(parents=True)
+    paths.host.settings_file.write_text("management:\n  since: 2026-13-01\n")
+    with pytest.raises(ManagementError) as refused:
+        layout.host_settings(paths)
+    assert refused.value.code == "invalid_settings"
+    assert "a value its YAML type cannot hold at line 2" in refused.value.message
+
+
 async def test_a_host_of_the_earlier_layout_still_running_is_not_moved_from_under(
     paths, socket_root
 ):

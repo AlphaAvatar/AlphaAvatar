@@ -29,6 +29,7 @@ const KEYWORDS = new Set([
   "maximum",
   "maxLength",
   "minimum",
+  "minItems",
   "minLength",
   "pattern",
   "properties",
@@ -157,10 +158,16 @@ function expression(schema, where, uses) {
     case "null":
       only(schema, ["type"], where);
       return "z.null()";
-    case "array":
-      only(schema, ["type", "items", "default"], where);
+    case "array": {
+      only(schema, ["type", "items", "minItems", "default"], where);
       if (schema.items === undefined) fail(where, "an array without items");
-      return `z.array(${expression(schema.items, `${where}.items`, uses)})`;
+      let out = `z.array(${expression(schema.items, `${where}.items`, uses)})`;
+      if (schema.minItems !== undefined) {
+        if (!Number.isInteger(schema.minItems)) fail(where, "minItems is not an integer");
+        out += `.min(${schema.minItems})`;
+      }
+      return out;
+    }
     case "object":
       return object(schema, where, uses);
     default:

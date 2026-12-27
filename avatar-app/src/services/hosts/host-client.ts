@@ -42,7 +42,8 @@ import {
   type SignedChallenge,
   type SignedDocument,
   type Scope,
-  type SavedConfig,
+  type SaveConfig,
+  type SaveForm,
   type StartAvatar,
   type StopAvatar,
 } from "../../protocol";
@@ -78,11 +79,14 @@ export interface CallOptions {
   readonly signal?: AbortSignal;
 }
 
-/** What a long operation is asked for: the endpoint that starts it and its body. */
+/** What a long operation is asked for: the endpoint that starts it, its body, and what its
+ * path names (a configuration file's kind and name, a bundle's name). */
 export type OperationAsk =
   | { readonly endpoint: "avatar.start"; readonly body: StartAvatar }
   | { readonly endpoint: "avatar.stop"; readonly body: StopAvatar }
   | { readonly endpoint: "configs.check"; readonly body: Configuration }
+  | { readonly endpoint: "configs.write"; readonly params: { readonly kind: ConfigText["kind"]; readonly name: string }; readonly body: SaveConfig }
+  | { readonly endpoint: "setup.save"; readonly params: { readonly name: string }; readonly body: SaveForm }
   | { readonly endpoint: "doctor.run"; readonly body: RunDoctor };
 
 /** A pairing request as this device makes it: its own ID, and the hash of the credential it
@@ -492,12 +496,6 @@ export class HostClient {
     return this.#call("configs.read", this.#timeouts.read, { ...options, auth: true, params: { kind, name } });
   }
 
-  /** `PUT /api/configs/{kind}/{name}` (scope `manage`): saved over `baseRevision`, the revision
-   * it was read at (null: created). Sent once: whatever became of it is read back, never sent
-   * again by itself. */
-  writeConfig(kind: ConfigText["kind"], name: string, text: string, baseRevision: string | null, options: CallOptions = {}): Promise<SavedConfig> {
-    return this.#call("configs.write", this.#timeouts.pairing, { ...options, auth: true, params: { kind, name }, body: { text, base_revision: baseRevision } });
-  }
 
 
   /**
@@ -513,7 +511,8 @@ export class HostClient {
   startOperation(ask: OperationAsk, key: string, reading: Journal | null, options: CallOptions = {}): Promise<OperationView> {
     const headers: Record<string, string> = { "Idempotency-Key": key };
     if (reading !== null) headers["AlphaAvatar-Journal"] = `${reading.epoch}:${reading.sequence}`;
-    return this.#call(ask.endpoint, this.#timeouts.pairing, { ...options, auth: true, body: ask.body, headers }).then((answer) => answer.operation);
+    const params = "params" in ask ? { params: ask.params } : {};
+    return this.#call(ask.endpoint, this.#timeouts.pairing, { ...options, auth: true, ...params, body: ask.body, headers }).then((answer) => answer.operation);
   }
 
   /** `GET /api/operations` (scope `manage`): the operations the Host keeps whole, newest

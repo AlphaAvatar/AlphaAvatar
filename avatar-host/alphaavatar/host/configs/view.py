@@ -109,7 +109,7 @@ def _secrets(value: Any, key: str = "") -> set[str]:
     return set()
 
 
-def _written(key: str, value: str) -> bool:
+def holds_credential(key: str, value: str) -> bool:
     """Whether ``value``, written under ``key``, is a credential's: under a sensitive key, as
     ``_secrets`` finds them in a launch payload; not an interpolation, which reads a variable,
     nor a ``*_env`` setting or a ``<NAME>`` placeholder, which name one."""
@@ -139,7 +139,7 @@ def _spans(node: Any, key: str, known: Sequence[str]) -> list[tuple[int, int]]:
 
     if isinstance(node, yaml.ScalarNode):
         value = str(node.value)
-        if _written(key, value) or any(secret in value for secret in known):
+        if holds_credential(key, value) or any(secret in value for secret in known):
             return [(node.start_mark.index, node.end_mark.index)]
     return []
 

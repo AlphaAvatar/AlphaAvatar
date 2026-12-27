@@ -119,13 +119,37 @@ class ConfigurationService:
         known = await asyncio.to_thread(files.known_secrets, self._paths, self._environ)
         return await asyncio.to_thread(files.read_config, self._paths, kind, name, known)
 
-    async def write(
-        self, principal: Principal, kind: str, name: str, text: str, base: str | None
+    async def _wrote(
+        self, kind: str, name: str, text: str, base: str | None, progress: Progress
     ) -> dict[str, Any]:
-        """Save a configuration file over the revision ``base`` (None: a new file)."""
-        permit(principal, Action.CONFIGS_WRITE)
+        progress.phase("writing")
         write = files.write_config
         return await asyncio.to_thread(write, self._paths, kind, name, text, base)
+
+    async def write(
+        self,
+        principal: Principal,
+        kind: str,
+        name: str,
+        text: str,
+        base: str | None,
+        *,
+        request: OperationRequest | None = None,
+    ) -> Operation:
+        """Save a configuration file over the revision ``base`` (None: a new file), as an
+        operation (``config.write``): checked first, then recorded with the revision it is
+        written over and the one it writes, before it writes; its result, the file saved. The
+        same request again answers its operation, without checking anew what it changed."""
+        permit(principal, Action.CONFIGS_WRITE)
+        if (known := self._operations.repeated(request)) is not None:
+            return known
+
+        check = files.check_write
+        target = await asyncio.to_thread(check, self._paths, kind, name, text, base)
+        work = partial(self._wrote, kind, name, text, base)
+        return await self._operations.start(
+            "config.write", work, target=target, request=request, cancellable=False
+        )
 
     async def create_bundle(
         self, principal: Principal, name: str, avatar_id: str

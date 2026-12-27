@@ -45,12 +45,22 @@ final class RealHostTests: XCTestCase {
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         commands = BundledCommands(python: URL(fileURLWithPath: python), environment: environment)
         supervisor = ServiceSupervisor(commands: commands)
+        reached("home \(home.path)") // Where a diagnosis finds this test's own Host
     }
 
     override func tearDown() async throws {
-        reached("tear down")
+        reached("tear down: stopping the Host")
         if let supervisor { _ = await supervisor.stop() }
+        reached("tear down: removing its home")
         if let home { try? FileManager.default.removeItem(at: home) }
+        reached("tear down: done")
+    }
+
+    /// The Host just started, as `host locate` finds it in this test's home: its pid, for a
+    /// diagnosis of a hang to find its process.
+    func noted(_ step: String) async {
+        let pid = (try? await commands.locate())?.running?.pid
+        reached("\(step): Host pid \(pid.map { "\($0)" } ?? "none")")
     }
 
     /// A first device's request, as the local entry's own page makes it.
@@ -63,6 +73,7 @@ final class RealHostTests: XCTestCase {
     func testFirstAuthorizationThroughTheHostApplication() async throws {
         reached("first authorization: starting the Host")
         let started = await supervisor.start()
+        await noted("first authorization: started")
         XCTAssertEqual(started.state, .running, started.problem ?? "")
         XCTAssertTrue(started.owned)
         let transport = await supervisor.transport()
@@ -149,9 +160,11 @@ final class RealHostTests: XCTestCase {
 
         reached("The Host restarted: the request gone, the device it approved says so")
         // The Host restarted: the request gone, the device it approved says so.
-        reached("restarting the Host")
+        reached("restarting the Host: stopping it")
         _ = await supervisor.stop()
+        reached("restarting the Host: starting it")
         let again = await supervisor.start()
+        await noted("restarting the Host: started")
         XCTAssertEqual(again.state, .running)
         let restartedTransport = await supervisor.transport()
         let restarted = HostAPI(transport: try XCTUnwrap(restartedTransport))
@@ -201,6 +214,7 @@ final class RealHostTests: XCTestCase {
     func testTheAppWindowReadsThisComputersHostOverItsSocketOnly() async throws {
         reached("App window link: starting the Host")
         let started = await supervisor.start()
+        await noted("App window link: started")
         XCTAssertEqual(started.state, .running)
         let supervisor = supervisor!
         let link = LocalLink(transport: { await supervisor.transport() })
@@ -238,11 +252,16 @@ final class RealHostTests: XCTestCase {
 
         reached("The Host started again: the same Host, read through the same link")
         // The Host started again: the same Host, read through the same link.
+        reached("The Host started again: stopping it")
         _ = await supervisor.stop()
+        reached("The Host started again: stopped, read through the link")
         let stopped = try await read("GET", "/api/host/status")
         XCTAssertEqual(stopped["failure"] as? String, "unavailable")
+        reached("The Host started again: starting it")
         _ = await supervisor.start()
+        await noted("The Host started again: started")
         let againAnswer = try await read("GET", "/api/host/status")
+        reached("The Host started again: read")
         let again = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data((againAnswer["text"] as? String ?? "").utf8)) as? JSONObject)
         XCTAssertEqual(again["host_id"] as? String, hostId)
     }

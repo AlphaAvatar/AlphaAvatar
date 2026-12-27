@@ -54,6 +54,8 @@ const ENDPOINTS: Record<OperationAsk["endpoint"], AvatarChange | null> = {
   "avatar.start": "start",
   "avatar.stop": "stop",
   "configs.check": null,
+  "configs.write": null,
+  "setup.save": null,
   "doctor.run": null,
 };
 

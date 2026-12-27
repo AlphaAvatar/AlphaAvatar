@@ -723,12 +723,15 @@
         "scope": "manage"
       },
       "answer": {
-        "$ref": "#/schemas/SavedConfig"
+        "$ref": "#/schemas/OperationAnswer"
       },
       "body": {
         "$ref": "#/schemas/SaveConfig"
       },
-      "cancellation": null,
+      "cancellation": {
+        "endpoint": null,
+        "refused": "not_cancellable"
+      },
       "errors": [
         "invalid_name",
         "invalid_request",
@@ -738,6 +741,9 @@
         "origin_refused",
         "not_found",
         "exists",
+        "operation_ended",
+        "request_conflict",
+        "request_expired",
         "revision_conflict",
         "too_large",
         "invalid_media_type",
@@ -746,11 +752,39 @@
         "invalid_config_text",
         "version_mismatch",
         "rate_limited",
-        "internal"
+        "internal",
+        "host_stopping",
+        "operations_unavailable"
       ],
-      "headers": [],
+      "headers": [
+        {
+          "name": "Idempotency-Key",
+          "required": false
+        },
+        {
+          "name": "AlphaAvatar-Journal",
+          "required": false
+        }
+      ],
       "id": "configs.write",
-      "idempotency": null,
+      "idempotency": {
+        "compares_body": true,
+        "compares_caller": true,
+        "conflict": "request_conflict",
+        "ended_kept": 64,
+        "ended_kept_without_result": 1024,
+        "forgotten_result": "operation_ended",
+        "format": "base64url_22",
+        "header": "Idempotency-Key",
+        "kept": "with_the_record",
+        "read_back": "operations.request",
+        "reading_format": "<epoch>:<sequence>",
+        "reading_header": "AlphaAvatar-Journal",
+        "reading_moved_past": "request_expired",
+        "recorded_before_answer": true,
+        "scope": "host",
+        "survives_restart": true
+      },
       "method": "PUT",
       "path": "/api/configs/{kind}/{name}",
       "path_params": [
@@ -772,7 +806,7 @@
         }
       ],
       "query": null,
-      "status": 200,
+      "status": 202,
       "versioned": true
     },
     {
@@ -847,6 +881,147 @@
       ],
       "query": null,
       "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/SaveReview"
+      },
+      "body": {
+        "$ref": "#/schemas/SaveForm"
+      },
+      "cancellation": null,
+      "errors": [
+        "invalid_name",
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "origin_refused",
+        "not_found",
+        "revision_conflict",
+        "too_large",
+        "invalid_media_type",
+        "misdirected",
+        "other_host",
+        "config_refused",
+        "config_uneditable",
+        "credential_value",
+        "invalid_change",
+        "version_mismatch",
+        "rate_limited",
+        "internal",
+        "unreadable"
+      ],
+      "headers": [],
+      "id": "setup.review",
+      "idempotency": null,
+      "method": "POST",
+      "path": "/api/setup/bundles/{name}/review",
+      "path_params": [
+        {
+          "name": "name",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/OperationAnswer"
+      },
+      "body": {
+        "$ref": "#/schemas/SaveForm"
+      },
+      "cancellation": {
+        "endpoint": null,
+        "refused": "not_cancellable"
+      },
+      "errors": [
+        "invalid_name",
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "origin_refused",
+        "not_found",
+        "impact_changed",
+        "operation_ended",
+        "request_conflict",
+        "request_expired",
+        "revision_conflict",
+        "too_large",
+        "invalid_media_type",
+        "misdirected",
+        "other_host",
+        "config_refused",
+        "config_uneditable",
+        "credential_value",
+        "invalid_change",
+        "version_mismatch",
+        "rate_limited",
+        "internal",
+        "unreadable",
+        "host_stopping",
+        "operations_unavailable"
+      ],
+      "headers": [
+        {
+          "name": "Idempotency-Key",
+          "required": false
+        },
+        {
+          "name": "AlphaAvatar-Journal",
+          "required": false
+        }
+      ],
+      "id": "setup.save",
+      "idempotency": {
+        "compares_body": true,
+        "compares_caller": true,
+        "conflict": "request_conflict",
+        "ended_kept": 64,
+        "ended_kept_without_result": 1024,
+        "forgotten_result": "operation_ended",
+        "format": "base64url_22",
+        "header": "Idempotency-Key",
+        "kept": "with_the_record",
+        "read_back": "operations.request",
+        "reading_format": "<epoch>:<sequence>",
+        "reading_header": "AlphaAvatar-Journal",
+        "reading_moved_past": "request_expired",
+        "recorded_before_answer": true,
+        "scope": "host",
+        "survives_restart": true
+      },
+      "method": "POST",
+      "path": "/api/setup/bundles/{name}/save",
+      "path_params": [
+        {
+          "name": "name",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 202,
       "versioned": true
     },
     {
@@ -1924,6 +2099,14 @@
       "details": null,
       "status": 422
     },
+    "config_uneditable": {
+      "details": null,
+      "status": 422
+    },
+    "credential_value": {
+      "details": null,
+      "status": 422
+    },
     "exists": {
       "details": null,
       "status": 409
@@ -1936,9 +2119,17 @@
       "details": null,
       "status": 503
     },
+    "impact_changed": {
+      "details": null,
+      "status": 409
+    },
     "internal": {
       "details": null,
       "status": 500
+    },
+    "invalid_change": {
+      "details": null,
+      "status": 422
     },
     "invalid_config_text": {
       "details": null,
@@ -2065,6 +2256,9 @@
   "operation_errors": [
     "canceled",
     "interrupted",
+    "revision_conflict",
+    "exists",
+    "config_unwritable",
     "command_failed",
     "command_output",
     "avatar_configuration",
@@ -2079,7 +2273,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "511f5661b692a1f7",
+  "protocol": "120d6987510577ac",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -3123,6 +3317,8 @@
             "avatar.start",
             "avatar.stop",
             "config.check",
+            "config.write",
+            "setup.save",
             "doctor"
           ],
           "type": "string"
@@ -3223,6 +3419,29 @@
         "closed"
       ],
       "type": "string"
+    },
+    "FormChange": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "remove": {
+          "default": false,
+          "type": "boolean"
+        },
+        "value": {
+          "default": null
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
     },
     "FormFile": {
       "additionalProperties": false,
@@ -4218,6 +4437,8 @@
             "avatar.start",
             "avatar.stop",
             "config.check",
+            "config.write",
+            "setup.save",
             "doctor"
           ],
           "type": "string"
@@ -4331,6 +4552,8 @@
             "avatar.start",
             "avatar.stop",
             "config.check",
+            "config.write",
+            "setup.save",
             "doctor"
           ],
           "type": "string"
@@ -4432,6 +4655,8 @@
                 "avatar.start",
                 "avatar.stop",
                 "config.check",
+                "config.write",
+                "setup.save",
                 "doctor"
               ],
               "type": "string"
@@ -4732,6 +4957,37 @@
         "implementation",
         "available",
         "schema"
+      ],
+      "type": "object"
+    },
+    "PlannedFile": {
+      "additionalProperties": false,
+      "properties": {
+        "base_revision": {
+          "type": "string"
+        },
+        "bundles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "file": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "file",
+        "base_revision",
+        "revision",
+        "bundles"
       ],
       "type": "object"
     },
@@ -5616,27 +5872,93 @@
       ],
       "type": "object"
     },
-    "SavedConfig": {
+    "SaveForm": {
       "additionalProperties": false,
       "properties": {
-        "kind": {
-          "enum": [
-            "bundles",
-            "profiles"
-          ],
-          "type": "string"
+        "changes": {
+          "default": [],
+          "items": {
+            "$ref": "#/schemas/FormChange"
+          },
+          "type": "array"
         },
-        "name": {
-          "type": "string"
+        "profiles": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "default": {},
+          "type": "object"
         },
-        "revision": {
-          "type": "string"
+        "reaches": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "revisions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
         }
       },
       "required": [
-        "kind",
-        "name",
-        "revision"
+        "revisions"
+      ],
+      "type": "object"
+    },
+    "SaveReview": {
+      "additionalProperties": false,
+      "properties": {
+        "bundle": {
+          "type": "string"
+        },
+        "dependencies": {
+          "items": {
+            "$ref": "#/schemas/Dependency"
+          },
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/schemas/PlannedFile"
+          },
+          "type": "array"
+        },
+        "reaches": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "unavailable": {
+          "items": {
+            "$ref": "#/schemas/UnservedPart"
+          },
+          "type": "array"
+        },
+        "unread_bundles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "bundle",
+        "files",
+        "reaches",
+        "unread_bundles",
+        "unavailable",
+        "dependencies"
       ],
       "type": "object"
     },
@@ -6329,7 +6651,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 12,
+  "semantic_revision": 13,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

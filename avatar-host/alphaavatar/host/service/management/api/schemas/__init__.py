@@ -32,7 +32,6 @@ from .configs import (
     CreatedBundle,
     DefaultBundle,
     SaveConfig,
-    SavedConfig,
 )
 from .credentials import Credential, Credentials, UpdateCredentials
 from .devices import DeviceAnswer, DeviceList, DeviceView
@@ -102,7 +101,7 @@ from .remote import (
     RemoteSettingView,
     RemoteStatus,
 )
-from .setup import SetupForm, SetupParts
+from .setup import FormChange, PlannedFile, SaveForm, SaveReview, SetupForm, SetupParts
 
 __all__ = [
     "Answer",
@@ -141,6 +140,7 @@ __all__ = [
     "EndedOperationView",
     "Endpoint",
     "ErrorEnvelope",
+    "FormChange",
     "Header",
     "Hello",
     "HostDocument",
@@ -171,6 +171,7 @@ __all__ = [
     "PairingPoll",
     "PairingRequest",
     "PairingView",
+    "PlannedFile",
     "Progress",
     "Query",
     "RateLimited",
@@ -187,7 +188,8 @@ __all__ = [
     "RequestedBy",
     "RunDoctor",
     "SaveConfig",
-    "SavedConfig",
+    "SaveForm",
+    "SaveReview",
     "SetupForm",
     "SetupParts",
     "SignedChallenge",

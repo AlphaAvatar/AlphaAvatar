@@ -20,6 +20,7 @@ from ..files.names import NAMING, PROFILE, check_inside, profile_path
 from ..files.reading import ConfigFileError, ConfigReferenceError, read_config
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from alphaavatar.host.workspace import ApplicationPaths
@@ -76,9 +77,11 @@ def compose_profiles(
     paths: ApplicationPaths,
     origin: str,
     files: dict[Path, bytes] | None = None,
+    texts: Mapping[Path, bytes] | None = None,
 ) -> dict[str, Any]:
     """Place each referenced profile under its section; the result has no ``profiles``. Each
-    profile read is kept in ``files``, its bytes as read, when given.
+    profile read is kept in ``files``, its bytes as read, when given; one in ``texts`` is read
+    as the bytes given there (``read_config``).
 
     A bundle's ``profiles`` mapping places one profile under each section a profile may fill::
 
@@ -119,7 +122,7 @@ def compose_profiles(
 
         check_inside(paths, path, paths.configs.profiles_dir, f"{origin}: {where}")
 
-        data, body = read_config(path, reference=where, origin=origin)
+        data, body = read_config(path, reference=where, origin=origin, texts=texts)
         if files is not None:
             files[path] = data
 

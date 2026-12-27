@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
+from alphaavatar.host.configs.files.editing import Change
 from alphaavatar.host.version import __version__
 
 from ..components.entries.web_app import WebApp, app_root
@@ -42,6 +43,7 @@ from ..components.operations import requested
 from ..components.pairing import invitation
 from ..components.pairing.schemas import Replacing
 from ..components.remote.schemas import Access
+from ..components.setup.schemas import FormSave
 from ..security.enums import Channel
 from ..security.limits import RateLimit
 from . import parsing
@@ -83,6 +85,12 @@ def _summary(operation: Operation) -> dict[str, Any]:
 
 def _operation(operation: Operation) -> dict[str, Any]:
     return {"operation": operation.to_dict()}
+
+
+def _form_save(body: Any) -> FormSave:
+    """A form's save as Setup reads it, from the body that asks it (``SaveForm``)."""
+    changes = tuple(Change(tuple(c.path), c.value, c.remove) for c in body.changes)
+    return FormSave(dict(body.revisions), changes, dict(body.profiles), tuple(body.reaches))
 
 
 def _requested(call: Call, endpoint: str) -> OperationRequest | None:
@@ -177,10 +185,11 @@ class ManagementAPI:
 
     async def _write_config(self, call: Call) -> Any:
         kind, name, given = call.params["kind"], call.params["name"], call.body
-        configuration = self._service.configuration
-        return await configuration.write(
-            call.principal, kind, name, given.text, given.base_revision
+        configuration, request = self._service.configuration, _requested(call, "configs.write")
+        written = configuration.write(
+            call.principal, kind, name, given.text, given.base_revision, request=request
         )
+        return _operation(await written)
 
     async def _create_bundle(self, call: Call) -> Any:
         given, configuration = call.body, self._service.configuration
@@ -204,6 +213,16 @@ class ManagementAPI:
 
     async def _setup_form(self, call: Call) -> Any:
         return await self._service.setup.form(call.principal, call.params["name"])
+
+    async def _review_form(self, call: Call) -> Any:
+        given = _form_save(call.body)
+        return await self._service.setup.review(call.principal, call.params["name"], given)
+
+    async def _save_form(self, call: Call) -> Any:
+        setup, request = self._service.setup, _requested(call, "setup.save")
+        given = _form_save(call.body)
+        saved = setup.save(call.principal, call.params["name"], given, request=request)
+        return _operation(await saved)
 
     """Credentials"""
 
@@ -444,6 +463,8 @@ class ManagementAPI:
             "configs.write": self._write_config,
             "setup.parts": self._setup_parts,
             "setup.form": self._setup_form,
+            "setup.review": self._review_form,
+            "setup.save": self._save_form,
             "credentials.get": self._credentials,
             "credentials.update": self._update_credentials,
             "doctor.checks": self._checks,

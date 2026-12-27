@@ -51,9 +51,9 @@ def paths(tmp_path: Path) -> ApplicationPaths:
 
 
 def _setup(paths: ApplicationPaths, environ: dict[str, str] = ENVIRON) -> SetupService:
-    return SetupService(
-        paths, ConfigurationService(paths, Operations(), environ=environ), environ=environ
-    )
+    operations = Operations()
+    configuration = ConfigurationService(paths, operations, environ=environ)
+    return SetupService(paths, operations, configuration, environ=environ)
 
 
 def _edited(path: Path, old: str, new: str) -> None:

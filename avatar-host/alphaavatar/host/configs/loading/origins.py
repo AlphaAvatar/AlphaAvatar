@@ -86,9 +86,11 @@ def _line(text: str | None, keys: Sequence[str]) -> tuple[int | None, bool]:
     return line, True
 
 
-def _text(path: Path) -> str | None:
+def _text(path: Path, texts: Mapping[Path, bytes] | None = None) -> str | None:
+    """A file's text, as ``texts`` gives it where it does (``read_config``)."""
     try:
-        return path.read_text(encoding="utf-8")
+        data = texts.get(path.resolve()) if texts else None
+        return (path.read_bytes() if data is None else data).decode("utf-8")
     except (OSError, UnicodeDecodeError):
         return None
 
@@ -211,7 +213,10 @@ def _overridden(
 
 
 def _from_files(
-    document: dict[str, Any], references: dict[str, Any], paths: ApplicationPaths
+    document: dict[str, Any],
+    references: dict[str, Any],
+    paths: ApplicationPaths,
+    texts: Mapping[Path, bytes] | None = None,
 ) -> dict[str, Any]:
     """``document`` as loading composes it before the overrides: each section a profile fills
     as that profile holds it, or empty where it does not read as a mapping."""
@@ -220,7 +225,7 @@ def _from_files(
         if isinstance(name, str) and PROFILE.fullmatch(name):
             body = None
             with suppress(ConfigFileError):
-                body = read_config(profile_path(paths, name))[1]
+                body = read_config(profile_path(paths, name), texts=texts)[1]
             composed[section] = body if isinstance(body, dict) else {}
     return composed
 
@@ -306,12 +311,16 @@ def written(
 
 
 def locate(
-    source: ConfigSource, failures: Sequence[tuple[str, str]], overrides: Sequence[str] = ()
+    source: ConfigSource,
+    failures: Sequence[tuple[str, str]],
+    overrides: Sequence[str] = (),
+    texts: Mapping[Path, bytes] | None = None,
 ) -> tuple[Origin, ...]:
     """Each failure, a setting's location and what is wrong with it, with the file it was
     read from as loading composes ``source`` with ``overrides``: a setting at or under a node an
     override puts in place is the override's; any other is in its section's profile when the
-    bundle places one there, else in the file itself."""
+    bundle places one there, else in the file itself. A file in ``texts`` is read as the bytes
+    given there, as loading read it (``read_config``)."""
     from omegaconf import OmegaConf
     from omegaconf.errors import OmegaConfBaseException
 
@@ -320,7 +329,7 @@ def locate(
     if not failures:
         return ()
     try:
-        _, document = read_config(source.path)
+        _, document = read_config(source.path, texts=texts)
     except ConfigFileError:
         document = None
     document = document if isinstance(document, dict) else {}
@@ -331,11 +340,11 @@ def locate(
         changes, references = {}, {}
 
     paths = _paths(source, document)
-    overridden = [*_overridden(changes, _from_files(document, references, paths))]
+    overridden = [*_overridden(changes, _from_files(document, references, paths, texts))]
     named = referencing(paths) if references else {}
 
     origins = []
-    texts: dict[Path, str | None] = {}
+    read: dict[Path, str | None] = {}
     for location, problem in failures:
         keys = location.split(".") if location and location != "<root>" else []
         section = keys[0] if keys else None
@@ -352,9 +361,9 @@ def locate(
         else:
             path, inside, where, bundles = source.path, keys, None, ()
 
-        if path not in texts:
-            texts[path] = _text(path)
-        line, written = _line(texts[path], inside)
+        if path not in read:
+            read[path] = _text(path, texts)
+        line, written = _line(read[path], inside)
         origins.append(
             Origin(
                 location,

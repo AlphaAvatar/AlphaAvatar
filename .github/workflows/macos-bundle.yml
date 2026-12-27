@@ -150,12 +150,17 @@ jobs:
         if: always()
         run: |
           progress="$RUNNER_TEMP/realhost-progress.log"
-          if [[ -s "$progress" ]]; then tail -n 5 "$progress"; else echo "No progress recorded: the real-Host tests did not begin"; fi
+          if [[ -s "$progress" ]]; then tail -n 8 "$progress"; else echo "No progress recorded: the real-Host tests did not begin"; fi
+          # Written only where they ran past their limit: their processes, then the rest uploaded.
+          tree="$RUNNER_TEMP/realhost-diagnostics/tests-tree.txt"
+          if [[ -f "$tree" ]]; then cat "$tree"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: realhost-progress-${{ github.sha }}
-          path: ${{ runner.temp }}/realhost-progress.log
+          path: |
+            ${{ runner.temp }}/realhost-progress.log
+            ${{ runner.temp }}/realhost-diagnostics
           if-no-files-found: ignore
           retention-days: 14
       - name: Opened, the App connects this computer's Host by itself; quit, its service stops; again, the same Host

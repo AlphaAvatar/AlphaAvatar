@@ -71,11 +71,12 @@ def test_a_created_bundle_is_listed_read_and_saved_over_its_own_revision(paths):
     ("text", "said"),
     [
         ("a: [\n", "at line 2, column 1"),
+        ("a: 1\nsince: 2026-13-01\n", "a value its YAML type cannot hold at line 2, column 8"),
         ("- a list\n", "holds a mapping"),
         ("a: " + "x" * home.MAX_TEXT + "\n", "Larger than"),
     ],
 )
-def test_only_a_yaml_mapping_is_saved_and_a_syntax_error_says_where(paths, text, said):
+def test_only_a_text_read_as_a_mapping_is_saved_and_a_failure_says_where(paths, text, said):
     with pytest.raises(ManagementError, match=said) as refused:
         home.write_config(paths, "bundles", "new", text, None)
     assert refused.value.code == "invalid_config_text"

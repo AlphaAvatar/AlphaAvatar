@@ -58,12 +58,6 @@ class SaveConfig(Body):
     base_revision: str | None = None
 
 
-class SavedConfig(Answer):
-    kind: ConfigKind
-    name: str
-    revision: str
-
-
 class CreateBundle(Body):
     name: str = Field(min_length=1)
     avatar_id: str = Field(min_length=1)

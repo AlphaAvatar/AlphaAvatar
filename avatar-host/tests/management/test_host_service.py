@@ -49,6 +49,10 @@ from alphaavatar.host.workspace import ApplicationPaths
 
 CREDENTIAL = "synthetic-device-credential-0123456789abcdefghijk"
 REQUEST = "Zm9yLXRoZS10ZXN0LTAwMQ"
+TEXT_KEY, FORM_KEY = (
+    "dGV4dC1yZXF1ZXN0LUlELT",
+    "Zm9ybS1yZXF1ZXN0LUlELT",
+)  # Request IDs: 22 base64url characters
 
 
 def bearer(credential: str = CREDENTIAL) -> dict[str, str]:
@@ -569,7 +573,9 @@ async def test_each_avatars_profiles_keep_their_whole_path_through_the_api(chann
     status, saved = await channels.call(
         "local", "PUT", bob, body={"text": text, "base_revision": read["revision"]}
     )
-    assert status == 200 and saved["name"] == "bob/plugins/foundation/voice/main"
+    assert status == 202
+    saved = (await channels.settle(saved["operation"]))["result"]
+    assert saved["name"] == "bob/plugins/foundation/voice/main"
     assert "speaker: coral" in (profiles / "bob/plugins/foundation/voice/main.yaml").read_text()
     assert "speaker: ash" in (profiles / "alice/plugins/foundation/voice/main.yaml").read_text()
     status, read = await channels.call(
@@ -578,6 +584,65 @@ async def test_each_avatars_profiles_keep_their_whole_path_through_the_api(chann
     assert status == 200 and "speaker: ash" in read["text"]
     # The last part alone names no profile of either.
     assert (await channels.call("local", "GET", "/api/configs/profiles/voice"))[0] == 404
+
+
+async def test_a_text_and_a_form_saved_under_a_request_id_are_written_once_and_read_back(
+    paths, owned_addresses, socket_root
+):
+    """Over the API: a file's text saved under a request ID answers its operation, which records
+    the revision it writes; asked again, the same operation, though the file has changed since;
+    over a revision no longer held, it is refused before anything is recorded. A form's save is
+    reviewed, then saved under a request ID, its operation read back by that ID."""
+    # Setup checks a save in a child started from this environment: no bytecode written.
+    environ = {"PYTHONDONTWRITEBYTECODE": "1", "ALPHAAVATAR_MODEL_OFFLINE": "1"}
+    service = HostService(
+        paths, ManagementConfig(local_port=0, bind="127.0.0.1", port=0), environ=environ
+    )
+    async with serving(service, owned_addresses):
+        channels = Channels(service)
+        try:
+            body = {"name": "alice", "avatar_id": "alice"}
+            assert (await channels.call("local", "POST", "/api/configs/bundles", body=body))[
+                0
+            ] == 201
+            voice = "/api/configs/profiles/alice/plugins/foundation/voice/main"
+            _, read = await channels.call("local", "GET", voice)
+            text = read["text"].replace("speaker: ash", "speaker: coral")
+            saved = {"text": text, "base_revision": read["revision"]}
+            asked = {"Idempotency-Key": TEXT_KEY}
+            status, started = await channels.call("local", "PUT", voice, body=saved, headers=asked)
+            assert status == 202
+            done = await channels.settle(started["operation"])
+            assert (done["kind"], done["state"]) == ("config.write", "succeeded")
+            assert done["target"]["revision"] == done["result"]["revision"]
+            status, again = await channels.call("local", "PUT", voice, body=saved, headers=asked)
+            assert (status, again["operation"]["id"]) == (202, done["id"])
+            status, stale = await channels.call("local", "PUT", voice, body=saved)
+            assert (status, stale["error"]["code"]) == (409, "revision_conflict")
+
+            _, form = await channels.call("local", "GET", "/api/setup/bundles/alice")
+            revisions = {file["name"]: file["revision"] for file in form["files"]}
+            change = {"path": ["voice", "stt", "init_config", "language"], "value": "zh"}
+            review_body = {"revisions": revisions, "changes": [change]}
+            path = "/api/setup/bundles/alice"
+            status, review = await channels.call(
+                "local", "POST", f"{path}/review", body=review_body
+            )
+            assert (status, review["reaches"]) == (200, ["alice"])
+            save_body = {**review_body, "reaches": review["reaches"]}
+            asked = {"Idempotency-Key": FORM_KEY}
+            status, started = await channels.call(
+                "local", "POST", f"{path}/save", body=save_body, headers=asked
+            )
+            assert status == 202
+            _, looked = await channels.call("local", "GET", f"/api/operations/requests/{FORM_KEY}")
+            assert looked["operation"]["id"] == started["operation"]["id"]
+            done = await channels.settle(started["operation"])
+            assert (done["kind"], done["state"]) == ("setup.save", "succeeded")
+            _, read = await channels.call("local", "GET", voice)
+            assert "language: zh" in read["text"] and "speaker: coral" in read["text"]
+        finally:
+            await channels.close()
 
 
 async def test_the_api_answers_while_a_start_loads(paths, owned_addresses, socket_root):

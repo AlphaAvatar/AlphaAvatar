@@ -22,7 +22,9 @@ from pydantic import Field
 from ...components.operations.enums import OperationState
 from .base import Answer, Query
 
-OperationKind = Literal["avatar.start", "avatar.stop", "config.check", "doctor"]
+OperationKind = Literal[
+    "avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "doctor"
+]
 
 
 class Progress(Answer):

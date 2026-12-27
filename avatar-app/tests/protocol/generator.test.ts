@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
 
-import { challengeRequestSchema, helloSchema, hostDocumentSchema } from "../../src/protocol";
+import { challengeRequestSchema, formChangeSchema, helloSchema, hostDocumentSchema } from "../../src/protocol";
 
 const APP = join(__dirname, "..", "..");
 const CONTRACT = join(APP, "..", "avatar-host", "alphaavatar", "host", "service", "management", "api", "contract.json");
@@ -110,5 +110,7 @@ describe("the generated validation", () => {
     expect(challengeRequestSchema.safeParse({ nonce: "n".repeat(21) }).success).toBe(false);
     expect(challengeRequestSchema.safeParse({ nonce: "n".repeat(129) }).success).toBe(false);
     expect(challengeRequestSchema.safeParse({ nonce: "n".repeat(22), origin: "o".repeat(513) }).success).toBe(false);
+    expect(formChangeSchema.safeParse({ path: ["voice"], remove: true }).success).toBe(true);
+    expect(formChangeSchema.safeParse({ path: [], remove: true }).success).toBe(false); // At least one item
   });
 });

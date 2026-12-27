@@ -3634,3 +3634,109 @@ P2-2：候选版本扫描越过路径边界。
 证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-scope-ancestry/`（README 逐项说明）。
 
 下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B、C，不做桌面或真机核验。用户推送后，按那个提交的 SHA 核对 CI，与 247e158f 的结果分开记录。
+
+**ee876c22 的 CI 与 profile 候选单元收尾（2026-12-27）。** 用户推送上文为 ee876c22；独立代码复审通过 P2、P3。按用户的安排，等它自己的 CI 通过后收尾，然后直接开始单元 B（§19.10）。
+
+ee876c22 的 CI（完整 SHA ee876c22594c599f8fe920bece9d14e657350873；证据 `/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-unit-b/ci/`）：
+- Quality（52117191927）：第 1 次通过。scope 写明 `Changed: 8 paths / Tests: every / App: yes`（`scripts/quality/` 和 Quality 工作流本身有改动）；lint、build、App（1486 项）通过；离线测试 2008 项通过，用时 27 分 52 秒。同一步在测试前后各记录一次 `git status --porcelain --ignored` 并比较，没有差异。
+- Docs site（52117192418）：第 1 次通过（CONTRIBUTING 有改动）。
+- 没有触发：Linux package、iOS App、macOS bundle、macOS native。ee876c22 改动的 8 个文件（测试、Quality 工作流、`scripts/quality/`、CONTRIBUTING、本日志）都不在它们的路径过滤中。这几项记为未触发，不算通过；它们最近一次运行是 247e158f（§19.9 “247e158f 复审”）。
+
+收尾的范围与验证边界：
+- 显式文件的身份（6e91f512 复审，247e158f）：按路径指定的配置文件按这个路径记录和绑定，不论它在不在 bundles 目录中。验证包括离线回归、变异，以及真实安装包在沙箱中的关键链路（运行时用替身，加载和状态检查是包自己的代码）。
+- profile 候选契约（fd1bd2fc 起，至 247e158f）：按部分目录选择 profile，`config init` 写 `main`；Host 读取版本号时不打开经链接指向目录之外的文件。验证同上。
+- 本轮的 CI 与测试修复（247e158f、ee876c22）：Quality 的时间上限、精简测试、按包选择测试及其比较规则、App 中文页面的检查。按包选择只在真实 Git 仓库的回归中，以 GitHub 的方式运行工作流自己的命令验证过；GitHub 实际求值作业条件、选择部分包的推送，要等之后的提交在 CI 上运行才看得到。
+- 仍未解决、继续登记：
+  - macOS 真实 Host 测试的偶发卡住（a0e00fe5 第 1 次、247e158f 第 2 次），原因未找到，诊断随单元 B 作为 CI 维护处理；
+  - 先检查位置再读取之间链接被改指向的竞态；
+  - 拒绝外链时错误信息照旧写出链接目标；
+  - 配置列表不说明为何不列出外链文件（需要协议字段，单元 C）；
+  - 加载不强制目录布局；
+  - App 页面集成测试那一项过时的期望（§19.1）；
+  - 中文检查查不到组合文字中的单个英文词。
+
+Roadmap CFG-01（中英）已改写：profile 候选单元已完成，写明各提交的 CI 结果和未解决的 macOS 卡住；保存属于单元 B，正在进行。
+
+### 19.10 单元 B：Host 的保存、冲突与恢复（2026-12-27）
+
+**来由。** ee876c22 的 CI 通过、profile 候选单元收尾之后（见上文），按用户的安排直接开始单元 B：Host/API 与契约先完成，App 的页面留给单元 C。依据：§19 单元 B 的定义；设计文件中的 C24、C25、Setup 设计说明（第 04–08、15、20 节）和“Saved configurations”“Repair after an update”两份设计复审（只读，没有修改设计文件）；以及 profile 目录契约。macOS 真实 Host 测试的偶发卡住作为这一期间的 CI 维护事项，单独记录（见本节末）。
+
+**核对现有能力（只读）。**
+- 已有、直接复用：
+  - 操作的记录（`components/operations`）：请求 ID（`Idempotency-Key`）与读取位置（`AlphaAvatar-Journal`），操作在答复和开始工作之前已记录，按请求 ID 读回，Host 重启后仍在；Host 在操作进行中停止时为 `interrupted`。
+  - 表单（单元 A）：按配置中的路径给出每个键（`written`）、每个部分所在的文件（`sections`）、每个文件的版本号和共用情况（`files`）、profile 候选。
+  - 公共解析边界 `parse_document`；出错设置的定位 `describe_error`；共用情况 `references`/`sharing`；凭据的判断规则（`view.py`）。
+- 缺少：按字段写回并保留其余内容的写入；从表单到所属文件的映射；保存的检查、影响范围与冲突信息；保存的操作记录（原文 PUT 没有请求 ID，C25 已注明）；管理 API 自己读取 YAML 时的类型错误分类（已登记）。
+
+**实现。**
+- 按字段写入（`host/configs/files/editing.py`，`edit_text`）：每项修改写在它的键所在之处，其余字符都不动。
+  - 单行的值就地替换，保留这一行的注释；多行的值，或改后变成多行的，从键所在行起重写这一项（键的写法和这一行的注释保留）；新增的键放在所在映射的最后一项之后，与其他键对齐，路径上缺少的映射一并新增；删除的键连同它的各行一起删除，映射删空时写成 `{}`。
+  - 按文件自己的写法：行尾（CRLF）、缩进步长、列表是否缩进；字符串会被读成其他类型时加引号（如 `'yes'`、`'8080'`）；多行文字写成 `|` 块。
+  - 不能安全写入时拒绝（`UneditableError`，附行号，从不包含原文）：路径上的映射以内联方式书写、修改会涉及锚点或别名、键写了两次、键与冒号不在同一行时需要重写这一项；最后一道检查：写出的原文读回后，必须恰好是原文件加上这些修改（类型也须一致），否则拒绝。合并其他映射（`<<`）的映射可以新增自己的键；删除只由合并得到的键会被读回检查拒绝。
+- 加载与定位读取将写入的内容：`read_config`、`compose_profiles`、`load_application`、`locate`、`describe_error` 新增同一个可选参数 `texts`（按文件经链接后的实际路径给出字节），使检查按保存后的内容加载，出错设置定位到将写入的原文中。只有保存的检查传入它；start 不传。
+- 保存（`components/setup/saving.py` 与 `SetupService.review`/`save`；路由把请求转成组件自己的数据类型 `FormSave`，组件不导入 API 层）：
+  - 按 bundle 的实际组成，把每项修改归到容纳该部分的文件（bundle，或 `profiles` 放在那里的 profile；profile 内的路径从部分之下开始）。
+  - profile 选择：只能是该部分目录中、已存在的 profile，写成 `profiles.<section>`；同一次保存中不能再修改这个部分的设置；为 bundle 自己写着的部分选择 profile 时，须同时删除这个部分。
+  - 版本号：bundle 的版本号总要给出，每个要写入的文件也要给出；不一致时 `revision_conflict`（409），`details` 列出被修改的文件和每个文件现在的状态，供重新读取表单、在修改重叠之处重新作出修改；Host 不做隐式合并。
+  - 链接：经链接指定的文件写进它指向的文件，并按那个文件的名称给出，共用关系保持；有其他硬链接的文件拒绝写入（写入会使它与硬链接分开）。
+  - 影响范围：读取任一将写入文件的每个 bundle（`reaches`），以及无法读取的 bundle（`unread_bundles`）；保存时影响到调用方没有显示过的 bundle 则拒绝（`impact_changed`，409）。
+  - 检查：在子进程中按新一次 start 的方式加载（与表单相同，没有已安装包提供的选择保留并列出），无法加载时 `config_refused`（422），出错设置定位到将写入的原文。
+  - 凭据：表单遮蔽显示的值原样发回时拒绝（`invalid_change`）；凭据的值（敏感键下的值，或 Host 已知的凭据值）拒绝（`credential_value`，422），凭据仍经 `PATCH /api/credentials` 单独提交，从不与文件的保存合在一起。
+  - 写入：`setup.save` 操作。接受之前先检查是否是重复的请求（`Operations.repeated`：重复的请求直接答复原来的操作，不再按已改变的文件重新检查）；操作的 target 在写入之前记录每个文件写入前后的版本号，从不包含原文；写入时持有配置目录的锁，再核对一次版本号，逐个替换并刷到磁盘，bundle 最后写入；无法写入时 `config_unwritable`，附此前已写入的文件。Host 在保存中途停止时为 `interrupted`，按 target 中的版本号逐个文件判断：现在等于将写入的版本号的，已写入；仍是原版本号的，没有写入；其他的，此后被修改过。
+  - 保存不会重启 Avatar：正在运行的 Avatar 由 `restart_required`/`changed_files` 说明它读取的内容已变化。
+- 原文 PUT：`configs.write` 改为操作 `config.write`，可带请求 ID：先检查原文和版本号，target 记录写入前后的版本号，再在锁内核对并写入（刷到磁盘）。不能按“PUT 可以安全重试”处理：没有请求 ID 时，丢失的答复无法读回，与以前相同。
+- 已登记的 YAML 解析分类（§18.31）：管理 API 写入原文时的检查（`_check_text`）、Host 设置（`layout.host_settings`）、`configs/settings.py` 写入设置时的读回，都改用公共解析边界：其 YAML 类型容纳不了的值（如第 13 个月）附行号拒绝，不再是未处理的 `ValueError`（API 返回 500）。`settings.py` 中那两处读回的是它自己写入的名称，实际不会出错，改用同一边界只为一致，没有为它们单独加测试。
+- 契约：`SEMANTIC_REVISION` 13；新端点 `setup.review`、`setup.save`；`configs.write` 改为操作（202）；新增拒绝码 `invalid_change`、`config_uneditable`、`credential_value`（422）、`impact_changed`（409），操作错误码 `revision_conflict`、`exists`、`config_unwritable`；操作类型新增 `config.write`、`setup.save`。协议 120d6987510577ac。
+- App（只迁移契约的使用者，页面留给单元 C）：重新生成 `generated.ts`；生成器支持 `minItems`（附测试）；`OperationAsk` 支持带路径参数的 `configs.write`、`setup.save`，去掉没有调用者的 `writeConfig`；`avatar-control` 的映射补上两种操作；单元测试与集成测试改用 `startOperation`；契约答复从真实 Host 重新录制。
+- 文档：Host 指南（中英）的端点表、“已保存不等于正在运行”和新增的“保存表单”；Roadmap CFG-01、CFG-05（中英）。
+
+**测试。**
+- 按字段写入（`tests/configs/files/test_editing.py`，27 项）：每种修改写出的确切原文（就地替换保留注释、`{}` 展开、无值的键、多行变一行和一行变多行、列表按文件写法、新增键的位置、缺少的映射一并新增、删除、映射删空、需要加引号、删除不存在的键）；按文件写法（CRLF、缩进 4、带引号的键、只有注释、末尾无换行、合并映射新增自己的键而合并来的保持不变）；拒绝及行号（内联映射、别名、锚点、只由合并得到的键被删除、键写两次、路径经过标量、键与冒号不在同一行、不是映射、读回不一致）。
+- 保存（`tests/management/setup/test_saves.py`，15 项）：
+  - 手改文件（注释、列表之外的模型）的往返：表单读到手改的值；只改一项，文件只有这一行变化；target 记录前后版本号；再次读取表单得到新值，手改的值保留。
+  - 版本号冲突：表单读取之后外部修改，拒绝并给出现在的版本号，外部修改保留；重新读取后保存成功；检查之后、写入之前被修改，写入失败，什么都不写。
+  - 共用 profile：影响两个 bundle，只显示一个时拒绝，什么都不写；两个都显示时写入。
+  - 链接：经链接写进指向的文件，链接仍是链接。
+  - profile 选择：只写引用这一行；其他部分目录的、不存在的被拒绝；bundle 自己写着的部分单独选择被拒绝，同时删除时 bundle 恢复为引用形式。
+  - 拒绝且什么都不写：敏感键下的凭据值、已存凭据的值、遮蔽值、`profiles` 作为设置、整个由 profile 提供的部分；有其他硬链接的文件；内联映射（给出文件和行号）。
+  - 无法加载：出错设置定位到将写入的原文（前面新增三行 prompt，行号相应下移）。
+  - 应答丢失：带请求 ID 的保存可按 ID 读回；同一请求再次发送答复同一操作，不再写入。
+  - 重启恢复：保存写完第一个文件后 Host 停止（测试中让第二次写入停住，再用同一记录目录新建 Operations）：操作为 `interrupted`，按 target 判断第一个文件已写入、bundle 没有写入。
+- 原文写入与 API（`test_host_service.py`）：带请求 ID 的原文保存答复操作，target 与结果的版本号一致；同一请求再次发送答复同一操作，即使文件已变化；基于旧版本号的不带 ID 的保存被同步拒绝（409）；表单经 API 检查、保存，按请求 ID 读回。
+- YAML 分类：原文中第 13 个月附行列拒绝（`test_home.py`）；Host 设置中的第 13 个月附行号拒绝（`test_layout.py`）。
+- 迁移：表单测试的构造参数；HTTP 原文保存测试改为等待操作结束；App 单元测试、集成测试改用 `startOperation`；生成器测试加 `minItems` 的一条。
+
+**验证。**
+- 修复前（ee876c22 的源码，在 worktree 中，证据 `prefix/`）：原文中第 13 个月、Host 设置中的第 13 个月都抛出未处理的 `ValueError`（API 返回 500）；契约中 `configs.write` 没有请求 ID，没有 `setup.review`/`setup.save`。
+- 变异：28 项（按字段写入 11 项、保存 14 项、原文写入 2 项、Host 设置 1 项），全部被拦下，源文件按哈希核对已复原（`mutations/`）。编写测试时又发现并修复一个真实缺陷：同时写 profile 和 bundle 时，bundle 的字节被循环中 profile 的字节覆盖，导致误报冲突。
+- 字节码：新写的 HTTP 测试第一次用了共用的 `channels` fixture，那里 Host 的环境为空，Setup 的子进程因此没有 `PYTHONDONTWRITEBYTECODE`，把字节码写进了源码树（147 个目录、573 个 `.pyc`，22:39 运行这项测试时，以及 23:14 全量测试中）。第一次全量运行前后的 `git status --porcelain --ignored` 相同，但这个列表只列出忽略的目录，看不到已存在的忽略目录中新写的文件，所以没有发现。已改为这项测试用自己的 Host，与已有的 Setup 测试一样设置环境；删除了这些文件（都只含 `.pyc`，都是本会话写的），并改为按 `.pyc` 的数量核对。
+- 本地：整个工作区的离线测试第一次 2056 项通过（15 分 06 秒）；修正上面的测试之后重新运行，2056 项通过（16 分 17 秒），前后源码树中的 `.pyc` 都是 0 个，`git status --porcelain --ignored` 相同；App 的 lint、类型检查、`pnpm protocol --check`、测试 1486 项通过；集成测试 88 项中 87 项通过，失败的是 §19.1 已报告的过时期望；静态检查（ruff、format 1021 个文件、`git diff --check`、`uv lock --check`、check_workspace、`version.py check`、协议导出、check_docs 108 个文档 0 个问题）都通过；文档站从克隆构建：站点测试 76 项通过，858 个地址，中英 Host 指南和 Roadmap 都有新内容，alphaavatar-docs 的受跟踪文件没有改动，克隆已删除。
+- 真实安装包（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据；证据 `real/`）：
+  - 构建：`0.6.9-ee876c22594c-dirty.20261227151951`，由本轮的工作区构建（`--max-glibc 2.32`），构建前后 checkout 相同。
+  - 安装、`config init reference`、`setup`；`config init` 在安装实现之前运行，所以各实现的 `init_config` 都写成 `{}`。在 stt 的 `init_config` 中手工写入一条注释和列表之外的模型。第一次探测按开发环境的 profile 编写，在手改这一步就停下了（`probe-first-try.out`）；改为按安装包实际写出的 profile 之后重新运行。
+  - 经真实 Host 的 socket：表单读到手改的模型；检查只写入 voice profile，只影响 `reference`；带请求 ID 保存，按 ID 读回，结束为 `succeeded`，target 与结果的版本号一致；同一请求再次发送答复同一操作；表单再读，`language: zh`，手改的模型保留；文件中这次保存只新增了 `language: zh` 一行。外部修改之后，基于旧版本号的保存被拒绝（`revision_conflict`）。原文以 `config.write` 操作保存，同一请求再次发送答复同一操作；含第 13 个月的原文被拒绝（`invalid_config_text`，第 2 行第 8 列）。Host 重启后，按请求 ID 仍读回这次保存，`succeeded`。
+  - 答复和命令输出中没有 CI 的占位凭据值。沙箱和安装包用完已删除。
+  - 没有在真实安装包中验证 Host 在保存中途被杀死：时机无法在不改代码的情况下控制；这一点由离线测试中让第二次写入停住、再用同一记录目录重建操作来验证。
+
+**macOS 真实 Host 测试的偶发卡住（CI 维护，单独记录）。** 247e158f 第 2 次和 a0e00fe5 第 1 次都卡在真实 Host 测试中 Host 停止、再启动前后，原因未找到。这次只增加诊断，没有修复，也没有提高时间上限：
+- `RealHostTests.swift`：在 `setUp` 中记下这个测试自己的临时主目录；每次启动后按 `host locate` 记下 Host 的 pid；把停止、经链接读取、再启动、读取，以及 tear down 中的停止和删除主目录，各记为单独的一步。
+- `packaging/macos/verify.sh realhost`：测试在 `REALHOST_LIMIT` 秒（420，构建加测试平时约一分钟，远在这一步 10 分钟的上限之内）后仍在运行时，先记录它在做什么再停止：测试进程树及其下的每个进程（各用 `sample` 取 3 秒调用栈，附打开的文件）、测试记下的 Host pid，以及测试记下的每个主目录中 `host locate` 的结果，即测试自己的 Host，不是安装目录的主目录；每条命令都有时限。
+- `macos-bundle.yml`：进度那一步多显示几行，诊断存在时显示进程树；上传的证据加上诊断目录，仍在清理之前上传。
+- 只在 Linux 上用替身（挂起的 `swift test`、记录调用的 `sample`、回答 `host locate` 的运行时 Python）验证了这段 bash 的逻辑：超过时限时写出诊断并停止全部进程，测试正常结束时与原来一样（证据 `macos/`）。Swift 改动没有在本地编译（这台机器没有工具链）；下一次推送会触发 macOS bundle 和 macOS native，由它们编译并运行。
+- 卡住的原因仍未定位；第三次通过不代表已修复。
+
+**剩余限制。**
+- 冲突时 Host 不做合并：只给出被修改的文件和现在的版本号，由 App 重新读取表单，保留不重叠的修改、在重叠之处请用户决定（单元 C）。
+- 按字段写入拒绝路径上的内联映射；在内联映射中就地替换单个值是安全的，但没有支持，作为可以放宽的限制保留。
+- 替换整个列表或多行的值时，原值内部的注释随原值一起替换。
+- 保存写入后，文件的权限变为 0600（与原文保存相同，来自原子写入的临时文件）。
+- `config_unwritable` 只在写入时的 `OSError` 出现；没有测试模拟磁盘写满。
+- 没有在真实安装包中验证中途被杀死的保存（见上）。
+- App 的页面、草稿的安全存储、跨重启恢复请求身份属于单元 C；Host 只保存请求的哈希，target 中没有原文。
+- 先检查位置再读取之间链接被改指向的竞态，与加载本身相同；拒绝外链时错误信息照旧写出链接目标；配置列表不说明为何不列出外链文件（单元 C）。
+- App 页面集成测试那一项过时的期望（§19.1）仍未处理。
+- macOS 真实 Host 测试的偶发卡住（见上）。
+
+证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-unit-b/`（README 逐项说明）。
+
+下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 C，不做桌面或真机核验。用户推送后，按那个提交的 SHA 核对 CI：本轮改动会触发 macOS bundle 和 macOS native（Swift 测试的改动由它们编译），以及 Linux package、iOS App（App 的协议文件）。

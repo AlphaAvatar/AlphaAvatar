@@ -36,7 +36,8 @@ from ..files.reading import ConfigReferenceError
 from ..schemas import Problem
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
+    from pathlib import Path
 
     from ..schemas import ConfigSource
 
@@ -285,13 +286,17 @@ def failures(error: BaseException) -> list[tuple[str, str]]:
 
 
 def describe_error(
-    error: BaseException, source: ConfigSource | None = None, overrides: Sequence[str] = ()
+    error: BaseException,
+    source: ConfigSource | None = None,
+    overrides: Sequence[str] = (),
+    texts: Mapping[Path, bytes] | None = None,
 ) -> dict[str, Any]:
     """Structured failure metadata: the type, the settings at fault, the bounded diagnostic and
     the next step; each problem with its parts, for a tool to show as it likes. Whether the
     configuration as written is at fault, and then, for one read from ``source`` (with
-    ``overrides``), the file each setting at fault was read from (``origins``); a file loading
-    could not read as configuration is the one origin, at the line its parser stopped at."""
+    ``overrides``, and ``texts`` as loading read them), the file each setting at fault was read
+    from (``origins``); a file loading could not read as configuration is the one origin, at the
+    line its parser stopped at."""
     from alphaavatar.core.log import error_fields
     from alphaavatar.core.log.records import Redactor
 
@@ -309,7 +314,9 @@ def describe_error(
     if isinstance(error, ConfigFileError):  # The file itself, not a setting in it.
         found: tuple[Any, ...] = (locate_file(error, source),)
     else:
-        found = locate(source, failures(error), overrides) if configuration and source else ()
+        found = (
+            locate(source, failures(error), overrides, texts) if configuration and source else ()
+        )
     return {
         "type": type(error).__name__,
         "fields": fields,
