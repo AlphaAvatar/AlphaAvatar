@@ -641,7 +641,7 @@ hash of all of it.
 | `GET /api/host/status` | manage | The Host, its protocol revision and build, its Avatar and the operations running |
 | `GET /api/avatar` | manage | The Avatar's state, its run (what it loaded, the revision of each file read, its failure), the runtime's status while it runs, and `restart_required` when a file it read has been saved since |
 | `POST /api/avatar/start`, `/api/avatar/stop` | manage | Start (`target`, `overrides`) or stop the Avatar, as an operation; a start's operation names its `run`, and a stop given `run` stops that run only. A start given `reviewed` (each file's revision as its caller reviewed it, by the name it is chosen by, such as `{"bundles/home": "sha256:…"}`; a bundle reached through a link inside the home keeps its own name) checks the bytes it loads against them: one saved since, even after the start was accepted, fails it (`configuration_changed`) before anything runs |
-| `GET /api/configs` | manage | Bundles and profiles with their revisions, and the default bundle |
+| `GET /api/configs` | manage | Bundles and profiles with their revisions (one a link leads outside its directory is not one), and the default bundle |
 | `GET`, `PUT /api/configs/{bundles\|profiles}/{name}` | manage | A file as written, or saved over the `base_revision` it was read at; a profile's `{name}` is its whole path, such as `my-avatar/plugins/foundation/voice` |
 | `POST /api/configs/bundles` | manage | Create a bundle and its profiles, as `config init` does |
 | `PUT /api/configs/default` | manage | Choose the default bundle |
@@ -706,7 +706,14 @@ hash of all of it.
 - **Revisions** are the SHA-256 of a file's bytes, line endings and all. An Avatar's run records
   the files its load read, as it read them; a check's and Doctor's result records them as they were
   before and after the command, `files` null and `files_changed` true when they changed
-  meanwhile, as the command may have read either.
+  meanwhile, as the command may have read either. A bundle or a profile named in the home is read,
+  for its revision too, only where it really is in its own directory, as loading reads one: one a
+  link leads outside it is never opened, and has no revision. The configurations listed leave it
+  out; a check's and Doctor's result say `outside` in its place, as they say `missing` for a file
+  gone or not readable, and hold nothing for a bundle so refused, past which loading reads
+  nothing; a running Avatar counts it as changed (`restart_required`). Neither is a revision a
+  start can be bound to (`reviewed`). A file given by its path is read where it is, a link out of
+  the home too.
 - **Saved is not running.** Saving a file checks only that it is a YAML mapping; whether it is
   valid is the check's answer, and a running Avatar keeps what it loaded until it starts again.
 - **Setup's form** reads a bundle as start reads it, in a process of its own with this Host's

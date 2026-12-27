@@ -15,7 +15,9 @@
 reads and writes them: the same files, names and commits as ``config init`` and setup.
 
 A configuration file is shown as it is written, with a ``revision`` (the SHA-256 of its bytes)
-that a save must name: a file someone changed meanwhile is never overwritten. Saving checks only
+that a save must name: a file someone changed meanwhile is never overwritten. A bundle or a
+profile is read, for its revision too, only where it really is in its directory, as loading
+reads one: one a link leads elsewhere is never opened, and has no revision. Saving checks only
 that the text is a YAML mapping; whether the configuration is valid is ``config check``'s
 answer, and whether it runs is the Avatar's. Credentials are never returned: a name, where its
 value would come from, and when the stored ones last changed. Every function here does file
@@ -57,6 +59,9 @@ if TYPE_CHECKING:
 KINDS = ("bundles", "profiles")
 MAX_TEXT = 256 * 1024  # A configuration file's bytes, far above any real one
 MASK = "[redacted]"
+# What a file not read has in place of a revision: gone or not readable, or a bundle or profile a
+# link leads outside its directory, never opened. Neither is one a start can be bound to.
+MISSING, OUTSIDE = "missing", "outside"
 # Held while the process environment is replaced and filled for an Avatar's start, and while it
 # is read whole: a thread iterating it as another changes it would fail.
 ENVIRONMENT = threading.Lock()
@@ -86,9 +91,21 @@ def _path(paths: ApplicationPaths, kind: str, name: str) -> Path:
     return path
 
 
+def _inside(paths: ApplicationPaths, path: Path, kind: str) -> bool:
+    """Whether a bundle's or profile's file really is in its kind's directory, as loading checks
+    before it reads one (``check_inside``): resolving it opens nothing."""
+    try:
+        check_inside(paths, path, _directory(paths, kind), path.name)
+    except ConfigReferenceError:
+        return False
+    return True
+
+
 def _names(paths: ApplicationPaths, kind: str) -> list[tuple[str, Path]]:
+    """The bundles or profiles of the home, by name: one a link leads outside its directory is
+    none, as loading refuses it (``_inside``)."""
     if kind == "profiles":
-        return profile_files(paths)
+        return [(name, path) for name, path in profile_files(paths) if _inside(paths, path, kind)]
 
     directory = _directory(paths, kind)
     if not directory.is_dir():
@@ -97,7 +114,7 @@ def _names(paths: ApplicationPaths, kind: str) -> list[tuple[str, Path]]:
     found = []
     for path in sorted(directory.glob("*.yaml")):
         name = path.relative_to(directory).with_suffix("").as_posix()
-        if NAME.fullmatch(name) and path.is_file():
+        if NAME.fullmatch(name) and path.is_file() and _inside(paths, path, kind):
             found.append((name, path))
     return found
 
@@ -200,13 +217,27 @@ def files_read(paths: ApplicationPaths, files: Mapping[Path, bytes]) -> dict[str
     return {_named(paths, path): revision(data) for path, data in files.items()}
 
 
+def _current(paths: ApplicationPaths, path: Path, kind: str | None) -> str:
+    """A file's revision now: a bundle's or profile's (``kind``) read only where it really is in
+    its kind's directory, ``outside`` for one a link leads elsewhere, never opened (``_inside``);
+    a file given by its path (None) read where it is; ``missing`` for one gone or not readable."""
+    if kind is not None and not _inside(paths, path, kind):
+        return OUTSIDE
+    try:
+        return revision(_read(path))
+    except OSError:
+        return MISSING
+
+
 def snapshot(
     paths: ApplicationPaths, target: str | None, overrides: Sequence[str] = ()
 ) -> dict[str, str]:
     """The revision of each file the configuration ``target`` and its overrides read, as start
     would choose them, now: the file or bundle, and the profiles it or a
     ``profiles.<section>=<name>`` override names, as loading composes them for either. Empty
-    when it names nothing readable."""
+    when it names nothing readable, a bundle a link leads outside the home's bundles too, never
+    opened; a profile is read as loading reads one, ``outside`` and ``missing`` in place of a
+    revision where it is not (``_current``). A file given by its path is read where it is."""
     import yaml
     from omegaconf.errors import OmegaConfBaseException
 
@@ -223,6 +254,8 @@ def snapshot(
                 return {}
 
             path, key = bundle_path(paths, name), f"bundles/{name}"
+            if not _inside(paths, path, "bundles"):
+                return {}  # Refused as start selects it, before it is read
         data = _read(path)
     except (ConfigReferenceError, OSError):
         return {}
@@ -240,37 +273,33 @@ def snapshot(
 
     for profile in references.values():
         if isinstance(profile, str) and PROFILE.fullmatch(profile):
-            try:
-                files[f"profiles/{profile}"] = revision(_read(profile_path(paths, profile)))
-            except OSError:
-                files[f"profiles/{profile}"] = "missing"
+            files[f"profiles/{profile}"] = _current(paths, profile_path(paths, profile), "profiles")
     return files
 
 
 def profile_revisions(paths: ApplicationPaths) -> dict[str, str | None]:
     """The revision of every profile of the home now, by its name in it (``profiles/<name>``),
     as ``profile_files`` lists them; None for one that cannot be read, and for one leading
-    outside the home's profiles, which is never read, as loading refuses it (``check_inside``)."""
+    outside the home's profiles, which is never read, as loading refuses it (``_current``)."""
     found: dict[str, str | None] = {}
     for name, path in profile_files(paths):
-        try:
-            check_inside(paths, path, paths.configs.profiles_dir, f"Profile {name!r}")
-            found[f"profiles/{name}"] = revision(_read(path))
-        except (ConfigReferenceError, OSError):
-            found[f"profiles/{name}"] = None
+        now = _current(paths, path, "profiles")
+        found[f"profiles/{name}"] = None if now in (MISSING, OUTSIDE) else now
     return found
 
 
 def current_files(paths: ApplicationPaths, files: Mapping[str, str]) -> dict[str, str]:
-    """The revisions those files have now; ``missing`` for one gone."""
+    """The revisions those files have now, each read by the rule its name gives (``_current``):
+    a bundle or profile by its name in the home only inside its directory, ``outside`` where a
+    link leads elsewhere now, never opened; a file by its path where it is; ``missing`` for one
+    gone. Neither is a revision: either is a change."""
     now = {}
     for name in files:
         kind, _, rest = name.partition("/")
-        path = Path(name) if kind not in KINDS else _directory(paths, kind) / f"{rest}.yaml"
-        try:
-            now[name] = revision(_read(path))
-        except OSError:
-            now[name] = "missing"
+        if kind in KINDS:
+            now[name] = _current(paths, _directory(paths, kind) / f"{rest}.yaml", kind)
+        else:
+            now[name] = _current(paths, Path(name), None)
     return now
 
 
@@ -278,7 +307,8 @@ def current_files(paths: ApplicationPaths, files: Mapping[str, str]) -> dict[str
 
 
 def list_configs(paths: ApplicationPaths) -> dict[str, Any]:
-    """The bundles and profiles of the home, with their revisions, and the default bundle."""
+    """The bundles and profiles of the home, with their revisions, and the default bundle; one
+    a link leads outside its directory is not one of them, and is never opened (``_names``)."""
     try:
         default, problem = read_settings(paths).get("default_bundle"), None
     except ConfigReferenceError as error:

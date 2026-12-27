@@ -3392,3 +3392,85 @@ P2-2：候选版本扫描越过路径边界。
 证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-profile-candidates-review/`（README 逐项说明）。
 
 下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B、C，不做桌面或真机核验。用户推送后，按那个提交的 SHA 核对 CI，与 fd1bd2fc 的结果分开记录。
+
+**96aee88c 复审：共享版本读取的路径边界（2026-12-27）。** 用户推送上文为 96aee88c。复审确认上一轮的两项定点修复（候选检查之间的环境、候选版本扫描的路径边界）通过，保留；单元 A 的完成状态保持；profile 候选单元等这组问题修复、复审，并且对应提交的 CI 通过后再收尾。本轮只补齐共享版本读取的路径边界，暂不开始单元 B、C。
+
+96aee88c 的 CI（按它自己的 SHA，与 fd1bd2fc 分开记录；证据 `/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-shared-revision-boundary/ci/`）：五项都在第 1 次通过。
+- Docs site（52077345050）、Linux package（52077344593）。
+- macOS bundle（52077344594）：macos-15-arm64（07:49:46–07:53:09）。
+- Quality（52077344675）：app（App 的测试 1514 项）、lint、build 通过；install 的离线测试 2013 项通过（27 分 23 秒），checkout 比较通过。
+- iOS App（52077344632）：macos-26-arm64（Xcode 26.6，07:49:48–08:37:49），为模拟器构建，启动真实 Host，App 运行中和冷启动时打开邀请链接。
+
+问题（复审确认，这些都在实际调用路径上，不只是未使用的旧代码）：
+- Setup 读取表单之前就调用 `snapshot()`：当前 bundle 引用的 profile 链接到所属目录之外时，外部目标已经被打开并算出摘要；读取期间有文件变化时，`config_changed` 的结果会带出这个摘要。
+- 配置检查即使拒绝配置，结果的 `files` 也是这份快照，不需要竞态就会带出外部摘要。
+- `current_files()` 同样直接读取，运行中 Avatar 的状态检查会调用它。
+- 我在核对调用方时另外发现，`list_configs()`（`GET /api/configs`）也会顺着链接打开外部目标、返回它的摘要；App 启动 Avatar 时，把列表中 bundle 的 revision 作为 `reviewed` 发给 Host。它不在复审点名的范围内，经用户同意一并修复。
+- 上一轮记录说 `snapshot()` 也供 start 的版本绑定使用，这不准确：start 用的是加载自身记录的版本（`files_read()`），`snapshot()` 供配置检查、Doctor 和 Setup 表单使用，运行中 Avatar 的检查用的是 `current_files()`。
+
+修复（`service/management/components/configuration/files.py`；复用加载的路径规则 `check_inside`，在读取之前判断，不是在答复末尾过滤）：
+- `_inside()`：命名的 bundle、profile 的真实位置是否在所属目录内，规则与加载相同；只解析路径，不打开文件。
+- `_current()`：一个文件现在的版本号。命名的 bundle、profile 先判断位置，在目录之外的不打开，记为 `outside`；按路径指定的文件在它所在的位置读取；已不存在或无法读取的记为 `missing`。
+- `snapshot()`：命名的 bundle 在目录之外时返回空，与无法读取时相同，因为加载在这里就被拒绝，不会再读取任何文件；它引用的 profile 用 `_current()`。按路径指定的文件照旧读取。
+- `current_files()`：按名称（`bundles/…`、`profiles/…`）记录的文件用所属目录的规则，按路径记录的照旧读取。
+- `list_configs()`：经链接指向目录之外的 bundle、profile 不列出，也不打开。没有用占位值代替 revision，因为 App 会把它当成审阅过的版本发给 Host；要在列表中说明原因，需要新增字段、改变协议，留给单元 C 决定。
+- `profile_revisions()`：改用 `_current()`，结果不变（目录之外和无法读取的都为 null）。
+- 被拒绝的路径怎样表示：`outside` 和 `missing` 都不是 `sha256:` 开头的版本号。启动请求的 `reviewed` 只接受 `sha256:` 版本号，所以调用方不会把它们当成已读取、已核对的文件；运行中的 Avatar 把它们算作有变化（`restart_required`）。答复结构没有变化，协议仍是 5f464d05f5575b20。
+- 主目录内的合法链接、普通文件修改、按路径指定配置文件的能力、启动时绑定已审阅版本，以及读取期间修改的检测，都不变。
+
+测试：
+- 新的辅助模块 `tests/support/opened_files.py`：用审计钩子（`open` 事件，`open()` 和 `os.open()` 都会触发，所有线程都记录）记录实际打开的文件。上一轮 `test_forms.py` 中自带的钩子改用它。
+- `test_home.py`：
+  - 命名的 bundle 或它引用的 profile 链接到目录之外（两种情况）：`snapshot()`、列表、`current_files()` 都没有打开外部目标（经链接和直接都没有），其他 profile 照常打开；`snapshot()` 中 bundle 为空、profile 为 `outside`，列表不列出它，`current_files()` 为 `outside`；三者结果中都没有外部内容的摘要，包括 start 之前读到的那个。
+  - 主目录内的链接、按路径指定的文件（包括指向主目录之外的链接）和普通修改都照常：`snapshot()` 读取并给出版本号，列表列出内部链接，修改后版本号随之更新。
+- `test_forms.py`：bundle 自己的 host profile 链接到目录之外。表单被拒绝（`config_refused`），管理服务读取前后的核对都没有打开外部目标。读取期间另有文件保存时（`config_changed`），`details` 中这个 profile 为 `outside`，没有摘要。
+- `test_host_service.py`：真实的 `config check` 子进程拒绝这个 bundle（退出码 2）。结果的 `files` 中它为 `outside`，管理服务没有打开外部目标，结果中没有摘要。
+- `test_avatar_service.py`：运行中的 Avatar 加载过的 voice profile，随后改为链接到内容相同的副本。副本在目录内时照常读取，没有变化；在目录之外时不打开，`restart_required` 为 true，`changed_files` 列出它。
+
+修复前（生产文件按 96aee88c）：新增的 8 项和改写的 1 项中，6 项失败，其中运行中 Avatar 目录之外的用例还在拆卸时报错（断言失败后没有停止 Avatar，报告任务泄漏）；3 项通过，都是修复前也应通过的：内部链接与按路径指定的文件、上一轮的外链候选、运行中 Avatar 的目录内情况。失败的原因都是外部目标被打开、答复带出了外部摘要，或者运行中的 Avatar 把外链当作没有变化。
+
+变异：31 项全部被拦下。本轮 12 项：
+- 读取时不检查边界：快照中的 bundle、快照中的 profile、`current_files()`、列表中的 profile、列表中的 bundle；
+- 先读取再判断（只过滤结果）；
+- 把 `outside` 记为 `missing`；把被拒绝的 bundle 写进快照；扫描把 `outside` 当作版本号；
+- 按路径指定的文件也套用 bundle 的边界（`current_files()`、`snapshot()` 各一项）；
+- 拒绝所有链接，包括主目录内的。
+
+前几轮的 19 项在新代码上重跑，也都被拦下；其中“版本扫描不检查边界”一项按新代码改写。第一次汇总时，脚本把参数中带空格的用例 ID 截断，误报 5 项未拦下；按完整 ID 重新核对各项日志，全部被拦下，脚本已改正（`summary.txt` 是第一次的汇总，`summary-exact.txt` 是改正后的）。
+
+其他验证（本地）：
+- 整个工作区的离线测试：2021 项通过（19 分 26 秒），即 96aee88c 的 2013 项加新增的 8 项。测试前后 `git status --porcelain --ignored` 完全相同，代码的 diff 也相同，与证据中的 `fixed/fix.diff`、`fixed/tests.diff` 一致。
+- 受影响的测试（`tests/management`、`tests/configs`）：740 项通过。
+- 静态检查：ruff check、ruff format（1014 个文件）、`git diff --check`、`uv lock --check`、check_workspace、`version.py check`、协议导出检查（5f464d05f5575b20，答复结构没有变化，不需要重新录制 App 的契约答复）、App 的 `pnpm protocol --check` 都通过；check_docs：108 个文档，0 个问题。
+- 文档站从克隆构建：站点测试 76 项通过，858 个地址；Host 指南和 Roadmap 的新内容在中英页面中都已生成；alphaavatar-docs 的受跟踪文件没有改动；克隆已删除。
+
+真实安装包验证（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据）：
+- 构建：`0.6.9-96aee88c2bfc-dirty.20261227091320`，由修复后的工作区构建。用的是 `--max-glibc 2.32`，与此前在本机的构建相同：本机按自身的 glibc 2.32 编译源码包；第一次按默认的 2.28 构建，在平台下限检查处停止。构建前后 checkout 只有本日志不同（构建期间我在追加这一段）；App 的 Web 导出用完已删除。
+- 场景：
+  - `mine/away` 链接到主目录之外的 profile 副本，`away` 链接到主目录之外的 bundle 副本；两个副本各加了一行，摘要与主目录内的文件都不同；
+  - `naming` 把 host 部分指向 `mine/away`；`mine/near` 链接到主目录内的 host profile；
+  - 按路径指定的 `given.yaml` 是指向主目录之外 `explicit.yaml` 的链接；
+  - Host 在 `strace -f -y`（只跟踪 open 类调用，记录每次实际打开的真实路径）下运行。
+- 结果：
+  - `GET /api/configs`：bundle 为 `naming`、`reference`，没有 `away`；profile 中有 `mine/near`（带版本号），没有 `mine/away`。
+  - Setup 表单：`reference` 200，候选 `mine/away` 为 `outside`、版本号为空，`mine/near` 在 host 部分为 `loads`；`naming` 422 `config_refused`；`away` 400 `invalid_name`。
+  - 配置检查（经 API）：`naming` 退出码 2，`files` 中 `profiles/mine/away` 为 `outside`；`away` 退出码 2，`files` 为空；`given.yaml` 退出码 0、有效，`files` 中它的版本号就是 `explicit.yaml` 的摘要，按路径指定的文件照常读取。
+  - 调用记录：Host 及其子进程共 10 个进程、118397 次打开调用。两个外部副本被打开 0 次，`mine/away.yaml`、`bundles/away.yaml` 两个链接名也是 0 次；`mine/near.yaml` 7 次、`naming.yaml` 9 次、`given.yaml` 2 次（经链接打开的是 `explicit.yaml`），都照常打开。
+  - 运行中的 Avatar：用这个包的 Python 和它自己的 start 加载启动 reference，成功（运行时用替身，沙箱中没有会话服务）。把 voice profile 改为链接到内容相同的副本：副本在目录内时 `restart_required` 为 false；在目录之外时为 true，`changed_files` 列出它。调用记录（2 个进程、12406 次）中外部副本被打开 0 次，目录内的副本经链接打开 1 次。第一次运行时沙箱中看不到证据目录里的探测脚本，这一步没有执行；拆成单独的脚本、先把探测脚本复制到沙箱的工作目录后重跑。
+- 答复中没有两个外部副本的摘要。voice 的外部副本与主目录内的 voice profile 内容相同，所以它的摘要就是那个 profile 的正常版本号，出现在表单和检查中（读取时 voice 还是原文件）。拒绝 `naming` 的表单和检查，错误详情中照旧写出链接指向的位置（加载原有的信息），没有摘要。
+- Host 读取前后、Avatar 核对前后（替身改的链接放回之后），配置文件的内容和链接都相同（18 个文件和链接）。经 API 存入的凭据值只出现在 Host 的私有凭据文件中；答复和命令输出中也没有 CI 的占位凭据值。
+- 读取期间文件发生变化的情况无法在真实包中控制时机，没有复现，由上面的测试覆盖。
+- 沙箱和安装包用完已删除。
+
+本轮发现、只报告未修复：
+- 按路径指定、位于 bundles 目录中的配置文件：检查和 Doctor 的结果按路径命名它，start 的记录按 `bundles/<name>` 命名它（原有）。用检查结果的 `files` 作为同一路径启动的 `reviewed` 时，名称对不上。
+- 按路径指定、经 bundles 目录中的链接指向主目录之外的文件：start 照常加载（按显式文件的规则），但运行中 Avatar 的检查按 bundle 的规则把它记为 `outside`，`restart_required` 为 true。这是本轮修复带来的保守结果，外部目标不会被打开。如果改为按路径命名它，加载期间被改为指向外部的命名 profile 之后也会按路径的规则读取，所以保留按名称决定规则。
+- 先检查位置再读取，两步之间链接被改为指向外部的竞态与加载本身相同，没有消除。
+- 配置检查和 Setup 表单拒绝外链 profile 时，错误信息照旧写出链接指向的位置（加载原有的信息，与 CLI 相同），没有摘要。
+- 列表不列出外链文件，但不说明原因；要说明原因需要协议字段，留给单元 C。
+
+剩余限制：上文各条照旧。
+
+证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-shared-revision-boundary/`（README 逐项说明）。
+
+下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B、C，不做桌面或真机核验。用户推送后，按那个提交的 SHA 核对 CI，与 96aee88c 的结果分开记录；profile 候选单元在这组修复复审通过、对应提交的 CI 通过后收尾。

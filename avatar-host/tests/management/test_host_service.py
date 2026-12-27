@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import sys
 import threading
@@ -27,6 +28,7 @@ from pathlib import Path
 import aiohttp
 import pytest
 from management_doubles import StandIn, configured
+from opened_files import opened, recorded
 
 # Imported first, as creating a bundle imports them: their import sets variables (Qt's, the
 # library path) the environment guard would otherwise see a test change.
@@ -964,6 +966,41 @@ async def test_a_check_says_its_files_changed_when_a_profile_changes_as_it_runs(
     )
     assert operation.result["files_changed"] is False
     assert set(operation.result["files"]) == {str(file), "profiles/demo/plugins/foundation/voice"}
+
+
+async def test_a_check_refusing_a_profile_linked_outside_answers_no_revision_of_it(paths, tmp_path):
+    """Review of 96aee88c: ``config check`` refuses a bundle whose profile a link leads outside
+    the home's profiles, as loading does, and its result's files say so (``outside``): the
+    Host's revisions, before the check and after, never open where the link leads, nor answer
+    what it holds."""
+    from alphaavatar.host.service.management.components.configuration import (
+        ConfigurationService,
+        files as home,
+    )
+    from alphaavatar.host.service.management.components.operations import Operations
+
+    home.create_bundle(paths, "demo", "demo")
+    voice = paths.configs.profiles_dir / "demo/plugins/foundation/voice.yaml"
+    outside = tmp_path / "outside.yaml"
+    outside.write_bytes(voice.read_bytes())
+    voice.unlink()
+    voice.symlink_to(outside)
+    environ = {  # The check's own process: this home, no .env file, no bytecode written.
+        "ALPHAAVATAR_HOME": str(paths.root),
+        "ENV_FILE": str(tmp_path / "none.env"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "ALPHAAVATAR_MODEL_OFFLINE": "1",
+    }
+    operations = Operations()
+    configuration = ConfigurationService(paths, operations, environ=environ)
+
+    with recorded() as names:
+        operation = await operations.settled(await configuration.check(OWNER, "demo", []))
+    result = operation.result
+    assert result["exit_code"] == 2 and result["check"]["valid"] is False
+    assert result["files"]["profiles/demo/plugins/foundation/voice"] == "outside"
+    assert not opened(outside, names)
+    assert home.revision(outside.read_bytes()) not in json.dumps(result)
 
 
 async def test_while_a_check_runs_the_api_answers_and_stopping_the_host_reaps_its_process(

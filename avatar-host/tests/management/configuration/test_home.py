@@ -22,6 +22,7 @@ from unittest import mock
 
 import pytest
 import yaml
+from opened_files import opened, recorded
 
 # Imported first, as loading the reference bundle imports them: their import sets variables
 # (Qt's, the library path) the environment guard would otherwise see a test change.
@@ -364,3 +365,77 @@ def test_a_configuration_file_s_snapshot_holds_the_profiles_it_names(paths, tmp_
 
     files = home.snapshot(paths, str(file), ["profiles.loop=" + other])
     assert set(files) == {str(file), f"profiles/{voice}", f"profiles/{other}"}
+
+
+VOICE = "demo/plugins/foundation/voice"
+
+
+def _away(paths: ApplicationPaths, tmp_path: Path, name: str) -> Path:
+    """The file ``name`` gives (``bundles/<name>``, ``profiles/<name>``), made a link to a copy
+    of it outside the home: the copy."""
+    kind, _, rest = name.partition("/")
+    directory = paths.configs.bundles_dir if kind == "bundles" else paths.configs.profiles_dir
+    path, outside = directory / f"{rest}.yaml", tmp_path / "outside.yaml"
+    outside.write_bytes(path.read_bytes())
+    path.unlink()
+    path.symlink_to(outside)
+    return outside
+
+
+@pytest.mark.parametrize("name", ["bundles/demo", f"profiles/{VOICE}"])
+def test_a_bundle_or_profile_linked_outside_the_home_is_never_opened_for_a_revision(
+    paths, tmp_path, name
+):
+    """Review of 96aee88c: refused before it is read, as loading refuses it, by the snapshot of
+    what a start would read, by the listing and by a running Avatar's check of its files alike,
+    neither through its link nor where it leads: the snapshot holds nothing of such a bundle and
+    ``outside`` for such a profile, the listing leaves it out, and the check says ``outside``,
+    never a revision of what it leads to, even one a start read before."""
+    home.create_bundle(paths, "demo", "demo")
+    outside = _away(paths, tmp_path, name)
+    loaded = home.revision(outside.read_bytes())  # As a start read it, before it was linked
+
+    with recorded() as names:
+        snapshot = home.snapshot(paths, "demo")
+        listed = home.list_configs(paths)
+        now = home.current_files(paths, {name: loaded})
+
+    assert not opened(outside, names)
+    assert opened(paths.configs.profiles_dir / "demo/host/host.yaml", names)  # Others are read
+    kind, _, rest = name.partition("/")
+    if kind == "bundles":
+        assert snapshot == {}
+    else:
+        assert snapshot[name] == "outside" and "bundles/demo" in snapshot
+    assert rest not in [found["name"] for found in listed[kind]] and now == {name: "outside"}
+    assert loaded not in json.dumps([snapshot, listed, now])
+
+
+def test_a_link_inside_the_home_a_saved_file_and_a_file_given_by_path_are_read_as_before(
+    paths, tmp_path
+):
+    """Only where a named file leads is checked: a profile linked to another of the home is read
+    through its link, a file given by its path is read where it is, a link out of the home too,
+    as start reads one, and each saved since has its new revision."""
+    home.create_bundle(paths, "demo", "demo")
+    voice = paths.configs.profiles_dir / f"{VOICE}.yaml"
+    (paths.configs.profiles_dir / "demo/near.yaml").symlink_to(voice)
+    file, given = tmp_path / "avatar.yaml", tmp_path / "given.yaml"
+    file.write_text("avatar:\n  id: demo\nprofiles:\n  voice: demo/near\n")
+    given.symlink_to(file)
+
+    def revisions() -> dict[str, str]:
+        return {
+            str(given): home.revision(file.read_bytes()),
+            "profiles/demo/near": home.revision(voice.read_bytes()),
+        }
+
+    with recorded() as names:
+        snapshot = home.snapshot(paths, str(given))
+    assert snapshot == revisions() and opened(file, names) and opened(voice, names)
+    assert "demo/near" in [found["name"] for found in home.list_configs(paths)["profiles"]]
+
+    file.write_text(file.read_text() + "# saved\n")
+    voice.write_text(voice.read_text() + "# saved\n")
+    now = home.current_files(paths, snapshot)
+    assert now == revisions() and all(now[name] != snapshot[name] for name in now)

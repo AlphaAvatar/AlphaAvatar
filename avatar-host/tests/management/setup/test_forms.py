@@ -20,6 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from opened_files import opened, recorded
 
 # Imported first, as reading a bundle imports them: their import sets variables (Qt's, the
 # library path) the environment guard would otherwise see a test change.
@@ -751,25 +752,8 @@ async def test_each_profile_is_checked_as_a_new_start_reads_it_whatever_was_read
     assert _started(paths, environ, f"profiles.host=mine/{host}") == "ValidationError"
 
 
-# Each file this process opens while a form is read, by the name it was opened by; None while
-# nothing is recorded.
-OPENED: list[str] | None = None
-
-
-def _opened(event: str, arguments: tuple) -> None:
-    if (
-        OPENED is not None
-        and event == "open"
-        and isinstance(arguments[0], str | bytes | os.PathLike)
-    ):
-        OPENED.append(os.fsdecode(arguments[0]))
-
-
-sys.addaudithook(_opened)
-
-
 async def test_a_profile_linked_outside_the_home_is_never_opened_nor_given_a_revision(
-    paths, tmp_path, monkeypatch
+    paths, tmp_path
 ):
     """A profile linked outside the home's profiles is refused before anything reads it, as
     loading refuses it: neither the Host's scan of revisions nor the form's own read opens it,
@@ -782,13 +766,8 @@ async def test_a_profile_linked_outside_the_home_is_never_opened_nor_given_a_rev
     (paths.configs.profiles_dir / "mine/away.yaml").symlink_to(outside)
     (paths.configs.profiles_dir / "mine/near.yaml").symlink_to(host)
 
-    def opened(path: Path, names: list[str]) -> bool:
-        return any(Path(name).resolve() == path.resolve() for name in names)
-
-    scanned: list[str] = []
-    monkeypatch.setattr(sys.modules[__name__], "OPENED", scanned)  # The Host's own reads.
-    form = await _setup(paths).form(OWNER, "alpha")
-    monkeypatch.setattr(sys.modules[__name__], "OPENED", None)
+    with recorded() as scanned:  # The Host's own reads.
+        form = await _setup(paths).form(OWNER, "alpha")
     SetupForm.model_validate(form)
     choices = _choices(form)
     away, near = choices["profiles/mine/away"], choices["profiles/mine/near"]
@@ -802,15 +781,45 @@ async def test_a_profile_linked_outside_the_home_is_never_opened_nor_given_a_rev
     assert opened(host, scanned) and not opened(outside, scanned)
 
     # The form's own read, the child's, here: it opens the inside one only, too.
-    read: list[str] = []
-    monkeypatch.setattr(sys.modules[__name__], "OPENED", read)
-    with mock.patch.dict(os.environ, {"ENV_FILE": str(tmp_path / "none.env")}):
+    with recorded() as read, mock.patch.dict(os.environ, {"ENV_FILE": str(tmp_path / "none.env")}):
         answer = describe._form({"home": str(paths.root), "bundle": "alpha"})
-    monkeypatch.setattr(sys.modules[__name__], "OPENED", None)
     assert {c["name"]: c["problem"] for c in answer["profiles"]}["profiles/mine/away"][
         "kind"
     ] == "outside"
     assert opened(host, read) and not opened(outside, read)
+
+
+@pytest.mark.parametrize("meanwhile", [False, True])
+async def test_a_bundle_naming_a_profile_linked_outside_is_refused_never_reading_it(
+    paths, tmp_path, monkeypatch, meanwhile
+):
+    """Review of 96aee88c: the bundle's own profile a link outside the home's profiles, the form
+    is refused as loading refuses it, and the Host's revisions of what it reads, before the read
+    and after, never open where the link leads; nor, with a file saved meanwhile, do the
+    revisions answered then hold anything of it: ``outside``, never its contents' digest."""
+    host = paths.configs.profiles_dir / "alpha/host/host.yaml"
+    outside = tmp_path / "outside.yaml"
+    outside.write_bytes(host.read_bytes())
+    host.unlink()
+    host.symlink_to(outside)
+    if meanwhile:
+        bundle = paths.configs.bundles_dir / "alpha.yaml"
+        reading = setup_service.run_command
+
+        async def saved_meanwhile(*arguments, **options):
+            with bundle.open("a") as stream:
+                stream.write("# Saved meanwhile.\n")
+            return await reading(*arguments, **options)
+
+        monkeypatch.setattr(setup_service, "run_command", saved_meanwhile)
+
+    with recorded() as names, pytest.raises(ManagementError) as refused:
+        await _setup(paths).form(OWNER, "alpha")
+    assert refused.value.code == ("config_changed" if meanwhile else "config_refused")
+    if meanwhile:
+        assert refused.value.result["profiles/alpha/host/host"] == "outside"
+    assert not opened(outside, names)
+    assert files.revision(outside.read_bytes()) not in json.dumps(refused.value.result)
 
 
 def test_a_check_puts_the_environment_back_as_it_found_it_whatever_happens(
