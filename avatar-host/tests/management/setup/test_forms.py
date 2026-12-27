@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -32,6 +34,7 @@ from alphaavatar.host.service.management.components.setup import (
 )
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER
+from alphaavatar.host.tools.setup import describe
 from alphaavatar.host.workspace import ApplicationPaths
 
 SECRET = "sk-stored-secret-value"
@@ -669,3 +672,182 @@ async def test_a_profile_saved_as_the_form_is_read_refuses_the_form(paths, monke
         await _setup(paths).form(OWNER, "alpha")
     assert refused.value.code == "config_changed"
     assert refused.value.result["profiles/other/loop"] == files.revision(other.read_bytes())
+
+
+# A variable the Host's environment holds empty and the .env file a level: an MCP profile reads
+# it by placeholder (a credential, filled from the file: it loads), a Host profile by
+# interpolation (an ordinary variable, read as it is, empty: refused); by their names under
+# mine/, in the order checked, and whether the bundle reads it too.
+ISOLATION = {
+    "the MCP profile first": ("a-mcp", "b-host", False),
+    "the Host profile first": ("b-mcp", "a-host", False),
+    "the bundle reading it too": ("a-mcp", "b-host", True),
+}
+SERVER = "  servers:\n    docs:\n      url: https://mcp.invalid/\n      headers:\n        X-Token: <TOKEN>\n"
+# What a new start makes of the bundle with the overrides given: it loads, or the failure's type.
+STARTED = """
+import sys
+from alphaavatar.host.configs import load_application, select_bundle
+from alphaavatar.host.configs.credentials.sources import load_environment
+from alphaavatar.host.workspace import ApplicationPaths
+paths = ApplicationPaths.from_root(sys.argv[1])
+settings = load_environment(paths=paths)
+try:
+    load_application(select_bundle(paths, "alpha", settings), sys.argv[2:], settings)
+except Exception as error:
+    print(type(error).__name__)
+else:
+    print("loads")
+"""
+
+
+def _started(paths: ApplicationPaths, environ: dict[str, str], *overrides: str) -> str:
+    """What a new start makes of the bundle with ``overrides``, in a process of its own."""
+    import subprocess
+
+    run = subprocess.run(
+        [sys.executable, "-B", "-c", STARTED, str(paths.root), *overrides],
+        env=environ,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert run.returncode == 0, run.stderr
+    return run.stdout.strip()
+
+
+@pytest.mark.parametrize("case", list(ISOLATION))
+async def test_each_profile_is_checked_as_a_new_start_reads_it_whatever_was_read_before(
+    paths, tmp_path, case
+):
+    """Each profile is checked from the environment the Host began with, as a new start reads
+    it: neither one checked before it nor the bundle's own read leaves the variable an MCP
+    placeholder fills for a Host interpolation reading it as it is, in either order; each
+    checked as start, loading the bundle with it there, makes of it."""
+    mcp, host, bundle_reads = ISOLATION[case]
+    tools = paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml"
+    (paths.configs.profiles_dir / "mine").mkdir()
+    text = tools.read_text().replace("  servers: {}\n", SERVER)
+    (paths.configs.profiles_dir / f"mine/{mcp}.yaml").write_text(text)
+    (paths.configs.profiles_dir / f"mine/{host}.yaml").write_text(
+        "log:\n  level: ${oc.env:TOKEN}\n"
+    )
+    if bundle_reads:
+        _edited(tools, "  servers: {}\n", SERVER)
+    (tmp_path / "host.env").write_text("TOKEN=INFO\n")
+    environ = ENVIRON | {"ENV_FILE": str(tmp_path / "host.env"), "HOME": os.environ["HOME"]}
+    environ["TOKEN"] = ""
+
+    form = await _setup(paths, environ).form(OWNER, "alpha")
+    SetupForm.model_validate(form)
+    choices = _choices(form)
+    assert _fits(choices[f"profiles/mine/{mcp}"]) == [("tools", "loads")]
+    refused = choices[f"profiles/mine/{host}"]
+    assert (refused["fits"], [r["section"] for r in refused["refused"]]) == ([], ["host"])
+    assert [p["location"] for p in refused["refused"][0]["problems"]] == ["host.log.level"]
+
+    # As a new start makes of each, the bundle loading it there.
+    assert _started(paths, environ, f"profiles.tools=mine/{mcp}") == "loads"
+    assert _started(paths, environ, f"profiles.host=mine/{host}") == "ValidationError"
+
+
+# Each file this process opens while a form is read, by the name it was opened by; None while
+# nothing is recorded.
+OPENED: list[str] | None = None
+
+
+def _opened(event: str, arguments: tuple) -> None:
+    if (
+        OPENED is not None
+        and event == "open"
+        and isinstance(arguments[0], str | bytes | os.PathLike)
+    ):
+        OPENED.append(os.fsdecode(arguments[0]))
+
+
+sys.addaudithook(_opened)
+
+
+async def test_a_profile_linked_outside_the_home_is_never_opened_nor_given_a_revision(
+    paths, tmp_path, monkeypatch
+):
+    """A profile linked outside the home's profiles is refused before anything reads it, as
+    loading refuses it: neither the Host's scan of revisions nor the form's own read opens it,
+    by its link or where it leads; it is ``outside``, its revision null, neither where it leads
+    nor its contents' digest answered. A profile linked inside is read, its revision checked."""
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("log:\n  level: DEBUG\n")
+    host = paths.configs.profiles_dir / "alpha/host/host.yaml"
+    (paths.configs.profiles_dir / "mine").mkdir()
+    (paths.configs.profiles_dir / "mine/away.yaml").symlink_to(outside)
+    (paths.configs.profiles_dir / "mine/near.yaml").symlink_to(host)
+
+    def opened(path: Path, names: list[str]) -> bool:
+        return any(Path(name).resolve() == path.resolve() for name in names)
+
+    scanned: list[str] = []
+    monkeypatch.setattr(sys.modules[__name__], "OPENED", scanned)  # The Host's own reads.
+    form = await _setup(paths).form(OWNER, "alpha")
+    monkeypatch.setattr(sys.modules[__name__], "OPENED", None)
+    SetupForm.model_validate(form)
+    choices = _choices(form)
+    away, near = choices["profiles/mine/away"], choices["profiles/mine/near"]
+    assert (away["problem"]["kind"], away["revision"], away["fits"]) == ("outside", None, [])
+    assert (_fits(near), near["revision"]) == (
+        [("host", "loads")],
+        files.revision(host.read_bytes()),
+    )
+    answered = json.dumps(form)
+    assert str(outside) not in answered and files.revision(outside.read_bytes()) not in answered
+    assert opened(host, scanned) and not opened(outside, scanned)
+
+    # The form's own read, the child's, here: it opens the inside one only, too.
+    read: list[str] = []
+    monkeypatch.setattr(sys.modules[__name__], "OPENED", read)
+    with mock.patch.dict(os.environ, {"ENV_FILE": str(tmp_path / "none.env")}):
+        answer = describe._form({"home": str(paths.root), "bundle": "alpha"})
+    monkeypatch.setattr(sys.modules[__name__], "OPENED", None)
+    assert {c["name"]: c["problem"] for c in answer["profiles"]}["profiles/mine/away"][
+        "kind"
+    ] == "outside"
+    assert opened(host, read) and not opened(outside, read)
+
+
+def test_a_check_puts_the_environment_back_as_it_found_it_whatever_happens(
+    paths, tmp_path, monkeypatch
+):
+    """A profile's check loads from the environment start has before it loads a bundle, never
+    the one the process holds as it begins, and puts that back after, whether the profile
+    loads, is refused or the check fails otherwise: nothing it filled is there after it."""
+    import yaml
+
+    from alphaavatar.host.configs import select_bundle
+    from alphaavatar.host.configs.credentials.sources import load_environment
+
+    tools = (paths.configs.profiles_dir / "alpha/plugins/tools/tools.yaml").read_text()
+    mcp = tools.replace("  servers: {}\n", SERVER)
+    (paths.configs.profiles_dir / "mine").mkdir()
+    (paths.configs.profiles_dir / "mine/mcp.yaml").write_text(mcp)
+    (paths.configs.profiles_dir / "mine/host.yaml").write_text("log:\n  level: nowhere\n")
+    (tmp_path / "host.env").write_text("TOKEN=INFO\n")
+    with mock.patch.dict(os.environ, {"ENV_FILE": str(tmp_path / "host.env"), "TOKEN": ""}):
+        settings = load_environment(paths=paths)
+        reading = (settings, dict(os.environ))
+        source = select_bundle(paths, "alpha", settings)
+        os.environ["HELD"] = "before"  # Not start's: no check reads it.
+        before = dict(os.environ)
+
+        loads = describe._checked(source, reading, "mine/mcp", "tools", yaml.safe_load(mcp))
+        assert (loads["state"], dict(os.environ)) == ("loads", before)  # TOKEN filled, then not.
+        refused = describe._checked(source, reading, "mine/host", "host", {"log": {}})
+        assert (refused["state"], dict(os.environ)) == ("refused", before)
+
+        def failing(*arguments, **options):
+            assert "HELD" not in os.environ and os.environ["TOKEN"] == ""
+            os.environ["TOKEN"] = "filled"
+            raise RuntimeError("not the configuration's")
+
+        monkeypatch.setattr("alphaavatar.host.configs.load_application", failing)
+        failed = describe._checked(source, reading, "mine/host", "host", {"log": {}})
+        assert (failed["state"], failed["detail"]) == ("unchecked", "RuntimeError")
+        assert dict(os.environ) == before

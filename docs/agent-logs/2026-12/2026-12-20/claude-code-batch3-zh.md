@@ -3317,13 +3317,13 @@ Host 都是真实进程。用例：
   - MCP profile 为 `not_installed`：setup 没有安装 MCP，`unavailable` 给出 `alpha-avatar-plugins-mcp`，且这台 Host 的 Setup 能安装它。
   - 空的为 `undetermined`，不是 YAML 的为 `unreadable`（第 2 行），链接到外部的为 `outside`，答复中没有它指向的路径。
   - 存入的凭据值只出现在 Host 的私有凭据文件中，答复、Host 日志和沙箱 HOME 中其他文件都没有。
-  - 与源码不同的一点：安装包中 `config init` 在 setup 安装插件之前运行，写出的 context 和 router profile 只有 `plugin: default` 和 `init_config: {}`，所以它们在 5 个有 `default` 实现的部分中都能加载，分别作为这 5 个部分的候选；status、memory、persona 的 profile 写了各自独有的设置，只适用于自己。这符合规则（内容在这几个部分中的含义相同），但 App 显示时会看到 router 的选项中有 context 的 profile。是否需要调整，见“剩余限制”。
+  - 与源码不同的一点：安装包中 `config init` 在 setup 安装插件之前运行，写出的 context 和 router profile 只有 `plugin: default` 和 `init_config: {}`，所以它们在 5 个有 `default` 实现的部分中都能加载，分别作为这 5 个部分的候选；status、memory、persona 的 profile 写了各自独有的设置，只适用于自己。这符合规则：它们在每个部分分别选择该部分自己的 `default` 实现；App 显示时会看到 router 的选项中有 context 的 profile。用户复审后的决定见下文“fd1bd2fc 复审”。
 - 沙箱和安装包用完已删除。
 
 **剩余限制，以及留给单元 B、C 的部分。**
 - 只看顶层设置：只写了嵌套设置、没写区分部分的顶层设置的 profile（例如没有 `plugin` 的 loop profile）为 `undetermined`，补上 `plugin` 即可。
 - 共有设置下选择了这里不认识的实现（既没有安装，目录也不提供）时，判为 `undetermined`，不归到任何部分。
-- 只写多种类型共有的实现名、其余为默认值的 profile（如安装包中 `config init` 写出的 context 和 router profile）在每个这样的部分都是候选。若要区分，需要模块给出更多声明（例如各类型的实现不重名，或 `config init` 在插件安装后写出实现自己的设置），需要用户决定，本轮没有做。
+- 只写多种类型共有的实现名、其余为默认值的 profile（如安装包中 `config init` 写出的 context 和 router profile）在每个这样的部分都是候选，在各部分分别选择该部分自己的 `default` 实现。用户复审确认保留这种跨部分候选，不重命名各类型的实现，也不调整 `config init` 的时机；单元 C 显示时须给出完整的 profile 路径、适用的部分和共用影响，App 不按文件名猜测归属。
 - 检查针对的是这个 bundle：一个 profile 在别的 bundle 中能加载、在这里因跨部分的约束被拒绝，是可能的。
 - 每个被表明的部分都完整加载一次 bundle：默认主目录约 3–4 秒；profile 越多，时间大致按比例增加。
 - 本轮只读：选定 profile 后写回 bundle 的 `profiles` 引用、保存、修订冲突和恢复属于单元 B（保存时用什么形式接收所选的 profile，由单元 B 决定）；App 中显示候选、选择和说明属于单元 C；相应的设计画框由设计 agent 修订。
@@ -3331,3 +3331,64 @@ Host 都是真实进程。用例：
 **证据**：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-profile-candidates/`（README 逐项说明）。
 
 **下一步。** 停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B、C，不做桌面或真机核验。用户推送后，按那个提交的 SHA 核对 CI，与 107e642b 的结果分开记录。
+
+**fd1bd2fc 复审：候选检查之间的环境、版本扫描的路径边界（2026-12-27）。** 用户推送上文为 fd1bd2fc。单元 A 已完成的结论保持；profile 候选契约还有两项 P2，修复后停在 review，暂不开始单元 B、C。另外确认：`plugin: default` 的跨部分候选保留，不重命名各类型的实现，也不调整 `config init` 的时机；文档不写成“在各部分含义相同”，它们在各部分分别选择该部分自己的 `default` 实现；单元 C 须显示完整的 profile 路径、适用的部分和共用影响，App 不按文件名猜测归属。上文两处措辞已按此改正。
+
+fd1bd2fc 的 CI（按它自己的 SHA；证据 `/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-profile-candidates-review/ci/`）：
+- Docs site（51988371215）、Linux package（51988370774）：第 1 次即通过。
+- Quality（51988370724）：第 1 次即通过。app（App 的测试 1514 项）、lint、build 通过；install 的离线测试 2008 项通过（19 分 55 秒），checkout 比较通过。
+- macOS bundle（51988370694）：第 1 次没有分配到 hosted runner，作业没有执行；第 2 次（我重跑）在 macos-15-arm64 上通过（18:50:47–18:53:36）。
+- iOS App（51988370691）：第 1 次没有分配到 hosted runner，作业没有执行；第 2 次（我重跑）在 macos-26-arm64（Xcode 26.6）上通过（18:45:42–19:38:01）：为模拟器构建，启动真实 Host，App 运行中和冷启动时打开邀请链接。
+- 五项都按 fd1bd2fc 自己的 SHA 通过：macOS bundle 和 iOS App 在第 2 次。
+
+P2-1：候选检查之间的环境污染。
+- 问题：每个候选都在同一个子进程中调用 `load_application()`，加载时补上的凭据留在环境中，后面的候选会读到前面的。复现：Host 的环境中 `TOKEN` 为空，.env 中为 `INFO`；Host 候选写 `log.level: ${oc.env:TOKEN}`，单独加载时应被拒绝；先检查含 `<TOKEN>` 的 MCP 候选，环境被补成 `INFO`，Host 候选就被误报为 `loads`。读取表单时最先加载的当前 bundle 也会这样补上变量。
+- 修复（`tools/setup/describe.py`）：
+  - `_form()` 在 `load_environment()` 之后、加载当前 bundle 之前，保存一次环境（`prepared`），即 start 加载 bundle 之前的环境；
+  - `_checked()` 先把环境换成它，再用同一份 settings 加载；结束时（加载成功、配置被拒绝或其他异常）把检查前的环境放回去。沿用仓库已有的做法（Avatar 加载时先换成 Host 的环境，`host.py`、`run.py` 保存后在 `finally` 中恢复），没有为 MCP、请求头或变量名设特例，也没有改动管理服务主进程的环境。start 的读取规则和顺序不变。
+  - 第一版每次检查都从进程开始时的环境重新读取 .env 和已存凭据，结果正确，但每次 `load_environment()` 都要为默认凭据解析所有已安装的插件，读取一次表单从约 3 秒变成约 7 秒；改为只读取一次、保存那时的环境。这与重新读取的结果相同，而且整个表单只读取一次 .env 和已存凭据，各候选读到的一致。
+- 测试（`test_forms.py`）：
+  - 三种情况：先检查 MCP 候选；先检查 Host 候选；当前 bundle 自己也读取这个变量。每种都要求 MCP 候选为 `loads`、Host 候选被 host 拒绝并定位到 `host.log.level`，并在单独的进程中按 start 的方式加载这个 bundle、把候选放进去，结果一致（`loads`、`ValidationError`）。
+  - 直接调用 `_checked()`：能加载、被拒绝、加载因其他原因失败（`unchecked`）三种情况下，检查后环境都与检查前完全相同；检查时环境是 start 加载 bundle 之前的那一份，不含进程在检查前另外持有的变量。
+- 修复前（生产文件按 fd1bd2fc）：先检查 MCP 候选、当前 bundle 读取这个变量两种情况下，Host 候选都被报为 `loads`；先检查 Host 候选时正确，结果随顺序变化。直接调用的用例因为旧的 `_checked()` 参数不同，报为 `unchecked`。
+
+P2-2：候选版本扫描越过路径边界。
+- 问题：子进程把链接到主目录之外的 profile 标为 `outside`，但管理服务在读取前后核对版本号时（`profile_revisions()`），已经直接读取了外部目标，并把它内容的摘要填进 `revision`。
+- 修复（`service/management/components/configuration/files.py`）：`profile_revisions()` 在读取前先按加载时的规则检查（`check_inside`），指向外部的不读取，版本号为空；与候选正文读取的边界相同。主目录内的链接、正常的版本核对和读取期间修改的检测不变。
+- 测试（`test_forms.py`）：用审计钩子（`sys.addaudithook` 的 `open` 事件）记录读取表单时实际打开的每个文件：管理服务的读取（版本扫描）和表单自己的读取（在测试进程中调用 `describe._form()`）都没有打开外部目标，不论通过链接还是直接打开；主目录内的链接照常打开和核对；外链候选为 `outside`、`revision` 为空；答复中既没有外部路径，也没有外部内容的摘要。
+- 修复前：外链候选的 `revision` 就是外部内容的摘要。另用同样的钩子单独跟踪版本扫描（`prefix/revision-scan-trace.txt`）：fd1bd2fc 的代码打开了外部目标，并给出了它的摘要；修复后没有打开，版本号为空，其余 12 个 profile 照常读取。
+
+变异：19 项全部被拦下。本轮 5 项：
+- 检查从进程当时持有的环境开始，而不是 start 加载 bundle 之前的环境；
+- 那份环境在当前 bundle 加载之后才保存；
+- 检查后不放回原来的环境；
+- 两者都不做（即旧代码）；
+- 版本扫描不检查边界。
+
+第一项第一次指向了一个它影响不到的用例（每次检查仍会放回它补上的变量，前一个候选补上的不会带到下一个；会带进来的是当前 bundle 补上的），改为指向能区分的两个用例后被拦下；顺序造成的污染由第四项覆盖。另外上一轮的 14 项在新代码上重跑，都被拦下。
+
+其他验证（本地）：
+- 整个工作区的离线测试：2013 项通过（19 分 55 秒），即 fd1bd2fc 的 2008 项加新增的 5 项；测试前后 `git status --porcelain --ignored` 完全相同。
+- 受影响的测试（表单、规则、describe）：75 项通过；读取一次默认主目录的表单约 2.7 秒。
+- 静态检查：ruff check、ruff format（1013 个文件）、`uv lock --check`、check_workspace、`version.py check`、协议导出检查（5f464d05f5575b20，答复结构没有变化，协议不变，所以不需要重新录制 App 的契约答复）、`git diff --check`、App 的 `pnpm protocol --check` 都通过；check_docs：108 个文档，0 个问题。
+- 文档站从克隆构建：站点测试 76 项通过，858 个地址；Host 指南和 Roadmap 的新内容在中英页面中都已生成；alphaavatar-docs 的受跟踪文件没有改动；克隆已删除。
+
+真实安装包验证（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据）：
+- 构建：`0.6.9-fd1bd2fc8dee-dirty.20261226191429`，由最终工作区构建；构建前后 checkout 相同；App 的 Web 导出用完已删除。
+- 环境隔离：
+  - Host 的环境中 `TOKEN` 为空，.env 中为 `INFO`；reference 自己的 tools profile 用 `<TOKEN>` 读取它（读取表单时，当前 bundle 的加载会补上它）；
+  - 候选为 MCP profile `mine/a-mcp`（`<TOKEN>`，以及经 API 存入的 `<SANDBOX_PAT>`）和 Host profile `mine/b-host`（`log.level: ${oc.env:TOKEN}`）。
+  - 结果：表单 200；`mine/a-mcp` 为 tools 的 `loads`，`mine/b-host` 被 host 拒绝（`host.log.level`）。用这个包的 Python 按 start 的方式加载 bundle、分别把候选放进去：`loads` 和 `ValidationError`，与表单一致。
+- 外链读取边界：
+  - `mine/away` 链接到主目录之外；Host 在 `strace -f`（只跟踪 open 类调用）下运行，记录 Host 和它启动的子进程打开的每个文件，共 7 个进程、55748 次。
+  - 结果：外部目标被打开 0 次，按链接名打开 0 次；主目录内的 profile 照常被 Host（版本扫描）和读取表单的子进程打开（如 `mine/b-host.yaml`）。答复中 `mine/away` 为 `outside`、`revision` 为空，没有外部路径和内容摘要。
+- 读取前后配置文件的内容和链接都相同。存入的凭据值只出现在 Host 的私有凭据文件中，答复、Host 日志、调用记录和沙箱 HOME 中其他文件都没有。
+- 沙箱和安装包用完已删除。
+
+本轮发现、只报告未修复：管理服务读取表单前后对当前 bundle 文件的核对（`files.snapshot()`）同样不检查路径边界：bundle 自己引用的 profile 链接到主目录之外时，它会读取外部目标并算出摘要。表单随后被拒绝（`config_refused`），但读取已经发生；若读取期间有文件变化，`config_changed` 的 `details` 会带上这个摘要。`snapshot()` 也供 start、`config check` 的版本绑定使用，超出本轮点名的范围，没有改。
+
+剩余限制：上文“剩余限制”各条照旧（`plugin: default` 的跨部分候选按用户的决定保留）；另外，检查只隔离环境变量。加载时其他进程内的状态（日志隐藏变量名的集合、已导入的插件）不会改变检查结果，没有隔离。
+
+证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-profile-candidates-review/`（README 逐项说明）。
+
+下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 B、C，不做桌面或真机核验。用户推送后，按那个提交的 SHA 核对 CI，与 fd1bd2fc 的结果分开记录。

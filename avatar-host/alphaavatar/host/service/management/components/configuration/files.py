@@ -249,12 +249,14 @@ def snapshot(
 
 def profile_revisions(paths: ApplicationPaths) -> dict[str, str | None]:
     """The revision of every profile of the home now, by its name in it (``profiles/<name>``),
-    as ``profile_files`` lists them; None for one that cannot be read."""
+    as ``profile_files`` lists them; None for one that cannot be read, and for one leading
+    outside the home's profiles, which is never read, as loading refuses it (``check_inside``)."""
     found: dict[str, str | None] = {}
     for name, path in profile_files(paths):
         try:
+            check_inside(paths, path, paths.configs.profiles_dir, f"Profile {name!r}")
             found[f"profiles/{name}"] = revision(_read(path))
-        except OSError:
+        except (ConfigReferenceError, OSError):
             found[f"profiles/{name}"] = None
     return found
 

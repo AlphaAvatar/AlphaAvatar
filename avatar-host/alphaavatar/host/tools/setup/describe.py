@@ -368,10 +368,18 @@ def _selected(section: str, body: Mapping[str, Any]) -> dict[str, str | None]:
 
 
 def _checked(
-    source: ConfigSource, settings: Settings, name: str, section: str, body: Mapping[str, Any]
+    source: ConfigSource,
+    reading: tuple[Settings, Mapping[str, str]],
+    name: str,
+    section: str,
+    body: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """``section`` filled by the profile ``name`` (``body`` as read), as start would load the
-    bundle with it there in place of what the bundle writes (``placed``): ``loads``;
+    """``section`` filled by the profile ``name`` (``body`` as read), as a new start would load
+    the bundle with it there in place of what the bundle writes (``placed``): with the settings
+    ``load_environment`` read and the environment as that read left the one the process began
+    with, before any bundle loaded (``reading``), as start has them then, so that nothing the
+    bundle's own load or another profile's filled is there; the environment put back as it was
+    after, whatever the check did. ``loads``;
     ``not_installed``, loading only by keeping a selection of it no installed package serves
     (``unavailable``), its own settings unread; ``refused``, by the configuration (``error``,
     for ``_refusal`` to locate); or ``unchecked``, loading failing otherwise (``detail``, the
@@ -393,13 +401,20 @@ def _checked(
     checked: dict[str, Any] = {"section": section, "selects": _selected(section, body)}
     checked |= {"unavailable": [], "dependencies": [], "detail": None}
     unserved: list[Unserved] = []
+    settings, prepared = reading
+    saved = dict(os.environ)
     try:
+        os.environ.clear()
+        os.environ.update(prepared)
         loaded = load_application(source, (), settings, unserved=unserved, placed={section: name})
         capabilities = resolve_capabilities(loaded)
     except Exception as error:  # Its own: the other profiles are read all the same.
         if configuration_at_fault(error):
             return checked | {"state": "refused", "error": error}
         return checked | {"state": "unchecked", "detail": type(error).__name__}
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
 
     own = [part for part in unserved if under(part.location)]
     needs = tuple(need for need in capabilities.needs if under(need.location))
@@ -437,21 +452,23 @@ def _refusal(source: ConfigSource, name: str, checked: dict[str, Any]) -> dict[s
 def _profiles(
     config: ApplicationConfig,
     source: ConfigSource,
-    settings: Settings,
+    reading: tuple[Settings, Mapping[str, str]],
     implementations: Mapping[str, Collection[str | None]],
     read: Sequence[tuple[str, Path]],
 ) -> list[dict[str, Any]]:
     """Each profile of the home (``profile_files``), by its name in it (``profiles/<name>``), as
     a section's choice: who shares it, as ``files`` says (``sharing``, from the files the
     bundles ``read``); each section it says it fills (``claimed_sections``, by what it writes
-    and the ``implementations`` each setting can select) in which, checked as start would load
-    this bundle with it there (``_checked``), it loads, loads but for a selection no installed
-    package serves, or could not be checked (``fits``); where it fits none, each it says it
-    fills, refusing it (``refused``, ``_refusal``); and where it says none or is not read as a
-    profile, why (``problem``): it leads outside the home's profiles (``outside``), it is not
-    one (``unreadable``: a file loading cannot read, not a mapping, or naming profiles itself),
-    or it writes nothing saying which section it fills (``undetermined``). Each is only read,
-    never changed; a bundle's current one as any other, ``sections`` saying where it is."""
+    and the ``implementations`` each setting can select) in which, checked as a new start would
+    load this bundle with it there, from what start reads before any bundle (``reading``;
+    ``_checked``), it loads, loads but for a selection no installed package serves, or could
+    not be checked (``fits``); where it fits none, each it says it fills, refusing it
+    (``refused``, ``_refusal``); and where it says none or is not read as a profile, why
+    (``problem``): it leads outside the home's profiles (``outside``), refused before anything
+    reads it, it is not one (``unreadable``: a file loading cannot read, not a mapping, or
+    naming profiles itself), or it writes nothing saying which section it fills
+    (``undetermined``). Each is only read, never changed; a bundle's current one as any other,
+    ``sections`` saying where it is."""
     from alphaavatar.host.configs.files.names import check_inside, profile_files
     from alphaavatar.host.configs.files.reading import (
         ConfigFileError,
@@ -487,7 +504,7 @@ def _profiles(
             choice["problem"] = {"kind": "undetermined", "detail": None, "line": None}
             continue
 
-        checked = [_checked(source, settings, name, section, body) for section in claimed]
+        checked = [_checked(source, reading, name, section, body) for section in claimed]
         choice["fits"] = [each for each in checked if each["state"] != "refused"]
         if not choice["fits"]:
             choice["refused"] = [_refusal(source, name, each) for each in checked]
@@ -501,7 +518,7 @@ def form(
     unserved: Sequence[Unserved] = (),
     named: Sequence[tuple[CredentialNeed, str | None]] = (),
     *,
-    reading: tuple[Mapping[str, str], Settings],
+    reading: tuple[Mapping[str, str], Settings, Mapping[str, str]],
 ) -> dict:
     """An existing bundle as a form shows it, loaded from ``source`` (its load read ``files``):
     where each section is written, and who shares each file (``sharing``), besides the bundles
@@ -519,7 +536,8 @@ def form(
     ``credential_source``), and whether it is stored: a variable once for each source and state
     its reads found, with the purposes of those reads; what the selections need installed,
     with what this environment misses of it; and each profile of the home as a section's
-    choice, for this bundle (``profiles``: ``_profiles``)."""
+    choice, for this bundle, each checked from the environment as that read left it, before
+    any bundle loaded (``reading``'s last; ``profiles``: ``_profiles``)."""
     from pydantic import TypeAdapter
 
     from alphaavatar.agents.configs import AvatarConfig
@@ -548,7 +566,7 @@ def form(
     selectable = parts(catalog)
     capabilities = resolve_capabilities(config)
     missing = missing_requirements(capabilities)
-    started, settings = reading
+    started, settings, prepared = reading
     # A part reads its credentials once the configuration is loaded, as the environment then is.
     loaded = [(need, os.environ.get(need.name)) for need in configuration_needs(config)]
     readings: dict[tuple[str, str | None, str], list[CredentialNeed]] = {}
@@ -561,7 +579,6 @@ def form(
         for (_, source, state), found in readings.items()
         for n in merged_needs(found)
     ]
-    # After the needs: checking a profile fills the credentials it names, as loading does.
     offers = {
         part["location"]: {
             *(o["name"] for o in part["offered"]),
@@ -569,7 +586,7 @@ def form(
         }
         for part in selectable
     }
-    profiles = _profiles(config, source, settings, offers, read)
+    profiles = _profiles(config, source, (settings, prepared), offers, read)
 
     layer = layers()
     fields = AvatarConfig.model_fields
@@ -646,6 +663,7 @@ def _form(request: dict[str, Any]) -> dict[str, Any]:
     paths = ApplicationPaths.from_root(Path(request["home"]))
     started = dict(os.environ)  # The Host's, as it began: what start's read starts from.
     settings = load_environment(paths=paths)
+    prepared = dict(os.environ)  # As start has it before it loads a bundle.
     source = select_bundle(paths, request["bundle"], settings)
     files: dict[Path, bytes] = {}
     unserved: list[Unserved] = []
@@ -653,7 +671,7 @@ def _form(request: dict[str, Any]) -> dict[str, Any]:
     config = load_application(
         source, (), settings, files=files, unserved=unserved, credentials=named
     )
-    return form(config, source, files, unserved, named, reading=(started, settings))
+    return form(config, source, files, unserved, named, reading=(started, settings, prepared))
 
 
 def _source(request: dict[str, Any]) -> ConfigSource | None:
