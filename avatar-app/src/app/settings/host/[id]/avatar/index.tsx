@@ -10,7 +10,7 @@ import { AvatarScreen } from "../../../../../screens/settings/hosts/host/avatar/
 import { HostMissing } from "../../../../../screens/settings/hosts/host/HostMissing";
 import { useManagedHost } from "../../../../../screens/settings/hosts/host/managed";
 import { useNow } from "../../../../../screens/settings/hosts/host/now";
-import { avatarControl } from "../../../../../services/operations/avatar-control";
+import { avatarControl } from "../../../../../services/hosts/host/avatar/avatar-control";
 import { useAvatarControl, useServices } from "../../../../../services/react";
 
 export default function HostAvatar() {

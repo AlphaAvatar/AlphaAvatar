@@ -40,12 +40,17 @@ if TYPE_CHECKING:
 
 # Setup's own reading of a bundle, run by this interpreter: the packages this Host runs.
 DESCRIBE = (sys.executable, "-m", "alphaavatar.host.tools.setup.describe")
+# What a bundle needs installed, installed by this interpreter's setup (``tools.setup.additional``).
+ADDITIONAL = (sys.executable, "-m", "alphaavatar.host.tools.setup.additional")
+# How long an installation stopped has to undo what it made before it is killed.
+INSTALL_GRACE = 120.0
 
 
 class SetupService:
     """Setup's reads of one application home, what each part can select and an existing bundle
-    as a form shows it; and the saving of a form, checked first, then written as an operation.
-    Each checks its caller against the policy first."""
+    as a form shows it; the saving of a form, checked first, then written as an operation; and
+    the installing of what a form's configuration needs, as an operation. Each checks its caller
+    against the policy first."""
 
     def __init__(
         self,
@@ -54,12 +59,17 @@ class SetupService:
         configuration: ConfigurationService,
         *,
         environ: Mapping[str, str],
+        artifacts: str | None = None,
     ) -> None:
-        # The home, the operations a save runs as, what masks the credentials the home knows of,
-        # and the environment the Host began with, which a child starts from.
+        # The home, the operations a save and an installation run as, what masks the
+        # credentials the home knows of, and the environment the Host began with, which a child
+        # starts from.
         self._paths, self._operations = paths, operations
         self._configuration = configuration
         self._environ = environ
+
+        # Where this build's own wheels are when it is no release (``host start --artifacts``).
+        self._artifacts = artifacts
 
     async def _planned(self, name: str, given: FormSave) -> SavePlan:
         """A save of the bundle ``name``'s form, planned (``saving.plan_save``) and checked: the
@@ -110,6 +120,51 @@ class SetupService:
         progress.phase("writing")
         return await to_its_end(saving.write_save, self._paths, plan)
 
+    async def _installed(self, name: str, plan: SavePlan, progress: Progress) -> dict[str, Any]:
+        """What the configuration ``plan`` would save needs installed, installed in a child
+        process (``tools.setup.additional``), its phases and the bytes it fetches reported as
+        they come. Canceled, the child is stopped, undoing what it made, unless current
+        switched first: then its result stands, the cancellation too late."""
+
+        def reported(line: dict[str, Any]) -> None:
+            if isinstance(phase := line.get("phase"), str):
+                progress.phase(phase)
+            elif isinstance(count := line.get("count"), dict):
+                progress.count(count["completed"], count["total"], "bytes", count.get("item"))
+
+        texts = {str(planned.path): planned.text for planned in plan.files}
+        request = {"home": str(self._paths.root), "bundle": name, "save": texts}
+        finished = await run_command(
+            ADDITIONAL,
+            environ=self._environ,
+            scrub=await self._configuration.scrubber(),
+            progress=progress,
+            grace=INSTALL_GRACE,
+            request=json.dumps(request | {"artifacts": self._artifacts}).encode(),
+            reports=reported,
+        )
+        answer = finished.output if isinstance(finished.output, dict) else {}
+        if isinstance(result := answer.get("result"), dict):
+            return result
+        error = answer.get("error") if isinstance(answer.get("error"), dict) else {}
+        if finished.canceled or error.get("code") == "canceled":
+            raise ManagementError("canceled", "The installation was stopped")
+        message = error.get("message") or f"Setup ended with exit code {finished.code}"
+        details = {"log": list(finished.log)}
+        if error.get("configuration"):
+            details["configuration"] = {
+                k: v for k, v in error.items() if k not in ("code", "message")
+            }
+        raise ManagementError("install_failed", message, result=details)
+
+    def _one_install(self) -> None:
+        """Refuse an installation while another of this Host's runs: their plans would race."""
+        if (running := self._operations.running("setup.install")) is not None:
+            message = f"An installation is running (operation {running.id})"
+            raise ManagementError(
+                "operation_in_progress", message, result={"operation": running.id}
+            )
+
     async def parts(self, principal: Principal) -> dict[str, Any]:
         """Each setting that selects an implementation, with what it can select here."""
         permit(principal, Action.CONFIGS_READ)
@@ -117,11 +172,41 @@ class SetupService:
         def offered() -> dict[str, Any]:
             from alphaavatar.host.configs.diagnosis.capabilities import offered
             from alphaavatar.host.tools.setup.choices import parts
+            from alphaavatar.host.tools.setup.environment import running_state
 
             catalog = offered()
-            return {"installs": catalog is not None, "parts": parts(catalog)}
+            return {
+                "installs": catalog is not None,
+                "parts": parts(catalog),
+                "environment": running_state(),
+            }
 
         return await asyncio.to_thread(offered)
+
+    async def upgrade(self, principal: Principal) -> dict[str, Any]:
+        """How the last upgrade of the installation this Host runs from ended, as its executor,
+        installer or a recovery kept it (``tools.upgrade.handover``), its format aside: null
+        where none is kept, or where this Host runs from no installed package; ``problem`` where
+        what is kept is not an outcome."""
+        permit(principal, Action.CONFIGS_READ)
+
+        def read() -> dict[str, Any]:
+            from alphaavatar.host.tools.setup.environment import Installation, SetupError
+            from alphaavatar.host.tools.upgrade.handover import read_outcome
+
+            try:
+                prefix = Installation.running().prefix
+            except SetupError:
+                return {"upgrade": None, "problem": None}
+            try:
+                found = read_outcome(prefix)
+            except SetupError as error:
+                return {"upgrade": None, "problem": str(error)}
+            if found is not None:
+                found.pop("format")
+            return {"upgrade": found, "problem": None}
+
+        return await asyncio.to_thread(read)
 
     async def form(self, principal: Principal, name: str) -> dict[str, Any]:
         """The bundle ``name`` as a form shows it (``tools.setup.describe``), read in a child
@@ -179,6 +264,44 @@ class SetupService:
         it would write, whom it reaches, and what the configuration would then need."""
         permit(principal, Action.CONFIGS_WRITE)
         return (await self._planned(name, given)).to_dict()
+
+    async def install(
+        self,
+        principal: Principal,
+        name: str,
+        given: FormSave,
+        *,
+        request: OperationRequest | None = None,
+    ) -> Operation:
+        """Install what the bundle ``name``'s form, saved, would need and this installation
+        lacks: checked as ``review`` checks the save, nothing saved, then an operation
+        (``setup.install``) that installs it as setup installs a bundle and switches current to
+        it, never writing the configuration. Refused where this Host's Setup installs nothing
+        (``install_unavailable``: no installed package with its catalog), and while another
+        installation of this Host's runs. The Host goes on running what it began with until it
+        starts again (the result's ``restart_required``); cancelable until current switches."""
+        from alphaavatar.host.configs.diagnosis.capabilities import offered
+
+        permit(principal, Action.SETUP_INSTALL)
+        if (known := self._operations.repeated(request)) is not None:
+            return known
+        if await asyncio.to_thread(offered) is None:
+            raise ManagementError(
+                "install_unavailable",
+                "This Host's Setup installs no packages: it runs from no installed package with "
+                "its catalog",
+            )
+
+        plan = await self._planned(name, given)
+        work = partial(self._installed, name, plan)
+        return await self._operations.start(
+            "setup.install",
+            work,
+            target={"bundle": name},
+            request=request,
+            cancellable=True,
+            check=self._one_install,
+        )
 
     async def save(
         self,

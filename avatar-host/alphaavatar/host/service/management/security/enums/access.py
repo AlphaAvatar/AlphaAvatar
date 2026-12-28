@@ -55,6 +55,7 @@ class Action(StrEnum):
     CONFIGS_READ = "configs.read"
     CONFIGS_WRITE = "configs.write"
     CONFIGS_CHECK = "configs.check"
+    SETUP_INSTALL = "setup.install"
     CREDENTIALS_READ = "credentials.read"
     CREDENTIALS_WRITE = "credentials.write"
     DOCTOR_READ = "doctor.read"

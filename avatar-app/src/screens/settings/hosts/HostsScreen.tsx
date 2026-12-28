@@ -12,7 +12,7 @@ import { RowGroup, SettingRow } from "../../../components/controls/settings-rows
 import { hostSummary } from "../../../components/host/facts";
 import { paths, useNavigate } from "../../../components/shell/navigation";
 import { useText } from "../../../i18n";
-import type { ConnectionState } from "../../../services/connection/connection-view";
+import type { ConnectionState } from "../../../services/hosts/host/connection/connection-view";
 import type { RegistrySnapshot } from "../../../services/hosts/host-registry";
 import { colors, space, type } from "../../../theme";
 import { AppSettingsShell } from "../shells";

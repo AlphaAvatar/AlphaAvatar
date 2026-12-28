@@ -9,8 +9,8 @@ import { fireEvent, render, screen } from "@testing-library/react-native";
 import { TextProvider } from "../../src/i18n";
 import type { OperationView } from "../../src/protocol";
 import { AvatarReviewScreen, AvatarScreen, type AvatarReviewProps, type AvatarScreenProps } from "../../src/screens/settings/hosts/host/avatar/AvatarScreen";
-import type { AvatarControlState } from "../../src/services/operations/avatar-control";
-import { current, type ConnectionState } from "../../src/services/connection/connection-view";
+import type { AvatarControlState } from "../../src/services/hosts/host/avatar/avatar-control";
+import { current, type ConnectionState } from "../../src/services/hosts/host/connection/connection-view";
 import type { HostEntry } from "../../src/services/hosts/host-registry";
 import { MOBILE, NOW, avatarView, configList, connected, lost, recordedConfigs, runOf, savedHost } from "../support/screens";
 import { englishShown } from "../support/no-english";
@@ -256,7 +256,7 @@ describe("reviewing a start or a stop", () => {
 
   it("a refusal said where it was asked: nothing ran, then Done", async () => {
     const entry = savedHost();
-    const shown = review(entry, connected(entry, withDefault), "start", { step: "refused", change: "start", code: "avatar_running" });
+    const shown = review(entry, connected(entry, withDefault), "start", { step: "refused", change: "start", code: "avatar_running", details: null });
     await render(shown.element);
     expect(screen.getByText("This Host refused the request (avatar_running). Nothing ran.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();

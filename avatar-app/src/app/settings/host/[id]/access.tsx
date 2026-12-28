@@ -8,9 +8,9 @@ import { HostMissing } from "../../../../screens/settings/hosts/host/HostMissing
 import { useManagedHost } from "../../../../screens/settings/hosts/host/managed";
 import { useNow } from "../../../../screens/settings/hosts/host/now";
 import { HostShell } from "../../../../screens/settings/shells";
-import { HostAccess } from "../../../../services/access/host-access";
-import { devicePort } from "../../../../services/access/ports";
-import { AccessSwitch } from "../../../../services/access/remote/access-switch";
+import { HostAccess } from "../../../../services/hosts/host/access/host-access";
+import { devicePort } from "../../../../services/hosts/host/access/ports";
+import { AccessSwitch } from "../../../../services/hosts/host/access/remote/access-switch";
 import type { HostEntry } from "../../../../services/hosts/host-registry";
 import { useAccess, useServices, useSwitch } from "../../../../services/react";
 

@@ -6,7 +6,7 @@
  * verifies each approval; its device list a protected review, shown only while that verification
  * lasts). Its views (a request, a device, the invitation) are the page's own: their title is the
  * frame's `inner`, and going up returns to the list without cancelling anything. Words for whoever
- * uses it; the rules behind them are the service's (services/access).
+ * uses it; the rules behind them are the service's (services/hosts/host/access).
  */
 import { useState, type ReactNode } from "react";
 import { StyleSheet, Text as Line, View } from "react-native";
@@ -17,8 +17,8 @@ import { Button, type ButtonProps } from "../../../../../../components/controls/
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useText, type Messages } from "../../../../../../i18n";
 import type { DeviceView, PairingRequest } from "../../../../../../protocol";
-import type { AccessState, DecisionStep, HostAccess, InviteStep, LockStep, RevokeStep } from "../../../../../../services/access/host-access";
-import type { SwitchState } from "../../../../../../services/access/remote/access-switch";
+import type { AccessState, DecisionStep, HostAccess, InviteStep, LockStep, RevokeStep } from "../../../../../../services/hosts/host/access/host-access";
+import type { SwitchState } from "../../../../../../services/hosts/host/access/remote/access-switch";
 import { colors, space, type } from "../../../../../../theme";
 
 /** Handing an invitation's link on, each way only where the platform can (from the route). */

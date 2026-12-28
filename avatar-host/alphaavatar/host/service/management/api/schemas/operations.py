@@ -23,16 +23,24 @@ from ...components.operations.enums import OperationState
 from .base import Answer, Query
 
 OperationKind = Literal[
-    "avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "doctor"
+    "avatar.start",
+    "avatar.stop",
+    "config.check",
+    "config.write",
+    "setup.save",
+    "setup.install",
+    "doctor",
 ]
 
 
 class Progress(Answer):
-    """Counted work: ``completed`` of ``total`` (null when unknown) in ``unit``."""
+    """Counted work: ``completed`` of ``total`` (null when unknown) in ``unit``; ``item``, the
+    one it is at, such as the package being downloaded (null: none named)."""
 
     completed: int
     total: int | None
     unit: str
+    item: str | None = None
 
 
 class OperationError(Answer):

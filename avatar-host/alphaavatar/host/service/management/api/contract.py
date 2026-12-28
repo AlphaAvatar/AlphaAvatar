@@ -107,6 +107,7 @@ from .schemas import (
     SubmitLocal,
     SubmitPairing,
     UpdateCredentials,
+    UpgradeAnswer,
     VersionMismatch,
     WindowShown,
 )
@@ -171,7 +172,14 @@ if TYPE_CHECKING:
 #     given (``invalid_change``), it refuses the save. A text names a credential only by what
 #     loading reads: an interpolation reading a variable (``${oc.env:NAME}``; ``\${`` is text) or
 #     a ``<NAME>`` placeholder, alone or after its scheme.
-SEMANTIC_REVISION = 15
+# 16: what a form's configuration needs installed is installed as an operation
+#     (``setup.install``), cancelable until current switches, the Host running what it began
+#     with until it starts again (``setup.parts``' ``environment``, the result's
+#     ``restart_required``); a progress names the item it is at. A form reads a bundle whose
+#     written values this version refuses, each left out, its default in its place, and named
+#     where it is written (``refused``); a refusal of anything else still refuses the form. How the
+#     last upgrade of the installation ended is read (``setup.upgrade``).
+SEMANTIC_REVISION = 16
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"
@@ -220,6 +228,7 @@ ERRORS: dict[str, int] = {
     "invalid_change": 422,
     "credential_value": 422,
     "invalid_credentials": 422,
+    "install_unavailable": 422,
     "version_mismatch": 426,
     "rate_limited": 429,
     "internal": 500,
@@ -247,6 +256,7 @@ OPERATION_ERRORS = (
     "avatar_configuration",
     "configuration_changed",
     "avatar_failed",
+    "install_failed",
     "internal",
 )
 
@@ -475,6 +485,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     ),
     # Setup
     Endpoint("setup.parts", "GET", "/api/setup/parts", Action.CONFIGS_READ, SetupParts),
+    Endpoint("setup.upgrade", "GET", "/api/setup/upgrade", Action.CONFIGS_READ, UpgradeAnswer),
     Endpoint(
         "setup.form",
         "GET",
@@ -512,6 +523,28 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         ),
         idempotency=IDEMPOTENT,
         cancellation=UNCANCELABLE,
+    ),
+    Endpoint(
+        "setup.install",
+        "POST",
+        "/api/setup/bundles/{name}/install",
+        Action.SETUP_INSTALL,
+        OperationAnswer,
+        status=202,
+        body=SaveForm,
+        headers=(_KEY, _READING),
+        errors=(
+            *_SAVE_REFUSALS,
+            "install_unavailable",
+            "operation_in_progress",
+            "request_conflict",
+            "request_expired",
+            "operation_ended",
+            "host_stopping",
+            "operations_unavailable",
+        ),
+        idempotency=IDEMPOTENT,
+        cancellation=CANCELABLE,
     ),
     # Credentials
     Endpoint("credentials.get", "GET", "/api/credentials", Action.CREDENTIALS_READ, Credentials),

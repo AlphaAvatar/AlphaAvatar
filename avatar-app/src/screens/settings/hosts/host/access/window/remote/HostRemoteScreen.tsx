@@ -20,9 +20,9 @@ import { InfoRow, RowGroup, SettingRow } from "../../../../../../../components/c
 import { ago } from "../../../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../../../i18n";
 import type { RemoteSettingView, RemoteStatus } from "../../../../../../../protocol";
-import type { Observed } from "../../../../../../../services/connection/connection-view";
-import type { AccessPart } from "../../../../../../../services/access/held-changes";
-import type { SwitchState } from "../../../../../../../services/access/remote/access-switch";
+import type { Observed } from "../../../../../../../services/hosts/host/connection/connection-view";
+import type { AccessPart } from "../../../../../../../services/hosts/host/access/held-changes";
+import type { SwitchState } from "../../../../../../../services/hosts/host/access/remote/access-switch";
 import { space } from "../../../../../../../theme";
 import { asOfSetting, partModels, type PartModel } from "../../remote/parts";
 

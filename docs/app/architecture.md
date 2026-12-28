@@ -35,13 +35,20 @@ avatar-app/
 │   │               ├── overview/  # The Host's overview, and connection/ beneath it
 │   │               ├── access/    # devices/ (shared by Settings and the window), window/
 │   │               │              # (the window's home/, request/, recovery/)
-│   │               └── setup/     # The Host's Setup
+│   │               └── setup/     # The Host's Setup: edit/ (a saved bundle), file/ (a file's
+│   │                              # text), repair/ (after an update)
 │   ├── components/      # Shared, by function: shell/ (frame, navigation, layouts), controls/,
 │   │                    # content/, host/ (a Host's facts and versions in words)
 │   ├── i18n/            # The interface text (Simplified Chinese, English) and the language rules
 │   ├── theme/           # The design's variables: colors, state colors, type, spacing, materials, motion
-│   ├── services/        # The runtime and its services: hosts/, connection/, pairing/, access/,
-│   │                    # preferences/; react.tsx lends them to screens
+│   ├── services/        # The runtime (runtime.ts; react.tsx lends it to screens) and its
+│   │   │                # services, nested by function as the pages are
+│   │   ├── hosts/       # The saved Hosts
+│   │   │   ├── add/     # pairing/, nearby/, this-computer/
+│   │   │   └── host/    # connection/ (the Host's client, routes, identity; save-mode/),
+│   │   │                # operations/, avatar/, setup/ (edit/, file/, repair/),
+│   │   │                # access/ (remote/, window/ with home/ and recovery/)
+│   │   └── preferences/ # This App's own preferences
 │   ├── protocol/        # The Host's management protocol (generated.ts), invitations, addresses
 │   └── platform/        # Platform boundaries: http/, storage/, crypto/, network/, environment/,
 │                        # desktop/, share/; each lent through its index
@@ -59,7 +66,7 @@ avatar-app/
 
 A page's own components sit beside it.
 The pages are nested by what they do for a person, not by where they are opened from: [App navigation](navigation.md#page-hierarchy) lists each page and its place.
-Shared abilities keep their own boundary whatever page uses them: the connection to a Host is `services/connection/`, not a page's.
+Shared abilities keep their own boundary whatever page uses them: the connection to a Host is `services/hosts/host/connection/`, not a page's.
 
 ## Layers
 

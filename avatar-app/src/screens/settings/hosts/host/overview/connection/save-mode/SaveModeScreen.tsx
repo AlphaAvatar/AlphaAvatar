@@ -12,7 +12,7 @@ import { Body, FactCard, PageHeading, Panel } from "../../../../../../../compone
 import type { ButtonProps } from "../../../../../../../components/controls/inputs";
 import { useText } from "../../../../../../../i18n";
 import type { HostEntry } from "../../../../../../../services/hosts/host-registry";
-import type { SaveModeStep, SecretPersistence } from "../../../../../../../services/hosts/save-mode";
+import type { SaveModeStep, SecretPersistence } from "../../../../../../../services/hosts/host/connection/save-mode/save-mode";
 import { HostShell } from "../../../../../shells";
 
 export interface SaveModeActions {

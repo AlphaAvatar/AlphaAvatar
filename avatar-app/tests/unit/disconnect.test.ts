@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { HostError } from "../../src/protocol";
-import { ConnectionPool } from "../../src/services/connection/connection-pool";
+import { ConnectionPool } from "../../src/services/hosts/host/connection/connection-pool";
 import { HostRegistry, type HostEntry } from "../../src/services/hosts/host-registry";
 import { FakeClock, settle } from "../support/clock";
 import { FakeActivity, FakeDeviceNetwork, FakeHost, FakeIdentity, FakeNetwork, counterKey, savePaired, testCrypto } from "../support/fake-hosts";

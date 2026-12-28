@@ -28,13 +28,13 @@ import Language from "../../src/app/settings/preferences/language";
 import Welcome from "../../src/app/welcome";
 import Workbench from "../../src/app/workbench";
 import { NavigationFlows, OpenFlows } from "../../src/components/shell/navigation";
-import type { ConnectionView } from "../../src/services/connection/connection-view";
+import type { ConnectionView } from "../../src/services/hosts/host/connection/connection-view";
 import type { RegistrySnapshot } from "../../src/services/hosts/host-registry";
-import type { PairingStep } from "../../src/services/pairing/pairing";
+import type { PairingStep } from "../../src/services/hosts/add/pairing/pairing";
 import { AppPreferences } from "../../src/services/preferences/app-preferences";
 import { AppServicesProvider } from "../../src/services/react";
 import type { AppRuntime } from "../../src/services/runtime";
-import type { LocalHostStep } from "../../src/services/hosts/local-host";
+import type { LocalHostStep } from "../../src/services/hosts/add/this-computer/local-host";
 import { connected, savedHost, NO_LOCAL_HOST, NO_NEARBY, connectionsOf, DESKTOP, MOBILE } from "../support/screens";
 import { MemoryRecords } from "../support/stores";
 

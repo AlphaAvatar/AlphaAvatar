@@ -16,8 +16,8 @@ import { ago, avatarFact, savedDefault } from "../../../../../components/host/fa
 import { useLayout } from "../../../../../components/shell/layout";
 import { useText, type Messages } from "../../../../../i18n";
 import type { OperationView } from "../../../../../protocol";
-import type { AvatarChange, AvatarControlState } from "../../../../../services/operations/avatar-control";
-import type { ConnectionState } from "../../../../../services/connection/connection-view";
+import type { AvatarChange, AvatarControlState } from "../../../../../services/hosts/host/avatar/avatar-control";
+import type { ConnectionState } from "../../../../../services/hosts/host/connection/connection-view";
 import { space } from "../../../../../theme";
 import { HostShell } from "../../../shells";
 import type { HostPageProps } from "../page";

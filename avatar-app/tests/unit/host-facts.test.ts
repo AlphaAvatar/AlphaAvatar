@@ -11,7 +11,7 @@ import * as versions from "../../src/components/host/versions";
 import { en } from "../../src/i18n/messages/en";
 import { zhHans } from "../../src/i18n/messages/zh-Hans";
 import { APP_VERSIONS } from "../../src/protocol";
-import { UNCONFIRMED, UNKNOWN, compatibilityOf, current, lastSeen, unreadable, type ConnectionState } from "../../src/services/connection/connection-view";
+import { UNCONFIRMED, UNKNOWN, compatibilityOf, current, lastSeen, unreadable, type ConnectionState } from "../../src/services/hosts/host/connection/connection-view";
 import { NOW, avatarView, configList, connected, lost, recordedConfigs, runOf, savedHost, BROWSER, MOBILE } from "../support/screens";
 
 const text = (fact: { title: string; lines?: readonly string[] }) => [fact.title, ...(fact.lines ?? [])].join("\n");

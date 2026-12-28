@@ -40,7 +40,7 @@ from pathlib import Path
 
 import pytest
 
-from alphaavatar.host.tools.upgrade.handover import HANDOVER
+from alphaavatar.host.tools.upgrade.handover import HANDOVER, OUTCOME, read_outcome
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "packaging/linux/install.sh"
@@ -1739,6 +1739,12 @@ def set_up(tmp_path: Path):
     return installation, first, second, log, run, start
 
 
+def kept(prefix: Path) -> list[Path]:
+    """Everything in the installation but the last upgrade's outcome, which each run keeps
+    (``OUTCOME``): checked apart, as what that run says of itself."""
+    return sorted(path for path in prefix.rglob("*") if path.name != OUTCOME)
+
+
 def logged(log: Path) -> list[list[str]]:
     return [line.split() for line in log.read_text().splitlines()] if log.exists() else []
 
@@ -1781,7 +1787,7 @@ def test_over_another_builds_setup_environment_the_packages_executor_upgrades_it
 def test_a_handover_that_fails_leaves_current_and_removes_the_base_unpacked_for_it(set_up) -> None:
     installation, first, second, log, run, _ = set_up
     prefix = installation.prefix
-    previous, before = os.readlink(prefix / "current"), sorted(prefix.rglob("*"))
+    previous, before = os.readlink(prefix / "current"), kept(prefix)
     failed = run(second.package, UPGRADE_CHECK="refuse")
     assert failed.returncode == 1
     # The executor said why, once, and nothing else is said: the base it removed is not
@@ -1790,7 +1796,15 @@ def test_a_handover_that_fails_leaves_current_and_removes_the_base_unpacked_for_
     assert said[0] == f"FAIL  Upgrade failed; AlphaAvatar {first.id} stays current", said
     assert all(line.startswith("      ") for line in said[1:]), said
     assert os.readlink(prefix / "current") == previous
-    assert sorted(prefix.rglob("*")) == before
+    assert kept(prefix) == before
+    ended = read_outcome(prefix)
+    assert (ended["state"], ended["previous"], ended["target"], ended["current"]) == (
+        "failed",
+        first.id,
+        second.id,
+        first.id,
+    )
+    assert ended["failure"] and ended["repair"] == []
 
 
 def test_a_handover_that_switches_names_each_bundle_to_repair(set_up, tmp_path: Path) -> None:
@@ -1837,16 +1851,20 @@ def test_a_handover_waiting_for_the_configuration_keeps_the_target_ready(set_up)
 
     installation, first, second, log, run, _ = set_up
     prefix = installation.prefix
-    previous, before = os.readlink(prefix / "current"), sorted(prefix.rglob("*"))
+    previous, before = os.readlink(prefix / "current"), kept(prefix)
     waiting = run(second.package, UPGRADE_DESCRIBE="repair")
     assert waiting.returncode == PENDING, waiting.stderr
     said = [line for line in waiting.stderr.splitlines() if line.strip()]
     assert said[0] == f"WARN  Upgrade pending; AlphaAvatar {first.id} stays current", said
     target = prefix / "versions" / second.id
     assert os.readlink(prefix / "current") == previous and target.is_dir()
-    assert [path for path in sorted(prefix.rglob("*")) if not path.is_relative_to(target)] == [
+    assert [path for path in kept(prefix) if not path.is_relative_to(target)] == [
         path for path in before if not path.is_relative_to(target)
     ]
+    waits = read_outcome(prefix)
+    assert (waits["state"], waits["current"], waits["target"]) == ("pending", first.id, second.id)
+    ((bundle, located),) = [(item["bundle"], item["problems"]) for item in waits["repair"]]
+    assert bundle == "avatar" and located and all(found["location"] for found in located)
 
     ready = target.stat().st_ino
     done = run(second.package)
@@ -1863,7 +1881,7 @@ def test_a_package_taking_no_handover_of_this_revision_leaves_the_environment(
 
     installation, first, second, log, run, _ = set_up
     prefix = installation.prefix
-    previous, before = os.readlink(prefix / "current"), sorted(prefix.rglob("*"))
+    previous, before = os.readlink(prefix / "current"), kept(prefix)
     other = build(tmp_path / "other", "cccc", handover=declared)
     refused = run(other.package)
     assert refused.returncode == 1
@@ -1873,7 +1891,7 @@ def test_a_package_taking_no_handover_of_this_revision_leaves_the_environment(
         assert f"revision {declared}, and this install.sh hands it over by revision" in (
             refused.stderr.replace("\n      ", " ")
         )
-    assert os.readlink(prefix / "current") == previous and sorted(prefix.rglob("*")) == before
+    assert os.readlink(prefix / "current") == previous and kept(prefix) == before
     assert logged(log) == []
 
 
@@ -1970,7 +1988,7 @@ def test_install_sh_has_what_the_executor_started_ended_before_it_recovers(
     that process first. Let go after that, it writes nothing; install.sh then upgrades again."""
     installation, first, second, log, run, start = set_up
     prefix, pause = installation.prefix, tmp_path / "pause"
-    previous, before = os.readlink(prefix / "current"), sorted(prefix.rglob("*"))
+    previous, before = os.readlink(prefix / "current"), kept(prefix)
     started = start(second.package, UPGRADE_PAUSE=str(pause), UPGRADE_PAUSE_AT="create")
     ready = Path(f"{pause}.ready")
     while not ready.is_file() or len(ready.read_text().split()) < 2:
@@ -1989,7 +2007,7 @@ def test_install_sh_has_what_the_executor_started_ended_before_it_recovers(
     assert f"executor ended (exit {128 + signal.SIGKILL}); what it left is recovered" in err, err
     assert logged(log)[-1] == ["recover", second.id, previous]
     assert os.readlink(prefix / "current") == previous
-    assert sorted(prefix.rglob("*")) == before
+    assert kept(prefix) == before
 
     again = run(second.package)
     assert again.returncode == 0, again.stderr
@@ -2014,7 +2032,7 @@ def test_install_sh_keeps_the_base_it_unpacked_its_own_until_a_record_holds_it(
     kept under its environment."""
     installation, first, second, log, run, _ = set_up
     prefix = installation.prefix
-    previous, before = os.readlink(prefix / "current"), sorted(prefix.rglob("*"))
+    previous, before = os.readlink(prefix / "current"), kept(prefix)
     base = prefix / "versions" / second.id
     if ending == "preparing":  # Its Python fails as install.sh makes the transaction's ID.
         failed = run(second.package, UPGRADE_PYTHON_FAILS="uuid")
@@ -2033,7 +2051,7 @@ def test_install_sh_keeps_the_base_it_unpacked_its_own_until_a_record_holds_it(
     if ending.endswith("failing"):
         assert base.is_dir() and list((prefix / ".upgrades").glob("*.json"))
     else:
-        assert sorted(prefix.rglob("*")) == before
+        assert kept(prefix) == before
 
     again = run(second.package)
     assert again.returncode == 0, again.stderr

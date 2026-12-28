@@ -9,12 +9,12 @@ import { describe, expect, it, jest } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { HostError, type RemoteAccess, type RemoteSetting, type RemoteStatus } from "../../src/protocol";
-import { HeldChanges } from "../../src/services/access/held-changes";
-import { FRESH_MS, ReachEvidence, outside, type Evidence } from "../../src/services/access/remote/evidence";
-import { HostRemoteAccess } from "../../src/services/access/remote/remote-access";
-import { EMPTY_VIEW } from "../../src/services/connection/connection-view";
-import type { BorrowedSupervisor } from "../../src/services/connection/connection-supervisor";
-import type { HostClient } from "../../src/services/hosts/host-client";
+import { HeldChanges } from "../../src/services/hosts/host/access/held-changes";
+import { FRESH_MS, ReachEvidence, outside, type Evidence } from "../../src/services/hosts/host/access/remote/evidence";
+import { HostRemoteAccess } from "../../src/services/hosts/host/access/remote/remote-access";
+import { EMPTY_VIEW } from "../../src/services/hosts/host/connection/connection-view";
+import type { BorrowedSupervisor } from "../../src/services/hosts/host/connection/connection-supervisor";
+import type { HostClient } from "../../src/services/hosts/host/connection/host-client";
 import type { HostEntry } from "../../src/services/hosts/host-registry";
 import { settle } from "../support/clock";
 import { savedHost } from "../support/screens";

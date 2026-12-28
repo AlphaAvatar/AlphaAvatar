@@ -3914,3 +3914,132 @@ Roadmap CFG-01（中英）已改写：profile 候选单元已完成，写明各�
 证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-28-review-40fcfd3b/`（README 逐项说明）。
 
 下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 C，不做桌面或真机核验。修复提交推送后，按那个提交的 SHA 核对 CI。
+
+### 19.14 21144148 的 CI、凭据引用的兼容性说明与单元 B 收尾（2026-12-28）
+
+**来由。** 用户提交并推送了 §19.13 的改动（21144148），复审接受凭据引用的收窄（不恢复“含有插值就允许写入”，不加请求头或服务商特例），要求补齐兼容性说明，按 21144148 的 CI 收尾单元 B，然后直接开始单元 C。
+
+**21144148 的 CI（按这个提交的 SHA，`211441480ce93c138f8b5c303b1994bae505d652`）。** 五个工作流都在第 1 次完成并通过；没有运行中、未执行或重跑的：
+- Quality 52254351785：范围 `Changed: 29 paths / Tests: avatar-agents/tests avatar-core/tests avatar-host/tests` 加 8 个插件包（context、loop、provider、voice、memory、persona、router、rag）和 `avatar-rtc/tests` `/ App: yes`。选中的 Python 测试 2084 项通过（24 分 51 秒），前后 `git status --porcelain --ignored` 的比较通过；App 测试 76 组 1488 项通过。这是按范围规则选中的测试，不是整个 Python 工作区（MCP、DeepResearch、Character、Status 插件的测试没有选中）。
+- iOS App 52254351799：simulator，08:17–08:57 UTC，邀请链接（App 运行中和冷启动）的检查通过。
+- macOS bundle 52254351766：真实 Host 测试通过，进度到 “tear down: done”。
+- Linux package 52254351851（app、build、verify）和 Docs site 52254352373 通过。
+- macOS native 没有触发（没有改 Swift 源码）。
+- macOS 真实 Host 测试偶发卡住的原因仍未找到；这次通过不代表已经解决。
+
+**凭据引用的兼容性说明。** 先在源码中核对实际行为（`compat-check.txt`）：`api_key: ${a.b}` 经 `masked_credentials` 后为 `api_key: '[redacted]'`，原文不可编辑；`${oc.env:NAME}`、`<NAME>`、`Authorization: Bearer <T>` 和普通设置下的 `${a.b}` 都原样显示；OmegaConf 照旧把 `${a.b}` 解析为所引用的值。`names_credential` 只被原文的遮蔽（`masked_credentials`）和保存的检查（`_checked_value`、`check_declared`）使用，加载不用它。据此在 Host 指南中英两版新增“引用凭据的文字”一条：
+- 敏感字段（模块标记为保存凭据的设置，以及凭据名称的键）的图形保存，接受实际读取环境变量的插值，以及 `<NAME>` 和认证前缀写法（`Bearer <NAME>`、`Basic ${oc.env:NAME}`）。
+- `${a.b}` 仍是合法的一般配置插值，正常启动的解析规则没有改变。
+- 影响不限于保存：已有的 `api_key: ${a.b}` 经原文接口读取时被遮蔽，整份原文 `editable=false`，并附 `problem`；表单在这里保存它为 `credential_value`。
+- 客户端遵守返回的可编辑状态，说明原因并给出修复入口（在表单中把这个设置改为变量或占位符、把凭据作为凭据存储，或在 Host 上编辑文件），不说成整个配置无法启动，不用遮蔽后的原文强制覆盖；未修改的字段和其余原文都保留。
+
+App 中相应的行为在单元 C 实现，说明写进 App 的文档（§19.15）。设计文件由设计 agent 修订，我没有改动；交给设计的说明见本轮报告。
+
+**单元 B 收尾。** 单元 B（Host 的保存、冲突与恢复）按实际交付的范围完成：a00d58d6（§19.10）、40fcfd3b（§19.11–§19.12）、21144148（§19.13），每个提交的 CI 都按它自己的 SHA 核对通过。交付：`POST /api/setup/bundles/{name}/review` 与 `.../save`（`setup.save` 操作，每项写在它的键所在之处，其余字符保留；所选 profile 按表单给出的版本号；修订冲突、影响范围变化、写入前记录、锁内复核、写入进行到底）；原文保存为 `config.write` 操作；请求 ID 同时绑定目标；凭据文字按模块的声明和加载的语法判断；管理 API 的 YAML 解析分类。不属于单元 B、留给单元 C：App 的页面、草稿与合并、跨重启恢复的页面接入。Roadmap CFG-01 中英两版已按此更新。
+
+证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-28-unit-c/`（`ci/`：各工作流的运行与 job、Quality、macOS bundle 和 iOS 的日志；`compat-check.txt`）。
+
+### 19.15 单元 C：已有配置的图形化编辑、保存与恢复、按需补装、升级后修复（2026-12-28）
+
+**来由。** §19.14 收尾单元 B 后，按用户的安排直接开始单元 C：以已复审的设计原件（Setup 页的 04C「Edit & repair」四尺寸与 06C 320/200% 画框）、共享组件和最新 Host 契约为依据，完成 Setup 中已有配置的读取、回填、编辑、校验和保存；接通保存、冲突与恢复；无损编辑、依赖与生效的表达；升级后的配置修复；样式与验证。完成后停在 review。
+
+**范围决定（用户）。** 核对时发现两处 Host 缺口：管理 API 没有安装依赖的操作；升级的最终结果只在 CLI 结束时输出，Host 读不到。设计也把这两处标为 “Host & App integration pending”“Target check and continuation data pending”。我向用户列出三种处理，用户选择**本单元一并补 Host 接口**：Host 新增按需补装的长操作（Linux 安装包；建新环境、切换 current，Host 重启后生效；可取消、可恢复），以及升级结果的持久记录和读取接口，App 再接入。进行中用户又要求 `avatar-app/src/services` 按功能嵌套布局，一并完成。
+
+**Host 的修改。**
+1. **按需补装**（`POST /api/setup/bundles/{name}/install`，操作 `setup.install`）：请求正文与保存相同（表单的修改；不考虑 `reaches`，不保存任何内容）。先按 `.../review` 的方式检查，再在子进程中运行新的 `tools/setup/additional.py`：按保存后的样子读取选择（`load_selections` 新增 `texts`），按 `alphaavatar setup` 的两段方式规划与安装（各部分，再按开启的能力安装本机推理依赖包；`describe` 的保存检查在 `requires` 时给出 runner 的需求），在新环境中检查（原生代码 `check_native`，以及按保存后加载这个配置包时不缺任何包），切换 `current`。不启用、不存储、不写配置；模型权重不是依赖包。子进程每行输出一条 JSON 报告（阶段；每个计划的字节数与正在处理的包），`run_command` 新增 `reports` 逐行读取；操作进度新增 `item`。取消发 SIGINT（子进程把 SIGTERM/SIGHUP 也当作中断），切换之前撤销它做出的一切；切换时才到达的取消以结果结束。同一时间只运行一个（`operation_in_progress`）；与 setup、upgrade、install.sh 共用安装锁。不是从带目录的安装包运行时拒绝（`install_unavailable`，422）。非发布构建按 `alphaavatar host start --artifacts DIR|URL`（亦可在 management 设置中写 `artifacts`）寻找自己的 wheel。新权限 `setup.install`（manage）。
+2. **运行环境**：`GET /api/setup/parts` 新增 `environment`（`runs`、`current`、`restart_required`：安装切换了 current，Host 重新启动后才使用）；`Installation.runs()`、`running_state()`。
+3. **升级结果的记录与读取**：`<prefix>/.upgrade.json`（格式 1，整体替换写入）：`upgraded`（附待修复的配置包及其出错设置：位置、部分、文件、行号；未检查的配置包及原因；`checked`）、`pending`（附无法规划的默认配置包）、`failed`、`stopped`，以及升级前、升级后与目标构建。由目标构建的执行器写；交接之前的失败由本命令（安装器）写，但若执行器或恢复步骤在本次运行开始后已写过则不覆盖；恢复步骤写（`checked` 为假）。读取 `GET /api/setup/upgrade`（不是记录时给出 `problem`，从不显示内容；链接、非常规文件、超出大小、字段不符都不算记录）。install.sh 在交接之前自己的失败不记录。
+4. **含被拒设置的表单**：表单读取时，被拒绝的只是写下的值（当前版本没有的设置、不接受的值）时，逐项略去、以默认值代替，表单照常返回，并在 `refused` 中给出位置、原因、文件和行号（从不包括值）；其他拒绝（如必填而未写）仍为 `config_refused`，并列出被略去的设置。`load_application(refused=)`、`_leaving_out(every=)`、`refused_failures`。这让升级后、可映射到字段的问题能进入图形编辑。
+5. **契约**：`SEMANTIC_REVISION` 16；协议 `55d5bb843c468b50`；新端点 `setup.install`、`setup.upgrade`；`OperationKind` 增加 `setup.install`；操作错误增加 `install_failed`；拒绝码增加 `install_unavailable`（422）。
+
+**App 的修改。**
+- **服务按功能嵌套**（用户要求）：`services/hosts/`（已保存的 Host），其下 `add/{pairing,nearby,this-computer}/` 与 `host/{connection（客户端、路线、身份；save-mode/）,operations,avatar,setup/{edit,file,repair},access/{remote,window/{home,recovery}}}`；根目录保留 `runtime.ts`、`app-runtime.ts`、`react.tsx`、`preferences/`。用脚本做文件系统移动并重写 119 个文件的相对导入（没有 git mv）；页面经 `services/react` 使用纯函数（层规则）；App 文档、两份 README、hosts 文档中的路径同步，中文的布局代码块改为中文。
+- **长操作的跟踪**：`OperationTracker` 从 Avatar 控制中提出（读回、跟踪、重发仅在证明从未接受且正文仍在时、未知、停止跟踪），`HostAvatar` 改为使用它；拒绝时带上 Host 的 `details`；`cancel()` 与跟踪并行发出。`HeldOperation` 支持 `setup.install`。
+- **编辑**（`services/hosts/host/setup/edit/`）：`form-model.ts` 按 Host 给出的 JSON Schema（Host、Avatar、各所选实现自己的）生成字段（文本、数字、整数、开关、选项；可自定义的选项），列表与无类型映射、未安装部分的设置转到原文；`draft.ts` 只记录本人改动的值（附改动时表单读到的值）和所选配置档（附表单给出的版本号），保存时按草稿自己的版本号，所选配置档的版本号放进 `revisions`；重新读取后合并（未重叠的保留、文件中已如此的去掉、重叠的和此后变化的所选配置档交给本人决定；任一侧为遮蔽值时不比较，交给本人）；遮蔽的值从不成为修改；`drafts.ts` 把草稿作为秘密保存（按已保存的 Host 与配置包）；`setup-editor.ts` 读取表单与可选部分、校验、保存、补装、取消、读回与停止跟踪，保存成功后删除草稿并重新读取。
+- **原文**（`setup/file/original-file.ts`）：按 Host 显示的原文读取；只有 `editable` 时才基于版本号保存（`config.write`）；不可编辑时不发送任何内容。
+- **修复**（`setup/repair/repair.ts`）：读取升级结果，按配置包运行 `config check`（长操作），结果按 `configuration` 与 `origins` 给出位置。
+- **页面**：Setup 页增加已保存的配置（每个配置包的编辑入口，标出此设备上的草稿）与“升级后的配置修复”入口；编辑页（概览：模型、能力、实现、配置档、高级设置、凭据、原始文件、被拒设置；各自的编辑视图；冲突；校验与影响；补装；离开；请求的各状态），原文页，修复页；路由 `setup/edit`、`setup/file`、`setup/repair`。凭据需求按来源与状态逐项列出，从不按名称合并。界面文字中英两版（Figma 04C 中文画框的用词）。
+- **Brand System**：页面操作区按 Settings · Actions：宽屏从阅读栏起点横排，上方 1 px 分隔线与 16 px 间距，主按钮至少 160、次按钮至少 128，间距 12，随文字增长、换行；手机满宽纵排。这是所有设置页共用的操作区，同步改了它的测试。
+
+**本轮之外的发现（只报告）。**
+- App 页面集成测试中 §19.1 的过时期望（`construct Host`）仍未处理。
+
+**契约与录制。** App 的 `generated.ts` 重新生成；契约答复从真实 Host 重新录制，新增 `setup-form`、`setup-review`、`setup-parts`、`setup-upgrade` 四份（Host 的协议测试逐份按模型校验），其余只有录制的 ID、配对码、时间、端口和协议变化。
+
+**测试。**
+- Host：新增 `tests/management/setup/test_installs.py`（7 项：不安装包的 Host 拒绝；报告每个包与阶段、请求 ID 重发得到同一操作、不改任何配置文件；失败与配置被拒；立即取消与切换后才到达的取消；同时只运行一个；按保存检查）、`test_upgrades.py`（6 项：三种结果的读取与模型校验；链接、非 JSON、其他格式、多余字段都不算记录且不显示内容；不是安装包时为空）；改写表单测试为“被拒的值略去并定位，无法略去的仍拒绝”；`test_environment.py` 新增逐个包的字节进度与运行环境；升级的 CLI 与 install.sh 测试逐项断言结果记录（失败、待完成、已升级待修复、未检查、恢复），目录比较不计结果文件。
+- App：`tests/unit/setup-editor.test.ts`（12 项：按 schema 的字段；只记录改动、遮蔽值不成为修改；保存的版本号与所选配置档；合并；此后变化的所选配置档交给本人；遮蔽值不比较；草稿作为秘密保存；保存后删除草稿；冲突后重新读取；重启后读回；正文丢失时为永久未知、停止跟踪；补装与取消）；`tests/screens/host-setup-edit.test.tsx`（23 项：四尺寸与 320 宽 200% 字号下的编辑页与修复页；凭据按来源分列；校验、影响与保存；被拒设置的映射与原文入口；冲突；离开；安装进度与取消；永久未知；保存后需要重启；原文的不可编辑与保存；中文无英文残留）；`tests/integration/setup.integration.test.ts`（7 项，真实 Host：手改的 YAML 回填、只改一项、其余字节不变；所选配置档的版本号与此后的修改；外部修改的合并与决定；应答丢失、重启后读回、Host 上只有一次保存；补装被拒与升级记录读取；含凭据值的原文只读、可编辑原文的保存；被拒设置的表单）；契约测试新增 Setup 四份答复；Shell 操作区、Avatar 控制（拒绝附 `details`）与 Setup 页的测试随之更新。
+
+**验证。**
+- 修复前（`prefix/`）：把 Host 改动过的 21 个源文件换回 HEAD 的版本、保留新测试运行，再按哈希复原：手改的配置包整体被拒（`config_refused`），现在表单略去并定位被拒设置；补装操作与 `artifacts` 不存在；进度没有 `item`。导入新名称的测试无法收集（新功能）。
+- 变异：18 项（Host 10：进度的 `item`、取消、一次只运行一个、不安装包时拒绝、表单略去被拒的值、结果记录的校验、安装器不覆盖之后的记录、待完成的记录、恢复时的 `checked`、`restart_required`；App 8：遮蔽值不比较、文件中已如此的修改、此后变化的所选配置档、遮蔽值不成为修改、所选配置档的版本号、冲突后重新读取、正文丢失为永久未知、不可编辑的原文不保存），全部被断言拦下；第 11 项第一次漏检，补上“两侧都是遮蔽值”的用例后拦下。源文件按哈希复原。
+- 本地：范围规则选中 `avatar-host/tests` 和 App：1511 项通过（16 分 06 秒），前后 `git status --porcelain --ignored` 相同，测试没有写入任何文件。但测试之前 checkout 中已有 187 个 `.pyc`（58 个 `__pycache__`）：18:52 我改探针脚本时用了不加引号的 heredoc，`$(alphaavatar host locate)` 在本机 checkout 中被展开执行（没有禁止字节码）。按时间与目录创建时间确认都来自那一次，清单存入证据（`local/pyc-from-locate.txt`），按清单删除；之后环境之外 0 个 `.pyc`，与测试后的列表相比只少了这 58 个目录（`local/checkout-final.txt`）。App：类型检查、lint、`pnpm protocol --check` 通过，单元与页面测试 78 组 1524 项通过；集成测试（真实 Host）95 项中 94 项通过，失败的是 §19.1 的过时期望。静态检查（ruff、format 1024 个文件、`git diff --check`、`uv lock --check`、check_workspace、`version.py check`、协议 `55d5bb843c468b50`、check_docs 108/0）都通过。文档站从克隆构建：站点测试 76 项通过，858 个地址，新内容中英两版都有，alphaavatar-docs 无改动，克隆已删除。
+- 真实安装包（由本轮工作区构建的 A、B，bwrap 沙箱，空 HOME，安装包只读，CI 的占位凭据；经 Host 的 socket 调用）：
+  - 补装：A 安装后 `setup reference`（关闭人脸识别）；草稿开启人脸识别，校验指出缺少 `insightface`；补装成功，新增 `insightface`、`ml-dtypes`、`onnx`（23.4 MB），`restart_required`；同一请求 ID 得到同一操作；此时 `setup.parts` 的 `runs` 仍是原环境、`current` 是新环境，校验照旧缺包；重启后运行新环境，校验不缺包，保存成功，`config check` 通过。进度按每个计划的全部包计数（每个包都要复制到这次运行的暂存目录并核对），不只是新增的三个。
+  - 取消：新沙箱中，报告第一个包后取消：`canceled`，`current` 与各环境不变。
+  - 升级结果（A → B）：错误的 SHA-256：安装器记为 `failed`（目标为空）；默认配置包的语音识别设置写成目标不接受的值：退出码 3，`pending`，定位到 `voice.stt.init_config.max_concurrent_requests`（第 10 行），A 的表单略去该设置并给出相同位置；修复后另一个配置包写错同一设置：`upgraded`，`other` 待修复（第 22 行），B 运行后读到这条记录，`other` 的表单同样给出位置。
+  - 我自己的脚本有四处错误：上面的 `.pyc` 一处；另外三处已改正后重跑，第一次的结果保留在证据中：取消请求没带 Host 要求的正文 `{}`（被拒 400，那次安装照常完成）；沙箱看不到证据目录里的脚本；两个沙箱的 Host 用同一本机端口（改用空闲端口）。
+- 未做：桌面与真机核验（按要求）；从 App 实际点击的端到端操作（页面测试与真实 Host 的服务层集成测试代替）。
+
+**本轮之外的发现（只报告）。** App 页面集成测试中 §19.1 的过时期望（`construct Host`）仍未处理。
+
+**剩余限制。**
+- App 没有做（交付时我写成“不在本单元”，并不准确，见 §19.16）：首次设置新配置包，以及凭据的填写、存储与替换（只列出需求和状态）。这两项在 §19 开头的三单元计划和已复审的设计中都属于单元 C，Host 的接口也已就绪。另外，App 中继续升级（修复后在 Host 上再次运行同一条命令）和从 App 重启 Host（补装后需在 Host 上重启）都没有 Host 接口。
+- 补装之前不显示下载大小和可用空间（没有规划接口），只在安装中按 Host 的报告显示；进度按整个计划计数。
+- 自有服务器：保存其密钥的变量名由本人填写，App 不推导（推导规则属于 Host）。
+- 原文编辑的未发送内容只保留在页面中，不跨重启保存；图形草稿跨重启保存。
+- 表单只略去被拒的写下的值；无法略去的拒绝（如必填未写、文件不是 YAML）只能按给出的位置在原文中修复。
+- install.sh 在交接之前自己的失败不记录升级结果；这台 Host 不是从安装包运行时（源码、macOS 应用）不提供补装与升级记录。
+- 锁只约束经 Host 的写入；持锁核对之后的外部编辑不在保护之内。
+- macOS 真实 Host 测试偶发卡住的原因仍未找到。
+
+**证据。** `/home/ecs-user/alphaavatar-ci-evidence/2026-12-28-unit-c/`（README 逐项说明：`ci/`、`compat-check.txt`、`prefix/`、`mutations/`、`local/`、`real/`、`work/`、`scripts/`）。本轮的沙箱、安装包、Web 导出、站点克隆和临时文件都已删除。
+
+**下一步。** 停在 review：不暂存、不提交、不推送、不打标签、不发布，不开始下一单元，不做桌面或真机核验。用户推送后，按那个提交的 SHA 核对 CI：按路径规则会触发 Quality（`avatar-host/tests` 与 App）、Linux package（Host 的源码）、iOS App（App 的源码与协议）、macOS bundle（协议），以及 Docs site。
+
+### 19.16 单元 C 交付后的复审讨论与单元 D 计划（2026-12-28）
+
+**来由。** §19.15 交付后，用户逐项追问剩余边界：没有运行过 setup 的 Host 能否在 App 中设置、设计是否已经完成；升级是否按约定先完成再提示修复；App 不能输入 key 是否违背了之前的约定；主流服务商的 key 能否像现在的产品一样通过登录授权取得（App 和 CLI 都要），LiveKit 的 RTC 凭据能否这样取得。用户决定把需要补全的实现放进单元 D，并写入计划。本节只记录核对与计划，没有修改代码。
+
+**核对结果。**
+- **首次 Setup 漏做了。** §19 开头的三单元计划写明单元 C 是“首次 Setup、已有配置的图形化编辑、升级后的配置修复三条流程”；本轮的复审要求把单元 C 写成“已有配置的图形化编辑”，我按字面做了，开工时没有指出它与原计划的差异，交付时又把首次 Setup 写成“不在本单元”，Roadmap 中还写了“不在其中”（已改正）。设计文件 Setup 页已有完整的首次流程：01 区（Parts → Install → Capabilities → Models → Credentials → Check and enable → Enabled）与 04B 的 Installation、Models and voice、Recovery 各组。Host 所需的接口已有：`POST /api/configs/bundles`（如 `config init`）、表单、校验、保存、`setup.install`、`PATCH /api/credentials`、`PUT /api/configs/default`。没有运行过 setup、也没有配置包的 Host，App 目前只显示“没有找到配置包”。
+- **凭据填写也漏做了。** 约定（§19 的 App Setup 交接“04 凭据”）：必填变量每个一项，输入遮盖（LiveKit URL 除外），列出读取它的部分；已有值的标“已设置，留空即保留”，不显示值；“存储到 Host（仅你可读）”；替换已存储的值单独确认，并说明其他配置包可能也在读取。设计也有对应画框（05 · Credentials、KeyAdded、E12、E13、E35、E36、F13、F16、F21）。存储位置：Host 应用主目录的 `settings/credentials-<id>.env`（`settings.yaml` 指定，只有 Host 的用户可读），与 `alphaavatar setup` 相同，整台 Host 共用，不在某个 Avatar 的工作区里；值从不返回给设备。App 只列出了需求和状态。
+- **“不存储”在 App 中没有意义。** 约定里“存储到 Host”默认不选，是照 CLI：CLI 中填写而不存储的凭据只用于这次检查。`configs.check` 的请求只有目标与覆盖项，不能附带凭据，所以 App 中填写而不存储的 key，检查和以后的启动都读不到。需要用户决定（见下）。
+- **装好的部分要等 Host 重启才能用。** 表单、校验、`config check` 和 Doctor 由管理服务以 `sys.executable` 的子进程运行（`components/configuration/commands.py` 的 `command`），即 Host 启动时的环境；Avatar 运行在 Host 进程中。补装切换 `current` 后，表单仍看不到新部分（§19.15 的真实安装包验证中，补装后、重启前校验仍报缺包）。设计的首次流程在安装各部分之后马上要选能力和模型，这些都来自新装部分的声明，因此会卡住。用户决定两项都补（通过 AskUserQuestion）：子进程改用同一基础包上的 `current` 环境；新增重启 Host 的操作。
+- **升级流程符合约定。** 约定（2026-12-24）：先完成升级，不覆盖配置，再逐个检查配置包并提示修复（“已更新，配置待修复”，退出码 0）；只有目标版本无法确定要安装什么时（默认配置包中它不接受的现有设置的值、它不提供的选择、无法读取的文件）才是“升级待完成”（退出码 3，什么都不切换），修复后在 Host 上再次运行同一条命令。§19.15 的真实安装包验证覆盖了这三种结果。我在 §19.15 写的“App 中继续升级”只指“待完成”的最后一步。
+- **发现我实现中的一个问题（未修改）。** “升级待完成”时，修复页的“检查配置包”由仍在运行的旧版本执行，通过时显示“配置校验已通过，这个配置包可以启动”和“去 Avatar”，没有说明新版本尚未检查、升级还要再次运行；页面顶部虽有说明，但单个配置包的“已通过”容易被理解为完成。
+- **登录授权（只评估，未实现）。** 由服务商的官方文档核对：
+  - OpenRouter：官方 OAuth PKCE，授权后得到这个用户的普通 key；localhost 回调支持任意端口（https://openrouter.ai/docs/guides/overview/auth/oauth）。
+  - OpenAI：Sign in with ChatGPT 的套餐额度对开源项目开放，开源客户端注册不需要 client secret；得到的 token 只用于符合条件的 Responses API 请求，不是 API key（https://developers.openai.com/siwc/quickstart、https://developers.openai.com/siwc/token-sharing-open-source/sign-in）。我们调用的语音、向量、实时接口是否在内需逐项核对。
+  - Anthropic：Claude.ai 订阅（Free、Pro、Max 等）的登录不允许用于第三方应用，也不允许代用户转发或保存这些凭据（https://code.claude.com/docs/en/legal-and-compliance）。允许的方式：Console 账号用 Anthropic 自己的 CLI 在自己的电脑上登录，SDK 自动读取（https://platform.claude.com/docs/en/manage-claude/authentication）；Claude Platform OAuth 的 Sign in with Claude 只有身份，Linked billing（beta）要求项目方有直接付费的 Console 组织、注册并经审核，请求在项目方组织中运行（https://platform.claude.com/docs/en/manage-claude/oauth-apps/linked-billing），不适合自托管。
+  - Google Gemini：官方支持 OAuth，但需要用户自己的 Google Cloud 项目和同意屏幕，正式使用需经 Google 审核（https://ai.google.dev/gemini-api/docs/oauth）。
+  - LiveKit Cloud（RTC 凭据，不是模型）：可以。`lk cloud auth --legacy-auth` 在浏览器中选择项目并确认后，CLI 收到 `Key`、`Secret`、`URL`（`livekit-cli` 的 `cmd/lk/cloud.go`：`/cli/auth` 取验证 token，浏览器打开 `/cli/confirm-auth?t=`，轮询 `/cli/claim`），正好是 `LIVEKIT_URL`、`LIVEKIT_API_KEY`、`LIVEKIT_API_SECRET`；没有终端交互时只打印链接并等待。新的 `lk cloud auth` 得到约 30 天、不续期的用户会话，再由 Cloud API（open beta，v0）`POST /v0/projects/{projectId}/keys`、`isServiceAccount: true` 生成长期的 key 与 secret（需要项目的 Admin 角色，secret 只返回一次；退出登录不吊销服务账号 key）。文档只把 `lk` CLI 列为登录方式，没有第三方的 OAuth 注册或设备授权；CLI 用的接口无需注册即可调用，但没有对外承诺（https://docs.livekit.io/reference/developer-tools/livekit-cli/auth/、https://docs.livekit.io/reference/api/projects/keys/、https://docs.livekit.io/reference/api.md）。自部署的 LiveKit 服务器没有这种登录。
+
+**单元 D 计划（项目端）。** 按用户的安排开始，完成后停在 review。
+- Host：
+  1. 表单、校验、保存检查、`config check`、Doctor 与补装的子进程，在 `current` 是同一基础包上的环境时使用它的 Python（不同构建时仍用运行中的环境），首次流程在安装后即可继续；Avatar 仍在 Host 进程中，启动前需要重启。
+  2. 重启 Host 的操作（`host.restart`）：先停止 Avatar（App 在 Avatar 运行时请本人确认），完整关闭后以启动时的参数与环境变量在 `current` 中重新执行自己；不是从安装包运行时拒绝；App 断开后自动重连并读回 `environment` 核对。CLI 可对应提供 `alphaavatar host restart`。
+  3. 安装前的计划：包的数量、下载大小、所需与可用空间，两段安装分别给出（复用 `setup --plan`），供首次流程的“安装”一步显示。
+  4. 凭据的登录授权：由插件在 factory 中声明（授权方式、授权地址、scope、得到的是 key 还是会过期的 token），Host 运行流程并存储结果，会过期的 token 由 Host 刷新，失效时在 Setup、Doctor 中提示重新登录；`GET /api/credentials` 给出来源与到期；CLI 的 `alphaavatar setup` 与 App 共用同一组 Host 接口。首个是 LiveKit Cloud（RTC 插件声明），其次 OpenRouter，再次 OpenAI 的开源套餐授权（只覆盖它允许的请求）；Claude 只支持用户在 Host 上用 Anthropic 自己的 CLI 登录，不做订阅登录；Gemini 以后再议。
+- App：
+  1. 凭据：编辑页与首次流程中按约定填写、保留、替换（确认并说明共用）、删除；填写的一律存储到 Host，没有“不存储”的选项；作为秘密随草稿保存；保存时先经 `PATCH /api/credentials` 存储，再保存配置；结果不明时重新读取 `GET /api/credentials` 核对，从不盲目重发。
+  2. 首次 Setup：按设计的首次流程：新建配置包（名称与 Avatar ID）→ 各部分 → 安装计划与安装 → 能力 → 本机推理依赖 → 模型 → 凭据 → 校验并启用（校验、存储凭据、保存、`config check`、设为默认）→ 完成；各步的取消、待完成、失败、离开、结果不明与核对；已保存但未安装的配置包的“安装并启用”。
+  3. 重启 Host 的入口：补装后与启动 Avatar 前需要重启时；Avatar 运行时确认；重启中、重连后核对、未恢复时的指引。
+  4. 修正“升级待完成”时的检查结果：通过只表示当前版本接受这份配置，并提示在 Host 上再次运行升级命令。
+  5. 插件声明了登录授权的凭据显示登录入口；等待浏览器确认、成功（存在哪台 Host）、取消、失败、过期需重新登录。
+- 文档与测试：Host 指南（重启、子进程环境、安装计划、登录授权）、App 文档、Roadmap、本日志；单元、页面与真实 Host 集成测试；真实安装包上的首次 Setup、补装后继续、重启与凭据文件权限的验证；变异检查；登录授权以替身与可自动的部分验证，真实服务的授权按用户安排。
+
+**单元 D 计划（设计端，由设计 agent 修改原件，我只同步工程要求）。**
+1. 凭据页按用户的决定（App 中填写的一律存储到 Host）修订：去掉“存储到 Host”的选择和“后续使用时需确保 Host 可读取该密钥”的说明，改为写明将存在哪台 Host、仅 Host 的用户可读、替换会影响共用的配置包。
+2. 登录授权：凭据行上的“用 〈服务商〉 登录”入口，等待浏览器确认，成功（拿到了什么、存在哪里；LiveKit 显示项目名称与地址），取消、失败、过期或被吊销后需要重新登录；只覆盖部分用途的授权（如 OpenAI 套餐只用于对话模型）要说明其余部分仍需 key。
+3. 重启 Host：确认（运行中的 Avatar 与会话会结束）、重启中、已恢复（运行新环境）、未恢复的指引；入口在补装之后与启动 Avatar 之前；首次流程的“已启用”页增加“启动 Avatar 前需要重启 Host”的状态。
+4. “升级待完成”时检查通过的文案（当前版本接受，新版本的检查在 Host 上再次运行升级命令时进行）。
+5. 核对首次流程中“这台 Host 不能安装”（不是 Linux 安装包，如源码或 macOS 应用）时的状态是否已有画框。
+
+**用户决定（2026-12-28）。** App 中填写的凭据一律存储到 Host（`settings/credentials-<id>.env`），不提供“不存储”，因此 `config check` 不增加接收凭据的参数。这个决定只涉及 App，CLI 的 `alphaavatar setup` 没有改变。
+
+**待用户决定。**
+1. LiveKit 的登录：在 Host 上调用官方 `lk` CLI（建议，需要按需安装 `lk`）；或先征得 LiveKit 同意后直接实现它的协议。
+2. 登录授权是否全部放进单元 D，还是 LiveKit 进单元 D、其他服务商随后。
+
+**未纳入单元 D 的剩余边界。** App 中继续升级（需要 Host 接口）；原文编辑的未发送内容跨重启保存；无法略去的拒绝（如必填未写）只能在原文中修复；install.sh 在交接之前的失败不记录升级结果；macOS 真实 Host 测试偶发卡住（原因未找到）；App 页面集成测试中 §19.1 的过时期望。

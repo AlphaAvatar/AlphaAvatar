@@ -8,8 +8,8 @@ import { describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
 import type { PairingRequest } from "../../src/protocol";
-import { HeldChanges, type HeldChange } from "../../src/services/access/held-changes";
-import type { Change } from "../../src/services/access/ports";
+import { HeldChanges, type HeldChange } from "../../src/services/hosts/host/access/held-changes";
+import type { Change } from "../../src/services/hosts/host/access/ports";
 import { MemoryRecords } from "../support/stores";
 
 const A = "a".repeat(32);

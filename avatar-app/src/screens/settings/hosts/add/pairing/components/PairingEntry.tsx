@@ -7,7 +7,7 @@ import { ChoiceGroup, ChoiceRow, InfoRow, RowGroup, SettingRow } from "../../../
 import { useNavigate } from "../../../../../../components/shell/navigation";
 import { useText } from "../../../../../../i18n";
 import { InvitationError, parseInvitation, type InvitationProblem } from "../../../../../../protocol";
-import type { PairingTarget } from "../../../../../../services/pairing/pairing";
+import type { PairingTarget } from "../../../../../../services/hosts/add/pairing/pairing";
 import { colors, space, type } from "../../../../../../theme";
 import { AddHostShell } from "../../AddHostShell";
 

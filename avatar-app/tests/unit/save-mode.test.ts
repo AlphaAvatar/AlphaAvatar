@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it } from "@jest/globals";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { DeviceCredential } from "../../src/protocol";
 import { HostRegistry, HostRegistryError, type HostEntry } from "../../src/services/hosts/host-registry";
-import { SaveModes } from "../../src/services/hosts/save-mode";
+import { SaveModes } from "../../src/services/hosts/host/connection/save-mode/save-mode";
 import { settle } from "../support/clock";
 import { FakeIdentity } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";

@@ -1,6 +1,6 @@
 /**
  * The device's network, as far as the platform tells (log §30.4.4, §31.2.3): its kind, and each
- * change of it. Route probing follows it (services/hosts/routes.ts): a route of a local network
+ * change of it. Route probing follows it (services/hosts/host/connection/routes.ts): a route of a local network
  * is tried only where one may be, and each change starts probing again.
  *
  * - `wifi`, `wired`: a local network.

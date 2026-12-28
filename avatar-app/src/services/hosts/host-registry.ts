@@ -48,7 +48,7 @@ import {
 import type { NetworkKind } from "../../platform/network";
 import { DeviceCredential, HostAddressError, normalizeHostAddress } from "../../protocol";
 import { scopeSchema, type Scope } from "../../protocol";
-import { plainLoopback, type PreferredNetwork } from "./routes";
+import { plainLoopback, type PreferredNetwork } from "./host/connection/routes";
 
 const RECORDS = "alphaavatar.hosts";
 const CREDENTIAL = "alphaavatar.credential.";

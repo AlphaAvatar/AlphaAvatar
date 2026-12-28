@@ -9,8 +9,8 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { Diagnostics } from "../../src/platform/environment";
 import type { DeviceNetwork } from "../../src/platform/network";
 import { HostError, relayRoute } from "../../src/protocol";
-import { RouteProber, RoutesFailed, mostTelling, plainLoopback, routeKind, type RouteTiming } from "../../src/services/hosts/routes";
-import { IdentityError } from "../../src/services/hosts/verify";
+import { RouteProber, RoutesFailed, mostTelling, plainLoopback, routeKind, type RouteTiming } from "../../src/services/hosts/host/connection/routes";
+import { IdentityError } from "../../src/services/hosts/host/connection/verify";
 import { FakeClock, settle } from "../support/clock";
 import { FakeDeviceNetwork } from "../support/fake-hosts";
 

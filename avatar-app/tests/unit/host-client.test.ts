@@ -3,7 +3,7 @@ import { describe, expect, it } from "@jest/globals";
 import { TransportError, type HttpRequest, type HttpTransport } from "../../src/platform/http";
 import { DeviceCredential, HostAddressError } from "../../src/protocol";
 import { HostError, PROTOCOL, PROTOCOL_HEADER, RELEASE_VERSION, VERSION_HEADER, type HostErrorKind } from "../../src/protocol";
-import { HostClient } from "../../src/services/hosts/host-client";
+import { HostClient } from "../../src/services/hosts/host/connection/host-client";
 
 const CREDENTIAL = "device-credential-value-that-must-not-leak";
 

@@ -4,19 +4,20 @@ import { systemClock, type AppActivity, type ClientKind, type Clock, type Diagno
 import type { OwnedTransport } from "../platform/http";
 import type { DeviceNetwork, LocalNetwork, NearbyBrowser } from "../platform/network";
 import type { KeyValueStore, SecretPersistence, SecretStore, StorageLock } from "../platform/storage";
-import { HeldChanges } from "./access/held-changes";
-import { ReachEvidence } from "./access/remote/evidence";
-import { ConnectionPool, type BorrowedConnections } from "./connection/connection-pool";
-import { LocalHostService, type BorrowedLocalHost } from "./hosts/local-host";
-import type { BorrowedSupervisor } from "./connection/connection-supervisor";
+import { HeldChanges } from "./hosts/host/access/held-changes";
+import { ReachEvidence } from "./hosts/host/access/remote/evidence";
+import { ConnectionPool, type BorrowedConnections } from "./hosts/host/connection/connection-pool";
+import { LocalHostService, type BorrowedLocalHost } from "./hosts/add/this-computer/local-host";
+import type { BorrowedSupervisor } from "./hosts/host/connection/connection-supervisor";
 import { HostRegistry, type BorrowedRegistry } from "./hosts/host-registry";
-import { NearbyHosts, type BorrowedNearby } from "./hosts/nearby";
-import { RouteProber } from "./hosts/routes";
-import { HeldOperations } from "./operations/held-operations";
-import { HostOperations, type OperationsPort } from "./operations/host-operations";
+import { NearbyHosts, type BorrowedNearby } from "./hosts/add/nearby/nearby";
+import { RouteProber } from "./hosts/host/connection/routes";
+import { HeldOperations } from "./hosts/host/operations/held-operations";
+import { HostOperations, type OperationsPort } from "./hosts/host/operations/host-operations";
 import { AppPreferences, type BorrowedPreferences } from "./preferences/app-preferences";
-import { SaveModes, type BorrowedSaveModes } from "./hosts/save-mode";
-import { PairingService, type BorrowedPairing } from "./pairing/pairing";
+import { SaveModes, type BorrowedSaveModes } from "./hosts/host/connection/save-mode/save-mode";
+import { PairingService, type BorrowedPairing } from "./hosts/add/pairing/pairing";
+import { SetupDrafts } from "./hosts/host/setup/edit/drafts";
 
 /** What the App's runtime runs on. It owns these: the services only borrow them. */
 export interface AppPlatform {
@@ -86,6 +87,9 @@ export interface AppServices {
   /** The long operations of `scope` (a saved Host's entry ID) asked over `port`, their bodies
    * kept as `persistence`: with this runtime's request IDs and hashes, as the store checks them. */
   readonly hostOperations: (port: OperationsPort, scope: string, persistence: SecretPersistence) => HostOperations;
+  /** Setup's drafts on this device, per saved Host and bundle, kept as secrets until sent and
+   * saved or discarded. */
+  readonly drafts: SetupDrafts;
   /** What this device found when it tried Hosts' routes from outside (remote access). */
   readonly evidence: ReachEvidence;
   /** This App's own preferences on this device (its interface language). */
@@ -168,6 +172,7 @@ export class AppRuntime {
       changes: new HeldChanges({ records, lock }),
       operations,
       hostOperations: (port, scope, persistence) => new HostOperations(port, operations.scope(scope, persistence), { newKey: () => newKey(16), sha256 }),
+      drafts: new SetupDrafts({ secrets }),
       evidence: new ReachEvidence({ records, lock }),
       preferences: this.#preferences,
       saveModes: new SaveModes({ registry, newId: platform.newId }),

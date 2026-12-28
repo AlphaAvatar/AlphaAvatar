@@ -1,0 +1,146 @@
+{
+  "method": "POST",
+  "path": "/api/setup/bundles/alpha/review",
+  "status": 200,
+  "body": {
+    "bundle": "alpha",
+    "files": [
+      {
+        "name": "profiles/alpha/plugins/foundation/voice/main",
+        "file": "profiles/alpha/plugins/foundation/voice/main",
+        "base_revision": "sha256:6f6a302db8c41b07b6110f37ca64dd51fc95fa68466ac9c509b998721d292aa2",
+        "revision": "sha256:b9246e71d934b2174f9b9f5e34e955c0a2b6c5604e5b039c8174aa52f0d72d7c",
+        "bundles": [
+          "alpha"
+        ]
+      }
+    ],
+    "reaches": [
+      "alpha"
+    ],
+    "unread_bundles": [],
+    "unavailable": [],
+    "dependencies": [
+      {
+        "location": "host.rtc.backend",
+        "requirement": "alpha-avatar-host[livekit]",
+        "missing": []
+      },
+      {
+        "location": "context.plugin",
+        "requirement": "alpha-avatar-plugins-context",
+        "missing": []
+      },
+      {
+        "location": "loop.plugin",
+        "requirement": "alpha-avatar-plugins-loop",
+        "missing": []
+      },
+      {
+        "location": "voice.stt.plugin",
+        "requirement": "alpha-avatar-plugins-voice",
+        "missing": []
+      },
+      {
+        "location": "voice.tts.plugin",
+        "requirement": "alpha-avatar-plugins-voice",
+        "missing": []
+      },
+      {
+        "location": "voice.vad.plugin",
+        "requirement": "alpha-avatar-plugins-voice[silero]",
+        "missing": []
+      },
+      {
+        "location": "status.plugin",
+        "requirement": "alpha-avatar-plugins-status",
+        "missing": []
+      },
+      {
+        "location": "router.plugin",
+        "requirement": "alpha-avatar-plugins-router",
+        "missing": []
+      },
+      {
+        "location": "memory.plugin",
+        "requirement": "alpha-avatar-plugins-memory",
+        "missing": []
+      },
+      {
+        "location": "persona.plugin",
+        "requirement": "alpha-avatar-plugins-persona",
+        "missing": []
+      },
+      {
+        "location": "tools.deepresearch.plugin",
+        "requirement": "alpha-avatar-plugins-deepresearch",
+        "missing": []
+      },
+      {
+        "location": "tools.rag.plugin",
+        "requirement": "alpha-avatar-plugins-rag",
+        "missing": []
+      },
+      {
+        "location": "tools.mcp.plugin",
+        "requirement": "alpha-avatar-plugins-mcp",
+        "missing": []
+      },
+      {
+        "location": "loop.init_config.model.backend",
+        "requirement": "alpha-avatar-plugins-provider[openai]",
+        "missing": []
+      },
+      {
+        "location": "memory.init_config.conversation.provider.gateway.tasks.memory.conversation_delta.backend",
+        "requirement": "alpha-avatar-plugins-provider[langchain]",
+        "missing": []
+      },
+      {
+        "location": "memory.plugin (runner alphaavatar.memory.vdb.lancedb needs provider.embedding 'langchain')",
+        "requirement": "alpha-avatar-plugins-provider[langchain]",
+        "missing": []
+      },
+      {
+        "location": "voice.vad.plugin (runner alphaavatar.voice.vad.silero)",
+        "requirement": "alpha-avatar-plugins-voice[silero]",
+        "missing": []
+      },
+      {
+        "location": "router.plugin (runner alphaavatar.router.addressing.semantic.qwen3_0_6b)",
+        "requirement": "alpha-avatar-plugins-router[semantic]",
+        "missing": []
+      },
+      {
+        "location": "router.plugin (runner alphaavatar.router.turn_taking.smart_turn_v3)",
+        "requirement": "alpha-avatar-plugins-router[turn-taking]",
+        "missing": []
+      },
+      {
+        "location": "memory.plugin (runner alphaavatar.memory.vdb.lancedb)",
+        "requirement": "alpha-avatar-agents[lancedb]",
+        "missing": []
+      },
+      {
+        "location": "persona.plugin (runner alphaavatar.persona.speaker.attribute)",
+        "requirement": "alpha-avatar-plugins-persona[speaker]",
+        "missing": []
+      },
+      {
+        "location": "persona.plugin (runner alphaavatar.persona.speaker.vector)",
+        "requirement": "alpha-avatar-plugins-persona[speaker]",
+        "missing": []
+      },
+      {
+        "location": "persona.plugin (runner alphaavatar.persona.face.analysis)",
+        "requirement": "alpha-avatar-plugins-persona[face]",
+        "missing": []
+      },
+      {
+        "location": "persona.plugin (runner alphaavatar.persona.vdb.lancedb)",
+        "requirement": "alpha-avatar-agents[lancedb]",
+        "missing": []
+      }
+    ]
+  }
+}

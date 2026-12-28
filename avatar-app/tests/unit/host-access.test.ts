@@ -11,13 +11,13 @@ import { describe, expect, it, jest } from "@jest/globals";
 import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingCode, type PairingDecision, type PairingRequest, type PairingView, type RemoteSetting } from "../../src/protocol";
 import type { OwnerSession } from "../../src/platform/desktop";
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { HeldChanges, type ScopedChanges } from "../../src/services/access/held-changes";
-import { HostAccess, invitationState } from "../../src/services/access/host-access";
-import { devicePort, type AccessPort, type Change, type RemoteChange, type RemoteRead } from "../../src/services/access/ports";
+import { HeldChanges, type ScopedChanges } from "../../src/services/hosts/host/access/held-changes";
+import { HostAccess, invitationState } from "../../src/services/hosts/host/access/host-access";
+import { devicePort, type AccessPort, type Change, type RemoteChange, type RemoteRead } from "../../src/services/hosts/host/access/ports";
 import { FakeClock, settle } from "../support/clock";
 import { MemoryRecords } from "../support/stores";
-import type { BorrowedSupervisor } from "../../src/services/connection/connection-supervisor";
-import type { HostClient } from "../../src/services/hosts/host-client";
+import type { BorrowedSupervisor } from "../../src/services/hosts/host/connection/connection-supervisor";
+import type { HostClient } from "../../src/services/hosts/host/connection/host-client";
 import type { HostEntry } from "../../src/services/hosts/host-registry";
 
 const HOST = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

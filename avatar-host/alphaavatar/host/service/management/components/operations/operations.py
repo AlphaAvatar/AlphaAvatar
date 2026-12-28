@@ -86,8 +86,10 @@ class Progress:
     def phase(self, name: str) -> None:
         self._change(phase=name, progress=None)
 
-    def count(self, completed: int, total: int | None, unit: str) -> None:
-        self._change(progress={"completed": completed, "total": total, "unit": unit})
+    def count(self, completed: int, total: int | None, unit: str, item: str | None = None) -> None:
+        """``completed`` of ``total`` in ``unit``, ``item`` the one it is at (None: none named)."""
+        progress = {"completed": completed, "total": total, "unit": unit, "item": item}
+        self._change(progress=progress)
 
 
 Work = Callable[[Progress], Awaitable[Any]]

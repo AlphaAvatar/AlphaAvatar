@@ -8,9 +8,9 @@ import { describe, expect, it, jest } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
 import type { RemoteSetting, RemoteStatus } from "../../src/protocol";
-import { HeldChanges } from "../../src/services/access/held-changes";
-import type { AccessPort, Change, RemoteChange, RemoteRead } from "../../src/services/access/ports";
-import { AccessSwitch } from "../../src/services/access/remote/access-switch";
+import { HeldChanges } from "../../src/services/hosts/host/access/held-changes";
+import type { AccessPort, Change, RemoteChange, RemoteRead } from "../../src/services/hosts/host/access/ports";
+import { AccessSwitch } from "../../src/services/hosts/host/access/remote/access-switch";
 import { settle } from "../support/clock";
 import { MemoryRecords } from "../support/stores";
 

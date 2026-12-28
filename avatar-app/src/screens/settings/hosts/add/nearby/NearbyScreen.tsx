@@ -18,7 +18,7 @@ import { ButtonColumn, PageHeading } from "../../../../../components/content/blo
 import { Button } from "../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../components/controls/settings-rows";
 import { useText } from "../../../../../i18n";
-import type { NearbyState } from "../../../../../services/hosts/nearby";
+import type { NearbyState } from "../../../../../services/hosts/add/nearby/nearby";
 import { space } from "../../../../../theme";
 import { AddHostShell } from "../AddHostShell";
 

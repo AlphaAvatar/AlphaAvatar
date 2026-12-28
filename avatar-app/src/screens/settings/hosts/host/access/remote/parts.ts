@@ -14,8 +14,8 @@ import type { FactModel } from "../../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../../components/controls/inputs";
 import type { Messages } from "../../../../../../i18n";
 import type { RemoteSettingView, RemoteStatus } from "../../../../../../protocol";
-import type { AccessPart } from "../../../../../../services/access/held-changes";
-import type { Observed } from "../../../../../../services/connection/connection-view";
+import type { AccessPart } from "../../../../../../services/hosts/host/access/held-changes";
+import type { Observed } from "../../../../../../services/hosts/host/connection/connection-view";
 
 type Text = Messages["remote"];
 

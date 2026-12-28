@@ -849,6 +849,36 @@
         "scope": "manage"
       },
       "answer": {
+        "$ref": "#/schemas/UpgradeAnswer"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "misdirected",
+        "other_host",
+        "version_mismatch",
+        "rate_limited",
+        "internal"
+      ],
+      "headers": [],
+      "id": "setup.upgrade",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/setup/upgrade",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
         "$ref": "#/schemas/SetupForm"
       },
       "body": null,
@@ -1015,6 +1045,100 @@
       },
       "method": "POST",
       "path": "/api/setup/bundles/{name}/save",
+      "path_params": [
+        {
+          "name": "name",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 202,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/OperationAnswer"
+      },
+      "body": {
+        "$ref": "#/schemas/SaveForm"
+      },
+      "cancellation": {
+        "ended": "operation_ended",
+        "endpoint": "operations.cancel",
+        "host_stop": "cancels",
+        "repeat": "answers_the_operation",
+        "requested": "cancel_requested",
+        "settled": "canceled"
+      },
+      "errors": [
+        "invalid_name",
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "origin_refused",
+        "not_found",
+        "operation_ended",
+        "operation_in_progress",
+        "request_conflict",
+        "request_expired",
+        "revision_conflict",
+        "too_large",
+        "invalid_media_type",
+        "misdirected",
+        "other_host",
+        "config_refused",
+        "config_uneditable",
+        "credential_value",
+        "install_unavailable",
+        "invalid_change",
+        "version_mismatch",
+        "rate_limited",
+        "internal",
+        "unreadable",
+        "host_stopping",
+        "operations_unavailable"
+      ],
+      "headers": [
+        {
+          "name": "Idempotency-Key",
+          "required": false
+        },
+        {
+          "name": "AlphaAvatar-Journal",
+          "required": false
+        }
+      ],
+      "id": "setup.install",
+      "idempotency": {
+        "compares_body": true,
+        "compares_caller": true,
+        "compares_path": true,
+        "conflict": "request_conflict",
+        "ended_kept": 64,
+        "ended_kept_without_result": 1024,
+        "forgotten_result": "operation_ended",
+        "format": "base64url_22",
+        "header": "Idempotency-Key",
+        "kept": "with_the_record",
+        "read_back": "operations.request",
+        "reading_format": "<epoch>:<sequence>",
+        "reading_header": "AlphaAvatar-Journal",
+        "reading_moved_past": "request_expired",
+        "recorded_before_answer": true,
+        "scope": "host",
+        "survives_restart": true
+      },
+      "method": "POST",
+      "path": "/api/setup/bundles/{name}/install",
       "path_params": [
         {
           "name": "name",
@@ -2129,6 +2253,10 @@
       "details": null,
       "status": 409
     },
+    "install_unavailable": {
+      "details": null,
+      "status": 422
+    },
     "internal": {
       "details": null,
       "status": 500
@@ -2270,6 +2398,7 @@
     "avatar_configuration",
     "configuration_changed",
     "avatar_failed",
+    "install_failed",
     "internal"
   ],
   "prefix": "/api/",
@@ -2279,7 +2408,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "b77bf7e373d38f5b",
+  "protocol": "55d5bb843c468b50",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -3325,6 +3454,7 @@
             "config.check",
             "config.write",
             "setup.save",
+            "setup.install",
             "doctor"
           ],
           "type": "string"
@@ -3922,6 +4052,90 @@
       ],
       "type": "object"
     },
+    "LastUpgrade": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "checked": {
+          "type": "boolean"
+        },
+        "current": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "repair": {
+          "items": {
+            "$ref": "#/schemas/UpgradeBundle"
+          },
+          "type": "array"
+        },
+        "state": {
+          "enum": [
+            "upgraded",
+            "pending",
+            "failed",
+            "stopped"
+          ],
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unchecked": {
+          "items": {
+            "$ref": "#/schemas/UpgradeBundle"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "state",
+        "at",
+        "previous",
+        "target",
+        "current",
+        "checked",
+        "repair",
+        "unchecked",
+        "failure"
+      ],
+      "type": "object"
+    },
     "LocalOperation": {
       "additionalProperties": false,
       "properties": {
@@ -4445,6 +4659,7 @@
             "config.check",
             "config.write",
             "setup.save",
+            "setup.install",
             "doctor"
           ],
           "type": "string"
@@ -4560,6 +4775,7 @@
             "config.check",
             "config.write",
             "setup.save",
+            "setup.install",
             "doctor"
           ],
           "type": "string"
@@ -4663,6 +4879,7 @@
                 "config.check",
                 "config.write",
                 "setup.save",
+                "setup.install",
                 "doctor"
               ],
               "type": "string"
@@ -5186,6 +5403,17 @@
       "properties": {
         "completed": {
           "type": "integer"
+        },
+        "item": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "total": {
           "anyOf": [
@@ -5855,6 +6083,33 @@
       },
       "type": "object"
     },
+    "RunningEnvironment": {
+      "additionalProperties": false,
+      "properties": {
+        "current": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "restart_required": {
+          "type": "boolean"
+        },
+        "runs": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "runs",
+        "current",
+        "restart_required"
+      ],
+      "type": "object"
+    },
     "SaveConfig": {
       "additionalProperties": false,
       "properties": {
@@ -6076,6 +6331,12 @@
           },
           "type": "array"
         },
+        "refused": {
+          "items": {
+            "$ref": "#/schemas/LocatedProblem"
+          },
+          "type": "array"
+        },
         "schemas": {
           "additionalProperties": true,
           "type": "object"
@@ -6133,6 +6394,7 @@
         "schemas",
         "settings",
         "written",
+        "refused",
         "switches",
         "models",
         "needs",
@@ -6186,6 +6448,16 @@
     "SetupParts": {
       "additionalProperties": false,
       "properties": {
+        "environment": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/RunningEnvironment"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "installs": {
           "type": "boolean"
         },
@@ -6198,7 +6470,8 @@
       },
       "required": [
         "installs",
-        "parts"
+        "parts",
+        "environment"
       ],
       "type": "object"
     },
@@ -6589,6 +6862,126 @@
       },
       "type": "object"
     },
+    "UpgradeAnswer": {
+      "additionalProperties": false,
+      "properties": {
+        "problem": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "upgrade": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/LastUpgrade"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "upgrade",
+        "problem"
+      ],
+      "type": "object"
+    },
+    "UpgradeBundle": {
+      "additionalProperties": false,
+      "properties": {
+        "bundle": {
+          "type": "string"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/schemas/UpgradeProblem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "bundle",
+        "problems",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "UpgradeProblem": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "location": {
+          "type": "string"
+        },
+        "part": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "problem": {
+          "type": "string"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "location",
+        "problem",
+        "section",
+        "part",
+        "file",
+        "line"
+      ],
+      "type": "object"
+    },
     "VersionMismatch": {
       "additionalProperties": false,
       "properties": {
@@ -6657,7 +7050,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 15,
+  "semantic_revision": 16,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

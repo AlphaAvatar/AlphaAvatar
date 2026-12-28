@@ -7,7 +7,7 @@ import { describe, expect, it } from "@jest/globals";
 import * as versions from "../../src/components/host/versions";
 import { en } from "../../src/i18n/messages/en";
 import { PROTOCOL, RELEASE_VERSION, relation, release } from "../../src/protocol";
-import { UNCONFIRMED, compatibilityOf, unreadable } from "../../src/services/connection/connection-view";
+import { UNCONFIRMED, compatibilityOf, unreadable } from "../../src/services/hosts/host/connection/connection-view";
 
 const versionAdvice = (value: Parameters<typeof versions.versionAdvice>[0]) => versions.versionAdvice(value, en.host.facts.versions);
 

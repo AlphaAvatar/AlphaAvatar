@@ -9,9 +9,9 @@ import { hostWindowBridge, type HostWindowBridge } from "../../platform/desktop"
 import { textOut } from "../../platform/share";
 import { AccessScreen, type AccessFrame } from "../../screens/settings/hosts/host/access/devices/AccessScreen";
 import { useNow } from "../../screens/settings/hosts/host/now";
-import { HostAccess } from "../../services/access/host-access";
-import { ownerPort } from "../../services/access/ports";
-import { AccessSwitch } from "../../services/access/remote/access-switch";
+import { HostAccess } from "../../services/hosts/host/access/host-access";
+import { ownerPort } from "../../services/hosts/host/access/ports";
+import { AccessSwitch } from "../../services/hosts/host/access/remote/access-switch";
 import { useAccess, useServices, useSwitch } from "../../services/react";
 
 /** This computer's Host's devices, in its application's own window: read as its own user, a

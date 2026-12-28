@@ -461,12 +461,13 @@ function Header({ section, location, leave, close, showLeave }: Pick<ShellProps,
   );
 }
 
-/** A page's actions, after its content (Figma "Actions / After content"): one column at every
- * size, a phone's the whole width, a wider window's 360 at most from the text's edge, 12 apart;
- * buttons grow and wrap, never shrink. In the order the page gives, never by emphasis: a task's
- * main action first; the final step of opening a way in, stopping a service, withdrawing or
- * revoking after its Cancel. Other paths a page offers in its body (Settings' two, S00) are the
- * page's own buttons, not these. */
+/** A page's actions, after its content (the Brand System's Settings · Actions): on a phone one
+ * under another, each the whole width; wider, one row from the start of the reading column, a
+ * hairline above it and 16 above the buttons, the main action at least 160 wide and the others
+ * 128, each growing with its label, wrapping, never shrinking; 12 apart, 44 high at least. In the
+ * order the page gives, never by emphasis: a task's main action first; the final step of opening
+ * a way in, stopping a service, withdrawing or revoking after its Cancel. Other paths a page
+ * offers in its body (Settings' two, S00) are the page's own buttons, not these. */
 function Actions({ footer }: { readonly footer: NonNullable<ShellProps["footer"]> }) {
   const { compact } = useLayout();
   // What is shown is the order keyboard focus follows.
@@ -479,10 +480,16 @@ function Actions({ footer }: { readonly footer: NonNullable<ShellProps["footer"]
         </Text>
       ) : null}
       {actions.length > 0 ? (
-        <View testID="page-actions" style={[styles.actionsColumn, !compact && styles.actionsWide]}>
-          {actions.map((action) => (
-            <Button key={action.label} {...action} />
-          ))}
+        <View testID="page-actions" style={compact ? styles.actionsColumn : styles.actionsRow}>
+          {actions.map((action) =>
+            compact ? (
+              <Button key={action.label} {...action} />
+            ) : (
+              <View key={action.label} style={action.primary === true ? styles.actionMain : styles.actionOther}>
+                <Button {...action} />
+              </View>
+            ),
+          )}
         </View>
       ) : null}
     </View>
@@ -610,7 +617,10 @@ const styles = StyleSheet.create({
   menuCurrent: { ...type.caption, color: colors.textSecondary },
   actions: { gap: space.sm, marginTop: space.sm },
   actionsStatus: { ...type.caption, color: colors.textSecondary },
-  // One column, each action the column's width, 12 apart; a wider window's at most 360, at the start.
+  // A phone's: one column, each action the column's width, 12 apart.
   actionsColumn: { flexDirection: "column", flexWrap: "nowrap", alignItems: "stretch", gap: space.sm },
-  actionsWide: { width: "100%", maxWidth: 360, alignSelf: "flex-start" },
+  // Wider: one row from the start, a hairline above and 16 above the buttons, wrapping, 12 apart.
+  actionsRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", justifyContent: "flex-start", gap: space.sm, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: space.md },
+  actionMain: { minWidth: 160, flexShrink: 0, maxWidth: "100%" },
+  actionOther: { minWidth: 128, flexShrink: 0, maxWidth: "100%" },
 });

@@ -10,7 +10,7 @@ import { describe, expect, it } from "@jest/globals";
 
 import { browserOver } from "../../src/platform/network/nearby-browser";
 import type { BorrowedRegistry } from "../../src/services/hosts/host-registry";
-import { NearbyHosts } from "../../src/services/hosts/nearby";
+import { NearbyHosts } from "../../src/services/hosts/add/nearby/nearby";
 import { FakeNativeModule } from "../support/native-module";
 import { savedHost } from "../support/screens";
 

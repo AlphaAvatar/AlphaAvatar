@@ -7,8 +7,8 @@ import { describe, expect, it, jest } from "@jest/globals";
 
 import type { HostWindowBridge, LocalChange, Verification } from "../../src/platform/desktop";
 import type { LocalOperation, LocalWindow, PairingDecision, PairingRequest, PairingView } from "../../src/protocol";
-import { HostHome } from "../../src/services/pairing/host-home";
-import { HostRecovery } from "../../src/services/pairing/host-recovery";
+import { HostHome } from "../../src/services/hosts/host/access/window/home/host-home";
+import { HostRecovery } from "../../src/services/hosts/host/access/window/recovery/host-recovery";
 import { HOST_INFO, nativeRest } from "../support/host-bridge";
 
 const WINDOW: LocalWindow = { generation: "g2", opened_at: "2026-12-07T00:00:00Z", expires_at: "2026-12-07T00:10:00Z", reopened: true, ended: null };

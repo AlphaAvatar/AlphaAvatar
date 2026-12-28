@@ -15,8 +15,8 @@ import HostOverview from "../../src/app/settings/host/[id]/index";
 import HostRelayUse from "../../src/app/settings/host/[id]/relay";
 import HostRemote from "../../src/app/settings/host/[id]/remote";
 import HostAccessPage from "../../src/app/settings/host/[id]/access";
-import { HeldChanges } from "../../src/services/access/held-changes";
-import { ReachEvidence } from "../../src/services/access/remote/evidence";
+import { HeldChanges } from "../../src/services/hosts/host/access/held-changes";
+import { ReachEvidence } from "../../src/services/hosts/host/access/remote/evidence";
 import { HostError } from "../../src/protocol";
 import { clockTime } from "../../src/components/host/facts";
 import { fonts } from "../../src/theme";
@@ -29,9 +29,10 @@ import { HostOverviewScreen } from "../../src/screens/settings/hosts/host/overvi
 import type { HostPageProps } from "../../src/screens/settings/hosts/host/page";
 import { HostsScreen } from "../../src/screens/settings/hosts/HostsScreen";
 import { HostShell } from "../../src/screens/settings/shells";
-import { EMPTY_VIEW, connectionState, current, lastSeen, type ConnectionState, type ConnectionView } from "../../src/services/connection/connection-view";
+import { EMPTY_VIEW, connectionState, current, lastSeen, type ConnectionState, type ConnectionView } from "../../src/services/hosts/host/connection/connection-view";
 import { HostRegistry, HostRegistryError, type HostEntry, type RegistrySnapshot } from "../../src/services/hosts/host-registry";
 import { settle } from "../support/clock";
+import { SetupDrafts } from "../../src/services/hosts/host/setup/edit/drafts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { FINGERPRINT, NOW, avatarView, configList, connected, lost, recordedConfigs, rowGroupOf, runOf, savedHost, BROWSER, DESKTOP, MOBILE } from "../support/screens";
 import { zhHans } from "../../src/i18n/messages/zh-Hans";
@@ -63,6 +64,11 @@ beforeEach(() => {
 
 function pageProps(entry: HostEntry, connection: ConnectionState, more: Partial<HostPageProps> = {}): HostPageProps {
   return { entry, connection, now: NOW, client: MOBILE, problem: null, onRetry: jest.fn(), ...more };
+}
+
+/** Setup's props: the page's, no draft kept, editing as `editable` says (none by default). */
+function setupProps(entry: HostEntry, connection: ConnectionState, more: Partial<Parameters<typeof HostSetupScreen>[0]> = {}): Parameters<typeof HostSetupScreen>[0] {
+  return { ...pageProps(entry, connection), drafts: [], editable: false, onEdit: jest.fn(), onRepair: jest.fn(), ...more };
 }
 
 type ConnectionPageProps = Parameters<typeof HostConnectionScreen>[0];
@@ -286,7 +292,7 @@ describe("a Host's pages", () => {
     await fireEvent.press(screen.getByLabelText("My Mac"));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/host-a");
 
-    await shown.rerender(<HostSetupScreen {...pageProps(entry, connected(entry))} />);
+    await shown.rerender(<HostSetupScreen {...setupProps(entry, connected(entry))} />);
     expect(screen.getByRole("button", { name: "Setup" }).props.accessibilityHint).toBe("Shows the pages of My Mac");
     expect(screen.getByLabelText("My Mac").props.accessibilityRole).toBe("link");
 
@@ -317,7 +323,7 @@ describe("a Host's Setup (F00)", () => {
       avatar: current(avatarView({ state: "running", run: runOf({ source: { bundle: "lab", default: false, file: null }, target: "lab" }) }), NOW),
       configs: current(configList({ bundles: [{ name: "home", revision: "1" }, { name: "lab", revision: "2" }], default_bundle: "home", profiles: [{ name: "fast", revision: "1" }] }), NOW),
     });
-    await render(<HostSetupScreen {...pageProps(entry, state)} />);
+    await render(<HostSetupScreen {...setupProps(entry, state)} />);
     expect(screen.getByText("2 bundles")).toBeTruthy();
     expect(screen.getByText("home — default bundle")).toBeTruthy();
     expect(screen.getByText("lab")).toBeTruthy();
@@ -349,7 +355,7 @@ describe("a Host's Setup (F00)", () => {
     const details = ["Saved vs. running", "This Host started from studio.yaml.", "The saved default is home.", "Saving a default does not switch this run.", "Restart", "This Host requires a restart to apply the reported changes.", "Changed files", "studio.yaml, voice.yaml", "Avatar status read just now · saved settings read 5 min ago · Read only"];
     for (const width of [1920, 1440, 900, 390]) {
       mockWidth.value = width;
-      const shown = await render(<HostSetupScreen {...pageProps(entry, state, { onRetry, onDevicesAndAccess })} />);
+      const shown = await render(<HostSetupScreen {...setupProps(entry, state, { onRetry, onDevicesAndAccess })} />);
       expect(screen.getByText("Explicit file · studio.yaml · Restart required")).toBeTruthy();
       for (const text of details) expect([width, text, screen.queryByText(text)]).toEqual([width, text, null]);
 
@@ -387,7 +393,7 @@ describe("a Host's Setup (F00)", () => {
       ["none run", connected(entry), "Not running · Restart not applicable", ["No run reported since the Host started.", "No saved default is set."]],
     ];
     for (const [name, state, summary, shownLines] of cases) {
-      const shown = await render(<HostSetupScreen {...pageProps(entry, state)} />);
+      const shown = await render(<HostSetupScreen {...setupProps(entry, state)} />);
       expect([name, screen.queryByText(summary) !== null]).toEqual([name, true]);
       for (const line of shownLines) expect([name, line, screen.queryByText(line)]).toEqual([name, line, null]);
       await fireEvent.press(screen.getByRole("button", { name: "Show details" }));
@@ -400,7 +406,7 @@ describe("a Host's Setup (F00)", () => {
     const entry = savedHost();
     // An explicit file's run, no bundle saved: the run said by its file's name; no bundle is not "unconfigured".
     const fileRun = runOf({ source: { bundle: null, default: false, file: "/home/owner/configs/custom.yaml" }, target: "/home/owner/configs/custom.yaml" });
-    const shown = await render(<HostSetupScreen {...pageProps(entry, connected(entry, { avatar: current(avatarView({ state: "running", run: fileRun }), NOW), configs: current(configList(), NOW) }))} />);
+    const shown = await render(<HostSetupScreen {...setupProps(entry, connected(entry, { avatar: current(avatarView({ state: "running", run: fileRun }), NOW), configs: current(configList(), NOW) }))} />);
     expect(screen.getByText("Explicit file · custom.yaml · No restart reported")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Show details" }));
     expect(screen.getByText("This Host started from custom.yaml.")).toBeTruthy();
@@ -416,7 +422,7 @@ describe("a Host's Setup (F00)", () => {
     const homeRun = runOf({ source: { bundle: "home", default: false, file: null }, target: "home" });
     await shown.rerender(
       <HostSetupScreen
-        {...pageProps(entry, connected(entry, {
+        {...setupProps(entry, connected(entry, {
           avatar: current(avatarView({ state: "running", run: homeRun, restart_required: true, changed_files: ["bundles/home.yaml"] }), NOW),
           configs: lastSeen(current(configList({ bundles: [{ name: "home", revision: "1" }], default_bundle: "home" }), before)),
         }))}
@@ -443,7 +449,7 @@ describe("a Host's Setup (F00)", () => {
     const state = (configs: ConnectionState["configs"]) => connected(entry, { avatar: current(avatarView({ state: "running", run }), NOW), configs });
     const problem = "Settings problem reported: Settings are not valid YAML: /home/user/.local/share/alphaavatar/settings/settings.yaml at line 2";
 
-    const shown = await render(<HostSetupScreen {...pageProps(entry, state(current(recordedConfigs("configs-settings-problem"), read)))} />);
+    const shown = await render(<HostSetupScreen {...setupProps(entry, state(current(recordedConfigs("configs-settings-problem"), read)))} />);
     // Saved default: could not be read, why, and when the check failed (not "read").
     expect(screen.getByText("Could not be read")).toBeTruthy();
     expect(screen.getByText(problem)).toBeTruthy();
@@ -462,19 +468,19 @@ describe("a Host's Setup (F00)", () => {
     for (const absent of ["Not set", "No saved default is set.", /also the saved default|does not switch|saved settings read/]) expect(screen.queryByText(absent)).toBeNull();
 
     // Read before and not since: still could not be read, the check's time its own.
-    await shown.rerender(<HostSetupScreen {...pageProps(entry, state(lastSeen(current(recordedConfigs("configs-settings-problem"), read))))} />);
+    await shown.rerender(<HostSetupScreen {...setupProps(entry, state(lastSeen(current(recordedConfigs("configs-settings-problem"), read))))} />);
     expect(screen.getByText("Could not be read")).toBeTruthy();
     expect(screen.getByText(`Host settings · Last check failed ${clockTime(read)}`)).toBeTruthy();
     expect(screen.getByText("The saved settings could not be read now.")).toBeTruthy();
     expect(screen.queryByText("Not set")).toBeNull();
 
     // Read, none set: Not set on both; read, one set: its name on both (as a real Host answers each).
-    await shown.rerender(<HostSetupScreen {...pageProps(entry, state(current(recordedConfigs("configs-empty"), NOW)))} />);
+    await shown.rerender(<HostSetupScreen {...setupProps(entry, state(current(recordedConfigs("configs-empty"), NOW)))} />);
     expect(screen.getByText("Not set")).toBeTruthy();
     expect(screen.getByText("No saved default is set.")).toBeTruthy();
     expect(screen.getByText("Host settings · Read just now")).toBeTruthy();
     expect(screen.queryByText("Could not be read")).toBeNull();
-    await shown.rerender(<HostSetupScreen {...pageProps(entry, state(current(recordedConfigs("configs-default"), NOW)))} />);
+    await shown.rerender(<HostSetupScreen {...setupProps(entry, state(current(recordedConfigs("configs-default"), NOW)))} />);
     expect(screen.getByText("demo — default bundle")).toBeTruthy();
     expect(screen.getAllByText("demo").length).toBeGreaterThan(0); // The saved default card
     // Profiles by their whole path below configs/profiles (the Avatar's, then by function), never the last part.
@@ -486,7 +492,7 @@ describe("a Host's Setup (F00)", () => {
   it("not read while authorized: not read yet, not an empty configuration, and no word of management access; unauthorized: management access only", async () => {
     const entry = savedHost();
     const unread = { ...connected(entry), configs: { freshness: "unknown" } as const };
-    const shown = await render(<HostSetupScreen {...pageProps(entry, unread)} />);
+    const shown = await render(<HostSetupScreen {...setupProps(entry, unread)} />);
     expect(screen.getAllByText("Not read yet")).toHaveLength(2);
     expect(screen.getAllByText("This is not an empty configuration: it has not been read from the Host.").length).toBeGreaterThan(0);
     expect(screen.queryByText(/management access/)).toBeNull();
@@ -494,10 +500,10 @@ describe("a Host's Setup (F00)", () => {
 
     // This computer's Host, its owner: the same.
     const local = savedHost({ id: "here", local: true, routes: [], address: null, credential: { state: "none", stage: null } });
-    await shown.rerender(<HostSetupScreen {...pageProps(local, { ...unread, entryId: "here", authorization: current({ state: "owner", scopes: [], because: null, cleanup: null, storage: null }, NOW) })} />);
+    await shown.rerender(<HostSetupScreen {...setupProps(local, { ...unread, entryId: "here", authorization: current({ state: "owner", scopes: [], because: null, cleanup: null, storage: null }, NOW) })} />);
     expect(screen.queryByText(/management access/)).toBeNull();
 
-    await shown.rerender(<HostSetupScreen {...pageProps(entry, { ...unread, authorization: { freshness: "unknown" } })} />);
+    await shown.rerender(<HostSetupScreen {...setupProps(entry, { ...unread, authorization: { freshness: "unknown" } })} />);
     expect(screen.getAllByText("Read with management access only.")).toHaveLength(2);
     expect(screen.queryByText("Not read yet")).toBeNull();
   });
@@ -506,7 +512,7 @@ describe("a Host's Setup (F00)", () => {
     const entry = savedHost();
     const before = NOW - 5 * 60_000;
     const state = { ...connected(entry), configs: lastSeen(current(configList({ bundles: [{ name: "home", revision: "1" }], default_bundle: "home" }), before)) };
-    await render(<HostSetupScreen {...pageProps(entry, state)} />);
+    await render(<HostSetupScreen {...setupProps(entry, state)} />);
     expect(screen.getByText("Last seen: 1 bundle")).toBeTruthy();
     expect(screen.getByText(`Configuration directory · Last read ${clockTime(before)}`)).toBeTruthy();
     expect(screen.queryByText(/Read just now/)).toBeNull();
@@ -516,7 +522,7 @@ describe("a Host's Setup (F00)", () => {
     const entry = savedHost();
     const page = (configs: Parameters<typeof pageProps>[1]["configs"]) => (
       <TextProvider language="zh-Hans" system="en">
-        <HostSetupScreen {...pageProps(entry, { ...connected(entry), configs })} />
+        <HostSetupScreen {...setupProps(entry, { ...connected(entry), configs })} />
       </TextProvider>
     );
     const shown = await render(page({ freshness: "unknown" }));
@@ -1239,7 +1245,8 @@ describe("the Host page's management target", () => {
       registry.set({ ...registry.snapshot(), selectedId: id });
     });
     const refresh = jest.fn();
-    mockServices.current = { client: MOBILE, registry: { ...registry, select }, supervisor: { ...store<ConnectionView>(connected(a)), refresh }, pairing: {} };
+    const drafts = new SetupDrafts({ secrets: new MemorySecrets() });
+    mockServices.current = { client: MOBILE, registry: { ...registry, select }, supervisor: { ...store<ConnectionView>(connected(a)), refresh }, pairing: {}, drafts };
     mockParams.id = "host-b";
 
     await render(<Page />);

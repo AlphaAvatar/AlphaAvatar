@@ -10,7 +10,7 @@
 import { authorizationShown, dateTime, dayOf, identityShown, linkFact, routeLines, transportShown } from "../../../../../../components/host/facts";
 import { versionAdvice } from "../../../../../../components/host/versions";
 import type { Messages } from "../../../../../../i18n";
-import type { ConnectionState, Observed, TransportValue } from "../../../../../../services/connection/connection-view";
+import type { ConnectionState, Observed, TransportValue } from "../../../../../../services/hosts/host/connection/connection-view";
 import type { HostEntry } from "../../../../../../services/hosts/host-registry";
 import type { ClientProfile } from "../../../../../../services/runtime";
 

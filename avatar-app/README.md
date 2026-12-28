@@ -17,7 +17,7 @@ avatar-app/
 │   ├── components/   # Shared pieces: the frame and navigation, controls, content
 │   ├── i18n/         # The interface text and the language rules, for every page
 │   ├── theme/        # The design's colors, type and spacing
-│   ├── services/     # The runtime: saved Hosts, connections, pairing, Access, preferences
+│   ├── services/     # The runtime and its services, by function: hosts/ (add/, host/), preferences/
 │   ├── protocol/     # The Host's management protocol, generated from its contract
 │   └── platform/     # iOS, desktop and Web boundaries: transport, storage, crypto, network
 ├── modules/          # The native Host transport (Swift), shared with the macOS application

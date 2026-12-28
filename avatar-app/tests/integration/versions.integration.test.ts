@@ -20,9 +20,9 @@ import {
   relation,
   versionsOf,
 } from "../../src/protocol";
-import { HostClient } from "../../src/services/hosts/host-client";
+import { HostClient } from "../../src/services/hosts/host/connection/host-client";
 import { HostRegistry } from "../../src/services/hosts/host-registry";
-import { PairingService, type PairingTarget } from "../../src/services/pairing/pairing";
+import { PairingService, type PairingTarget } from "../../src/services/hosts/add/pairing/pairing";
 import { webTestCrypto } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { startHost, type OtherBuild, type RunningHost } from "./support/host";

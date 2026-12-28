@@ -14,7 +14,7 @@ import type { ButtonProps } from "../../../../../../../components/controls/input
 import { Shell } from "../../../../../../../components/shell/shell";
 import { useText, type Messages } from "../../../../../../../i18n";
 import type { LocalWindow } from "../../../../../../../protocol";
-import type { RecoveryStep } from "../../../../../../../services/pairing/host-recovery";
+import type { RecoveryStep } from "../../../../../../../services/hosts/host/access/window/recovery/host-recovery";
 
 export interface HostRecoveryActions {
   verify(): Promise<void>;

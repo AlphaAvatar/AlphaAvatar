@@ -1,0 +1,650 @@
+/**
+ * Editing a saved bundle (Setup · Edit and its states): its form as the Host reads it, every
+ * setting as its module declares it; the person's draft, kept on this device; checked, then
+ * saved, or what it needs installed, as the Host answers. One page, its views its own: the
+ * overview, each part's editor, the conflicts to decide, the check and what saving would affect,
+ * the packages to install, and what was asked. Nothing is sent before the person asks; leaving
+ * cancels nothing and keeps the draft.
+ */
+import { useState, type ReactNode } from "react";
+import { StyleSheet, Text, View } from "react-native";
+
+import { ButtonRow, FactCard, Notice, PageHeading } from "../../../../../../components/content/blocks";
+import { Button, type ButtonProps } from "../../../../../../components/controls/inputs";
+import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
+import { useText, type Messages } from "../../../../../../i18n";
+import type { OperationView, SaveReview, SetupForm } from "../../../../../../protocol";
+import type { Draft } from "../../../../../../services/hosts/host/setup/edit/draft";
+import type { FormNode, Path } from "../../../../../../services/hosts/host/setup/edit/form-model";
+import { changeAt, empty, fieldAtLocation, keyOf, locationOf, sectionNodes, shownValue, writtenAt } from "../../../../../../services/react";
+import type { SetupEditorState } from "../../../../../../services/hosts/host/setup/edit/setup-editor";
+import { colors, space, type } from "../../../../../../theme";
+import { HostShell } from "../../../../shells";
+import type { HostPageProps } from "../../page";
+import { AskedEditor, FieldEditor, ProfilesEditor, ServerEditor, SwitchEditor, TaskModelEditor, shown } from "./fields";
+
+type Words = Messages["editing"];
+
+/** A view of the page's own. */
+type EditorView =
+  | { readonly kind: "overview" }
+  | { readonly kind: "model"; readonly key: string }
+  | { readonly kind: "part"; readonly location: string }
+  | { readonly kind: "profiles"; readonly section: string }
+  | { readonly kind: "section"; readonly section: string }
+  | { readonly kind: "conflicts" }
+  | { readonly kind: "review" }
+  | { readonly kind: "plan" }
+  | { readonly kind: "leave" };
+
+export interface BundleEditorProps extends HostPageProps {
+  readonly bundle: string;
+  readonly editor: SetupEditorState;
+  /** A setting to show first (a repair's location), by its location. */
+  readonly focus: string | null;
+  readonly onSet: (path: Path, value: unknown) => void;
+  readonly onUnset: (path: Path) => void;
+  readonly onRevert: (path: Path) => void;
+  readonly onChoose: (section: string, name: string | null) => void;
+  readonly onDecide: (path: Path, keep: "mine" | "theirs") => void;
+  readonly onDecideProfile: (section: string, keep: "mine" | "theirs") => void;
+  readonly onDiscard: () => void;
+  readonly onRead: () => void;
+  readonly onCheck: () => void;
+  readonly onSave: () => void;
+  readonly onInstall: () => void;
+  readonly onCancel: () => void;
+  readonly onCheckAsked: () => void;
+  readonly onDone: () => void;
+  readonly onBack: () => void;
+  readonly onOpenFile: (file: string, line: number | null) => void;
+  readonly onAvatar: () => void;
+}
+
+// A revision as `sha256:<hex>`, by its digest's first and last four characters.
+const short = (revision: string) => {
+  const digest = revision.replace(/^sha256:/, "");
+  return digest.length > 12 ? `${digest.slice(0, 4)}…${digest.slice(-4)}` : digest;
+};
+
+/** What a section is called: its schema's title, else its key. */
+function sectionTitle(form: SetupForm, section: string): string {
+  return form.sections.find((one) => one.section === section)?.title ?? section;
+}
+
+/** The packages the draft's check says are missing, each by what needs it: a selection no
+ * installed package serves, and what a selection needs that this environment lacks. */
+function missing(review: Pick<SaveReview, "unavailable" | "dependencies">): readonly { readonly what: string; readonly packages: readonly string[] }[] {
+  return [
+    ...review.unavailable.map((part) => ({ what: `${part.location}: ${part.implementation}`, packages: part.package === null ? [] : [part.package] })),
+    ...review.dependencies.filter((need) => need.missing.length > 0).map((need) => ({ what: need.location, packages: need.missing })),
+  ];
+}
+
+/** The draft's change at `path` shown with its value and where it is written. */
+function ValueRow({ label, path, form, draft, t, onPress }: { readonly label: string; readonly path: Path; readonly form: SetupForm; readonly draft: Draft; readonly t: Words; readonly onPress: () => void }) {
+  const value = shownValue(draft, form, path);
+  const written = writtenAt(form, path);
+  const changed = changeAt(draft, path) !== null;
+  const detail = [changed ? t.edited : null, written === null ? t.notWritten : written.expression ? t.expression : t.written(written.line)].filter((part): part is string => part !== null).join(" · ");
+  return <SettingRow label={label} detail={detail} value={shown(value, t)} onPress={onPress} />;
+}
+
+/** A section's settings, field by field, as their schemas type them. */
+function NodeEditor({ node, form, draft, props, focus }: { readonly node: FormNode; readonly form: SetupForm; readonly draft: Draft; readonly props: BundleEditorProps; readonly focus: string | null }): ReactNode {
+  const t = useText().editing;
+  if (node.kind === "group") {
+    return (
+      <View style={styles.group} key={keyOf(node.path)}>
+        <Text accessibilityRole="header" style={styles.groupTitle}>
+          {node.title}
+        </Text>
+        {node.description !== null ? <Text style={styles.note}>{node.description}</Text> : null}
+        {node.children.map((child) => (
+          <NodeEditor key={keyOf(child.path)} node={child} form={form} draft={draft} props={props} focus={focus} />
+        ))}
+      </View>
+    );
+  }
+  if (node.kind === "opaque") {
+    const file = form.sections.find((one) => one.section === node.path[0])?.file ?? null;
+    const written = writtenAt(form, node.path);
+    return (
+      <RowGroup>
+        <SettingRow label={node.title} detail={[locationOf(node.path), t.advancedLead].join(" · ")} value={t.openFile} onPress={() => (file === null ? undefined : props.onOpenFile(file, written?.line ?? null))} />
+      </RowGroup>
+    );
+  }
+  const refused = form.refused.find((one) => one.location === locationOf(node.path));
+  return (
+    <View style={[styles.field, focus === locationOf(node.path) && styles.focused]}>
+      {refused !== undefined ? <Notice>{`${refused.problem}${refused.line !== null ? ` · ${t.written(refused.line)}` : ""}`}</Notice> : null}
+      <FieldEditor
+        node={node}
+        value={shownValue(draft, form, node.path)}
+        changed={changeAt(draft, node.path) !== null}
+        onSet={(value) => props.onSet(node.path, value)}
+        onUnset={() => props.onUnset(node.path)}
+        onRevert={() => props.onRevert(node.path)}
+      />
+    </View>
+  );
+}
+
+/** The overview: every part of the form, each opening its editor. */
+function Overview({ form, draft, props, setView }: { readonly form: SetupForm; readonly draft: Draft; readonly props: BundleEditorProps; readonly setView: (view: EditorView) => void }) {
+  const t = useText().editing;
+  const sections = sectionNodes(form);
+  const nodes = sections.map((one) => one.node);
+  const unmapped = form.refused.filter((one) => fieldAtLocation(nodes, one.location) === null);
+  return (
+    <View style={styles.stack}>
+      {form.refused.length > 0 ? (
+        <SettingsGroup title={t.refused}>
+          <Text style={styles.note}>{t.refusedLead}</Text>
+          <RowGroup>
+            {form.refused.map((one) => {
+              const mapped = !unmapped.includes(one);
+              const file = one.file === null ? null : one.file.replace(/^configs\//, "").replace(/\.ya?ml$/, "");
+              return (
+                <SettingRow
+                  key={one.location}
+                  label={one.location}
+                  detail={[one.problem, one.file, one.line === null ? null : t.written(one.line)].filter((part): part is string => part !== null).join(" · ")}
+                  value={mapped ? t.showField : t.openFile}
+                  onPress={() => (mapped ? setView({ kind: "section", section: one.location.split(".")[0]! }) : file === null ? undefined : props.onOpenFile(file, one.line))}
+                />
+              );
+            })}
+          </RowGroup>
+        </SettingsGroup>
+      ) : null}
+      {form.models.length > 0 ? (
+        <SettingsGroup title={t.models}>
+          <RowGroup>
+            {form.models.map((model) => {
+              const label = model.path.includes("tasks") ? model.path[model.path.length - 1]! : model.path.join(".");
+              if (model.kind === "llm" || model.kind === "embedding") {
+                const value = `${String(shownValue(draft, form, [...model.path, "provider"]) ?? model.provider)} · ${String(shownValue(draft, form, [...model.path, "model"]) ?? model.model)}`;
+                const changed = changeAt(draft, [...model.path, "provider"]) !== null || changeAt(draft, [...model.path, "model"]) !== null;
+                return <SettingRow key={keyOf(model.path)} label={label} detail={changed ? t.edited : model.kind} value={value} onPress={() => setView({ kind: "model", key: keyOf(model.path) })} />;
+              }
+              return <ValueRow key={keyOf(model.path)} label={label} path={model.path} form={form} draft={draft} t={t} onPress={() => setView({ kind: "model", key: keyOf(model.path) })} />;
+            })}
+          </RowGroup>
+        </SettingsGroup>
+      ) : null}
+      {form.switches.length > 0 ? (
+        <SettingsGroup title={t.capabilities}>
+          <View style={styles.stack}>
+            {form.switches.map((capability) => (
+              <SwitchEditor key={keyOf(capability.path)} capability={capability} value={shownValue(draft, form, capability.path)} onSet={(value) => props.onSet(capability.path, value)} />
+            ))}
+          </View>
+        </SettingsGroup>
+      ) : null}
+      <SettingsGroup title={t.implementations}>
+        <RowGroup>
+          {form.parts.map((part) => {
+            const path = part.location.split(".");
+            const value = shownValue(draft, form, path);
+            const unserved = form.unavailable.find((one) => one.location === part.location);
+            return (
+              <SettingRow
+                key={part.location}
+                label={part.title}
+                detail={[part.location, unserved !== undefined ? `${t.notInstalled}${unserved.package !== null ? ` · ${t.installs(unserved.package)}` : ""}` : null, changeAt(draft, path) !== null ? t.edited : null].filter((one): one is string => one !== null).join(" · ")}
+                value={value === null || value === undefined ? t.off : String(value)}
+                onPress={() => setView({ kind: "part", location: part.location })}
+              />
+            );
+          })}
+        </RowGroup>
+      </SettingsGroup>
+      <SettingsGroup title={t.profiles}>
+        <RowGroup>
+          {form.sections
+            .filter((section) => form.profiles.some((profile) => profile.fits.some((fit) => fit.section === section.section)))
+            .map((section) => {
+              const chosen = draft.profiles.find((one) => one.section === section.section);
+              const value = chosen === undefined ? section.file : chosen.name === null ? t.writtenInBundle : `profiles/${chosen.name}`;
+              return <SettingRow key={section.section} label={sectionTitle(form, section.section)} detail={chosen !== undefined ? t.edited : section.section} value={value} onPress={() => setView({ kind: "profiles", section: section.section })} />;
+            })}
+        </RowGroup>
+      </SettingsGroup>
+      <SettingsGroup title={t.advanced}>
+        <Text style={styles.note}>{t.advancedLead}</Text>
+        <RowGroup>
+          {sections.map(({ section }) => (
+            <SettingRow
+              key={section.section}
+              label={sectionTitle(form, section.section)}
+              detail={section.file}
+              value={draft.changes.filter((change) => change.path[0] === section.section).length > 0 ? t.edited : ""}
+              onPress={() => setView({ kind: "section", section: section.section })}
+            />
+          ))}
+        </RowGroup>
+      </SettingsGroup>
+      <SettingsGroup title={t.credentials}>
+        <Text style={styles.note}>{t.credentialsLead}</Text>
+        <RowGroup>
+          {/* A variable once for each source and state its reads find, never merged by name. */}
+          {form.needs.map((need) => (
+            <InfoRow
+              key={`${need.name}|${need.source ?? ""}|${need.state}|${need.purpose}`}
+              label={need.name}
+              value={`${t.credentialState[need.state]} · ${t.credentialSource[need.source ?? "none"]}`}
+              lines={[need.purpose, need.required ? t.required : t.optionalKey]}
+            />
+          ))}
+        </RowGroup>
+      </SettingsGroup>
+      <SettingsGroup title={t.files}>
+        <Text style={styles.note}>{t.filesLead}</Text>
+        <RowGroup>
+          {form.files.map((file) => (
+            <SettingRow
+              key={file.name}
+              label={file.name}
+              detail={[t.fileRevision(short(file.revision)), file.bundles.length > 0 ? t.readBy(file.bundles.join(", ")) : null, file.link?.target ? t.linkTo(file.link.target) : null].filter((one): one is string => one !== null).join(" · ")}
+              value={t.openFile}
+              onPress={() => props.onOpenFile(file.name, null)}
+            />
+          ))}
+        </RowGroup>
+      </SettingsGroup>
+    </View>
+  );
+}
+
+/** The check: under way, refused (each setting at fault located), or what saving would do. */
+function Review({ form, review, props, t, setView }: { readonly form: SetupForm; readonly review: SetupEditorState["review"]; readonly props: BundleEditorProps; readonly t: Words; readonly setView: (view: EditorView) => void }) {
+  if (review.state === "checking" || review.state === "none") return <FactCard outlined fact={{ caption: props.bundle, title: t.checkingTitle, lines: [t.checkingLine] }} />;
+  if (review.state === "refused") {
+    const details = (review.details ?? {}) as { readonly origins?: readonly { readonly location: string; readonly problem: string; readonly file: string | null; readonly line: number | null }[]; readonly path?: readonly string[]; readonly file?: string; readonly line?: number };
+    const lines =
+      review.code === "config_uneditable"
+        ? [t.uneditable, review.message]
+        : review.code === "credential_value"
+          ? [t.credentialValue, review.message]
+          : review.code === "revision_conflict"
+            ? [t.conflictSaved]
+            : [t.refusedText(review.code), review.message];
+    return (
+      <View style={styles.stack}>
+        <FactCard outlined fact={{ caption: props.bundle, title: review.code, lines }} />
+        {details.origins !== undefined ? (
+          <RowGroup>
+            {details.origins.map((origin) => {
+              const mapped = fieldAtLocation(sectionNodes(form).map((one) => one.node), origin.location) !== null;
+              const file = origin.file === null ? null : origin.file.replace(/^configs\//, "").replace(/\.ya?ml$/, "");
+              return (
+                <SettingRow
+                  key={origin.location}
+                  label={origin.location}
+                  detail={[origin.problem, origin.file, origin.line === null ? null : t.written(origin.line)].filter((one): one is string => one !== null).join(" · ")}
+                  value={mapped ? t.showField : t.openFile}
+                  onPress={() => (mapped ? setView({ kind: "section", section: origin.location.split(".")[0]! }) : file === null ? undefined : props.onOpenFile(file, origin.line))}
+                />
+              );
+            })}
+          </RowGroup>
+        ) : null}
+      </View>
+    );
+  }
+  const checked = review.review;
+  const avatar = props.connection.avatar;
+  const effect = avatar.freshness === "unknown" ? t.effectUnknown : avatar.value.state === "running" ? t.effectRunning : t.effectStopped;
+  const absent = form.needs.filter((need) => need.required && need.state !== "set").map((need) => need.name);
+  const lacking = missing(checked);
+  return (
+    <View style={styles.stack}>
+      <SettingsGroup title={t.writes}>
+        <RowGroup>
+          {checked.files.length === 0 ? <InfoRow label={t.writes} value={t.writesNone} /> : null}
+          {checked.files.map((file) => (
+            <InfoRow key={file.name} label={file.name} value={`${short(file.base_revision)} → ${short(file.revision)}`} lines={[t.readBy(file.bundles.join(", "))]} />
+          ))}
+        </RowGroup>
+      </SettingsGroup>
+      <SettingsGroup title={t.reaches}>
+        <RowGroup>
+          <InfoRow label={t.reaches} value={checked.reaches.join(", ")} lines={checked.unread_bundles.length > 0 ? [t.unread(checked.unread_bundles.join(", "))] : []} />
+        </RowGroup>
+      </SettingsGroup>
+      {lacking.length > 0 ? (
+        <SettingsGroup title={t.planTitle}>
+          <RowGroup>
+            <SettingRow label={t.missingPackages} detail={lacking.map((one) => one.what).join(" · ")} value={lacking.flatMap((one) => one.packages).join(", ")} onPress={() => setView({ kind: "plan" })} />
+          </RowGroup>
+        </SettingsGroup>
+      ) : null}
+      <SettingsGroup title={t.credentials}>
+        <RowGroup>
+          <InfoRow label={t.credentials} value={absent.length === 0 ? t.credentialsOk : t.credentialsMissing(absent.join(", "))} />
+        </RowGroup>
+      </SettingsGroup>
+      <SettingsGroup title={t.effectTitle}>
+        <RowGroup>
+          <InfoRow label={t.effectTitle} value={effect} />
+        </RowGroup>
+      </SettingsGroup>
+    </View>
+  );
+}
+
+/** What was asked of the Host, as it answers: a save or an installation. */
+function Asked({ state, props, t }: { readonly state: Exclude<SetupEditorState["asked"], { step: "idle" }>; readonly props: BundleEditorProps; readonly t: Words }) {
+  const host = props.entry.name;
+  if (state.step === "storage") return <FactCard outlined fact={{ caption: props.bundle, title: t.unclearTitle, lines: [t.storage] }} />;
+  const install = state.change === "install";
+  switch (state.step) {
+    case "reading":
+      return <FactCard outlined fact={{ caption: props.bundle, title: t.readTitle, lines: [t.readLine] }} />;
+    case "sending":
+      return <FactCard outlined fact={{ caption: props.bundle, title: install ? t.installingTitle : t.savingTitle, lines: [] }} />;
+    case "accepted":
+      return install ? <Installing operation={state.operation} stale={state.stale} t={t} /> : <FactCard outlined fact={{ caption: props.bundle, title: t.savingTitle, lines: [t.savingLine(host)] }} />;
+    case "unknown":
+      return <FactCard outlined fact={{ caption: props.bundle, title: t.unclearTitle, lines: [t.notKnown[state.why], state.final ? t.stopTrackingLine : t.unclearLine] }} />;
+    case "refused":
+      return <FactCard outlined fact={{ caption: props.bundle, title: t.failedTitle, lines: [state.code === "unsaved" ? t.unsaved : t.refusedAsked(state.code), t.failedDraft] }} />;
+    case "ended": {
+      const operation = state.operation;
+      const end = operation?.state ?? state.summary?.state ?? "failed";
+      if (end === "succeeded" && install) {
+        const result = (operation?.result ?? {}) as { readonly packages?: readonly string[]; readonly download_bytes?: number; readonly restart_required?: boolean };
+        return <FactCard outlined fact={{ caption: props.bundle, title: t.installedTitle, lines: [t.installedLine(result.packages?.length ?? 0, result.download_bytes ?? 0), ...(result.restart_required === false ? [] : [t.restartHost])] }} />;
+      }
+      if (end === "succeeded") return <Saved operation={operation} props={props} t={t} />;
+      const code = operation?.error?.code ?? state.summary?.error?.code ?? null;
+      const message = operation?.error?.message ?? state.summary?.error?.message ?? end;
+      const lines = code === "revision_conflict" ? [t.conflictSaved] : code === "impact_changed" ? [t.impactChanged] : end in t.endedOther ? [t.endedOther[end]!] : [t.failedLine(message)];
+      return <FactCard outlined fact={{ caption: props.bundle, title: install ? t.planTitle : t.failedTitle, lines: [...lines, t.failedDraft] }} />;
+    }
+  }
+}
+
+function Installing({ operation, stale, t }: { readonly operation: OperationView; readonly stale: boolean; readonly t: Words }) {
+  const progress = operation.progress;
+  const lines = [
+    t.phases[operation.phase] ?? operation.phase,
+    progress !== null && progress.unit === "bytes" && progress.total !== null ? t.progress(progress.completed, progress.total) : null,
+    progress?.item ? t.currentItem(progress.item) : null,
+    operation.state === "cancel_requested" ? t.cancelAsked : null,
+    stale ? t.notKnown.unreadable : null,
+    t.installingLine,
+  ].filter((line): line is string => line !== null);
+  return <FactCard outlined fact={{ caption: operation.id, title: t.installingTitle, lines }} />;
+}
+
+/** A save that ended: what it wrote, and what runs as the Host reports it. */
+function Saved({ operation, props, t }: { readonly operation: OperationView | null; readonly props: BundleEditorProps; readonly t: Words }) {
+  const written = ((operation?.result ?? {}) as { readonly files?: readonly { readonly name?: string }[] }).files ?? [];
+  const avatar = props.connection.avatar;
+  const running =
+    avatar.freshness === "unknown"
+      ? t.effectUnknown
+      : avatar.value.state !== "running"
+        ? t.notRunning
+        : avatar.value.restart_required
+          ? t.restartRequired
+          : t.runningUnaffected;
+  return (
+    <View style={styles.stack}>
+      <PageHeading title={t.savedTitle} lead={t.savedPreserved} />
+      <RowGroup>
+        <InfoRow label={t.savedSettings} value={t.savedFiles(written.map((one) => one.name ?? "").filter(Boolean).join(", ") || props.bundle)} />
+        <InfoRow label={t.runningAvatar} value={running} />
+      </RowGroup>
+    </View>
+  );
+}
+
+export function BundleEditorScreen(props: BundleEditorProps) {
+  const text = useText();
+  const t = text.editing;
+  const { entry, editor, bundle, focus } = props;
+  const [view, setView] = useState<EditorView>(() => (focus === null ? { kind: "overview" } : { kind: "section", section: focus.split(".")[0]! }));
+  const form = editor.form.state === "read" ? editor.form.form : null;
+  const draft = editor.draft;
+  const back = (): void => setView({ kind: "overview" });
+  const asked = editor.asked;
+  const pending = draft !== null && (draft.conflicts.length > 0 || draft.profileConflicts.length > 0);
+
+  let title = t.title;
+  let lead: string | undefined;
+  let body: ReactNode;
+  let actions: ButtonProps[] = [];
+  const shell = (inner: string | null, content: ReactNode, footer: readonly ButtonProps[]) => (
+    <HostShell entry={entry} page="setup" inner={inner ?? undefined} up={inner === null ? undefined : props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions: footer }}>
+      {content}
+    </HostShell>
+  );
+
+  if (asked.step !== "idle") {
+    // What was asked comes first: nothing new while it is held.
+    const unknown = asked.step === "unknown";
+    const ended = asked.step === "ended" || asked.step === "refused";
+    const saved = asked.step === "ended" && asked.change === "save" && asked.operation?.state === "succeeded";
+    actions = [
+      ...(asked.step === "accepted" && asked.change === "install" && asked.operation.cancellable ? [{ label: t.cancelInstall, danger: "quiet" as const, onPress: props.onCancel }] : []),
+      ...(unknown || asked.step === "storage" || (asked.step === "accepted" && asked.stale) ? [{ label: t.checkStatus, primary: true, onPress: props.onCheckAsked }] : []),
+      ...(unknown && asked.final ? [{ label: t.stopTracking, onPress: props.onDone }] : []),
+      ...(saved ? [{ label: t.editAgain, primary: true, onPress: props.onDone }] : ended ? [{ label: t.backToEditing, primary: true, onPress: props.onDone }] : []),
+      { label: t.backToSetup, onPress: props.onBack },
+    ];
+    return shell(bundle, <Asked state={asked} props={props} t={t} />, actions);
+  }
+
+  if (form === null || draft === null) {
+    const failed = editor.form.state === "failed" ? editor.form : null;
+    const offline = failed !== null && (failed.code === "unreachable" || failed.code === "timeout");
+    const lines = failed === null ? [t.readingLine] : offline ? [t.offlineLine] : [t.formRefused, failed.message];
+    body = <FactCard outlined fact={{ caption: bundle, title: failed === null ? t.reading : offline ? t.offlineTitle : failed.code, lines }} />;
+    const origins = (failed?.details as { readonly origins?: readonly { readonly location: string; readonly problem: string; readonly file: string | null; readonly line: number | null }[] } | null)?.origins ?? [];
+    return shell(
+      bundle,
+      <View style={styles.stack}>
+        {body}
+        {origins.length > 0 ? (
+          <RowGroup>
+            {origins.map((origin) => {
+              const file = origin.file === null ? null : origin.file.replace(/^configs\//, "").replace(/\.ya?ml$/, "");
+              return <SettingRow key={origin.location} label={origin.location} detail={[origin.problem, origin.file, origin.line === null ? null : t.written(origin.line)].filter((one): one is string => one !== null).join(" · ")} value={t.openFile} onPress={() => (file === null ? undefined : props.onOpenFile(file, origin.line))} />;
+            })}
+          </RowGroup>
+        ) : null}
+      </View>,
+      failed === null ? [{ label: t.backToSetup, onPress: props.onBack }] : [{ label: t.checkAgain, primary: true, onPress: props.onRead }, { label: t.backToSetup, onPress: props.onBack }],
+    );
+  }
+
+  const notices = [
+    editor.kept === "unreadable" ? t.draftUnreadable : null,
+    editor.kept === "unwritable" ? t.draftUnwritable : null,
+    editor.parts?.environment?.restart_required ? t.restartPending : null,
+  ].filter((notice): notice is string => notice !== null);
+  const done = { label: t.done, primary: true, onPress: back };
+
+  switch (view.kind) {
+    case "model": {
+      const model = form.models.find((one) => keyOf(one.path) === view.key);
+      title = model === undefined ? t.models : model.path.includes("tasks") ? t.modelOf(model.path[model.path.length - 1]!) : model.path.join(".");
+      body =
+        model === undefined ? null : model.kind === "setting" ? (
+          <AskedEditor setting={model} value={shownValue(draft, form, model.path)} onSet={(value) => props.onSet(model.path, value)} />
+        ) : model.kind === "server" ? (
+          <ServerEditor setting={model} value={shownValue(draft, form, model.path)} keyValue={shownValue(draft, form, [...model.path.slice(0, -1), "api_key_env"])} onSet={props.onSet} />
+        ) : (
+          <TaskModelEditor model={model} valueOf={(path) => shownValue(draft, form, path)} onSet={props.onSet} />
+        );
+      actions = [done];
+      break;
+    }
+    case "part": {
+      const part = form.parts.find((one) => one.location === view.location)!;
+      const path = part.location.split(".");
+      const value = shownValue(draft, form, path);
+      title = part.title;
+      body = (
+        <View style={styles.stack}>
+          <Text style={styles.note}>{part.location}</Text>
+          <RowGroup>
+            {part.offered.map((one) => (
+              <SettingRow key={one.name} label={one.name} detail={one.installed ? (value === one.name ? t.current : undefined) : `${t.notInstalled}${one.package !== null ? ` · ${t.installs(one.package)}` : ""}`} value={value === one.name ? "✓" : ""} onPress={() => props.onSet(path, one.name)} />
+            ))}
+            {typeof value === "string" && !part.offered.some((one) => one.name === value) ? <SettingRow label={t.asWritten(value)} value="✓" /> : null}
+            {part.optional ? <SettingRow label={t.off} value={value === null ? "✓" : ""} onPress={() => props.onSet(path, null)} /> : null}
+          </RowGroup>
+        </View>
+      );
+      actions = [done];
+      break;
+    }
+    case "profiles": {
+      const section = form.sections.find((one) => one.section === view.section)!;
+      const shared = form.files.find((file) => file.name === section.file)?.bundles.filter((name) => name !== bundle) ?? [];
+      const chosen = draft.profiles.find((one) => one.section === view.section);
+      title = t.profileOf(sectionTitle(form, view.section));
+      body = (
+        <View style={styles.stack}>
+          {shared.length > 0 ? <Notice>{t.sharedImpact([bundle, ...shared].join(", "))}</Notice> : null}
+          <ProfilesEditor section={view.section} current={section.file} chosen={chosen === undefined ? undefined : chosen.name} profiles={form.profiles} onChoose={(name) => props.onChoose(view.section, name)} />
+        </View>
+      );
+      actions = [done];
+      break;
+    }
+    case "section": {
+      const found = sectionNodes(form).find((one) => one.section.section === view.section);
+      title = sectionTitle(form, view.section);
+      body = found === undefined ? null : <NodeEditor node={found.node} form={form} draft={draft} props={props} focus={focus} />;
+      actions = [done];
+      break;
+    }
+    case "conflicts": {
+      title = t.conflictTitle;
+      body = (
+        <View style={styles.stack}>
+          <Text style={styles.note}>{t.conflictLead}</Text>
+          {draft.conflicts.map((conflict) => (
+            <SettingsGroup key={keyOf(conflict.path)} title={conflict.path.join(".")}>
+              <RowGroup>
+                <InfoRow label={t.yourDraft} value={shown(conflict.mine.remove ? undefined : conflict.mine.value, t)} />
+                <InfoRow label={t.latest(entry.name)} value={shown(conflict.theirs, t)} />
+              </RowGroup>
+              <ButtonRow>
+                <Button label={t.keepMine} onPress={() => props.onDecide(conflict.path, "mine")} />
+                <Button label={t.useSaved} onPress={() => props.onDecide(conflict.path, "theirs")} />
+              </ButtonRow>
+            </SettingsGroup>
+          ))}
+          {draft.profileConflicts.map((conflict) => (
+            <SettingsGroup key={conflict.section} title={t.profileOf(conflict.section)}>
+              <RowGroup>
+                <InfoRow label={t.yourDraft} value={conflict.mine.name === null ? t.writtenInBundle : `profiles/${conflict.mine.name}`} />
+                <InfoRow label={t.latest(entry.name)} value={conflict.theirs} />
+              </RowGroup>
+              <ButtonRow>
+                <Button label={t.keepMine} onPress={() => props.onDecideProfile(conflict.section, "mine")} />
+                <Button label={t.useSaved} onPress={() => props.onDecideProfile(conflict.section, "theirs")} />
+              </ButtonRow>
+            </SettingsGroup>
+          ))}
+        </View>
+      );
+      actions = [{ label: t.decideLater, onPress: back }];
+      break;
+    }
+    case "review": {
+      const review = editor.review;
+      title = review.state === "checked" ? t.impactTitle : review.state === "refused" ? t.issueTitle : t.checkingTitle;
+      lead = review.state === "checked" ? t.preserved : review.state === "refused" ? t.issueLead : undefined;
+      body = <Review form={form} review={review} props={props} t={t} setView={setView} />;
+      actions =
+        review.state === "checked"
+          ? [{ label: t.saveChanges, primary: true, onPress: props.onSave }, { label: t.backToEditing, onPress: back }]
+          : review.state === "refused" && review.code === "revision_conflict" && pending
+            ? [{ label: t.decideLater, primary: true, onPress: () => setView({ kind: "conflicts" }) }, { label: t.backToEditing, onPress: back }]
+            : [{ label: t.backToEditing, primary: review.state === "refused", onPress: back }];
+      break;
+    }
+    case "plan": {
+      const review = editor.review.state === "checked" ? editor.review.review : null;
+      const lacking = review === null ? [] : missing(review);
+      const installs = editor.parts?.installs === true && form.installs;
+      title = t.planTitle;
+      body = (
+        <View style={styles.stack}>
+          <Text style={styles.note}>{t.planLead}</Text>
+          <RowGroup>
+            {lacking.map((one) => (
+              <InfoRow key={one.what} label={one.what} value={one.packages.join(", ")} />
+            ))}
+          </RowGroup>
+          <Text style={styles.note}>{installs ? t.weights : t.noInstall}</Text>
+        </View>
+      );
+      actions = installs ? [{ label: t.installPackages, primary: true, onPress: props.onInstall }, { label: t.changeSettings, onPress: back }] : [{ label: t.changeSettings, primary: true, onPress: back }];
+      break;
+    }
+    case "leave": {
+      title = t.leaveTitle;
+      body = <FactCard outlined fact={{ caption: bundle, title: t.changed(draft.changes.length + draft.profiles.length), lines: [t.leaveLine] }} />;
+      actions = [
+        { label: t.keepEditing, primary: true, onPress: back },
+        { label: t.keepDraft, onPress: props.onBack },
+        { label: t.discard, danger: "quiet", onPress: () => (props.onDiscard(), props.onBack()) },
+      ];
+      break;
+    }
+    case "overview": {
+      const count = draft.changes.length + draft.profiles.length;
+      body = (
+        <View style={styles.stack}>
+          <PageHeading title={t.title} lead={t.lead(bundle)} />
+          {notices.map((notice) => (
+            <Notice key={notice}>{notice}</Notice>
+          ))}
+          {pending ? <SettingRow label={t.conflictTitle} detail={t.undecided(draft.conflicts.length + draft.profileConflicts.length)} onPress={() => setView({ kind: "conflicts" })} /> : null}
+          <Overview form={form} draft={draft} props={props} setView={setView} />
+        </View>
+      );
+      actions = [
+        {
+          label: t.checkChanges,
+          primary: true,
+          disabled: empty(draft) || pending,
+          hint: empty(draft) ? t.noChanges : undefined,
+          onPress: () => {
+            props.onCheck();
+            setView({ kind: "review" });
+          },
+        },
+        ...(count > 0 ? [{ label: t.discard, danger: "quiet" as const, onPress: props.onDiscard }] : []),
+        { label: t.backToSetup, onPress: () => (empty(draft) ? props.onBack() : setView({ kind: "leave" })) },
+      ];
+      return shell(bundle, body, actions);
+    }
+  }
+  return shell(
+    bundle,
+    <View style={styles.stack}>
+      <PageHeading title={title} lead={lead} />
+      {body}
+    </View>,
+    actions,
+  );
+}
+
+const styles = StyleSheet.create({
+  stack: { gap: space.md },
+  group: { gap: space.sm },
+  groupTitle: { ...type.labelMedium, color: colors.text },
+  field: { gap: space.xs, padding: space.xs, borderRadius: 8 },
+  focused: { borderWidth: 1, borderColor: colors.accent },
+  note: { ...type.body, color: colors.textSecondary },
+});

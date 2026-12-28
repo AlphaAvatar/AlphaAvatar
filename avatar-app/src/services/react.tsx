@@ -1,19 +1,24 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 
-import type { AccessState, HostAccess } from "./access/host-access";
-import type { AccessSwitch, SwitchState } from "./access/remote/access-switch";
-import type { HostRemoteAccess, RemoteAccessState } from "./access/remote/remote-access";
-import type { BorrowedConnections } from "./connection/connection-pool";
-import type { BorrowedSupervisor } from "./connection/connection-supervisor";
-import { connectionState, type ConnectionState, type ConnectionView } from "./connection/connection-view";
-import type { BorrowedLocalHost, LocalHostStep } from "./hosts/local-host";
+import type { AccessState, HostAccess } from "./hosts/host/access/host-access";
+import type { AccessSwitch, SwitchState } from "./hosts/host/access/remote/access-switch";
+import type { HostRemoteAccess, RemoteAccessState } from "./hosts/host/access/remote/remote-access";
+import type { BorrowedConnections } from "./hosts/host/connection/connection-pool";
+import type { BorrowedSupervisor } from "./hosts/host/connection/connection-supervisor";
+import { connectionState, type ConnectionState, type ConnectionView } from "./hosts/host/connection/connection-view";
+import type { BorrowedLocalHost, LocalHostStep } from "./hosts/add/this-computer/local-host";
 import type { BorrowedRegistry, RegistrySnapshot } from "./hosts/host-registry";
-import type { BorrowedNearby, NearbyState } from "./hosts/nearby";
-import type { AvatarControlState, HostAvatar } from "./operations/avatar-control";
-import type { BorrowedPairing, PairingStep } from "./pairing/pairing";
+import type { BorrowedNearby, NearbyState } from "./hosts/add/nearby/nearby";
+import type { AvatarControlState, HostAvatar } from "./hosts/host/avatar/avatar-control";
+import type { BorrowedPairing, PairingStep } from "./hosts/add/pairing/pairing";
 import type { BorrowedPreferences, PreferencesSnapshot } from "./preferences/app-preferences";
-import type { BorrowedSaveModes, SaveModeStep } from "./hosts/save-mode";
+import type { BorrowedSaveModes, SaveModeStep } from "./hosts/host/connection/save-mode/save-mode";
 import type { AppRuntime, AppServices } from "./runtime";
+
+// Setup's form and draft as the pages read them: pure functions over the Host's answer and the
+// person's draft, the same the editor's service decides with.
+export { changeAt, empty, shownValue } from "./hosts/host/setup/edit/draft";
+export { fieldAtLocation, keyOf, locationOf, masked, sectionNodes, writtenAt } from "./hosts/host/setup/edit/form-model";
 
 const ServicesContext = createContext<AppServices | null>(null);
 
@@ -109,6 +114,12 @@ export function useAccess(access: HostAccess): AccessState {
 
 /** A Host's Avatar start and stop while its page is shown: what this App asked before taken up,
  * the waiting stopped (nothing canceled) when the page goes. */
+/** What a page's own controller holds now (a Setup editor, a file, a repair), redrawn as it
+ * changes. */
+export function useSnapshot<T>(store: { readonly subscribe: (listener: () => void) => () => void; readonly snapshot: () => T }): T {
+  return useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+}
+
 export function useAvatarControl(control: HostAvatar): AvatarControlState {
   useEffect(() => {
     control.start();

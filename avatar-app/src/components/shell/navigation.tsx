@@ -43,6 +43,13 @@ export const paths = {
   /** A Host's Connection: a page of its overview's. */
   hostConnection: (id: string) => `/settings/host/${encodeURIComponent(id)}/connection`,
   hostSetup: (id: string) => `/settings/host/${encodeURIComponent(id)}/setup`,
+  /** A saved bundle's editor; `focus`, a setting to show first (a repair's location). */
+  hostSetupEdit: (id: string, bundle: string, focus?: string) => `/settings/host/${encodeURIComponent(id)}/setup/edit?bundle=${encodeURIComponent(bundle)}${focus === undefined ? "" : `&focus=${encodeURIComponent(focus)}`}`,
+  /** A configuration file's text (`profiles/…`, `bundles/…`); `line`, one a check located; `bundle`,
+   * the form it was opened from. */
+  hostSetupFile: (id: string, file: string, { line, bundle }: { readonly line?: number | null; readonly bundle?: string } = {}) =>
+    `/settings/host/${encodeURIComponent(id)}/setup/file?file=${encodeURIComponent(file)}${line === undefined || line === null ? "" : `&line=${line}`}${bundle === undefined ? "" : `&bundle=${encodeURIComponent(bundle)}`}`,
+  hostSetupRepair: (id: string) => `/settings/host/${encodeURIComponent(id)}/setup/repair`,
   /** A Host's Avatar, and the pages that review starting or stopping it before anything is sent. */
   hostAvatar: (id: string) => `/settings/host/${encodeURIComponent(id)}/avatar`,
   hostAvatarStart: (id: string) => `/settings/host/${encodeURIComponent(id)}/avatar/start`,

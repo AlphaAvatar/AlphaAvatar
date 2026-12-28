@@ -5,7 +5,7 @@ import { paths, useNavigate } from "../../components/shell/navigation";
 import { useText } from "../../i18n";
 import { hostWindowBridge, type HostInfo } from "../../platform/desktop";
 import { HostRequestScreen } from "../../screens/settings/hosts/host/access/window/request/HostRequestScreen";
-import { HostWindow } from "../../services/pairing/host-window";
+import { HostWindow } from "../../services/hosts/host/access/window/host-window";
 
 /**
  * The Host's local authorization window: opened by the Host's own application, which gives its

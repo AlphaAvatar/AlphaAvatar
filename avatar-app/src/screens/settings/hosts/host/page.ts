@@ -1,6 +1,6 @@
 import type { ButtonProps } from "../../../../components/controls/inputs";
 import type { Messages } from "../../../../i18n";
-import type { ConnectionState } from "../../../../services/connection/connection-view";
+import type { ConnectionState } from "../../../../services/hosts/host/connection/connection-view";
 import type { HostEntry } from "../../../../services/hosts/host-registry";
 import type { ClientProfile } from "../../../../services/runtime";
 

@@ -13,9 +13,9 @@ import { describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { HostError, type Journal, type OperationRequestAnswer, type OperationView } from "../../src/protocol";
-import type { HostClient, OperationAsk } from "../../src/services/hosts/host-client";
-import { HeldOperations } from "../../src/services/operations/held-operations";
-import { HostOperations, neverAccepted, type OperationsPort } from "../../src/services/operations/host-operations";
+import type { HostClient, OperationAsk } from "../../src/services/hosts/host/connection/host-client";
+import { HeldOperations } from "../../src/services/hosts/host/operations/held-operations";
+import { HostOperations, neverAccepted, type OperationsPort } from "../../src/services/hosts/host/operations/host-operations";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 const HOST = "a".repeat(32);

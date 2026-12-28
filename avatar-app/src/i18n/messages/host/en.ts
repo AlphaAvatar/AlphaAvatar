@@ -27,7 +27,7 @@ export const host = {
   checkNow: "Check now",
   checking: "Checking…",
   setup: {
-    lead: "Review saved settings and the configuration reported by this Host. Editing is not available in this App yet.",
+    lead: "Review saved settings and the configuration reported by this Host, and edit a saved bundle.",
     bundles: "Saved bundles",
     noBundles: "No bundles found",
     bundleCount: (count: number) => `${count} ${count === 1 ? "bundle" : "bundles"}`,

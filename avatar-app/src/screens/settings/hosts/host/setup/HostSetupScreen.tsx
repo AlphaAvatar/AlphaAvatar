@@ -1,22 +1,23 @@
 /**
- * A Host's Setup (Figma F00, final instances 4516:93132 / 4516:97308): the bundles saved on the
- * Host and its saved default, each with where it is read from and when, and that an empty
- * directory is not an unconfigured Host; then, read-only, the Running configuration (Figma
- * 5619:137609): a summary of what runs and its restart status, its details (saved vs. running,
- * the restart report, the files changed, when they were read) shown on asking (until the Avatar
- * page takes it). Showing and hiding them is the page's own: nothing saves, switches, starts or
- * restarts anything. Editing and Doctor come with the pages that implement them. Not read yet is
- * never an empty configuration; management access is named only where this device lacks it.
+ * A Host's Setup: the bundles saved on the Host and its saved default, each with where it is read
+ * from and when, and that an empty directory is not an unconfigured Host; then, read-only, the
+ * Running configuration: a summary of what runs and its restart status, its details (saved vs.
+ * running, the restart report, the files changed, when they were read) shown on asking. Each
+ * saved bundle opens its editor (a draft kept on this device said so), and the repair after an
+ * update opens from here. Showing and hiding details is the page's own: nothing saves, switches,
+ * starts or restarts anything. Not read yet is never an empty configuration; management access is
+ * named only where this device lacks it.
  */
 import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { ButtonRow, FactCard, Grid, GridCell, PageHeading, type FactModel } from "../../../../../components/content/blocks";
 import { Button } from "../../../../../components/controls/inputs";
+import { RowGroup, SettingRow, SettingsGroup } from "../../../../../components/controls/settings-rows";
 import { useLayout } from "../../../../../components/shell/layout";
 import { ago, authorized, clockTime, runningConfiguration, savedDefault, type RunningConfiguration } from "../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../i18n";
-import type { ConnectionState } from "../../../../../services/connection/connection-view";
+import type { ConnectionState } from "../../../../../services/hosts/host/connection/connection-view";
 import { colors, radius, space, type } from "../../../../../theme";
 import { HostShell } from "../../../shells";
 import type { HostPageProps } from "../page";
@@ -94,10 +95,22 @@ function RunningCard({ running, t }: { readonly running: RunningConfiguration; r
   );
 }
 
-export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDevicesAndAccess }: HostPageProps) {
-  const t = useText().host;
+export interface HostSetupProps extends HostPageProps {
+  /** The bundles a draft is kept for on this device. */
+  readonly drafts: readonly string[];
+  /** Whether this device may edit (manage access); this computer's Host is the application's. */
+  readonly editable: boolean;
+  readonly onEdit: (bundle: string) => void;
+  readonly onRepair: () => void;
+}
+
+export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDevicesAndAccess, drafts, editable, onEdit, onRepair }: HostSetupProps) {
+  const text = useText();
+  const t = text.host;
+  const e = text.editing;
   const s = t.setup;
   const [bundles, saved] = savedFacts(connection, now, t);
+  const listed = connection.configs.freshness === "unknown" ? [] : connection.configs.value.bundles;
   return (
     <HostShell entry={entry} page="setup" problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess}>
       <PageHeading title={t.pages.setup} lead={s.lead} />
@@ -109,6 +122,19 @@ export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDe
           <FactCard outlined fact={saved} />
         </GridCell>
       </Grid>
+      {editable && listed.length > 0 ? (
+        <View style={styles.cards}>
+          <SettingsGroup title={e.saved}>
+            <Text style={styles.line}>{e.savedLead}</Text>
+            <RowGroup>
+              {listed.map((bundle) => (
+                <SettingRow key={bundle.name} label={e.edit(bundle.name)} detail={drafts.includes(bundle.name) ? e.draftKept : e.savedSettings} onPress={() => onEdit(bundle.name)} />
+              ))}
+              <SettingRow label={e.repairEntry} onPress={onRepair} />
+            </RowGroup>
+          </SettingsGroup>
+        </View>
+      ) : null}
       {/* What runs, read-only, directly below what is saved: one card, its details on asking. */}
       <View style={styles.cards}>
         <RunningCard running={runningConfiguration(connection, now, t.facts)} t={t.facts.runningConfig} />

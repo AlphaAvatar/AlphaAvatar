@@ -99,7 +99,7 @@ describe("the shell", () => {
     expect(screen.getByText("01")).toBeTruthy(); // Steps keep their numbers
   });
 
-  it("puts a page's actions after its content, in the scroll (Figma Actions / After content): one column at every size, in the page's order whatever their emphasis; 360 at most on a wider window, a phone's whole width", async () => {
+  it("puts a page's actions after its content, in the scroll (Brand System, Settings · Actions): a row from the start on a wider window, a hairline and 16 above it, the main action 160 wide at least and the others 128, 12 apart; a phone's one column the whole width; in the page's order whatever their emphasis", async () => {
     // A task: its main action first, as the page lists it.
     const actions = [{ label: "Approve", onPress: jest.fn(), primary: true }, { label: "Reject", onPress: jest.fn() }];
     const shown = await render(
@@ -117,7 +117,10 @@ describe("the shell", () => {
     const order = (labels: readonly string[]) => screen.getAllByRole("button").map((button) => button.props.accessibilityLabel as string).filter((label) => labels.includes(label));
     const column = () => StyleSheet.flatten(screen.getByTestId("page-actions").props.style);
     expect(order(["Approve", "Reject"])).toEqual(["Approve", "Reject"]);
-    expect(column()).toMatchObject({ flexDirection: "column", maxWidth: 360, alignSelf: "flex-start", gap: 12 });
+    expect(column()).toMatchObject({ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-start", gap: 12, borderTopWidth: 1, paddingTop: 16 });
+    const width = (label: string) => StyleSheet.flatten(screen.getByLabelText(label).parent!.props.style);
+    expect(width("Approve")).toMatchObject({ minWidth: 160, flexShrink: 0 });
+    expect(width("Reject")).toMatchObject({ minWidth: 128, flexShrink: 0 });
     expect(screen.getByText("Read-only")).toBeTruthy();
     await shown.unmount();
 

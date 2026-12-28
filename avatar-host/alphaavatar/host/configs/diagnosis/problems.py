@@ -39,6 +39,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
     from pathlib import Path
 
+    from pydantic_core import ErrorDetails
+
     from ..schemas import ConfigSource
 
 # Keys and paths as they are shown; any other spelling, which data might hold, is not.
@@ -272,6 +274,11 @@ def configuration_at_fault(error: BaseException) -> bool:
     )
 
 
+def refused_failures(rows: Sequence[ErrorDetails]) -> list[tuple[str, str]]:
+    """Each setting validation refused (its rows), with what is wrong with it, in fixed text."""
+    return [(path(*row["loc"]), _wrong(row["type"])) for row in rows]
+
+
 def failures(error: BaseException) -> list[tuple[str, str]]:
     """Each setting a failure names, with what is wrong with it, in fixed text: every one, as
     the diagnostic's bounded list of fields is not."""
@@ -282,7 +289,7 @@ def failures(error: BaseException) -> list[tuple[str, str]]:
     if not isinstance(error, ValidationError):
         return []
     rows = error.errors(include_url=False, include_context=False, include_input=False)
-    return [(path(*row["loc"]), _wrong(row["type"])) for row in rows]
+    return refused_failures(rows)
 
 
 def describe_error(

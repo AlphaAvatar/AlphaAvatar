@@ -7,59 +7,66 @@ App 代码的目录、各层之间的依赖、运行时拥有什么、如何接�
 
 ```text
 avatar-app/
-├── app.config.ts        # Expo configuration; its version is package.json's
-├── package.json         # Dependencies and scripts; "version" is written from VERSION
+├── app.config.ts        # Expo 配置；版本取自 package.json
+├── package.json         # 依赖与脚本；"version" 由 VERSION 写入
 ├── assets/
-│   ├── fonts/           # Geist and Geist Mono (SIL OFL 1.1, OFL.txt)
-│   └── icons/           # 设计中的 App 图标，每个一个文件夹：矢量源文件与 1x、2x、3x 图片
-│       ├── controls/    # App / Icon，16 点：控件的动作（back/、check/、close/ 等）
+│   ├── fonts/           # Geist 与 Geist Mono（SIL OFL 1.1，OFL.txt）
+│   └── icons/           # 设计中的 App 图标，每个一个目录：矢量图及 1x、2x、3x
+│       ├── controls/    # App / Icon，16 点：控件的作用（back/、check/、close/……）
 │       └── symbols/     # Settings / Symbol，20 点：行的主题（network/、setup/ 等）
 ├── modules/
-│   └── alphaavatar-transport/  # The native Host transport (Swift, URLSession)
-│       ├── apple/       # Shared with the macOS desktop application: transport, pins, signatures
-│       └── ios/         # iOS only: its Expo registration, the Local Network check
+│   └── alphaavatar-transport/  # 原生 Host 传输（Swift，URLSession）
+│       ├── apple/       # 与 macOS 桌面应用共用：传输、公钥固定、签名
+│       └── ios/         # 仅 iOS：Expo 注册、本地网络检查
 ├── scripts/
-│   ├── ios-smoke-screen.sh  # The iOS smoke test's screen check
-│   └── protocol.mjs     # Generates src/protocol/generated.ts from the Host's contract
+│   ├── ios-smoke-screen.sh  # iOS 冒烟测试的屏幕检查
+│   └── protocol.mjs     # 根据 Host 的契约生成 src/protocol/generated.ts
 ├── src/
-│   ├── app/             # Routes (Expo Router): each composes a screen with its services
-│   │   ├── settings/    # This App's Settings, and host/[id]/ for the Host Settings manages
-│   │   └── host-window/ # The desktop application's own window for this computer's Host
-│   ├── screens/         # Pages, nested by function
-│   │   ├── interaction/, workbench/
+│   ├── app/             # 路由（Expo Router）：每个路由组合一个页面及其服务
+│   │   ├── settings/    # 本 App 的设置，以及设置所管理 Host 的 host/[id]/
+│   │   └── host-window/ # 桌面应用中这台电脑的 Host 的窗口
+│   ├── screens/         # 页面，按功能嵌套
+│   │   ├── interaction/、workbench/
 │   │   └── settings/
-│   │       ├── overview/, preferences/ (Preferences, Language)
+│   │       ├── overview/、preferences/（偏好设置、语言）
 │   │       └── hosts/
-│   │           ├── add/ # Adding a Host: welcome/, install/, this-computer/, pairing/ (scan/)
+│   │           ├── add/ # 添加 Host：welcome/、install/、this-computer/、pairing/（scan/）
 │   │           └── host/
-│   │               ├── overview/  # The Host's overview, and connection/ beneath it
-│   │               ├── access/    # devices/ (shared by Settings and the window), window/
-│   │               │              # (the window's home/, request/, recovery/)
-│   │               └── setup/     # The Host's Setup
-│   ├── components/      # Shared, by function: shell/ (frame, navigation, layouts), controls/,
-│   │                    # content/, host/ (a Host's facts and versions in words)
-│   ├── i18n/            # The interface text (Simplified Chinese, English) and the language rules
-│   ├── theme/           # The design's variables: colors, state colors, type, spacing, materials, motion
-│   ├── services/        # The runtime and its services: hosts/, connection/, pairing/, access/,
-│   │                    # preferences/; react.tsx lends them to screens
-│   ├── protocol/        # The Host's management protocol (generated.ts), invitations, addresses
-│   └── platform/        # Platform boundaries: http/, storage/, crypto/, network/, environment/,
-│                        # desktop/, share/; each lent through its index
+│   │               ├── overview/  # Host 的概览，其下为 connection/
+│   │               ├── access/    # devices/（设置与窗口共用）、window/
+│   │               │              # （窗口的 home/、request/、recovery/）
+│   │               └── setup/     # Host 的配置：edit/（已保存的配置包）、file/（文件原文）、
+│   │                              # repair/（升级后的修复）
+│   ├── components/      # 共用组件，按功能：shell/（框架、导航、布局）、controls/、
+│   │                    # content/、host/（以文字说明 Host 的情况与版本）
+│   ├── i18n/            # 界面文案（简体中文、英文）及语言规则
+│   ├── theme/           # 设计变量：颜色、状态色、字体、间距、材质、动效
+│   ├── services/        # 运行时（runtime.ts；react.tsx 把它借给页面）及各项服务，
+│   │   │                # 与页面一样按功能嵌套
+│   │   ├── hosts/       # 已保存的 Host
+│   │   │   ├── add/     # pairing/、nearby/、this-computer/
+│   │   │   └── host/    # connection/（Host 的客户端、路线、身份；save-mode/）、
+│   │   │                # operations/、avatar/、setup/（edit/、file/、repair/）、
+│   │   │                # access/（remote/、window/，其下为 home/ 与 recovery/）
+│   │   └── preferences/ # 本 App 自己的偏好
+│   ├── protocol/        # Host 的管理协议（generated.ts）、邀请、地址
+│   └── platform/        # 平台边界：http/、storage/、crypto/、network/、environment/、
+│                        # desktop/、share/；均经各自的 index 导出
 └── tests/
-    ├── unit/, screens/  # No network and no Host
-    ├── http/            # Real HTTP on local servers: redirects, deadlines, cancellation
-    ├── storage/         # The Web secret store over IndexedDB and WebCrypto
-    ├── platform/        # The Web build's own platform modules
-    ├── lint/            # The import rules between the layers
-    ├── protocol/        # The generator
-    ├── ci/              # The iOS smoke test's screen check, run as the workflow runs it
-    ├── contract/        # Answers recorded from a real Host
-    └── integration/     # Against a real Host started from this repository
+    ├── unit/、screens/  # 不用网络，不用 Host
+    ├── http/            # 本地服务器上的真实 HTTP：重定向、时限、取消
+    ├── storage/         # IndexedDB 与 WebCrypto 上的 Web 秘密存储
+    ├── platform/        # Web 构建自己的平台模块
+    ├── lint/            # 各层之间的导入规则
+    ├── protocol/        # 生成器
+    ├── ci/              # iOS 冒烟测试的屏幕检查，按工作流的方式运行
+    ├── contract/        # 从真实 Host 录制的答复
+    └── integration/     # 针对从本仓库启动的真实 Host
 ```
 
 页面自己的组件放在页面旁边。
 页面按它为用户做什么来嵌套，而不是按从哪里打开：每个页面及其位置见 [App 导航](navigation-zh.md#页面层级)。
-共用能力不论被哪个页面使用，都保持自己的边界：与 Host 的连接属于 `services/connection/`，不属于某个页面。
+共用能力不论被哪个页面使用，都保持自己的边界：与 Host 的连接属于 `services/hosts/host/connection/`，不属于某个页面。
 
 ## 分层
 

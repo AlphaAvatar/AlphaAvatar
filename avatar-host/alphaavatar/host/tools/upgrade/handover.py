@@ -29,6 +29,7 @@ build declares the revision of this contract in its manifest (``handover``); an 
 target that declares none, or another than its own.
 
     <prefix>/.upgrades/<transaction>.json
+    <prefix>/.upgrade.json
 
 The executor records its transaction (``Transaction``) before it changes anything, and each
 thing it makes before it appears; it removes the record once it has switched or rolled back,
@@ -38,6 +39,12 @@ Each process the executor starts holds the transaction's ID in its environment (
 and so does each they start: whatever ends the executor, nothing of the transaction is removed
 until none of them runs on. Until the transaction is recorded, the base the installer unpacked
 for it is the installer's own.
+
+How the last upgrade ended stays in ``.upgrade.json`` for the Host to tell (``write_outcome``):
+upgraded, its bundles to repair and those not checked; pending, the configuration from which the
+target cannot tell what to install; failed or stopped, current as it was. The executor writes it,
+the target's code, once it ends; the installer, for what fails before it hands over; a recovery,
+for an executor that ended before it could. Its ``format`` is the contract every build reads it by.
 """
 
 from __future__ import annotations
@@ -53,6 +60,7 @@ import sys
 import tempfile
 import time
 from contextlib import suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -61,12 +69,16 @@ from alphaavatar.host.tools.setup.environment import SIGNALS, SetupError
 from .schemas import Recovery, Transaction
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
 HANDOVER = 3  # This contract's revision: what a manifest's ``handover`` declares.
 PENDING = 3  # The executor's exit status when what to install waits for the configuration.
 TRANSACTIONS = ".upgrades"  # <prefix>/.upgrades/<transaction>.json
 MEMBER = "ALPHAAVATAR_UPGRADE_TRANSACTION"  # Held by each process an executor starts.
+OUTCOME = ".upgrade.json"  # <prefix>/.upgrade.json: how the last upgrade ended
+OUTCOME_FORMAT = 1  # Of that record: what every build reads it by.
+MAX_OUTCOME = 4 * 1024 * 1024  # An outcome is far smaller: anything larger is not one.
+OUTCOME_STATES = ("upgraded", "pending", "failed", "stopped")
 _TRANSACTION = re.compile(r"[0-9a-f]{32}")
 _ENDING = 30.0  # Seconds the transaction's processes, killed, are given to be gone.
 
@@ -102,15 +114,13 @@ def _transaction_path(prefix: Path, transaction: str) -> Path:
     return prefix / TRANSACTIONS / f"{transaction}.json"
 
 
-def write_transaction(prefix: Path, record: Transaction) -> None:
-    """The record in place whole, on disk before this returns: written aside, synced, renamed
-    over the last, the directory synced."""
-    path = _transaction_path(prefix, record.id)
-    path.parent.mkdir(exist_ok=True)
-    descriptor, aside = tempfile.mkstemp(prefix=f".{record.id}.", dir=path.parent)
+def _whole(path: Path, document: dict[str, Any]) -> None:
+    """``document`` in place at ``path`` whole, on disk before this returns: written aside,
+    synced, renamed over the last, the directory synced."""
+    descriptor, aside = tempfile.mkstemp(prefix=f".{path.stem}.", dir=path.parent)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump(record.document(), stream, indent=1)
+            json.dump(document, stream, indent=1)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(aside, path)
@@ -123,6 +133,13 @@ def write_transaction(prefix: Path, record: Transaction) -> None:
         os.fsync(directory)
     finally:
         os.close(directory)
+
+
+def write_transaction(prefix: Path, record: Transaction) -> None:
+    """The record in place whole, on disk before this returns (``_whole``)."""
+    path = _transaction_path(prefix, record.id)
+    path.parent.mkdir(exist_ok=True)
+    _whole(path, record.document())
 
 
 def read_transaction(prefix: Path, transaction: str) -> Transaction:
@@ -146,6 +163,128 @@ def transactions(prefix: Path) -> list[Transaction]:
     directory = prefix / TRANSACTIONS
     found = sorted(directory.glob("*.json"), key=lambda path: path.stat().st_mtime)
     return [read_transaction(prefix, path.stem) for path in found if path.is_file()]
+
+
+"""The last upgrade's outcome"""
+
+
+def _an_outcome(document: Any) -> bool:
+    """Whether ``document`` holds an outcome's fields, each of its kind (``outcome``)."""
+
+    def text(value: Any) -> bool:
+        return value is None or isinstance(value, str)
+
+    def problem(found: Any) -> bool:
+        keys = {"location", "problem", "section", "part", "file", "line"}
+        return (
+            isinstance(found, dict)
+            and set(found) == keys
+            and all(text(found[key]) for key in keys - {"line"})
+            and (found["line"] is None or type(found["line"]) is int)
+        )
+
+    def bundle(found: Any) -> bool:
+        return (
+            isinstance(found, dict)
+            and set(found) == {"bundle", "problems", "detail"}
+            and isinstance(found["bundle"], str)
+            and isinstance(found["problems"], list)
+            and all(problem(item) for item in found["problems"])
+            and text(found["detail"])
+        )
+
+    keys = {"format", "state", "at", "previous", "target", "current", "checked"}
+    return (
+        isinstance(document, dict)
+        and set(document) == keys | {"repair", "unchecked", "failure"}
+        and document["format"] == OUTCOME_FORMAT
+        and document["state"] in OUTCOME_STATES
+        and isinstance(document["at"], str)
+        and all(text(document[key]) for key in ("previous", "target", "current", "failure"))
+        and isinstance(document["checked"], bool)
+        and all(
+            isinstance(document[key], list) and all(bundle(item) for item in document[key])
+            for key in ("repair", "unchecked")
+        )
+    )
+
+
+def refused_settings(described: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """A configuration's refusal (``describe_error``'s) as an outcome keeps it: each setting at
+    fault where loading read it, its location, what is wrong, its section and part, the file and
+    line (null: not known); the problems as they are where nothing located them. Never a value."""
+    keys = ("location", "problem", "section", "part", "file", "line")
+    if origins := described.get("origins") or []:
+        return [{key: origin.get(key) for key in keys} for origin in origins]
+    return [{key: problem.get(key) for key in keys} for problem in described.get("problems") or []]
+
+
+def outcome(
+    state: str,
+    *,
+    previous: str | None,
+    target: str | None,
+    current: str | None,
+    checked: bool = True,
+    repair: Sequence[tuple[str, Mapping[str, Any]]] = (),
+    unchecked: Sequence[tuple[str, str]] = (),
+    failure: str | None = None,
+) -> dict[str, Any]:
+    """An upgrade's outcome, now (``OUTCOME_STATES``): the builds current ran before and runs as
+    it ended, and the target; whether its bundles were checked (``checked``: not once a recovery
+    finished it); each bundle to repair with its refusal (pending: the default bundle, from which
+    the target cannot tell what to install), each whose check did not tell with why; what failed."""
+    return {
+        "format": OUTCOME_FORMAT,
+        "state": state,
+        "at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "previous": previous,
+        "target": target,
+        "current": current,
+        "checked": checked,
+        "repair": [
+            {
+                "bundle": bundle,
+                "problems": refused_settings(error),
+                "detail": error.get("diagnostic"),
+            }
+            for bundle, error in repair
+        ],
+        "unchecked": [
+            {"bundle": bundle, "problems": [], "detail": why} for bundle, why in unchecked
+        ],
+        "failure": failure,
+    }
+
+
+def write_outcome(prefix: Path, document: dict[str, Any]) -> None:
+    """How the last upgrade into ``prefix`` ended, in place of the one before, whole on disk
+    before this returns (``_whole``)."""
+    _whole(prefix / OUTCOME, document)
+
+
+def read_outcome(prefix: Path) -> dict[str, Any] | None:
+    """The last upgrade's outcome as written; None where none was. Refused (``SetupError``) where
+    the file is not one: a link, not a regular file, larger than an outcome is, not its JSON, or
+    of another format."""
+    path = prefix / OUTCOME
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise SetupError(f"{path} is not an upgrade's outcome") from None
+    with os.fdopen(descriptor, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise SetupError(f"{path} is not an upgrade's outcome")
+        data = stream.read(MAX_OUTCOME + 1)
+    try:
+        document = json.loads(data) if len(data) <= MAX_OUTCOME else None
+    except ValueError:
+        document = None
+    if not _an_outcome(document):
+        raise SetupError(f"{path} is not an upgrade's outcome")
+    return document
 
 
 """The transaction's processes"""

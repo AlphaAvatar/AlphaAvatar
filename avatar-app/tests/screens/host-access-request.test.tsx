@@ -12,7 +12,7 @@ import HostWindowPage from "../../src/app/host-window/request";
 import type { HostWindowBridge, HostWindowOutcome } from "../../src/platform/desktop";
 import type { PairingDecision, PairingRequest, PairingView } from "../../src/protocol";
 import { HostRequestScreen } from "../../src/screens/settings/hosts/host/access/window/request/HostRequestScreen";
-import { HostWindow } from "../../src/services/pairing/host-window";
+import { HostWindow } from "../../src/services/hosts/host/access/window/host-window";
 import { HOST_INFO, nativeRest } from "../support/host-bridge";
 
 const mockReplace = jest.fn();

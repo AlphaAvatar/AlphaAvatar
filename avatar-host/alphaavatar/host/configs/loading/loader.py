@@ -111,19 +111,25 @@ def _leaving_out[Validated](
     validate: Callable[[dict[str, Any]], Validated],
     data: dict[str, Any],
     unknown: list[ErrorDetails],
+    *,
+    every: bool = False,
 ) -> Validated:
     """``validate`` of ``data`` with each setting this version does not have left out of a copy,
     its refusal kept in ``unknown``: such a setting decides nothing this version does, so what
     it plans from the rest is what it plans once that setting is repaired. A refusal of
     anything else fails, naming those kept too; the settings validated later (a plugin's own,
-    once its section is) are reached the same way."""
+    once its section is) are reached the same way. With ``every``, a setting whose value is
+    refused is left out too, its default in its place: what a form reads of the rest."""
     data = copy.deepcopy(data)
     while True:
         try:
             return validate(copy.deepcopy(data))
         except ValidationError as error:
             items = error.errors(include_url=False)
-            if not all(i["type"] == "extra_forbidden" and _left_out(data, i["loc"]) for i in items):
+            if not all(
+                (every or i["type"] == "extra_forbidden") and _left_out(data, i["loc"])
+                for i in items
+            ):
                 if unknown:
                     raise _refusal(error.title, [*unknown, *items]) from None
                 raise
@@ -452,13 +458,15 @@ def load_selections(
     settings: Settings | None = None,
     *,
     unknown: list[ErrorDetails] | None = None,
+    texts: Mapping[Path, bytes] | None = None,
 ) -> tuple[HostConfig, AvatarConfig]:
     """A configuration's Host and Avatar settings, validated without resolving its plugins:
     what setup plans a bundle's packages from before any of them is installed. With the
     ``settings`` loading read, the credentials it names are filled as ``load_application``
     fills them; each setting this version does not have refused, all at once, or with
-    ``unknown`` left out, as ``load_application`` has them."""
-    data, _ = _composed(source, overrides, settings)
+    ``unknown`` left out, as ``load_application`` has them; ``texts``, files read as the bytes
+    a save would write, as ``load_application`` reads them."""
+    data, _ = _composed(source, overrides, settings, texts=texts)
     data.pop("application", None)
 
     def validate(data: dict[str, Any]) -> tuple[HostConfig, AvatarConfig]:
@@ -478,6 +486,7 @@ def load_application(
     credentials: list[tuple[CredentialNeed, str | None]] | None = None,
     placed: Mapping[str, str] | None = None,
     texts: Mapping[Path, bytes] | None = None,
+    refused: list[ErrorDetails] | None = None,
 ) -> ApplicationConfig:
     """Load a file, composing the profiles it references; overrides apply to the result.
     ``files`` keeps each file read, its bytes as read: what this configuration was loaded from.
@@ -497,8 +506,12 @@ def load_application(
     refused, its own settings unread; and
     ``credentials`` keeps each read of a credential its settings name, with the value it reads
     (``_composed``); and ``placed`` names a profile to fill a section in place of what the file
-    writes there, as the form checks one. For a save, ``texts`` gives files the bytes it would
-    write, each read as those (``read_config``). Start passes none of these.
+    writes there, as the form checks one; and with ``refused``, each setting written that this
+    version refuses, a value as much as a setting it does not have, is left out of what is
+    validated, its refusal kept there (``_leaving_out``): the rest is read, for the form to repair
+    those; a refusal of anything else, such as a setting required and not written, still fails.
+    For a save, ``texts`` gives files the bytes it would write, each read as those
+    (``read_config``). Start passes none of these.
     """
     data, paths = _composed(source, overrides, settings, files, credentials, placed, texts)
     if not isinstance(source, ConfigSource):
@@ -507,7 +520,9 @@ def load_application(
     def validate(data: dict[str, Any]) -> ApplicationConfig:
         return validate_application(data, paths=paths, source=source, unserved=unserved)
 
-    if unknown is None:
+    if refused is not None:
+        config = _leaving_out(validate, data, refused, every=True)
+    elif unknown is None:
         config = _strictly(validate, data)
     else:
         config = _leaving_out(validate, data, unknown)

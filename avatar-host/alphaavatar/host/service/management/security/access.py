@@ -53,6 +53,8 @@ POLICY: dict[Action, Scope | Requirement] = {
     Action.CONFIGS_READ: Scope.MANAGE,
     Action.CONFIGS_WRITE: Scope.MANAGE,
     Action.CONFIGS_CHECK: Scope.MANAGE,
+    # Packages installed beside the running ones, for what a configuration needs: Setup's.
+    Action.SETUP_INSTALL: Scope.MANAGE,
     Action.CREDENTIALS_READ: Scope.MANAGE,
     Action.CREDENTIALS_WRITE: Scope.MANAGE,
     Action.DOCTOR_READ: Scope.MANAGE,

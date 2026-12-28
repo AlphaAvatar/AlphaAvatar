@@ -28,6 +28,7 @@ from upgrade_samples import build, installed, listing
 from alphaavatar.host.cli.app import main
 from alphaavatar.host.configs import application_paths
 from alphaavatar.host.tools.setup import environment
+from alphaavatar.host.tools.upgrade.handover import read_outcome
 
 pytestmark = pytest.mark.skipif(
     (platform.system(), platform.machine()) != ("Linux", "x86_64"),
@@ -86,6 +87,15 @@ def test_an_upgrade_reports_its_steps_and_a_failure_what_stays_current(
     refused = capfd.readouterr().err
     assert f"FAIL  Upgrade failed; AlphaAvatar {first.id} stays current\n" in refused
     assert "does not match its SHA-256: an incomplete download or another file" in refused
+    # Kept for the Host to tell, by this command: its target never began.
+    ended = read_outcome(installation.prefix)
+    assert (ended["state"], ended["previous"], ended["target"], ended["current"]) == (
+        "failed",
+        first.id,
+        None,
+        first.id,
+    )
+    assert "does not match its SHA-256" in ended["failure"]
 
     assert main(["upgrade", "--file", str(second.package)]) == 0
     shown = capfd.readouterr().out
@@ -100,6 +110,14 @@ def test_an_upgrade_reports_its_steps_and_a_failure_what_stays_current(
     ):
         assert f"{line}\n" in shown, shown
     assert os.readlink(installation.prefix / "current").startswith("envs/")
+    done = read_outcome(installation.prefix)
+    assert (done["state"], done["previous"], done["current"], done["checked"]) == (
+        "upgraded",
+        first.id,
+        second.id,
+        True,
+    )
+    assert (done["repair"], done["unchecked"], done["failure"]) == ([], [], None)
 
     # Run again, by the build now current: nothing to do.
     now = environment.Installation(
@@ -235,6 +253,14 @@ def test_a_configuration_leaving_what_to_install_unknown_leaves_the_upgrade_pend
     assert os.readlink(prefix / "current") == previous and contents(home) == settings
     kept = [entry for entry in listing(prefix) if not entry.startswith(f"versions/{second.id}")]
     assert kept == before and target.is_dir() and not (prefix / TRANSACTIONS).exists()
+    # Kept for the Host to tell: what to repair, located, never a value.
+    waits = read_outcome(prefix)
+    assert (waits["state"], waits["current"], waits["target"]) == ("pending", first.id, second.id)
+    ((repair),) = waits["repair"]
+    assert repair["bundle"] == "avatar"
+    assert [
+        (one["file"], one["line"], one["section"], one["part"]) for one in repair["problems"]
+    ] == [(found["file"], found["line"], found["section"], found["part"])]
 
     # Repaired: the same command upgrades, with the target as it was kept.
     ready = target.stat().st_ino
@@ -281,6 +307,10 @@ def test_a_bundle_refused_once_installed_is_named_and_the_upgrade_switches(
     others = {"avatar", "second", "third"} - {refused}
     assert not [name for name in others if f"\n  Bundle {name}\n" in shown]
     assert "OK    Upgraded" not in shown
+    done = read_outcome(prefix)
+    assert (done["state"], done["current"]) == ("upgraded", second.id)
+    assert [(item["bundle"], len(item["problems"])) for item in done["repair"]] == [(refused, 1)]
+    assert done["repair"][0]["problems"][0]["line"] == found["line"]
     assert os.readlink(prefix / "current").startswith("envs/") and contents(home) == settings
 
 
@@ -312,6 +342,11 @@ def test_a_bundle_whose_check_does_not_answer_is_named_unchecked_never_passed(
         assert f"{line}\n" in shown, shown
     other = ({"avatar", "second"} - {bundle}).pop()
     assert f"\n  Bundle {other}\n" not in shown and "OK    Upgraded" not in shown
+    done = read_outcome(installation.prefix)
+    assert [(item["bundle"], bool(item["detail"])) for item in done["unchecked"]] == [
+        (bundle, True)
+    ]
+    assert done["repair"] == []
     assert os.readlink(installation.prefix / "current").startswith("envs/")
 
 

@@ -1,11 +1,11 @@
 {
   "method": "GET",
-  "path": "/api/pairing/requests/o1AmsQbcvvOOWCIZcoA8TA",
+  "path": "/api/pairing/requests/6fpRIL41_kVo_EnPEDMaUQ",
   "status": 200,
   "body": {
-    "id": "o1AmsQbcvvOOWCIZcoA8TA",
+    "id": "6fpRIL41_kVo_EnPEDMaUQ",
     "state": "approved",
-    "comparison_code": "940622",
-    "device_id": "aff59e0bb348abba"
+    "comparison_code": "827626",
+    "device_id": "2ebd40fdaec540ea"
   }
 }

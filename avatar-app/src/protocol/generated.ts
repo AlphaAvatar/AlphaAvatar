@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "b77bf7e373d38f5b";
-export const SEMANTIC_REVISION = 15;
+export const PROTOCOL = "55d5bb843c468b50";
+export const SEMANTIC_REVISION = 16;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -307,7 +307,7 @@ export const endedOperationViewSchema = z.strictObject({
   error: operationErrorSchema.nullable(),
   id: z.string(),
   key: z.string().nullable(),
-  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "doctor"]),
+  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "setup.install", "doctor"]),
   requested_by: requestedBySchema.nullable(),
   state: operationStateSchema,
 });
@@ -417,6 +417,7 @@ export type Management = z.infer<typeof managementSchema>;
 
 export const progressSchema = z.strictObject({
   completed: z.number().int(),
+  item: z.string().nullable().optional(),
   total: z.number().int().nullable(),
   unit: z.string(),
 });
@@ -429,7 +430,7 @@ export const operationSummarySchema = z.strictObject({
   error: operationErrorSchema.nullable(),
   id: z.string(),
   key: z.string().nullable(),
-  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "doctor"]),
+  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "setup.install", "doctor"]),
   phase: z.string(),
   progress: progressSchema.nullable(),
   requested_by: requestedBySchema.nullable(),
@@ -472,6 +473,36 @@ export const journalSchema = z.strictObject({
   sequence: z.number().int(),
 });
 export type Journal = z.infer<typeof journalSchema>;
+
+export const upgradeProblemSchema = z.strictObject({
+  file: z.string().nullable(),
+  line: z.number().int().nullable(),
+  location: z.string(),
+  part: z.string().nullable(),
+  problem: z.string(),
+  section: z.string().nullable(),
+});
+export type UpgradeProblem = z.infer<typeof upgradeProblemSchema>;
+
+export const upgradeBundleSchema = z.strictObject({
+  bundle: z.string(),
+  detail: z.string().nullable(),
+  problems: z.array(upgradeProblemSchema),
+});
+export type UpgradeBundle = z.infer<typeof upgradeBundleSchema>;
+
+export const lastUpgradeSchema = z.strictObject({
+  at: z.string(),
+  checked: z.boolean(),
+  current: z.string().nullable(),
+  failure: z.string().nullable(),
+  previous: z.string().nullable(),
+  repair: z.array(upgradeBundleSchema),
+  state: z.enum(["upgraded", "pending", "failed", "stopped"]),
+  target: z.string().nullable(),
+  unchecked: z.array(upgradeBundleSchema),
+});
+export type LastUpgrade = z.infer<typeof lastUpgradeSchema>;
 
 export const pairingKindSchema = z.enum(["invitation", "local"]);
 export type PairingKind = z.infer<typeof pairingKindSchema>;
@@ -563,7 +594,7 @@ export const operationViewSchema = z.strictObject({
   error: operationErrorSchema.nullable(),
   id: z.string(),
   key: z.string().nullable(),
-  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "doctor"]),
+  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "setup.install", "doctor"]),
   phase: z.string(),
   progress: progressSchema.nullable(),
   requested_by: requestedBySchema.nullable(),
@@ -602,7 +633,7 @@ export const operationWaitSchema = z.strictObject({
 export type OperationWait = z.infer<typeof operationWaitSchema>;
 
 export const operationsQuerySchema = z.strictObject({
-  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "doctor"]).nullable().optional(),
+  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "setup.install", "doctor"]).nullable().optional(),
 });
 export type OperationsQuery = z.infer<typeof operationsQuerySchema>;
 
@@ -836,6 +867,13 @@ export const runDoctorSchema = z.strictObject({
 });
 export type RunDoctor = z.infer<typeof runDoctorSchema>;
 
+export const runningEnvironmentSchema = z.strictObject({
+  current: z.string().nullable(),
+  restart_required: z.boolean(),
+  runs: z.string(),
+});
+export type RunningEnvironment = z.infer<typeof runningEnvironmentSchema>;
+
 export const saveConfigSchema = z.strictObject({
   base_revision: z.string().nullable().optional(),
   text: z.string(),
@@ -926,6 +964,7 @@ export const setupFormSchema = z.strictObject({
   needs: z.array(neededCredentialSchema),
   parts: z.array(formPartSchema),
   profiles: z.array(profileChoiceSchema),
+  refused: z.array(locatedProblemSchema),
   schemas: z.record(z.string(), z.unknown()),
   sections: z.array(formSectionSchema),
   settings: z.array(partSettingsSchema),
@@ -948,6 +987,7 @@ export const setupPartSchema = z.strictObject({
 export type SetupPart = z.infer<typeof setupPartSchema>;
 
 export const setupPartsSchema = z.strictObject({
+  environment: runningEnvironmentSchema.nullable(),
   installs: z.boolean(),
   parts: z.array(setupPartSchema),
 });
@@ -1003,6 +1043,12 @@ export const updateCredentialsSchema = z.strictObject({
   set: z.record(z.string(), z.string()).optional(),
 });
 export type UpdateCredentials = z.infer<typeof updateCredentialsSchema>;
+
+export const upgradeAnswerSchema = z.strictObject({
+  problem: z.string().nullable(),
+  upgrade: lastUpgradeSchema.nullable(),
+});
+export type UpgradeAnswer = z.infer<typeof upgradeAnswerSchema>;
 
 export const versionsSchema = z.strictObject({
   protocol: z.string(),
@@ -1733,6 +1779,30 @@ export const ENDPOINTS = {
     "idempotency": null,
     "cancellation": null
   },
+  "setup.upgrade": {
+    "method": "GET",
+    "path": "/api/setup/upgrade",
+    "pathParams": [],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "scope",
+      "scope": "manage"
+    },
+    "status": 200,
+    "errors": [
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "misdirected",
+      "other_host",
+      "version_mismatch",
+      "rate_limited",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
   "setup.form": {
     "method": "GET",
     "path": "/api/setup/bundles/{name}",
@@ -1895,6 +1965,92 @@ export const ENDPOINTS = {
     "cancellation": {
       "endpoint": null,
       "refused": "not_cancellable"
+    }
+  },
+  "setup.install": {
+    "method": "POST",
+    "path": "/api/setup/bundles/{name}/install",
+    "pathParams": [
+      {
+        "name": "name",
+        "schema": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "segments": "one"
+      }
+    ],
+    "headers": [
+      {
+        "name": "Idempotency-Key",
+        "required": false
+      },
+      {
+        "name": "AlphaAvatar-Journal",
+        "required": false
+      }
+    ],
+    "versioned": true,
+    "access": {
+      "requires": "scope",
+      "scope": "manage"
+    },
+    "status": 202,
+    "errors": [
+      "invalid_name",
+      "invalid_request",
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "origin_refused",
+      "not_found",
+      "operation_ended",
+      "operation_in_progress",
+      "request_conflict",
+      "request_expired",
+      "revision_conflict",
+      "too_large",
+      "invalid_media_type",
+      "misdirected",
+      "other_host",
+      "config_refused",
+      "config_uneditable",
+      "credential_value",
+      "install_unavailable",
+      "invalid_change",
+      "version_mismatch",
+      "rate_limited",
+      "internal",
+      "unreadable",
+      "host_stopping",
+      "operations_unavailable"
+    ],
+    "idempotency": {
+      "compares_body": true,
+      "compares_caller": true,
+      "compares_path": true,
+      "conflict": "request_conflict",
+      "ended_kept": 64,
+      "ended_kept_without_result": 1024,
+      "forgotten_result": "operation_ended",
+      "format": "base64url_22",
+      "header": "Idempotency-Key",
+      "kept": "with_the_record",
+      "read_back": "operations.request",
+      "reading_format": "<epoch>:<sequence>",
+      "reading_header": "AlphaAvatar-Journal",
+      "reading_moved_past": "request_expired",
+      "recorded_before_answer": true,
+      "scope": "host",
+      "survives_restart": true
+    },
+    "cancellation": {
+      "ended": "operation_ended",
+      "endpoint": "operations.cancel",
+      "host_stop": "cancels",
+      "repeat": "answers_the_operation",
+      "requested": "cancel_requested",
+      "settled": "canceled"
     }
   },
   "credentials.get": {
@@ -2779,9 +2935,11 @@ export const ANSWERS = {
   "configs.read": configTextSchema,
   "configs.write": operationAnswerSchema,
   "setup.parts": setupPartsSchema,
+  "setup.upgrade": upgradeAnswerSchema,
   "setup.form": setupFormSchema,
   "setup.review": saveReviewSchema,
   "setup.save": operationAnswerSchema,
+  "setup.install": operationAnswerSchema,
   "credentials.get": credentialsSchema,
   "credentials.update": credentialsSchema,
   "doctor.checks": doctorChecksSchema,
@@ -2831,9 +2989,11 @@ export const BODIES = {
   "configs.read": null,
   "configs.write": saveConfigSchema,
   "setup.parts": null,
+  "setup.upgrade": null,
   "setup.form": null,
   "setup.review": saveFormSchema,
   "setup.save": saveFormSchema,
+  "setup.install": saveFormSchema,
   "credentials.get": null,
   "credentials.update": updateCredentialsSchema,
   "doctor.checks": null,
@@ -2879,6 +3039,7 @@ export const ERRORS = {
   forbidden: 403,
   host_stopping: 503,
   impact_changed: 409,
+  install_unavailable: 422,
   internal: 500,
   invalid_change: 422,
   invalid_config_text: 422,

@@ -185,6 +185,31 @@ def _pending(report: Report, error: dict[str, Any], installation, handover) -> N
     _template(report, target, command, bundle or "settings", STATUS)
 
 
+def _kept(installation) -> int | None:
+    """When the outcome kept now was written (None: none is kept): which run wrote it."""
+    from alphaavatar.host.tools.upgrade.handover import OUTCOME
+
+    try:
+        return os.stat(installation.prefix / OUTCOME, follow_symlinks=False).st_mtime_ns
+    except OSError:
+        return None
+
+
+def _noted(installation, document: dict[str, Any], errors: Report) -> None:
+    """How this upgrade ended, kept for the Host to tell (``write_outcome``); one that cannot be
+    written is said, the upgrade's own end unchanged."""
+    from alphaavatar.host.tools.upgrade.handover import write_outcome
+
+    try:
+        write_outcome(installation.prefix, document)
+    except OSError as error:
+        errors.verbatim(
+            f"How this upgrade ended is not kept for the Host to tell: {error.strerror or error}",
+            indent=STATUS,
+        )
+        errors.write()
+
+
 def _apart(out: Report, started: int) -> None:
     """A blank line after what the steps printed, before the result on stderr."""
     if out.lines > started:
@@ -211,13 +236,14 @@ def _upgrade(args: argparse.Namespace) -> int:
     from alphaavatar.host.configs.credentials.sources import load_env_file
     from alphaavatar.host.tools.setup.environment import SetupError
     from alphaavatar.host.tools.setup.plan import PlanError
+    from alphaavatar.host.tools.upgrade.handover import outcome
     from alphaavatar.host.tools.upgrade.upgrade import ExecutorEnded, upgrade as upgrading
 
     out, errors = Report(), Report(sys.stderr)
     out.title("Upgrade")
     out.write()
     started = out.lines
-    installation = before = None
+    installation = before = kept = None
     failed = "Check failed" if args.check else "Upgrade failed"
 
     def step(number: int, name: str, summary: str | None) -> None:
@@ -230,9 +256,21 @@ def _upgrade(args: argparse.Namespace) -> int:
         if not line.startswith("Checking the environment"):  # Validate is its own step.
             out.progress(line)
 
+    def ended(state: str, failure: str) -> None:
+        """What failed before the target's executor began, kept as this upgrade's outcome: none
+        once the executor or a recovery kept one since this command began, which says more."""
+        if installation is None or args.check or _kept(installation) != kept:
+            return
+        try:
+            now = installation.current_base()
+        except SetupError:
+            now = None
+        document = outcome(state, previous=before, target=None, current=now, failure=failure)
+        _noted(installation, document, errors)
+
     try:
         installation = _installation()
-        before = installation.current_base()
+        before, kept = installation.current_base(), _kept(installation)
         if args.check:
             return _check(args, installation, out)
 
@@ -253,6 +291,7 @@ def _upgrade(args: argparse.Namespace) -> int:
         stopped = "Interrupted" if isinstance(stop, KeyboardInterrupt) else "Stopped"
         errors.status(ReportStatus.WARN, f"{stopped}; {_outcome(installation, before)}")
         errors.write()
+        ended("stopped", stopped)
         if isinstance(stop, KeyboardInterrupt):
             return 130
         return stop.code if isinstance(stop.code, int) else 1
@@ -261,12 +300,14 @@ def _upgrade(args: argparse.Namespace) -> int:
         errors.status(ReportStatus.FAIL, f"{failed}; {_outcome(installation, before)}")
         errors.verbatim(str(error), indent=STATUS)
         errors.write()
+        ended("failed", str(error))
         return 1
     except Exception as error:
         _apart(out, started)
         errors.status(ReportStatus.FAIL, f"{failed}; {_outcome(installation, before)}")
         errors.verbatim(format_failure(error))
         errors.write()
+        ended("failed", format_failure(error))
         return 2
 
     if result.current == result.previous:
@@ -335,7 +376,7 @@ def carried_out(installation, descriptor: int) -> int:
     from alphaavatar.host.tools.setup.environment import ConfigurationRefused, SetupError
     from alphaavatar.host.tools.setup.plan import PlanError
     from alphaavatar.host.tools.upgrade.executor import carry_out, finish
-    from alphaavatar.host.tools.upgrade.handover import MEMBER, PENDING, received
+    from alphaavatar.host.tools.upgrade.handover import MEMBER, PENDING, outcome, received
     from alphaavatar.host.tools.upgrade.schemas import Handover
 
     out, errors = Report(), Report(sys.stderr)
@@ -358,6 +399,13 @@ def carried_out(installation, descriptor: int) -> int:
         source = handover.source if handover is not None else None
         errors.status(status, f"{label}; {_outcome(installation, source)}")
 
+    def ended(state: str, **found: Any) -> None:
+        """This upgrade's outcome, kept: current as it was, the target's base aside."""
+        if handover is not None:
+            builds = {"previous": handover.source, "target": handover.target}
+            document = outcome(state, **builds, current=handover.source, **found)
+            _noted(installation, document, errors)
+
     succeeded = ready = False
     try:
         handover = Handover.read(received(descriptor))
@@ -378,6 +426,11 @@ def carried_out(installation, descriptor: int) -> int:
         )
         handover.result.write_text(json.dumps(result.document()), encoding="utf-8")
         succeeded = True
+        builds = {"previous": handover.source, "target": handover.target}
+        done = outcome(
+            "upgraded", **builds, current=result.current, repair=repairs, unchecked=unchecks
+        )
+        _noted(installation, done, errors)
         if repairs:  # Switched: theirs to repair before they run, the installer says.
             out.write()
             out.heading("Configuration to repair")
@@ -401,11 +454,14 @@ def carried_out(installation, descriptor: int) -> int:
         failed("Upgrade pending", ReportStatus.WARN)
         _pending(errors, refused.described, installation, handover)
         errors.write()
+        bundle = refused.described.get("bundle") or "settings"
+        ended("pending", repair=[(bundle, refused.described)])
         return PENDING
     except (KeyboardInterrupt, SystemExit) as stop:
         stopped = "Interrupted" if isinstance(stop, KeyboardInterrupt) else "Stopped"
         failed(stopped, ReportStatus.WARN)
         errors.write()
+        ended("stopped", failure=stopped)
         if isinstance(stop, KeyboardInterrupt):
             return 130
         return stop.code if isinstance(stop.code, int) else 1
@@ -413,11 +469,13 @@ def carried_out(installation, descriptor: int) -> int:
         failed("Upgrade failed", ReportStatus.FAIL)
         errors.verbatim(str(error), indent=STATUS)
         errors.write()
+        ended("failed", failure=str(error))
         return 1
     except Exception as error:
         failed("Upgrade failed", ReportStatus.FAIL)
         errors.verbatim(format_failure(error))
         errors.write()
+        ended("failed", failure=format_failure(error))
         return 2
     finally:
         # The last step of a run that did not switch, however it ended: what it made goes,
@@ -441,10 +499,11 @@ def recovered(installation, descriptor: int) -> int:
     from alphaavatar.host.configs import format_failure
     from alphaavatar.host.tools.setup.environment import SetupError
     from alphaavatar.host.tools.upgrade.executor import recover
-    from alphaavatar.host.tools.upgrade.handover import received
+    from alphaavatar.host.tools.upgrade.handover import outcome, received
     from alphaavatar.host.tools.upgrade.schemas import Recovery
 
     errors = Report(sys.stderr)
+    target = installation.base.name  # Its base: a rolled back recovery removes its manifest.
     try:
         said = recover(installation, Recovery.read(received(descriptor)), os.environ)
     except SetupError as error:
@@ -460,6 +519,15 @@ def recovered(installation, descriptor: int) -> int:
 
     errors.status(ReportStatus.WARN, said)
     errors.write()
+    # Its executor ended before it could say: switched or rolled back, its bundles unchecked.
+    try:
+        now = installation.current_base()
+    except SetupError:
+        now = None
+    state = "upgraded" if now == target else "stopped"
+    found = {"failure": said} if state == "stopped" else {}
+    document = outcome(state, previous=None, target=target, current=now, checked=False, **found)
+    _noted(installation, document, errors)
     return 0
 
 

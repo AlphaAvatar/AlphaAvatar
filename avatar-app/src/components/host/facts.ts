@@ -15,7 +15,7 @@ import type {
   IdentityValue,
   Observed,
   TransportValue,
-} from "../../services/connection/connection-view";
+} from "../../services/hosts/host/connection/connection-view";
 import type { HostEntry } from "../../services/hosts/host-registry";
 import type { ClientProfile } from "../../services/runtime";
 import type { AvatarView } from "../../protocol";

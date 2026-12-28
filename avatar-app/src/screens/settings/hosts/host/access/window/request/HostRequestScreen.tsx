@@ -14,8 +14,8 @@ import { useLayout } from "../../../../../../../components/shell/layout";
 import { Shell } from "../../../../../../../components/shell/shell";
 import { useText, type Messages } from "../../../../../../../i18n";
 import type { PairingRequest } from "../../../../../../../protocol";
-import type { HostInfo } from "../../../../../../../services/pairing/host-home";
-import type { HostWindowStep } from "../../../../../../../services/pairing/host-window";
+import type { HostInfo } from "../../../../../../../services/hosts/host/access/window/home/host-home";
+import type { HostWindowStep } from "../../../../../../../services/hosts/host/access/window/host-window";
 
 export interface HostWindowActions {
   load(): Promise<void>;

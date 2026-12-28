@@ -22,7 +22,7 @@ export const host: Messages["host"] = {
   checkNow: "立即检查",
   checking: "正在检查…",
   setup: {
-    lead: "查看已保存的设置，以及这台 Host 报告的配置。此 App 暂不支持编辑。",
+    lead: "查看已保存的设置和这台 Host 报告的配置，并编辑已保存的配置包。",
     bundles: "已保存的配置包",
     noBundles: "没有找到配置包",
     bundleCount: (count) => `${count} 个配置包`,

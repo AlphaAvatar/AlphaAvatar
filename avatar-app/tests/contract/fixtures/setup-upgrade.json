@@ -1,0 +1,9 @@
+{
+  "method": "GET",
+  "path": "/api/setup/upgrade",
+  "status": 200,
+  "body": {
+    "upgrade": null,
+    "problem": null
+  }
+}

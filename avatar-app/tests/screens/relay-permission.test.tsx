@@ -10,10 +10,10 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react-n
 import { runtimeLock } from "../../src/platform/storage/lock";
 import type { HostDocument, RemoteStatus } from "../../src/protocol";
 import { RelayPermissionScreen } from "../../src/screens/settings/hosts/host/access/relay/RelayPermissionScreen";
-import type { Observed } from "../../src/services/connection/connection-view";
-import type { HostClient } from "../../src/services/hosts/host-client";
+import type { Observed } from "../../src/services/hosts/host/connection/connection-view";
+import type { HostClient } from "../../src/services/hosts/host/connection/host-client";
 import { HostRegistry, type ConfirmedIdentity, type HostEntry, type HostRoute } from "../../src/services/hosts/host-registry";
-import { recordReached, type Reached } from "../../src/services/hosts/reach";
+import { recordReached, type Reached } from "../../src/services/hosts/host/connection/reach";
 import { settle } from "../support/clock";
 import { FakeIdentity } from "../support/fake-hosts";
 import { MemoryRecords, MemorySecrets } from "../support/stores";

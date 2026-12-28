@@ -18,7 +18,7 @@ import { ago, authorizationFact, avatarFact, compatibilityFact, connectionInUse,
 import { useLayout } from "../../../../../components/shell/layout";
 import { paths, useNavigate, type Navigate } from "../../../../../components/shell/navigation";
 import { useText, type Messages } from "../../../../../i18n";
-import type { ConnectionState } from "../../../../../services/connection/connection-view";
+import type { ConnectionState } from "../../../../../services/hosts/host/connection/connection-view";
 import type { HostEntry } from "../../../../../services/hosts/host-registry";
 import { colors, space, type } from "../../../../../theme";
 import { HostShell } from "../../../shells";

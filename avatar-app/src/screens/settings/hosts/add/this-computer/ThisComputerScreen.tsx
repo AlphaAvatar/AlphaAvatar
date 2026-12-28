@@ -15,7 +15,7 @@ import { RowGroup, SettingRow } from "../../../../../components/controls/setting
 import { paths, useNavigate } from "../../../../../components/shell/navigation";
 import { useText, type Messages } from "../../../../../i18n";
 import type { LocalIdentity } from "../../../../../services/hosts/host-registry";
-import type { LocalHostStep } from "../../../../../services/hosts/local-host";
+import type { LocalHostStep } from "../../../../../services/hosts/add/this-computer/local-host";
 import { colors, space, type } from "../../../../../theme";
 import { AppSettingsShell } from "../../../shells";
 

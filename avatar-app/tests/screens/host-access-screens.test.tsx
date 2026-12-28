@@ -8,8 +8,8 @@ import { StyleSheet } from "react-native";
 
 import { HostHomeScreen } from "../../src/screens/settings/hosts/host/access/window/home/HostHomeScreen";
 import { HostRecoveryScreen } from "../../src/screens/settings/hosts/host/access/window/recovery/HostRecoveryScreen";
-import type { HostHomeStep } from "../../src/services/pairing/host-home";
-import type { RecoveryStep } from "../../src/services/pairing/host-recovery";
+import type { HostHomeStep } from "../../src/services/hosts/host/access/window/home/host-home";
+import type { RecoveryStep } from "../../src/services/hosts/host/access/window/recovery/host-recovery";
 import { TextProvider } from "../../src/i18n";
 import { colors } from "../../src/theme";
 import { HOST_INFO } from "../support/host-bridge";

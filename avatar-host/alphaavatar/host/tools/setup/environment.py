@@ -148,6 +148,12 @@ class Installation:
     def environment(self, plan: Plan) -> Path:
         return self.prefix / "envs" / plan.id[:16]
 
+    def runs(self) -> Path:
+        """What this Python runs, ``versions/<id>`` or ``envs/<id>``: what current pointed to
+        when it started, which a later switch of current leaves running until it starts again."""
+        running = Path(sys.prefix).resolve()
+        return running if running.parent.name == "envs" else running.parent
+
     def reached(self, path: Path) -> bool:
         """``path`` is versions/<name> or envs/<name> of this prefix itself: reached through
         no symbolic link, so what it holds is this installation's to judge."""
@@ -199,6 +205,25 @@ class Installation:
         if current is None or current.parent.name == "versions":
             return current.name if current is not None else None
         return self._current_plan().get("base")
+
+
+def running_state() -> dict[str, Any] | None:
+    """In an installed package, what this Python runs and what current points to now, each as
+    ``versions/<id>`` or ``envs/<id>`` of its prefix (current null: none), and whether they
+    differ: an installation switched current after this process began, and what it installed is
+    used once it starts again (``restart_required``). None outside one."""
+    try:
+        installation = Installation.running()
+        current = installation.current()
+    except SetupError:
+        return None
+    runs = installation.runs()
+    prefix = installation.prefix.resolve()
+    return {
+        "runs": str(runs.relative_to(prefix)) if runs.is_relative_to(prefix) else str(runs),
+        "current": str(current.relative_to(installation.prefix)) if current else None,
+        "restart_required": current is not None and current.resolve() != runs,
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -593,12 +618,23 @@ def holds(installation: Installation, plan: Plan) -> bool:
 
 
 def _fetched(
-    plan: Plan, sources: Sources, stage: Path, progress: Callable[[str], None]
+    plan: Plan,
+    sources: Sources,
+    stage: Path,
+    progress: Callable[[str], None],
+    fetching: Callable[[Artifact | None, int, int], None] | None = None,
 ) -> list[Path]:
-    files = []
+    """Each artifact of ``plan`` in ``stage``, checked; ``fetching`` hears the bytes of the plan
+    fetched before each (the artifact being fetched), then all of them (None)."""
+    files, done = [], 0
     for index, artifact in enumerate(plan.artifacts, 1):
         progress(f"[{index}/{len(plan.artifacts)}] {artifact.file}")
+        if fetching is not None:
+            fetching(artifact, done, plan.download_bytes)
         files.append(fetch(artifact, sources, stage))
+        done += artifact.size
+    if fetching is not None:
+        fetching(None, done, plan.download_bytes)
     return files
 
 
@@ -614,10 +650,12 @@ def install_locked(
     replacing: str | None = None,
     making: Callable[[Path], None] | None = None,
     progress: Callable[[str], None] = lambda line: None,
+    fetching: Callable[[Artifact | None, int, int], None] | None = None,
 ) -> Path:
     """``install``, under the lock the caller holds. ``replacing`` is the base an upgrade
     switches from: current may run it rather than the plan's own. ``making`` hears of the
-    environment this run makes before it appears, while signals wait."""
+    environment this run makes before it appears, while signals wait; ``fetching``, the bytes
+    of each plan's artifacts fetched (``_fetched``)."""
     prefix = installation.prefix
     previous = installation.current()
     if (base := installation.current_base()) not in (None, plan.base, replacing):
@@ -657,7 +695,7 @@ def install_locked(
         elif describe is not None:
             # The parts first, in an environment of this run's stage: what they say of the
             # bundle decides the rest of the plan. Their files stay for the plan's own.
-            files = _fetched(plan, sources, stage, progress)
+            files = _fetched(plan, sources, stage, progress, fetching)
             progress(f"Installing {len(files)} packages, the parts, to describe the bundle")
             (stage / "parts").mkdir()
             _create(installation, stage / "parts", files, keep=True)
@@ -675,7 +713,7 @@ def install_locked(
 
                 discard(environment, SETUP_STAGE)
 
-            files = _fetched(plan, sources, stage, progress)
+            files = _fetched(plan, sources, stage, progress, fetching)
             progress(f"Installing {len(files)} packages into {environment}")
 
             (stage / "env").mkdir()
@@ -730,6 +768,7 @@ def install(
     describe: Callable[[Path, Plan], Plan] | None = None,
     replan: Callable[[tuple[str, ...]], Plan] | None = None,
     progress: Callable[[str], None] = lambda line: None,
+    fetching: Callable[[Artifact | None, int, int], None] | None = None,
 ) -> Path:
     """Install the plan into its environment, check it, switch to it, then enable.
 
@@ -754,7 +793,17 @@ def install(
             describe=describe,
             replan=replan,
             progress=progress,
+            fetching=fetching,
         )
+
+
+def check_native(environment: Path, env: Mapping[str, str]) -> None:
+    """The environment's native code loads (``probe``), as its own Python runs it."""
+    probe = [environment / "bin" / "python", "-I", "-m", "alphaavatar.host.tools.setup.probe"]
+    result = subprocess.run(probe, cwd="/", env=dict(env), capture_output=True, text=True)
+    if result.returncode != 0:
+        output = (result.stdout + result.stderr).strip()
+        raise SetupError(f"The new environment fails {' '.join(probe[-2:])}:\n{output}")
 
 
 def check_environment(environment: Path, config: Path | str, env: dict[str, str]) -> int:
@@ -782,10 +831,6 @@ def check_upgraded(environment: Path, home: Path, bundle: str, env: dict[str, st
     them, each one this version does not have left out (``describe``'s ``left_out``): such a
     setting is the configuration's to repair, not the installation's fault. The inference
     runners those settings plan, as config check counts them."""
-    probe = [environment / "bin" / "python", "-I", "-m", "alphaavatar.host.tools.setup.probe"]
-    result = subprocess.run(probe, cwd="/", env=env, capture_output=True, text=True)
-    if result.returncode != 0:
-        output = (result.stdout + result.stderr).strip()
-        raise SetupError(f"The new environment fails {' '.join(probe[-2:])}:\n{output}")
+    check_native(environment, env)
     request = {"home": str(home), "bundle": bundle, "left_out": True, "installed": True}
     return describe_bundle(environment, request, env)["runners"]

@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it } from "@jest/globals";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { parseInvitation } from "../../src/protocol";
 import { HostRegistry } from "../../src/services/hosts/host-registry";
-import type { PairingTarget } from "../../src/services/pairing/pairing";
+import type { PairingTarget } from "../../src/services/hosts/add/pairing/pairing";
 import { AppRuntime, RuntimeCloseError, type AppPlatform } from "../../src/services/runtime";
 import { FakeClock, settle } from "../support/clock";
 import { FakeActivity, FakeDeviceNetwork, FakeHost, FakeNetwork, counterKey, savePaired, sha256Hex, testCrypto } from "../support/fake-hosts";

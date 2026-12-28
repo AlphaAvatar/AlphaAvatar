@@ -82,6 +82,12 @@ def _add_host(commands: argparse._SubParsersAction) -> None:
         help="Where devices reach the Host from elsewhere, when not where it listens: a public "
         "IP, an EIP, a name or a forwarder in front (https://ADDRESS:PORT)",
     )
+    serve.add_argument(
+        "--artifacts",
+        metavar="DIR|URL",
+        help="Where this build's own wheels are, if not its release, for what Setup installs "
+        "from an App: the CI build's directory",
+    )
 
     status = actions.add_parser("status", help="Show the running Host and its Avatar")
     status.add_argument("--json", action="store_true", help="Print JSON for tools")
@@ -284,7 +290,7 @@ def _host(args: argparse.Namespace) -> int:
         if args.command == "stop":
             return host.stop()
         if args.action == "start":
-            return host.serve(args.bind, args.port, args.local_port, args.url)
+            return host.serve(args.bind, args.port, args.local_port, args.url, args.artifacts)
         if args.action == "status":
             return host.status(as_json=args.json)
         if args.action == "stop":

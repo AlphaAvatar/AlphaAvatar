@@ -61,6 +61,29 @@ async def _read_output(stream: asyncio.StreamReader) -> bytes:
     return b"".join(chunks)
 
 
+async def _read_reports(
+    stream: asyncio.StreamReader,
+    reports: Callable[[dict[str, Any]], None],
+    scrub: Callable[[str], str],
+) -> bytes:
+    """A command reporting as it goes, one JSON line each: each line but its answer (``result``
+    or ``error``) heard by ``reports``, scrubbed; the answer, the last one, as what it printed.
+    A line that is no JSON object is what it printed, refused as such."""
+    answer = b""
+    while line := await stream.readline():
+        try:
+            parsed = json.loads(line)
+        except json.JSONDecodeError:
+            parsed = None
+        if not isinstance(parsed, dict):
+            answer = line
+        elif "result" in parsed or "error" in parsed:
+            answer = line
+        else:
+            reports(scrubbed(parsed, scrub))
+    return answer
+
+
 async def _read_log(
     stream: asyncio.StreamReader, lines: deque[str], scrub: Callable[[str], str]
 ) -> None:
@@ -119,11 +142,13 @@ async def run_command(
     progress: Progress | None = None,
     grace: float = 30.0,
     request: bytes | None = None,
+    reports: Callable[[dict[str, Any]], None] | None = None,
 ) -> Finished:
     """Run ``arguments`` (``command``) to its end, ``request`` its stdin if given. Canceled, it
     stops the command and returns what the command said by then, ``canceled`` set, rather than
     raising: a diagnosis keeps what it finished. Canceled again meanwhile, it raises, once the
-    command is reaped. The command prints JSON or nothing."""
+    command is reaped. The command prints JSON or nothing; with ``reports``, a JSON line for each
+    report as it goes, which ``reports`` hears, then its answer (``_read_reports``)."""
     process = await asyncio.create_subprocess_exec(
         *arguments,
         stdin=asyncio.subprocess.DEVNULL if request is None else asyncio.subprocess.PIPE,
@@ -139,7 +164,9 @@ async def run_command(
     assert process.stdout is not None and process.stderr is not None
     lines: deque[str] = deque(maxlen=LOG_LINES)
     reading = asyncio.gather(
-        _read_output(process.stdout),
+        _read_output(process.stdout)
+        if reports is None
+        else _read_reports(process.stdout, reports, scrub),
         _read_log(process.stderr, lines, scrub),
         *([] if request is None or process.stdin is None else [_write(process.stdin, request)]),
     )

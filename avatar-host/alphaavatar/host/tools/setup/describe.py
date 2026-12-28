@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterator, Mapping, Sequence
 
     from pydantic import BaseModel
+    from pydantic_core import ErrorDetails
 
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
@@ -519,6 +520,7 @@ def form(
     named: Sequence[tuple[CredentialNeed, str | None]] = (),
     *,
     reading: tuple[Mapping[str, str], Settings, Mapping[str, str]],
+    refused: Sequence[Mapping[str, Any]] = (),
 ) -> dict:
     """An existing bundle as a form shows it, loaded from ``source`` (its load read ``files``):
     where each section is written, and who shares each file (``sharing``), besides the bundles
@@ -537,7 +539,9 @@ def form(
     its reads found, with the purposes of those reads; what the selections need installed,
     with what this environment misses of it; and each profile of the home as a section's
     choice, for this bundle, each checked from the environment as that read left it, before
-    any bundle loaded (``reading``'s last; ``profiles``: ``_profiles``)."""
+    any bundle loaded (``reading``'s last; ``profiles``: ``_profiles``); and each setting
+    written that this version refuses, left out of the load, its section's default in its place
+    (``refused``: located as config check locates it, never its value)."""
     from pydantic import TypeAdapter
 
     from alphaavatar.agents.configs import AvatarConfig
@@ -628,6 +632,7 @@ def form(
             if hasattr(_section(config, part["location"]), "init_config")
         ],
         "written": found,
+        "refused": list(refused),
         "switches": switches(avatar),
         "models": models(avatar),
         "needs": listed,
@@ -647,10 +652,13 @@ def _form(request: dict[str, Any]) -> dict[str, Any]:
     """A form request's answer: the .env file, then the credentials stored for the request's
     home, read as start reads them; the bundle selected in that home as start selects it; then
     loaded strictly, the credentials it names filled, every file it reads kept, as start loads
-    it but for a selection no installed package serves, kept rather than refused, and with the
+    it but for a selection no installed package serves, kept rather than refused, and a setting
+    written that this version refuses, left out and named where it is written; with the
     credentials its settings name; each credential's source as that read left it."""
     from alphaavatar.host.configs import load_application, select_bundle
     from alphaavatar.host.configs.credentials.sources import load_environment
+    from alphaavatar.host.configs.diagnosis.problems import refused_failures
+    from alphaavatar.host.configs.loading.origins import locate
     from alphaavatar.host.workspace import ApplicationPaths
 
     paths = ApplicationPaths.from_root(Path(request["home"]))
@@ -661,10 +669,16 @@ def _form(request: dict[str, Any]) -> dict[str, Any]:
     files: dict[Path, bytes] = {}
     unserved: list[Unserved] = []
     named: list[tuple[CredentialNeed, str | None]] = []
+    rows: list[ErrorDetails] = []
     config = load_application(
-        source, (), settings, files=files, unserved=unserved, credentials=named
+        source, (), settings, files=files, unserved=unserved, credentials=named, refused=rows
     )
-    return form(config, source, files, unserved, named, reading=(started, settings, prepared))
+    refused = [
+        {"location": at.location, "problem": at.problem, "file": at.file, "line": at.line}
+        for at in locate(source, refused_failures(rows))
+    ]
+    reading = (started, settings, prepared)
+    return form(config, source, files, unserved, named, reading=reading, refused=refused)
 
 
 def _declared(config: ApplicationConfig, unserved: Sequence[Unserved], path: Sequence[str]) -> str:
@@ -702,8 +716,10 @@ def _save(request: dict[str, Any]) -> dict[str, Any]:
     installed package serves kept rather than refused, as the form reads it; with each such
     selection, and what the selections need installed with what this environment misses of
     it; and what the modules declare each setting the save changes to be (``paths``, each text
-    it writes by the keys leading to it: ``_declared``). A configuration refused is answered as
-    the error, its settings at fault located in the texts the save writes."""
+    it writes by the keys leading to it: ``_declared``). With ``requires``, what the runners of
+    the capabilities on require for their local inference, as setup plans the rest of an
+    installation (``requires``): asked where every selection is served. A configuration refused
+    is answered as the error, its settings at fault located in the texts the save writes."""
     from alphaavatar.host.configs import (
         describe_error,
         load_application,
@@ -726,7 +742,7 @@ def _save(request: dict[str, Any]) -> dict[str, Any]:
         return {"error": describe_error(error, source, texts=texts)}
 
     missing = missing_requirements(capabilities)
-    return {
+    answer = {
         "declared": [_declared(config, unserved, path) for path in request.get("paths", [])],
         "unavailable": unserved_parts(unserved),
         "dependencies": [
@@ -738,6 +754,9 @@ def _save(request: dict[str, Any]) -> dict[str, Any]:
             for need in capabilities.needs
         ],
     }
+    if request.get("requires") and not unserved:
+        answer["requires"] = requires(config.avatar)
+    return answer
 
 
 def _source(request: dict[str, Any]) -> ConfigSource | None:

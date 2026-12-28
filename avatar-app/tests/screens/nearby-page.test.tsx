@@ -12,7 +12,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react-native";
 
 import { TextProvider } from "../../src/i18n";
 import { NearbyScreen } from "../../src/screens/settings/hosts/add/nearby/NearbyScreen";
-import type { NearbyState } from "../../src/services/hosts/nearby";
+import type { NearbyState } from "../../src/services/hosts/add/nearby/nearby";
 
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 jest.mock("../../src/components/shell/navigation", () => ({

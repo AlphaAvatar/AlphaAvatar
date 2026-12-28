@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 
 import { fetchTransport } from "../../src/platform/http";
 import { DeviceCredential, HostError, RELEASE_VERSION, readChallenge, readDocument } from "../../src/protocol";
-import { HostClient, type OperationAsk } from "../../src/services/hosts/host-client";
+import { HostClient, type OperationAsk } from "../../src/services/hosts/host/connection/host-client";
 import { webTestCrypto } from "../support/fake-hosts";
 import { Recorder } from "./support/fixtures";
 import { startHost, type RunningHost } from "./support/host";

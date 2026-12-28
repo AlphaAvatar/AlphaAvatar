@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "@jest/glob
 
 import { fetchTransport, TransportError, type HttpRequest } from "../../src/platform/http";
 import { HostError } from "../../src/protocol";
-import { HostClient } from "../../src/services/hosts/host-client";
+import { HostClient } from "../../src/services/hosts/host/connection/host-client";
 import { serve, type Running } from "./support";
 
 async function hostFailure(call: Promise<unknown>): Promise<HostError> {

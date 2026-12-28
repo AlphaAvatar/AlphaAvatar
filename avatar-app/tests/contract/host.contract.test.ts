@@ -12,7 +12,7 @@ import { describe, expect, it } from "@jest/globals";
 
 import type { HttpTransport } from "../../src/platform/http";
 import { DeviceCredential, HostError, PROTOCOL, RELEASE_VERSION, hostDocumentSchema, challengeSchema } from "../../src/protocol";
-import { HostClient } from "../../src/services/hosts/host-client";
+import { HostClient } from "../../src/services/hosts/host/connection/host-client";
 
 interface Fixture {
   readonly method: string;
@@ -103,6 +103,22 @@ describe("answers a real Host gave", () => {
     const unreadable = await answering("configs-settings-problem").configs();
     expect(unreadable).toMatchObject({ default_bundle: null, settings_problem: expect.stringMatching(/^Settings are not valid YAML: /) });
     expect(unreadable.bundles.map((file) => file.name)).toEqual(["demo"]);
+  });
+
+  it("Setup: what the parts can select, a bundle as its form shows it, a save checked, and the last upgrade", async () => {
+    expect(await answering("setup-parts").setupParts()).toMatchObject({ installs: false, environment: null });
+
+    const form = await answering("setup-form").setupForm("alpha");
+    expect(form.bundle).toBe("alpha");
+    expect(form.refused).toEqual([]);
+    expect(form.models.some((model) => model.kind === "setting" && model.value === "my-own-transcriber")).toBe(true);
+    expect(form.files.map((file) => file.name)).toContain("bundles/alpha");
+
+    const review = await answering("setup-review").reviewSetup("alpha", { revisions: {}, changes: [], profiles: {}, reaches: [] });
+    expect(review).toMatchObject({ bundle: "alpha", reaches: ["alpha"] });
+    expect(review.files.map((file) => file.name)).toEqual(["profiles/alpha/plugins/foundation/voice/main"]);
+
+    expect(await answering("setup-upgrade").setupUpgrade()).toEqual({ upgrade: null, problem: null });
   });
 
   it("a pairing request, its progress, the device confirming itself, and a request withdrawn", async () => {

@@ -73,7 +73,7 @@ from alphaavatar.host.tools.setup.environment import (
     install,
 )
 from alphaavatar.host.tools.setup.plan import plan_install
-from alphaavatar.host.tools.upgrade.handover import HANDOVER
+from alphaavatar.host.tools.upgrade.handover import HANDOVER, OUTCOME
 
 VERSION = "9.9.9"
 # How config check of a bundle ends without its answer (UPGRADE_UNCHECKED's modes).
@@ -402,7 +402,9 @@ def installed(prefix: Path, build: Build, requirements: tuple[str, ...] | None) 
 
 
 def listing(root: Path) -> list[str]:
-    return sorted(str(path.relative_to(root)) for path in root.rglob("*"))
+    """Everything under ``root`` but the last upgrade's outcome, which every run keeps there
+    (``OUTCOME``): checked apart, as what that run says of itself."""
+    return sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.name != OUTCOME)
 
 
 def stopped_rmtree(*marks: str):

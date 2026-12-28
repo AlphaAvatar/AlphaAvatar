@@ -150,6 +150,14 @@ previous version and its environment stay in the prefix until
 [`alphaavatar cleanup`](cleanup.md) removes them, with the Host stopped; there is no command
 to go back to them.
 
+How each upgrade ended is kept in the prefix, `<prefix>/.upgrade.json`, in place of the last, for
+the Host to tell an App (Setup's repair after an upgrade, [`GET /api/setup/upgrade`](host.md#the-management-api)):
+upgraded (with the bundles to repair, each setting at fault by its part, file and line, and those
+not checked), pending (the bundle to repair), failed or stopped, and the builds before, after and
+targeted; never a value. The target's executor keeps it, or, for what fails before the handover,
+this command; a recovery keeps it for an executor that ended before it could, its bundles then not
+checked. A failure of install.sh's own before it hands over is not kept.
+
 ## A configuration the target refuses
 
 The target reads the configuration only as its own code does: strictly, by its current

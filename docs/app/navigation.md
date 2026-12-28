@@ -29,11 +29,14 @@ A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has t
 | Its Remote access | `/settings/host/<id>/remote` | the Host's Access | This Host: Access |
 | This device's relay use for it | `/settings/host/<id>/relay` (`?from=connection` or `?from=remote`: Back returns there; Remote access by default) | its Remote access, its Connection details | This Host: Access, or Overview from Connection details |
 | Its Setup | `/settings/host/<id>/setup` | the Host's Overview | This Host: Setup |
+| A saved bundle's editor | `/settings/host/<id>/setup/edit?bundle=<name>` (`&focus=<location>`: the setting a repair opens) | the Host's Setup | This Host: Setup |
+| A configuration file's text | `/settings/host/<id>/setup/file?file=<name>` (`&line=<n>`, `&bundle=<name>`: Back returns to that editor) | the editor, or the Host's Setup | This Host: Setup |
+| The repair after an upgrade | `/settings/host/<id>/setup/repair` | the Host's Setup | This Host: Setup |
 
 - Connection details is a page of Overview's (the Overview's Connection details row): the list keeps Overview chosen there, and the path goes up to Overview. It is reached from Overview whatever this device's access, so a Host not paired, unreachable or of another identity is seen and repaired there (its routes, its identity, forgetting it on this device). It never takes Access's gate.
 - Access is listed for a remote Host once this device is paired and confirmed with it; for this computer's Host, Access opens the desktop application's Host window.
 - Remote access is a page of Access's: a row of Access for any paired device, one that may not manage access included (it sees it view only); the path goes up to Access, and its Connection facts add themselves after it.
-- Setup shows the Host's configuration as it stands, read-only; changing it comes with a later batch, graphically and by its files' text in turn (planned: [CFG-01](../ROADMAP/v0.7.0/README.md)).
+- Setup shows the Host's configuration as it stands, and opens each saved bundle's editor, a file's text and the repair after an upgrade: pages of Setup's, the path going up to Setup ([Setup: editing a saved bundle](hosts.md#setup-editing-a-saved-bundle)).
 - Opening a Host's page makes it the Host Settings manages and supervision checks; that choice is the page's only while it shows that Host, and Interaction and Workbench do not follow it.
 - Getting started's pages keep their own addresses: `/welcome` (Add a Host), `/install` (Get AlphaAvatar), `/pair`, `/scan` and `/nearby` (devices on this network). Opened from Settings they are pages of Settings: the path Settings › Hosts › Add Host › the page, and Back to app.
 - The Host window's pages are `/host-window` (its home), `/host-window/access`, `/host-window/remote` (Access on this Mac, from Access; each setting a view of its own), `/host-window/request` and `/host-window/recovery` (`?next=remote`: once verified, Back to Access on this Mac returns there, which reads again; Review devices is always the paired devices, `/host-window/access?view=devices`).

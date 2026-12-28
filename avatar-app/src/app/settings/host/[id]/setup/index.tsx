@@ -1,0 +1,55 @@
+/**
+ * A saved Host's Setup: its saved bundles and default, the running configuration, each saved
+ * bundle's editor (a draft kept on this device said so) and the repair after an update.
+ */
+import { useLocalSearchParams } from "expo-router";
+import { useEffect, useMemo, useState } from "react";
+
+import { paths, useNavigate } from "../../../../../components/shell/navigation";
+import { canManage } from "../../../../../screens/settings/hosts/host/avatar/AvatarScreen";
+import { HostSetupScreen } from "../../../../../screens/settings/hosts/host/setup/HostSetupScreen";
+import { HostMissing } from "../../../../../screens/settings/hosts/host/HostMissing";
+import { useManagedHost } from "../../../../../screens/settings/hosts/host/managed";
+import { useNow } from "../../../../../screens/settings/hosts/host/now";
+import { useServices } from "../../../../../services/react";
+
+export default function HostSetup() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const managed = useManagedHost(id);
+  return managed.entry === null || managed.connection === null ? <HostMissing list={managed.list} /> : <Shown managed={managed} />;
+}
+
+function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost> }) {
+  const entry = managed.entry!;
+  const { client, localHost, drafts } = useServices();
+  const navigate = useNavigate();
+  const now = useNow();
+  const scope = useMemo(() => drafts.scope(entry.id, entry.credential.persistence ?? "remembered"), [drafts, entry.id, entry.credential.persistence]);
+  const [kept, setKept] = useState<readonly string[]>([]);
+  // The drafts kept on this device, read as the page is shown: one unreadable is the editor's to say.
+  useEffect(() => {
+    let shown = true;
+    scope.bundles().then(
+      (bundles) => shown && setKept(bundles),
+      () => undefined,
+    );
+    return () => {
+      shown = false;
+    };
+  }, [scope]);
+  return (
+    <HostSetupScreen
+      entry={entry}
+      connection={managed.connection!}
+      now={now}
+      client={client}
+      problem={managed.problem}
+      onRetry={managed.retry}
+      onDevicesAndAccess={() => void localHost.devicesAndAccess()}
+      drafts={kept}
+      editable={canManage({ entry })}
+      onEdit={(bundle) => navigate.go(paths.hostSetupEdit(entry.id, bundle))}
+      onRepair={() => navigate.go(paths.hostSetupRepair(entry.id))}
+    />
+  );
+}

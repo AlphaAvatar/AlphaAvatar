@@ -932,6 +932,12 @@ def test_a_stop_of_either_process_ends_as_the_executor_or_its_own_recovery_leave
     assert all(path.split("/")[1].startswith(".") for path in left), left
     if whom in ("executor", "both") and signum == signal.SIGKILL:
         assert not [path for path in left if path.startswith("envs/")], left
+    # Said for the Host to tell: by the executor itself, or by the recovery that finished it,
+    # which cannot say its bundles were checked.
+    ended = handover.read_outcome(prefix)
+    assert (ended["state"], ended["target"], ended["current"]) == ("stopped", second.id, first.id)
+    recovered = whom == "both" or signum == signal.SIGKILL
+    assert ended["checked"] is not recovered and ended["failure"]
 
 
 def _state(pid: int) -> str:

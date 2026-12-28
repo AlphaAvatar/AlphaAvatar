@@ -235,6 +235,63 @@ def test_the_parts_describe_the_bundle_and_the_whole_plan_is_installed_as_its_ow
     assert leftovers(installation.prefix) == [target.name]
 
 
+def test_each_plan_fetched_is_heard_by_its_bytes_and_what_runs_is_told_from_current(
+    setup_layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``fetching`` hears the bytes of each plan fetched before each artifact and once all are;
+    the parts' got first are not fetched again for the whole plan, though heard. What this
+    Python runs stays what it began with as current switches: the switch is used once it
+    starts again; outside an installed package, nothing is said."""
+    installation, plan, sources, wheels = setup_layout
+    gamma = artifact(wheel(wheels, "gamma"))
+    whole = Plan(
+        "1.0", "linux-x86_64", "base", ("alpha", "beta", "gamma"), (*plan.artifacts, gamma)
+    )
+    heard: list[tuple[str | None, int, int]] = []
+
+    def fetching(fetched: Artifact | None, done: int, total: int) -> None:
+        heard.append((fetched.name if fetched is not None else None, done, total))
+
+    monkeypatch.setattr(sys, "prefix", str(installation.base / "python"))
+    monkeypatch.setattr(Installation, "running", classmethod(lambda cls: installation))
+    target = install(
+        installation,
+        plan,
+        sources,
+        check=print,
+        enable=print,
+        describe=lambda parts, installed: whole,
+        fetching=fetching,
+    )
+    sizes = [found.size for found in whole.artifacts]
+    assert heard == [
+        ("alpha", 0, plan.download_bytes),
+        ("beta", sizes[0], plan.download_bytes),
+        (None, plan.download_bytes, plan.download_bytes),
+        ("alpha", 0, whole.download_bytes),
+        ("beta", sizes[0], whole.download_bytes),
+        ("gamma", sizes[0] + sizes[1], whole.download_bytes),
+        (None, whole.download_bytes, whole.download_bytes),
+    ]
+    assert environment.running_state() == {
+        "runs": "versions/base",
+        "current": f"envs/{target.name}",
+        "restart_required": True,
+    }
+    monkeypatch.setattr(sys, "prefix", str(target))
+    assert environment.running_state() == {
+        "runs": f"envs/{target.name}",
+        "current": f"envs/{target.name}",
+        "restart_required": False,
+    }
+
+    def outside(cls):
+        raise SetupError("setup installs into an AlphaAvatar package")
+
+    monkeypatch.setattr(Installation, "running", classmethod(outside))
+    assert environment.running_state() is None
+
+
 def test_the_current_environment_holding_the_parts_describes_the_bundle_itself(
     setup_layout,
 ) -> None:

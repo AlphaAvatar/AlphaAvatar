@@ -264,9 +264,15 @@ def stop() -> int:
 
 
 def serve(
-    bind: str | None, port: int | None, local_port: int | None = None, url: str | None = None
+    bind: str | None,
+    port: int | None,
+    local_port: int | None = None,
+    url: str | None = None,
+    artifacts: str | None = None,
 ) -> int:
-    """``alphaavatar host start``: the management service in the foreground, no Avatar yet."""
+    """``alphaavatar host start``: the management service in the foreground, no Avatar yet;
+    ``artifacts``, where this build's own wheels are for what Setup installs, a directory taken
+    from where the command runs."""
     import asyncio
 
     from alphaavatar.core.log.diagnostics import format_error
@@ -291,7 +297,12 @@ def serve(
     try:
         logs.activate()
         try:
-            config = management_config(paths, bind=bind, port=port, local_port=local_port, url=url)
+            from alphaavatar.host.tools.setup.environment import Sources
+
+            artifacts = Sources(artifacts).absolute().location
+            config = management_config(
+                paths, bind=bind, port=port, local_port=local_port, url=url, artifacts=artifacts
+            )
             service = HostService(paths, config, environ=environ, logs=logs)
         except ManagementError as error:
             print(f"Cannot start the Host: {error.message}", file=sys.stderr)

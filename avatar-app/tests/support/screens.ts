@@ -18,7 +18,7 @@ import {
   lastSeen,
   type ConnectionState,
   type ConnectionView,
-} from "../../src/services/connection/connection-view";
+} from "../../src/services/hosts/host/connection/connection-view";
 import type { HostEntry } from "../../src/services/hosts/host-registry";
 import type { ClientProfile } from "../../src/services/runtime";
 import { colors, radius } from "../../src/theme";

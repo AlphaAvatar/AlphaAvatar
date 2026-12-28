@@ -5,7 +5,7 @@ import { paths, useNavigate } from "../../components/shell/navigation";
 import { useText } from "../../i18n";
 import { hostWindowBridge } from "../../platform/desktop";
 import { HostRecoveryScreen } from "../../screens/settings/hosts/host/access/window/recovery/HostRecoveryScreen";
-import { HostRecovery } from "../../services/pairing/host-recovery";
+import { HostRecovery } from "../../services/hosts/host/access/window/recovery/host-recovery";
 
 /** Devices & access in the Host application: recovering access on this computer. Opened from
  * the window's Access on this Mac (`next=remote`), once verified it offers going back there (that

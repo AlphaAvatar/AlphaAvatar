@@ -24,10 +24,10 @@ import { InfoRow, RowGroup, SettingRow } from "../../../../../../components/cont
 import { ago } from "../../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../../i18n";
 import type { RemoteStatus } from "../../../../../../protocol";
-import type { AccessPart } from "../../../../../../services/access/held-changes";
-import type { Outside } from "../../../../../../services/access/remote/evidence";
-import type { HostRemoteAccess, RemoteAccessState } from "../../../../../../services/access/remote/remote-access";
-import type { ConnectionState } from "../../../../../../services/connection/connection-view";
+import type { AccessPart } from "../../../../../../services/hosts/host/access/held-changes";
+import type { Outside } from "../../../../../../services/hosts/host/access/remote/evidence";
+import type { HostRemoteAccess, RemoteAccessState } from "../../../../../../services/hosts/host/access/remote/remote-access";
+import type { ConnectionState } from "../../../../../../services/hosts/host/connection/connection-view";
 import type { HostEntry } from "../../../../../../services/hosts/host-registry";
 import { space } from "../../../../../../theme";
 import { asOfSetting, partModels, type PartDialog } from "./parts";

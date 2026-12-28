@@ -137,7 +137,13 @@ class HostService:
         # new ones pair.
         self.operations = Operations()
         self.configuration = ConfigurationService(paths, self.operations, environ=self.environ)
-        self.setup = SetupService(paths, self.operations, self.configuration, environ=self.environ)
+        self.setup = SetupService(
+            paths,
+            self.operations,
+            self.configuration,
+            environ=self.environ,
+            artifacts=config.artifacts,
+        )
         self.avatar = AvatarService(
             paths,
             self.operations,

@@ -43,12 +43,78 @@ class SetupPart(Answer):
     offered: list[Implementation]
 
 
+class RunningEnvironment(Answer):
+    """In an installed package, what the Host runs and what current points to now, each a
+    version or an environment of its prefix (``versions/<id>``, ``envs/<id>``; current null:
+    none): ``restart_required`` when an installation switched current since the Host started,
+    what it installed used once the Host starts again."""
+
+    runs: str
+    current: str | None
+    restart_required: bool
+
+
 class SetupParts(Answer):
     """What each part can select; ``installs``: whether this Host's Setup installs packages
-    (an installed package with its catalog), else it offers what is installed only."""
+    (an installed package with its catalog), else it offers what is installed only; and the
+    environment it runs (null outside an installed package)."""
 
     installs: bool
     parts: list[SetupPart]
+    environment: RunningEnvironment | None
+
+
+"""The last upgrade"""
+
+
+class UpgradeProblem(Answer):
+    """A setting at fault as the target build located it: where it is in the configuration, what
+    is wrong, its section and part, and the file and line holding it (null: not known); never
+    its value."""
+
+    location: str
+    problem: str
+    section: str | None
+    part: str | None
+    file: str | None
+    line: int | None
+
+
+class UpgradeBundle(Answer):
+    """A bundle an upgrade names: to repair, its settings at fault (``problems``) and the check's
+    diagnostic; or not checked, why its check did not tell (``detail``)."""
+
+    bundle: str
+    problems: list[UpgradeProblem]
+    detail: str | None
+
+
+class LastUpgrade(Answer):
+    """How the last upgrade of this installation ended: ``upgraded``, current switched to the
+    target, its bundles checked unless a recovery finished it (``checked`` false), each to
+    repair before it starts, or not checked; ``pending``, nothing changed, the target ready but
+    unable to tell what to install from the configuration named to repair, until the same
+    command runs again; ``failed`` or ``stopped``, current as it was (``failure``). The builds
+    current ran before (``previous``) and runs as it ended (``current``), and the target (null:
+    not known), when (``at``)."""
+
+    state: Literal["upgraded", "pending", "failed", "stopped"]
+    at: str
+    previous: str | None
+    target: str | None
+    current: str | None
+    checked: bool
+    repair: list[UpgradeBundle]
+    unchecked: list[UpgradeBundle]
+    failure: str | None
+
+
+class UpgradeAnswer(Answer):
+    """The last upgrade, as the installation keeps it (null: none kept, or no installed package
+    runs this Host); ``problem``, where what is kept is not one."""
+
+    upgrade: LastUpgrade | None
+    problem: str | None
 
 
 """A bundle's form"""
@@ -305,6 +371,8 @@ class SetupForm(Answer):
     schemas: dict[str, Any]  # The JSON Schema of the Host's and the Avatar's sections
     settings: list[PartSettings]
     written: list[WrittenKey]
+    # Each setting written that this version refuses, left out, its default in ``values``
+    refused: list[LocatedProblem]
     switches: list[SetupSwitch]
     models: list[TaskModel | AskedSetting | ServerSetting]
     needs: list[NeededCredential]

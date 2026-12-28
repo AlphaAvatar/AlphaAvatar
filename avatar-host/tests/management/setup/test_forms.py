@@ -84,22 +84,49 @@ async def test_a_form_names_the_revision_of_each_file_read_and_where_each_creden
     assert form["bundle"] == "alpha" and SECRET not in json.dumps(form)
 
 
-async def test_a_bundle_that_does_not_load_is_refused_with_its_settings_located(paths):
+async def test_a_bundle_is_read_with_each_setting_it_refuses_left_out_and_located(paths):
+    """A setting this version does not have and a value it refuses are each left out, the
+    default in its place, and named where they are written, never by value; a refusal that
+    cannot be left out (a required setting not written) still refuses the form."""
     voice = paths.configs.profiles_dir / "alpha/plugins/foundation/voice/main.yaml"
-    text = voice.read_text()
-    edited = text.replace("stt:\n", "stt:\n  model_size: written-value\n", 1)
-    voice.write_text(edited)
+    runtime = paths.configs.profiles_dir / "alpha/agent/runtime/main.yaml"
+    voice_text, runtime_text = voice.read_text(), runtime.read_text()
+    _edited(voice, "stt:\n", "stt:\n  model_size: written-value\n")
+    _edited(runtime, "max_model_steps: 6", "max_model_steps: many-written-steps")
+    edited = {path: path.read_text() for path in (voice, runtime)}
 
+    form = await _setup(paths).form(OWNER, "alpha")
+    SetupForm.model_validate(form)
+    profiles = "configs/profiles/alpha"
+    assert sorted(form["refused"], key=lambda found: found["location"]) == [
+        {
+            "location": "runtime.engine.loop_limits.max_model_steps",
+            "problem": "is not of the type it takes",
+            "file": f"{profiles}/agent/runtime/main.yaml",
+            "line": runtime_text.splitlines().index("    max_model_steps: 6") + 1,
+        },
+        {
+            "location": "voice.stt.model_size",
+            "problem": "is not a setting of this version",
+            "file": f"{profiles}/plugins/foundation/voice/main.yaml",
+            "line": voice_text.splitlines().index("stt:") + 2,
+        },
+    ]
+    assert form["values"]["runtime"]["engine"]["loop_limits"]["max_model_steps"] == 6
+    written = {tuple(key["path"]) for key in form["written"]}
+    assert ("runtime", "engine", "loop_limits", "max_model_steps") in written
+    answer = json.dumps(form)
+    assert "written-value" not in answer and "many-written-steps" not in answer
+    assert {path: path.read_text() for path in edited} == edited
+
+    bundle = paths.configs.bundles_dir / "alpha.yaml"
+    _edited(bundle, "  id: alpha\n", "")
     with pytest.raises(ManagementError) as refused:
         await _setup(paths).form(OWNER, "alpha")
     assert refused.value.code == "config_refused"
-    (origin,) = refused.value.result["origins"]
-    assert (origin["location"], origin["file"], origin["line"]) == (
-        "voice.stt.model_size",
-        "configs/profiles/alpha/plugins/foundation/voice/main.yaml",
-        text.splitlines().index("stt:") + 2,
-    )
-    assert voice.read_text() == edited and "written-value" not in json.dumps(refused.value.result)
+    # Named with those it left out, as a strict load names every setting at fault at once.
+    located = sorted(origin["location"] for origin in refused.value.result["origins"])
+    assert located == ["avatar.id", *sorted(found["location"] for found in form["refused"])]
 
 
 async def test_a_file_saved_as_the_form_is_read_refuses_the_form(paths, monkeypatch):

@@ -7,8 +7,8 @@ import { HostMissing } from "../../../../screens/settings/hosts/host/HostMissing
 import { useManagedHost } from "../../../../screens/settings/hosts/host/managed";
 import { useNow } from "../../../../screens/settings/hosts/host/now";
 import { HostShell } from "../../../../screens/settings/shells";
-import { HostRemoteAccess } from "../../../../services/access/remote/remote-access";
-import type { ConnectionState } from "../../../../services/connection/connection-view";
+import { HostRemoteAccess } from "../../../../services/hosts/host/access/remote/remote-access";
+import type { ConnectionState } from "../../../../services/hosts/host/connection/connection-view";
 import type { HostEntry } from "../../../../services/hosts/host-registry";
 import { useRemoteAccess, useServices } from "../../../../services/react";
 

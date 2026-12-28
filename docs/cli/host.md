@@ -646,9 +646,11 @@ hash of all of it.
 | `POST /api/configs/bundles` | manage | Create a bundle and its profiles, as `config init` does |
 | `PUT /api/configs/default` | manage | Choose the default bundle |
 | `POST /api/configs/check` | manage | `config check` of a configuration, as an operation |
-| `GET /api/setup/parts` | manage | Each setting that selects an implementation, with what it can select here: each implementation, whether it is installed and the package that installs it |
+| `GET /api/setup/parts` | manage | Each setting that selects an implementation, with what it can select here: each implementation, whether it is installed and the package that installs it; and the environment the Host runs, with a restart pending to use another |
+| `GET /api/setup/upgrade` | manage | How the last upgrade of the Host's installation ended (Repair after an upgrade, below) |
 | `GET /api/setup/bundles/{name}` | manage | A bundle as Setup's form shows it (Setup's form, below) |
 | `POST /api/setup/bundles/{name}/review`, `.../save` | manage | A form's changes checked, or saved as an operation (Saving a form, below) |
+| `POST /api/setup/bundles/{name}/install` | manage | What a form's changes need installed, installed as an operation (Installing what a form needs, below) |
 | `GET`, `PATCH /api/credentials` | manage | Where each credential comes from; store (`set`) or remove (`remove`) stored ones in one commit |
 | `GET /api/doctor/checks`, `POST /api/doctor` | manage | Doctor's checks; run Doctor (`metrics`, `rounds`, `authorize`), as an operation |
 | `GET /api/operations`, `GET /api/operations/{id}`, `POST .../cancel` | manage | Long operations: list (with where the Host's record of them stands), read (`?wait=` seconds for the next change), cancel |
@@ -780,7 +782,12 @@ hash of all of it.
   section is written, whether or not its profile is in that section's directory. A file saved meanwhile, any
   profile of the home included, refuses the form (`config_changed`, 409, the revisions now in
   `details`), as either could have been read; a bundle that does not load is refused with its
-  settings at fault located (`config_refused`, 422, as `config check --json` gives them).
+  settings at fault located (`config_refused`, 422, as `config check --json` gives them), unless what it
+  refuses is only values written: a setting this version does not have, or a value it does not
+  take, is then left out, its default in its place, and the form is answered with each named where
+  it is written (`refused`: its location, what is wrong, its file and line, never its value), for
+  the form or the file's text to repair; a refusal of anything else, such as a setting required
+  and not written, still refuses the form, naming those left out too.
 - **Saving a form** writes its changes alone, each where its key is written: a setting by its path
   in the configuration (`changes`: `path`, from the section down, as `written` and `values` name
   it, and a `value` or `remove`), in the file holding its section, the bundle or the profile its
@@ -840,6 +847,50 @@ hash of all of it.
   (`credential_value`). A credential is stored as one (`PATCH /api/credentials`), its own commit,
   never joined to a file's save, and named in the file. A save asks nothing of the request beyond
   its hash (the operations' record keeps no body), and its target holds no text.
+- **A text naming a credential** is, wherever the modules mark a setting as holding credentials
+  or its key is a credential's, one that reads a variable as loading reads it: an interpolation
+  reading one (`${oc.env:NAME}`, with a default or not), or a `<NAME>` placeholder, alone or after
+  its scheme (`Bearer <NAME>`, `Basic ${oc.env:NAME}`); a form saves these there. Any other
+  interpolation, such as `${a.b}` reading another setting, is still a valid interpolation, which
+  loading resolves as it always has, so a configuration holding one starts as before; it is just
+  not a credential's name. Written under a credential's key (`api_key: ${a.b}`), it is masked as a
+  value wherever a file's text is answered (`GET /api/configs/{kind}/{name}`), and the whole text
+  is answered `editable` false with its `problem`, so that nothing is saved over it from what was
+  shown; a form's save of such a text there is refused (`credential_value`). A client keeps to the
+  `editable` it is answered: it says why the text cannot be saved from here and offers the repair
+  (the setting changed in the form to a variable or a placeholder, its credential stored as one, or
+  the file edited on the Host), never says that the configuration cannot start, and never saves the
+  masked text, or a text built from it, over the file. The settings not changed and the rest of the
+  file's own text are kept.
+- **Installing what a form needs** (`POST /api/setup/bundles/{name}/install`) asks, for a form's
+  changes as a save would write them (its body is a save's, `reaches` not considered; nothing is
+  saved), what their selections need that this installation lacks, and installs it as
+  `alphaavatar setup` installs a bundle: the parts first, then the packages for the local inference
+  of the capabilities on, in an environment beside the one running, checked as the save would load
+  the bundle, then `current` switched to it. Nothing is enabled, stored or written in the
+  configuration; model weights are no package, fetched by each runner as it starts or by Doctor.
+  It is checked first as `.../review` checks the save, then runs as an operation (`setup.install`)
+  in a process of its own, its phase and the bytes of each package fetched in its progress (`item`,
+  the package at hand), until current switches: cancelable until then, whatever it made removed and
+  current as it was; a cancellation arriving as it switches leaves the switch, the operation ending
+  with its result. Only one runs at a time (`operation_in_progress`, 409), and it shares the lock
+  `alphaavatar setup`, `upgrade` and install.sh take, failing (`install_failed`) while one of them
+  runs. The Host goes on running what it began with until it starts again: the result says so
+  (`restart_required`, with the `environment` installed and the `packages` and bytes it added), as
+  `GET /api/setup/parts`' `environment` does (`runs`, `current`). A Host that runs from no
+  installed package with its catalog refuses it (`install_unavailable`, 422); one built as no
+  release finds its own wheels where `alphaavatar host start --artifacts` says.
+- **Repair after an upgrade** (`GET /api/setup/upgrade`) reads how the last upgrade of the
+  installation the Host runs from ended, as [`alphaavatar upgrade`](upgrade.md) keeps it in
+  `<prefix>/.upgrade.json`: `upgraded` (current switched to the target; its bundles checked once
+  installed, each to repair with its settings at fault located, by part, file and line, and each
+  whose check did not tell; `checked` false where a recovery finished it), `pending` (nothing
+  changed, the target ready, unable to tell what to install from the bundle named to repair, until
+  the same command runs again), `failed` or `stopped` (current as it was, with what failed), the
+  builds before and after and the target. `upgrade` null: none kept, or the Host runs from no
+  installed package; `problem`: what is kept is not an outcome (a link, not its JSON, another
+  format), never shown. A bundle's configuration is checked again as start would load it now with
+  `POST /api/configs/check`.
 - **Credentials** are never answered: a name, where its value comes from (`environment`,
   `env_file` or `stored`, in that order, as loading reads them), and when the stored ones changed.
   A file that holds a credential's value (written in it under a key such as `api_key`, or one this

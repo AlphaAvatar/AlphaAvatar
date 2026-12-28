@@ -17,7 +17,7 @@ avatar-app/
 │   ├── components/   # 共用部件：外框与导航、控件、内容
 │   ├── i18n/         # 界面文案与语言规则，供所有页面使用
 │   ├── theme/        # 设计稿的颜色、字体与间距
-│   ├── services/     # 运行时：已保存的 Host、连接、配对、访问、偏好
+│   ├── services/     # 运行时及其服务，按功能嵌套：hosts/（add/、host/）、preferences/
 │   ├── protocol/     # Host 管理协议，由其契约生成
 │   └── platform/     # iOS、桌面与 Web 的平台边界：传输、存储、加密、网络
 ├── modules/          # 原生 Host 传输层（Swift），与 macOS 应用共用

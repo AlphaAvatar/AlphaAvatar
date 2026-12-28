@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { about, pendingState } from "../../../../components/host/facts";
 import { useText } from "../../../../i18n";
-import type { ConnectionState } from "../../../../services/connection/connection-view";
+import type { ConnectionState } from "../../../../services/hosts/host/connection/connection-view";
 import type { HostEntry, RegistrySnapshot } from "../../../../services/hosts/host-registry";
 import { useConnection, useHostRegistry, useServices } from "../../../../services/react";
 

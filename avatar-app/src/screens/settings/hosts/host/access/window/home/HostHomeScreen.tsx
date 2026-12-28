@@ -8,7 +8,7 @@ import { FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../.
 import type { ButtonProps } from "../../../../../../../components/controls/inputs";
 import { Shell } from "../../../../../../../components/shell/shell";
 import { useText, type Messages } from "../../../../../../../i18n";
-import type { HostHomeStep, HostInfo, HostService } from "../../../../../../../services/pairing/host-home";
+import type { HostHomeStep, HostInfo, HostService } from "../../../../../../../services/hosts/host/access/window/home/host-home";
 
 export interface HostHomeActions {
   load(): Promise<void>;

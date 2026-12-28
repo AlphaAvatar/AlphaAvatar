@@ -101,7 +101,15 @@ from .remote import (
     RemoteSettingView,
     RemoteStatus,
 )
-from .setup import FormChange, PlannedFile, SaveForm, SaveReview, SetupForm, SetupParts
+from .setup import (
+    FormChange,
+    PlannedFile,
+    SaveForm,
+    SaveReview,
+    SetupForm,
+    SetupParts,
+    UpgradeAnswer,
+)
 
 __all__ = [
     "Answer",
@@ -200,6 +208,7 @@ __all__ = [
     "SubmitLocal",
     "SubmitPairing",
     "UpdateCredentials",
+    "UpgradeAnswer",
     "VersionMismatch",
     "Versions",
     "WindowShown",

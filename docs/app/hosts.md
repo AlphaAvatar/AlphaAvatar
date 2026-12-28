@@ -31,7 +31,7 @@ A commit whose outcome cannot be told keeps both copies; Check local save reads 
 Only a record read whose named copy is confirmed there decides: storage that cannot say whether that copy is there keeps the move not known, to check again, and a copy found missing (the Host refused the credential and it was removed, say) is said to be missing, never moved.
 An earlier copy that could not be removed leaves the move standing: checking again removes it, and so does the next start, which removes every copy no record names.
 So whatever fails or restarts, the record always names a copy that is there, and the only usable credential is never lost.
-Every move runs under the saved Hosts' lock, ordered against every other change of any tab; the move's state is the service's (`services/hosts/save-mode.ts`), so leaving the page keeps it.
+Every move runs under the saved Hosts' lock, ordered against every other change of any tab; the move's state is the service's (`services/hosts/host/connection/save-mode/save-mode.ts`), so leaving the page keeps it.
 Copies another tab holds of its own are outside a tab's cleanup.
 
 ### Changes under one lock
@@ -59,7 +59,7 @@ Forgetting goes in two stages, the credential first and then the record (`HostRe
 
 ### Every Host at once
 
-Every saved Host is connected at once (`services/connection/connection-pool.ts`): one supervisor per Host, with its own identity, credential, routes, checks, retries and cancellation, so one Host refused, restarted or unreachable leaves the others as they are.
+Every saved Host is connected at once (`services/hosts/host/connection/connection-pool.ts`): one supervisor per Host, with its own identity, credential, routes, checks, retries and cancellation, so one Host refused, restarted or unreachable leaves the others as they are.
 Choosing a Host in Settings only chooses the one Settings shows (`services.supervisor` is the chosen Host's connection, `services.connections.of(id)` each Host's own): choosing another disconnects nothing, and a late answer of the Host left stays that Host's.
 The routes of one Host are that Host's: no Host is another's route.
 A connection never starts or stops an Avatar.
@@ -133,7 +133,7 @@ Stopping the Avatar, closing a page and leaving Settings are none of these: they
 Opened, the desktop application connects the Host on the same Mac by itself: no browser, no command and no pairing, no address, code, approval or prompt.
 It runs the Host's management service (or uses the one running for this user) and links its App window to it through the Host's local socket, as the Host's own user: only the reads a managing App makes pass, with no credential.
 
-`services/hosts/local-host.ts` finds that Host, checks its signed identity as any Host's, and saves it as this computer's (`HostEntry.local`: its connection uses no network route and no credential).
+`services/hosts/add/this-computer/local-host.ts` finds that Host, checks its signed identity as any Host's, and saves it as this computer's (`HostEntry.local`: its connection uses no network route and no credential).
 A record converted from an earlier pairing may still keep that pairing's routes and credential, unused here; its Connection page says so, and forgetting removes them.
 It finds the Host again whenever its service changes, another Host in the same place included, and never takes another Host found on this computer for the one saved: the person reviews it (its identity shown) and chooses to use it, and only the identity reviewed is used.
 Confirming reads the Host running again, and another identity goes back to review; the replacement is one write, the record saved kept until then and whenever nothing was written, and a write whose outcome is not known is read back, never made again.
@@ -198,7 +198,7 @@ Once the Host has confirmed this device, the page offers saving again or changin
 Before a request, a credential that cannot be kept sends nothing.
 
 Each step is kept before it is taken, so a restart goes on from where it was (sent again, waited for, confirmed or left), and only for the identity the credential was made for.
-Each step first reaches the Host as it is now, as supervision does (`services/hosts/reach.ts`, over its routes, probed again), following a TLS key it changed meanwhile once its identity lists it.
+Each step first reaches the Host as it is now, as supervision does (`services/hosts/host/connection/reach.ts`, over its routes, probed again), following a TLS key it changed meanwhile once its identity lists it.
 A change (the request, confirming, leaving) goes once, over the route taken: it is never sent again over another route by itself, and going on sends the same request ID, which the Host finds as the same request.
 A new invitation that comes while a request is being sent or waited for waits until that ends; the App says so.
 
@@ -242,7 +242,7 @@ Checking a route from outside is another device's to do: this computer is the Ho
 
 ### A remote Host
 
-A remote Host's Access (`/settings/host/<id>/access`) works over this device's own connection to it (`services/access`: the pool's supervisor for that Host, its identity proved right before the credential goes); choosing it to manage disconnects no other Host.
+A remote Host's Access (`/settings/host/<id>/access`) works over this device's own connection to it (`services/hosts/host/access`: the pool's supervisor for that Host, its identity proved right before the credential goes); choosing it to manage disconnects no other Host.
 It is offered only once this device is paired and confirmed with that Host, and the Host checks the device's access again on every call.
 On the page, Invite a device only opens the form, and only its Create invitation makes one; Share and Copy sit beside the invitation's code (what is said is the last attempt's: a clipboard that refuses, or sharing that fails, is said so and the whole link shown to copy by hand; a share sheet closed without sharing, whether dismissed or with nothing to share to, is no failure and is not called the person's choice; Show invitation link always gives the whole link); deciding a request shows the access it asks for and the access approving grants (the same scopes, said with whether managing other devices is included), its details an entry of the page apart from Reject and Approve; revoking is shown as a removal, never as the page's main action.
 Only a device granted `pair` invites, approves and revokes; one with `manage` alone is told it lacks the permission, and the Host refuses it too, whatever a page shows.
@@ -258,7 +258,7 @@ An approval is history: whether its device still has access now is read from the
 
 ### Changes held until settled
 
-A change is written down before it is sent and kept apart from any page (`services/access/held-changes.ts`, per saved Host, or the owner's window), until what the Host says settles it.
+A change is written down before it is sent and kept apart from any page (`services/hosts/host/access/held-changes.ts`, per saved Host, or the owner's window), until what the Host says settles it.
 Leaving the page or restarting the App keeps it, and the page shown again checks it.
 
 - **A decision** whose answer was lost is read by its request (`GET /api/pairing/requests/{id}/decision`), never made again; meanwhile no other request is decided. After a Host restart only the device holding its credential is known, which is said as unknown, never as rejected.
@@ -272,7 +272,7 @@ What a page shows is as the Host last said, and said to be: after a reading that
 
 ### Remote access
 
-A remote Host's Remote access (`services/access/remote/`), opened from Access, over this device's own connection to it.
+A remote Host's Remote access (`services/hosts/host/access/remote/`), opened from Access, over this device's own connection to it.
 Any paired device reads it; one holding `pair` changes it, which the Host checks again (a device without it is told so and sees it view only).
 The Host's side is in the [Host guide](../cli/host.md#remote-access).
 
@@ -312,7 +312,7 @@ When an invitation names no route another device can use (the Host reached on it
 Starting or stopping an Avatar, a configuration check, Doctor, a file's text saved and a form's
 save run on the Host as long operations (see the
 [management API](../cli/host.md#the-management-api)); the App asks for them
-and finds what became of them (`services/operations/`). The Avatar page uses them (below); the
+and finds what became of them (`services/hosts/host/operations/`). The Avatar page uses them (below); the
 other pages come with theirs.
 
 - **Written down first.** A request is kept per saved Host (`held-operations.ts`) under a request
@@ -346,7 +346,7 @@ other pages come with theirs.
 
 ### The Avatar page
 
-The Avatar page (`screens/settings/hosts/host/avatar/`, `services/operations/avatar-control.ts`)
+The Avatar page (`screens/settings/hosts/host/avatar/`, `services/hosts/host/avatar/avatar-control.ts`)
 shows the Avatar as the connection reads it, and starts or stops it; the Overview's Avatar row and
 the Host's navigation open it.
 
@@ -383,10 +383,79 @@ the Host's navigation open it.
   accepted and its body is still kept here is it recovered, with the same request ID, body and
   reading. When that cannot be proved it stays not known, and no other request is made.
 
+### Setup: editing a saved bundle
+
+A saved bundle is edited from Setup (`screens/settings/hosts/host/setup/`,
+`services/hosts/host/setup/`): each saved bundle opens its editor (`setup/edit`), a file's text its
+own page (`setup/file`), and the repair after an upgrade its page (`setup/repair`). Only a device
+holding `manage` edits; this computer's Host is managed in the application's own window.
+
+- **As the Host declares it.** The form is the Host's answer (`GET /api/setup/bundles/{name}`):
+  every setting as its module's schema types it (the Host's, the Avatar's, each selected
+  implementation's own), the models, servers and capabilities Setup asks, each implementation a
+  part can select and whether it is installed, each section's profiles. A value written outside
+  the options offered is shown as written and kept; any other may be typed where the schema allows
+  it. A list or a mapping of entries no schema types here, or the settings of a part no installed
+  package serves, are edited in the file's text. Nothing of a plugin, provider, field or
+  dependency is listed by the App.
+- **Profiles by their full path.** A section's choices are the profiles the Host offers for it,
+  each by its whole name with where it fits and how, who else reads it and its revision; choosing
+  one sends that revision with the save, so a profile changed since refuses it. Changing a file
+  others read says which bundles it affects before the check.
+- **Credentials, never merged by name.** What the parts read is listed once for each source and
+  state the Host reports, a variable read two ways shown twice; no value is shown. A setting that
+  holds a credential takes only its name (`${oc.env:NAME}`, `<NAME>`, `Bearer <NAME>`); the value
+  is stored on the Host.
+- **The draft is the person's.** Only what the person set is in the draft, each over the value the
+  form read where it was set, and the profiles chosen, over the revisions the form read. It is kept
+  on this device as a secret (as the Host's credential is), per saved Host and bundle, across a page
+  left, a tab closed or the App restarted, until it is saved or discarded; leaving with one asks to
+  keep editing, keep it and leave, or discard it. A masked value is never part of it.
+- **Checked, then saved.** A draft is checked first (`.../review`, nothing saved): a setting at
+  fault is located, one a field types shown there, any other in its file's text; a change a file
+  cannot take safely (`config_uneditable`) leads to its text. Checked, the page says what would be
+  written (each file, its revision before and after), which bundles it reaches, the credentials
+  required and not set, the packages missing, and when it takes effect. The save is then asked
+  through Long operations (`setup.save`) with the bundles the check showed: comments, fields
+  outside the form and every untouched line stay as they are.
+- **The latest file decides.** A file saved since the draft was made refuses the check or the
+  save; the form is read again and the draft merged over it: a change whose setting is unchanged is
+  kept, one the file now holds already is dropped, and every overlap, a chosen profile changed
+  since included, is the person's to decide (keep theirs or the draft's, or decide later), then
+  checked again. Nothing undecided is sent, and an old draft never overwrites the latest file.
+- **Packages on demand.** When the check says the draft needs packages this Host lacks, they are
+  listed by what needs them, apart from model weights, which are fetched at the first start or by
+  Doctor. Installing them is asked only when the person confirms (`setup.install`), never saving
+  the draft; its progress, the package at hand and Cancel show as the Host reports them. The Host
+  uses what it installed once it starts again, which the page says. A Host whose Setup installs
+  nothing says so, with `alphaavatar setup` to run on it.
+- **Saved is not running.** A save never restarts the Avatar: the page says what was saved, and
+  whether the running Avatar read a file saved since (its next start uses it) or does not run.
+- **A file's text.** Read as the Host shows it, credentials masked, the lines a check located
+  shown apart; saved over its revision (`config.write`) only where the Host answers `editable`. A
+  text holding a credential's value, an `api_key: ${a.b}` among them (an interpolation reading
+  no variable is masked as a value there), is answered not editable: the page says why and offers
+  the repair (the setting changed in the form to a variable or a placeholder, the credential stored
+  on the Host, or the file edited on the Host), never says the configuration cannot start, and
+  never saves the masked text or one built from it.
+- **What was asked, kept.** A save, an installation, a file's text and a check are each written
+  down before they are sent (request ID, what the path names and the body, the body kept as a
+  secret) and taken up again when the page is shown again or the App restarted: followed, read back
+  by request ID, sent again only when the Host's record proves it was never accepted and the body
+  is still kept here. Not known is said; Stop tracking, offered only where no reading can tell,
+  cancels nothing and is no failure: the files are read again before anything new.
+- **Repair after an upgrade.** As the Host keeps its last upgrade (`GET /api/setup/upgrade`):
+  updated with bundles to repair, pending (the previous installation retained, the same upgrade
+  command run again on the Host once repaired), failed or stopped, each with the builds. Each
+  setting at fault is located (bundle, section and part, file, line) and opened in the form, the
+  setting the form reads it from shown first, or in its file's text, the value kept. A bundle is
+  checked again as start would load it (`config check`); it passes only when that check says so.
+  Nothing is migrated, overwritten or guessed.
+
 ## The Web App: developers and demos
 
 On Linux, and for demos, the App runs in a browser, a client authorized of its own.
-On the Host's computer, at the Host's local entry (`http://127.0.0.1:<port>`, which serves this App's Web export), Get AlphaAvatar offers "Authorize this browser" under AlphaAvatar already installed (`services/pairing`, `beginLocal`): the same pairing, asking for `manage` and `pair`, decided by the user of the Host's computer.
+On the Host's computer, at the Host's local entry (`http://127.0.0.1:<port>`, which serves this App's Web export), Get AlphaAvatar offers "Authorize this browser" under AlphaAvatar already installed (`services/hosts/add/pairing`, `beginLocal`): the same pairing, asking for `manage` and `pair`, decided by the user of the Host's computer.
 On macOS that is the desktop application's Host window; on Linux, in a terminal on that computer, `alphaavatar host pair` shows the requests waiting with their comparison codes and approves one once checked ([pairing devices](../cli/host.md#pairing-devices)).
 Once the first authorization has closed, Linux has no command to open the local window again yet; other devices pair by the invitation `alphaavatar host pair` shows.
 

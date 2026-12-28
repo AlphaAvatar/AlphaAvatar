@@ -10,10 +10,10 @@ import { describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { HostError, type EndedOperationView, type Journal, type OperationRequestAnswer, type OperationView } from "../../src/protocol";
-import type { HostClient, OperationAsk } from "../../src/services/hosts/host-client";
-import { HostAvatar } from "../../src/services/operations/avatar-control";
-import { HeldOperations } from "../../src/services/operations/held-operations";
-import { HostOperations } from "../../src/services/operations/host-operations";
+import type { HostClient, OperationAsk } from "../../src/services/hosts/host/connection/host-client";
+import { HostAvatar } from "../../src/services/hosts/host/avatar/avatar-control";
+import { HeldOperations } from "../../src/services/hosts/host/operations/held-operations";
+import { HostOperations } from "../../src/services/hosts/host/operations/host-operations";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 const HOST = "a".repeat(32);
@@ -235,7 +235,7 @@ describe("an Avatar started and stopped from its page", () => {
     const { control, operations } = page(records, host);
     records.faults.fail("set");
     await control.ask("start", { target: "home", revision: REVIEWED });
-    expect(control.snapshot()).toEqual({ step: "refused", change: "start", code: "unsaved" });
+    expect(control.snapshot()).toEqual({ step: "refused", change: "start", code: "unsaved", details: null });
     expect(host.asked).toEqual([]);
     expect(await operations.held()).toEqual([]);
   });

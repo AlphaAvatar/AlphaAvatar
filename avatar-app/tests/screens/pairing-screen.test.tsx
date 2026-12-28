@@ -5,10 +5,10 @@ import { StyleSheet } from "react-native";
 
 import { PairingScreen, type PairingActions, type PairingScreenProps } from "../../src/screens/settings/hosts/add/pairing/PairingScreen";
 import type { CredentialStage } from "../../src/services/hosts/host-registry";
-import type { PairingStep, PairingTarget } from "../../src/services/pairing/pairing";
+import type { PairingStep, PairingTarget } from "../../src/services/hosts/add/pairing/pairing";
 import { TextProvider } from "../../src/i18n";
 import { avatarView, connected, rowGroupOf, savedHost, BROWSER, DESKTOP, MOBILE } from "../support/screens";
-import { current } from "../../src/services/connection/connection-view";
+import { current } from "../../src/services/hosts/host/connection/connection-view";
 
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), usePathname: () => "/pair", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);

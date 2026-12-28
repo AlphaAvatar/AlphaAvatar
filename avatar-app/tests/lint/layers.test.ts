@@ -32,8 +32,8 @@ const CASES: readonly (readonly [string, string, boolean])[] = [
   ["src/components", 'import { colors as probe } from "../theme";', false],
   // Screens: the same, but other screens and shared components are theirs to use.
   ["src/screens/settings", 'import { appVersion as probe } from "../../platform/app-info";', true],
-  ["src/screens/settings", 'import { PairingService as probe } from "../../services/pairing/pairing";', true],
-  ["src/screens/settings", 'import type { PairingStep as probe } from "../../services/pairing/pairing";', false],
+  ["src/screens/settings", 'import { PairingService as probe } from "../../services/hosts/add/pairing/pairing";', true],
+  ["src/screens/settings", 'import type { PairingStep as probe } from "../../services/hosts/add/pairing/pairing";', false],
   ["src/screens/settings", 'import { usePairing as probe } from "../../services/react";', false],
   ["src/screens/settings", 'import { PairingScreen as probe } from "../pairing/PairingScreen";', false],
   ["src/screens/settings", 'import { Button as probe } from "../../components/controls/inputs";', false],

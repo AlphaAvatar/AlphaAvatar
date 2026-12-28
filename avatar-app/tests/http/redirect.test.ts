@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
 
 import { fetchTransport } from "../../src/platform/http";
 import { DeviceCredential, HostError } from "../../src/protocol";
-import { HostClient } from "../../src/services/hosts/host-client";
+import { HostClient } from "../../src/services/hosts/host/connection/host-client";
 import { serve, type Running } from "./support";
 
 const CREDENTIAL = "redirect-test-device-credential-0123456789";

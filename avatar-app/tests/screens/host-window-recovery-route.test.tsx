@@ -12,7 +12,7 @@ import HostRecoveryPage from "../../src/app/host-window/recovery";
 import HostRemotePage from "../../src/app/host-window/remote";
 import type { HostWindowBridge } from "../../src/platform/desktop";
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { HeldChanges } from "../../src/services/access/held-changes";
+import { HeldChanges } from "../../src/services/hosts/host/access/held-changes";
 import { settle } from "../support/clock";
 import { nativeRest } from "../support/host-bridge";
 import { MemoryRecords } from "../support/stores";

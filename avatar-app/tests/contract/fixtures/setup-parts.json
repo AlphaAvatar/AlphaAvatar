@@ -1,0 +1,217 @@
+{
+  "method": "GET",
+  "path": "/api/setup/parts",
+  "status": 200,
+  "body": {
+    "installs": false,
+    "parts": [
+      {
+        "location": "host.rtc.backend",
+        "title": "Session transport",
+        "module": "host.rtc",
+        "default": "livekit",
+        "optional": false,
+        "offered": [
+          {
+            "name": "livekit",
+            "installed": true,
+            "package": null
+          }
+        ]
+      },
+      {
+        "location": "context.plugin",
+        "title": "Context",
+        "module": "context",
+        "default": "default",
+        "optional": false,
+        "offered": [
+          {
+            "name": "default",
+            "installed": true,
+            "package": null
+          }
+        ]
+      },
+      {
+        "location": "loop.plugin",
+        "title": "Conversation loop",
+        "module": "loop",
+        "default": "realtime",
+        "optional": false,
+        "offered": [
+          {
+            "name": "realtime",
+            "installed": true,
+            "package": null
+          }
+        ]
+      },
+      {
+        "location": "voice.stt.plugin",
+        "title": "Speech recognition",
+        "module": "voice.stt",
+        "default": "openai_segment",
+        "optional": true,
+        "offered": [
+          {
+            "name": "openai_realtime",
+            "installed": true,
+            "package": null
+          },
+          {
+            "name": "openai_segment",
+            "installed": true,
+            "package": null
+          }
+        ]
+      },
+      {
+        "location": "voice.tts.plugin",
+        "title": "Speech synthesis",
+        "module": "voice.tts",
+        "default": "openai",
+        "optional": true,
+        "offered": [
+          {
+            "name": "openai",
+            "installed": true,
+            "package": null
+          },
+          {
+            "name": "voiceai",
+            "installed": true,
+            "package": null
+          }
+        ]
+      },
+      {
+        "location": "voice.vad.plugin",
+        "title": "Voice activity detection",
+        "module": "voice.vad",
+        "default": "silero",
+        "optional": true,
+        "offered": [
+          {
+            "name": "silero",
+            "installed": true,
+            "package": null
+          }
+        ]
+      },
+      {
+        "location": "status.plugin",
+        "title": "Status events",
+        "module": "status",
+        "default": "default",
+        "optional": false,
+        "offered": [
+          {
+            "name": "default",
+            "installed": true,
+            "package": null
+          }
+        ]
+      },
+      {
+        "location": "router.plugin",
+        "title": "Interaction router",
+        "module": "router",
+        "default": "default",
+        "optional": false,
+        "offered": [
+          {
+            "name": "default",
+            "installed": true,
+            "package": null
+          }
+        ]
+      },
+      {
+        "location": "character.plugin",
+        "title": "Virtual character",
+        "module": "character",
+        "default": null,
+        "optional": true,
+        "offered": [
+          {
+            "name": "airi",
+            "installed": true,
+            "package": null
+          }
+        ]
+      },
+      {
+        "location": "memory.plugin",
+        "title": "Memory",
+        "module": "memory",
+        "default": "default",
+        "optional": false,
+        "offered": [
+          {
+            "name": "default",
+            "installed": true,
+            "package": null
+          }
+        ]
+      },
+      {
+        "location": "persona.plugin",
+        "title": "Persona",
+        "module": "persona",
+        "default": "default",
+        "optional": false,
+        "offered": [
+          {
+            "name": "default",
+            "installed": true,
+            "package": null
+          }
+        ]
+      },
+      {
+        "location": "tools.deepresearch.plugin",
+        "title": "DeepResearch",
+        "module": "tools.deepresearch",
+        "default": "default",
+        "optional": true,
+        "offered": [
+          {
+            "name": "default",
+            "installed": true,
+            "package": null
+          }
+        ]
+      },
+      {
+        "location": "tools.rag.plugin",
+        "title": "RAG",
+        "module": "tools.rag",
+        "default": "default",
+        "optional": true,
+        "offered": [
+          {
+            "name": "default",
+            "installed": true,
+            "package": null
+          }
+        ]
+      },
+      {
+        "location": "tools.mcp.plugin",
+        "title": "MCP",
+        "module": "tools.mcp",
+        "default": "default",
+        "optional": true,
+        "offered": [
+          {
+            "name": "default",
+            "installed": true,
+            "package": null
+          }
+        ]
+      }
+    ],
+    "environment": null
+  }
+}

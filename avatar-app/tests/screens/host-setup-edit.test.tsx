@@ -1,0 +1,341 @@
+/**
+ * Setup's editing pages (Batch 3 Setup unit C): a saved bundle's form as the Host's declarations
+ * give it, the draft's check and what saving would affect, the packages a draft needs, the
+ * conflicts to decide, what was asked as the Host answers it; a file's text, masked or editable;
+ * the repair after an update by the Host's own outcome. At each of the four sizes, 320 points
+ * wide with text at 200%, and in Chinese with no English left; actions after the content, the
+ * main one first, as the Brand System lays them out.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { fireEvent, render, screen } from "@testing-library/react-native";
+import type { ReactElement } from "react";
+
+import { TextProvider } from "../../src/i18n";
+import type { LastUpgrade, OperationView, SaveReview, SetupForm } from "../../src/protocol";
+import { BundleEditorScreen, type BundleEditorProps } from "../../src/screens/settings/hosts/host/setup/edit/BundleEditorScreen";
+import { OriginalFileScreen, type OriginalFileProps } from "../../src/screens/settings/hosts/host/setup/file/OriginalFileScreen";
+import { RepairScreen, type RepairProps } from "../../src/screens/settings/hosts/host/setup/repair/RepairScreen";
+import type { ConnectionState } from "../../src/services/hosts/host/connection/connection-view";
+import { current } from "../../src/services/hosts/host/connection/connection-view";
+import type { HostEntry } from "../../src/services/hosts/host-registry";
+import { newDraft, setValue, type Draft } from "../../src/services/hosts/host/setup/edit/draft";
+import type { SetupEditorState } from "../../src/services/hosts/host/setup/edit/setup-editor";
+import type { RepairState } from "../../src/services/hosts/host/setup/repair/repair";
+import { MOBILE, NOW, avatarView, connected, runOf, savedHost } from "../support/screens";
+import { englishShown } from "../support/no-english";
+
+const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
+const mockSize = { width: 1440, scale: 1 };
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, usePathname: () => "/", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined, useLocalSearchParams: () => ({ id: "host-a" }) }));
+jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
+jest.mock("../../src/components/shell/layout", () => {
+  const actual = jest.requireActual<typeof import("../../src/components/shell/layout")>("../../src/components/shell/layout");
+  return { ...actual, useLayout: () => actual.layoutFor(mockSize.width, mockSize.scale) };
+});
+
+beforeEach(() => {
+  mockSize.width = 1440;
+  mockSize.scale = 1;
+});
+
+const FORM = (JSON.parse(readFileSync(join(__dirname, "../contract/fixtures/setup-form.json"), "utf8")) as { readonly body: SetupForm }).body;
+const LANGUAGE = ["voice", "stt", "init_config", "language"];
+const SIZES = [
+  [1920, 1],
+  [1440, 1],
+  [1024, 1],
+  [390, 1],
+  [320, 2],
+] as const;
+const buttons = () => screen.getAllByRole("button").map((button) => button.props.accessibilityLabel as string);
+const zh = (page: ReactElement) => (
+  <TextProvider language="zh-Hans" system="en">
+    {page}
+  </TextProvider>
+);
+
+function operation(kind: OperationView["kind"], state: OperationView["state"], more: Partial<OperationView> = {}): OperationView {
+  return { id: "op1", kind, target: { bundle: "alpha" }, state, phase: state, progress: null, cancellable: false, error: null, key: "k", requested_by: { kind: "device", device: "d" }, created_at: "2026-12-28T00:00:00Z", started_at: null, ended_at: null, revision: 1, result: null, ...more };
+}
+
+function state(change: Partial<SetupEditorState> = {}, draft: Draft = newDraft(FORM, NOW)): SetupEditorState {
+  return { form: { state: "read", form: FORM, at: NOW }, draft, kept: "kept", review: { state: "none" }, asked: { step: "idle" }, parts: { installs: false, parts: [], environment: null }, ...change };
+}
+
+function editor(entry: HostEntry, editorState: SetupEditorState, connection: ConnectionState = connected(entry), more: Partial<BundleEditorProps> = {}) {
+  const props: BundleEditorProps = {
+    entry,
+    connection,
+    now: NOW,
+    client: MOBILE,
+    problem: null,
+    onRetry: jest.fn(),
+    bundle: "alpha",
+    editor: editorState,
+    focus: null,
+    onSet: jest.fn(),
+    onUnset: jest.fn(),
+    onRevert: jest.fn(),
+    onChoose: jest.fn(),
+    onDecide: jest.fn(),
+    onDecideProfile: jest.fn(),
+    onDiscard: jest.fn(),
+    onRead: jest.fn(),
+    onCheck: jest.fn(),
+    onSave: jest.fn(),
+    onInstall: jest.fn(),
+    onCancel: jest.fn(),
+    onCheckAsked: jest.fn(),
+    onDone: jest.fn(),
+    onBack: jest.fn(),
+    onOpenFile: jest.fn(),
+    onAvatar: jest.fn(),
+    ...more,
+  };
+  return { props, element: <BundleEditorScreen {...props} /> };
+}
+
+describe("a saved bundle's editor", () => {
+  it.each(SIZES)("at %i points, text ×%i: every part of the form, by its declarations; nothing to check before a change", async (width, scale) => {
+    mockSize.width = width;
+    mockSize.scale = scale;
+    const entry = savedHost();
+    await render(editor(entry, state()).element);
+    expect(screen.getAllByRole("header", { name: "Edit configuration" }).length).toBeGreaterThan(0);
+    for (const group of ["Models", "Capabilities", "Implementations", "Profiles", "Advanced settings", "Credentials", "Original files"]) expect(screen.getByRole("header", { name: group })).toBeTruthy();
+    // A value written outside the offered ones shown as written.
+    expect(screen.getAllByText("my-own-transcriber").length).toBeGreaterThan(0);
+    const check = screen.getByRole("button", { name: "Check changes" });
+    expect(check.props.accessibilityState.disabled).toBe(true);
+    expect(buttons().indexOf("Check changes")).toBeLessThan(buttons().indexOf("Back to Setup"));
+  });
+
+  it("lists a variable once for each source and state its reads find, never merged by its name", async () => {
+    const entry = savedHost();
+    const need = FORM.needs[0]!;
+    const form: SetupForm = { ...FORM, needs: [need, { ...need, source: "env_file", state: "set", purpose: "an MCP server's header" }] };
+    await render(editor(entry, { ...state(), form: { state: "read", form, at: NOW } }).element);
+    expect(screen.getAllByText(need.name)).toHaveLength(2);
+  });
+
+  it("with a change: checked first, then what saving would write, whom it affects and when it takes effect", async () => {
+    const entry = savedHost();
+    const draft = setValue(newDraft(FORM, NOW), FORM, LANGUAGE, "en", NOW);
+    const shown = editor(entry, state({}, draft));
+    const page = await render(shown.element);
+    await fireEvent.press(screen.getByRole("button", { name: "Check changes" }));
+    expect(shown.props.onCheck).toHaveBeenCalledTimes(1);
+
+    const review: SaveReview = { bundle: "alpha", files: [{ name: "profiles/alpha/plugins/foundation/voice/main", file: "profiles/alpha/plugins/foundation/voice/main", base_revision: `sha256:${"1".repeat(64)}`, revision: `sha256:${"2".repeat(64)}`, bundles: ["alpha", "beta"] }], reaches: ["alpha", "beta"], unread_bundles: [], unavailable: [], dependencies: [] };
+    const running = connected(entry, { avatar: current(avatarView({ state: "running", run: runOf() }), NOW) });
+    const { editor: _old, connection: _was, ...handlers } = shown.props;
+    await page.rerender(editor(entry, state({ review: { state: "checked", review, draft } }, draft), running, handlers).element);
+    expect(screen.getByRole("header", { name: "Save changes?" })).toBeTruthy();
+    expect(screen.getByText("1111…1111 → 2222…2222")).toBeTruthy();
+    expect(screen.getByText("alpha, beta")).toBeTruthy();
+    expect(screen.getByText("Avatar is running: the saved changes take effect at its next start.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Save changes" }));
+    expect(shown.props.onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("refused by the check: each setting at fault located, a form field shown, any other its file's text", async () => {
+    const entry = savedHost();
+    const draft = setValue(newDraft(FORM, NOW), FORM, LANGUAGE, "en", NOW);
+    const origins = [
+      { location: "voice.stt.init_config.language", problem: "does not have the form it takes", file: "configs/profiles/alpha/plugins/foundation/voice/main.yaml", line: 12 },
+      { location: "voice.stt.model_size", problem: "is not a setting of this version", file: "configs/profiles/alpha/plugins/foundation/voice/main.yaml", line: 9 },
+    ];
+    const shown = editor(entry, state({ review: { state: "refused", code: "config_refused", details: { origins }, message: "refused" } }, draft));
+    const page = await render(shown.element);
+    await fireEvent.press(screen.getByRole("button", { name: "Check changes" }));
+    const { editor: _old, connection: _was, ...handlers } = shown.props;
+    await page.rerender(editor(entry, state({ review: { state: "refused", code: "config_refused", details: { origins }, message: "refused" } }, draft), connected(entry), handlers).element);
+    expect(screen.getByRole("header", { name: "Check this setting" })).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText(/^voice\.stt\.model_size, Edit original file/));
+    expect(shown.props.onOpenFile).toHaveBeenCalledWith("profiles/alpha/plugins/foundation/voice/main", 9);
+    expect(screen.getByLabelText(/^voice\.stt\.init_config\.language, Show setting/)).toBeTruthy();
+  });
+
+  it("a file changed meanwhile: each overlap the person's to decide, nothing checked until then", async () => {
+    const entry = savedHost();
+    const draft: Draft = { ...newDraft(FORM, NOW), conflicts: [{ path: LANGUAGE, mine: { path: LANGUAGE, value: "en", remove: false, base: null }, theirs: "de" }] };
+    const shown = editor(entry, state({}, draft));
+    await render(shown.element);
+    expect(screen.getByRole("button", { name: "Check changes" }).props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(screen.getByLabelText(/^Configuration changed/));
+    expect(screen.getByRole("header", { name: "Configuration changed" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Keep mine" }));
+    expect(shown.props.onDecide).toHaveBeenCalledWith(LANGUAGE, "mine");
+  });
+
+  it("leaving with a draft asks: keep editing, keep the draft and leave, or discard it", async () => {
+    const entry = savedHost();
+    const draft = setValue(newDraft(FORM, NOW), FORM, LANGUAGE, "en", NOW);
+    const shown = editor(entry, state({}, draft));
+    await render(shown.element);
+    await fireEvent.press(screen.getByRole("button", { name: "Back to Setup" }));
+    expect(screen.getByRole("header", { name: "Unsaved changes" })).toBeTruthy();
+    expect(buttons().filter((label) => ["Keep editing", "Keep draft and leave", "Discard changes"].includes(label))).toEqual(["Keep editing", "Keep draft and leave", "Discard changes"]);
+    await fireEvent.press(screen.getByRole("button", { name: "Keep draft and leave" }));
+    expect(shown.props.onBack).toHaveBeenCalledTimes(1);
+    expect(shown.props.onDiscard).not.toHaveBeenCalled();
+  });
+
+  it("an installation under way: how far, the package at hand, and its cancellation the Host's to carry out", async () => {
+    const entry = savedHost();
+    const installing = operation("setup.install", "running", { phase: "downloading", cancellable: true, progress: { completed: 18_000_000, total: 42_000_000, unit: "bytes", item: "onnxruntime-1.20.whl" } });
+    const shown = editor(entry, state({ asked: { step: "accepted", change: "install", operation: installing, stale: false } }));
+    await render(shown.element);
+    expect(screen.getByText(/18 MB of 42 MB · 43%/)).toBeTruthy();
+    expect(screen.getByText(/Current download · onnxruntime-1\.20\.whl/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel installation" }));
+    expect(shown.props.onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("a save not known for good: checked again, or let go without being taken for failed", async () => {
+    const entry = savedHost();
+    const shown = editor(entry, state({ asked: { step: "unknown", change: "save", why: "unsendable", final: true } }));
+    await render(shown.element);
+    expect(screen.getByText(/Its body is no longer kept on this device/)).toBeTruthy();
+    expect(buttons().indexOf("Check status")).toBeLessThan(buttons().indexOf("Stop tracking"));
+    await fireEvent.press(screen.getByRole("button", { name: "Stop tracking" }));
+    expect(shown.props.onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("saved: what was written, and that the running Avatar needs a restart, never restarted from here", async () => {
+    const entry = savedHost();
+    const saved = operation("setup.save", "succeeded", { result: { files: [{ name: "profiles/alpha/plugins/foundation/voice/main" }] } });
+    const running = connected(entry, { avatar: current(avatarView({ state: "running", run: runOf(), restart_required: true, changed_files: ["profiles/alpha/plugins/foundation/voice/main.yaml"] }), NOW) });
+    await render(editor(entry, state({ asked: { step: "ended", change: "save", operation: saved, summary: null } }), running).element);
+    expect(screen.getByRole("header", { name: "Changes saved" })).toBeTruthy();
+    expect(screen.getByText(/^Restart required/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /restart/i })).toBeNull();
+  });
+
+  it("in Chinese, with no English left: the overview, the check, an installation and a save not known", async () => {
+    const entry = savedHost();
+    const draft = setValue(newDraft(FORM, NOW), FORM, LANGUAGE, "en", NOW);
+    const given = [...FORM.files.map((file) => file.name), ...FORM.parts.flatMap((part) => [part.title, part.location, ...part.offered.map((one) => one.name)])];
+    const page = await render(zh(editor(entry, state({}, draft)).element));
+    expect(screen.getByRole("button", { name: "校验修改" })).toBeTruthy();
+    expect(englishShown(given)).toEqual([]);
+    await page.rerender(zh(editor(entry, state({ asked: { step: "unknown", change: "save", why: "no_answer", final: false } })).element));
+    expect(screen.getByRole("button", { name: "查询状态" })).toBeTruthy();
+    expect(englishShown(given)).toEqual([]);
+  });
+});
+
+function fileProps(entry: HostEntry, change: Partial<OriginalFileProps> = {}): OriginalFileProps {
+  return {
+    entry,
+    connection: connected(entry),
+    now: NOW,
+    client: MOBILE,
+    problem: null,
+    onRetry: jest.fn(),
+    name: "profiles/alpha/plugins/foundation/context/main",
+    line: null,
+    state: { read: { state: "reading" }, edited: null, asked: { step: "idle" } },
+    onEdit: jest.fn(),
+    onSave: jest.fn(),
+    onRead: jest.fn(),
+    onCheckAsked: jest.fn(),
+    onDone: jest.fn(),
+    onBack: jest.fn(),
+    onForm: jest.fn(),
+    ...change,
+  };
+}
+
+describe("a file's text", () => {
+  it("holding a credential's value: shown masked, why, and where to repair it; never a save", async () => {
+    const entry = savedHost();
+    const file = { kind: "profiles" as const, name: "alpha/plugins/foundation/context/main", revision: `sha256:${"3".repeat(64)}`, text: "plugin: default\napi_key: '[redacted]'\n", editable: false, problem: "It holds a credential's value: store it instead" };
+    const props = fileProps(entry, { line: 2, state: { read: { state: "read", file, at: NOW }, edited: null, asked: { step: "idle" } } });
+    await render(<OriginalFileScreen {...props} />);
+    expect(screen.getByText(/^Shown with values hidden · It holds a credential's value/)).toBeTruthy();
+    expect(screen.getByText(/The configuration may still load and start\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save text" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Fix in form" }));
+    expect(props.onForm).toHaveBeenCalledTimes(1);
+  });
+
+  it("shown as it is: saved once edited, over its revision", async () => {
+    const entry = savedHost();
+    const file = { kind: "profiles" as const, name: "alpha/plugins/foundation/context/main", revision: `sha256:${"3".repeat(64)}`, text: "plugin: default\n", editable: true, problem: null };
+    const props = fileProps(entry, { state: { read: { state: "read", file, at: NOW }, edited: null, asked: { step: "idle" } } });
+    const page = await render(<OriginalFileScreen {...props} />);
+    expect(screen.getByRole("button", { name: "Save text" }).props.accessibilityState.disabled).toBe(true);
+    await page.rerender(<OriginalFileScreen {...props} state={{ read: { state: "read", file, at: NOW }, edited: "plugin: default\n# mine\n", asked: { step: "idle" } }} />);
+    await fireEvent.press(screen.getByRole("button", { name: "Save text" }));
+    expect(props.onSave).toHaveBeenCalledTimes(1);
+  });
+});
+
+function repairProps(entry: HostEntry, upgrade: LastUpgrade | null, change: Partial<RepairState> = {}): RepairProps {
+  return {
+    entry,
+    connection: connected(entry),
+    now: NOW,
+    client: MOBILE,
+    problem: null,
+    onRetry: jest.fn(),
+    state: { upgrade: { state: "read", upgrade, problem: null, at: NOW }, checks: {}, asked: { step: "idle" }, ...change },
+    onRead: jest.fn(),
+    onCheck: jest.fn(),
+    onCheckAsked: jest.fn(),
+    onDone: jest.fn(),
+    onForm: jest.fn(),
+    onFile: jest.fn(),
+    onAvatar: jest.fn(),
+    onBack: jest.fn(),
+  };
+}
+
+const PROBLEM = { location: "voice.stt.init_config.model", problem: "is not one of the values it takes", section: "voice", part: "Voice", file: "configs/profiles/studio/plugins/foundation/voice/main.yaml", line: 12 };
+const UPGRADE: LastUpgrade = { state: "upgraded", at: "2026-12-28T10:00:00+00:00", previous: "0.6.9-a", target: "0.7.0-b", current: "0.7.0-b", checked: true, repair: [{ bundle: "studio", problems: [PROBLEM], detail: "error" }], unchecked: [], failure: null };
+
+describe("the repair after an update", () => {
+  it.each(SIZES)("at %i points, text ×%i: updated with a bundle to repair, each setting at fault located, opened in the form or its file", async (width, scale) => {
+    mockSize.width = width;
+    mockSize.scale = scale;
+    const entry = savedHost();
+    const props = repairProps(entry, UPGRADE);
+    await render(<RepairScreen {...props} />);
+    expect(screen.getByText("Updated · Repair needed")).toBeTruthy();
+    expect(screen.getByText("0.6.9-a → 0.7.0-b")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Fix in form"));
+    expect(props.onForm).toHaveBeenCalledWith("studio", "voice.stt.init_config.model");
+    await fireEvent.press(screen.getByLabelText("Edit original file"));
+    expect(props.onFile).toHaveBeenCalledWith("studio", "profiles/studio/plugins/foundation/voice/main", 12);
+    await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
+    expect(props.onCheck).toHaveBeenCalledWith("studio");
+  });
+
+  it("pending, failed and none, each as the Host keeps it; a bundle passes only once its check here says so", async () => {
+    const entry = savedHost();
+    const page = await render(<RepairScreen {...repairProps(entry, { ...UPGRADE, state: "pending", current: "0.6.9-a" })} />);
+    expect(screen.getByText("Update pending")).toBeTruthy();
+    expect(screen.getByText(/run the same update command on the Host to continue/)).toBeTruthy();
+    await page.rerender(<RepairScreen {...repairProps(entry, { ...UPGRADE, state: "failed", repair: [], failure: "Cannot get the package" })} />);
+    expect(screen.getByText("Update failed")).toBeTruthy();
+    expect(screen.getByText("Cannot get the package")).toBeTruthy();
+    await page.rerender(<RepairScreen {...repairProps(entry, null)} />);
+    expect(screen.getByText("No update is recorded on this Host.")).toBeTruthy();
+    const passed = repairProps(entry, UPGRADE, { checks: { studio: { state: "passed" } } });
+    await page.rerender(<RepairScreen {...passed} />);
+    expect(screen.getByText("Configuration passed")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Go to Avatar"));
+    expect(passed.onAvatar).toHaveBeenCalledTimes(1);
+  });
+
+  it("in Chinese, with no English left", async () => {
+    const entry = savedHost();
+    await render(zh(<RepairScreen {...repairProps(entry, UPGRADE)} />));
+    expect(screen.getByText("已更新，配置待修复")).toBeTruthy();
+    expect(englishShown(["studio", "Voice", PROBLEM.location, PROBLEM.problem, PROBLEM.file, "0.6.9-a → 0.7.0-b"])).toEqual([]);
+  });
+});

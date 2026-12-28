@@ -9,9 +9,9 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { ConnectionPool } from "../../src/services/connection/connection-pool";
+import { ConnectionPool } from "../../src/services/hosts/host/connection/connection-pool";
 import { HostRegistry, HostRegistryError, type HostEntry, type LocalIdentity } from "../../src/services/hosts/host-registry";
-import { LocalHostService } from "../../src/services/hosts/local-host";
+import { LocalHostService } from "../../src/services/hosts/add/this-computer/local-host";
 import { FakeClock, settle } from "../support/clock";
 import { FakeActivity, FakeHost, FakeIdentity, FakeNetwork, counterKey, savePaired, testCrypto } from "../support/fake-hosts";
 import { FakeLocalLink, SOCKET } from "../support/local-host";

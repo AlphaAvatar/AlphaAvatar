@@ -212,6 +212,9 @@ class ManagementAPI:
     async def _setup_parts(self, call: Call) -> Any:
         return await self._service.setup.parts(call.principal)
 
+    async def _setup_upgrade(self, call: Call) -> Any:
+        return await self._service.setup.upgrade(call.principal)
+
     async def _setup_form(self, call: Call) -> Any:
         return await self._service.setup.form(call.principal, call.params["name"])
 
@@ -224,6 +227,12 @@ class ManagementAPI:
         given = _form_save(call.body)
         saved = setup.save(call.principal, call.params["name"], given, request=request)
         return _operation(await saved)
+
+    async def _install_form(self, call: Call) -> Any:
+        setup, request = self._service.setup, _requested(call, "setup.install")
+        given = _form_save(call.body)
+        installed = setup.install(call.principal, call.params["name"], given, request=request)
+        return _operation(await installed)
 
     """Credentials"""
 
@@ -463,9 +472,11 @@ class ManagementAPI:
             "configs.read": self._read_config,
             "configs.write": self._write_config,
             "setup.parts": self._setup_parts,
+            "setup.upgrade": self._setup_upgrade,
             "setup.form": self._setup_form,
             "setup.review": self._review_form,
             "setup.save": self._save_form,
+            "setup.install": self._install_form,
             "credentials.get": self._credentials,
             "credentials.update": self._update_credentials,
             "doctor.checks": self._checks,

@@ -55,7 +55,7 @@ async def test_an_operation_succeeds_fails_or_is_canceled_and_says_which():
         await operations.settled(operation)
 
     assert ok.state == OperationState.SUCCEEDED and ok.result == {"answer": 42}
-    assert ok.progress == {"completed": 1, "total": 2, "unit": "steps"}
+    assert ok.progress == {"completed": 1, "total": 2, "unit": "steps", "item": None}
     assert no.state == OperationState.FAILED and no.result == {"partial": True}
     assert no.error == {"code": "invalid_request", "message": "Not that one"}
     assert bad.state == OperationState.FAILED and bad.error["code"] == "internal"

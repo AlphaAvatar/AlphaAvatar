@@ -11,11 +11,11 @@ import { act, renderHook } from "@testing-library/react-native";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { PROTOCOL, RELEASE_VERSION } from "../../src/protocol";
-import { ConnectionSupervisor, type SupervisorTiming } from "../../src/services/connection/connection-supervisor";
-import { configurationOf, type ConnectionView } from "../../src/services/connection/connection-view";
+import { ConnectionSupervisor, type SupervisorTiming } from "../../src/services/hosts/host/connection/connection-supervisor";
+import { configurationOf, type ConnectionView } from "../../src/services/hosts/host/connection/connection-view";
 import { recordedConfigs } from "../support/screens";
 import { HostRegistry, type HostEntry } from "../../src/services/hosts/host-registry";
-import type { BorrowedNearby, NearbyHost, NearbyState } from "../../src/services/hosts/nearby";
+import type { BorrowedNearby, NearbyHost, NearbyState } from "../../src/services/hosts/add/nearby/nearby";
 import { useConnection } from "../../src/services/react";
 import { FakeClock, settle } from "../support/clock";
 import { FakeActivity, FakeDeviceNetwork, FakeHost, FakeIdentity, FakeNetwork, counterKey, savePaired, sha256Hex, testCrypto } from "../support/fake-hosts";

@@ -97,6 +97,9 @@ class ManagementConfig(BaseModel):
 
     # The local entry: this computer's browser and a first device's request; 0: a free port.
     local_port: int = Field(default=8091, strict=True, ge=0, le=65535)
+    # Where Setup's installations find this build's own wheels when it is no release: a
+    # directory from /, or a URL, as ``setup --artifacts`` takes them.
+    artifacts: str | None = Field(default=None, pattern=r"^(/|https?://)")
     app: str | None = Field(default=None, min_length=1)
     # The network entry: none until ``bind`` names an address.
     bind: str | None = Field(default=None, min_length=1)

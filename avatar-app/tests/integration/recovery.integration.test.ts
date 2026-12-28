@@ -16,8 +16,8 @@ import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
 import type { HostWindowBridge, LocalChange } from "../../src/platform/desktop";
 import { fetchTransport, type HttpTransport } from "../../src/platform/http";
 import { DeviceCredential, type LocalOperation, type LocalWindow, type PairingDecision } from "../../src/protocol";
-import { HostClient } from "../../src/services/hosts/host-client";
-import { HostRecovery } from "../../src/services/pairing/host-recovery";
+import { HostClient } from "../../src/services/hosts/host/connection/host-client";
+import { HostRecovery } from "../../src/services/hosts/host/access/window/recovery/host-recovery";
 import { HOST_INFO, nativeRest } from "../support/host-bridge";
 import { startHost, type RunningHost } from "./support/host";
 

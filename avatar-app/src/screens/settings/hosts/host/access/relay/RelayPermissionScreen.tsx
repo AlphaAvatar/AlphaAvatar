@@ -23,7 +23,7 @@ import { InfoRow, RowGroup } from "../../../../../../components/controls/setting
 import { ago, routesFact } from "../../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../../i18n";
 import { relayRoute, type RemoteStatus } from "../../../../../../protocol";
-import type { ConnectionState, Observed } from "../../../../../../services/connection/connection-view";
+import type { ConnectionState, Observed } from "../../../../../../services/hosts/host/connection/connection-view";
 import type { HostEntry } from "../../../../../../services/hosts/host-registry";
 import type { ClientProfile } from "../../../../../../services/runtime";
 import { space } from "../../../../../../theme";

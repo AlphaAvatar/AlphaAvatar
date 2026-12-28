@@ -7,7 +7,7 @@ import { describe, expect, it, jest } from "@jest/globals";
 
 import type { HostWindowBridge, HostWindowOutcome } from "../../src/platform/desktop";
 import type { PairingDecision, PairingRequest, PairingView } from "../../src/protocol";
-import { HostWindow } from "../../src/services/pairing/host-window";
+import { HostWindow } from "../../src/services/hosts/host/access/window/host-window";
 import { settle } from "../support/clock";
 import { HOST_INFO, nativeRest } from "../support/host-bridge";
 

@@ -1,5 +1,5 @@
 import type { host } from "../../i18n/messages/host/en";
-import type { CompatibilityValue } from "../../services/connection/connection-view";
+import type { CompatibilityValue } from "../../services/hosts/host/connection/connection-view";
 
 export interface VersionAdvice {
   readonly title: string;

@@ -7,8 +7,8 @@ import { useText } from "../../i18n";
 import { hostWindowBridge, type HostWindowBridge } from "../../platform/desktop";
 import { useNow } from "../../screens/settings/hosts/host/now";
 import { HostRemoteScreen, type HostRemoteFrame } from "../../screens/settings/hosts/host/access/window/remote/HostRemoteScreen";
-import { ownerPort } from "../../services/access/ports";
-import { AccessSwitch } from "../../services/access/remote/access-switch";
+import { ownerPort } from "../../services/hosts/host/access/ports";
+import { AccessSwitch } from "../../services/hosts/host/access/remote/access-switch";
 import { useServices } from "../../services/react";
 
 /** Access on this Mac: this computer's Host's remote access, in its application's own window

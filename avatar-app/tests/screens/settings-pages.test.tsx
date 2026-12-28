@@ -18,7 +18,7 @@ import { HostMissing } from "../../src/screens/settings/hosts/host/HostMissing";
 import { SettingsScreen } from "../../src/screens/settings/overview/SettingsScreen";
 import { LanguageScreen } from "../../src/screens/settings/preferences/LanguageScreen";
 import { PreferencesScreen } from "../../src/screens/settings/preferences/PreferencesScreen";
-import { EMPTY_VIEW, connectionState } from "../../src/services/connection/connection-view";
+import { EMPTY_VIEW, connectionState } from "../../src/services/hosts/host/connection/connection-view";
 import type { RegistrySnapshot } from "../../src/services/hosts/host-registry";
 import type { PreferencesSnapshot } from "../../src/services/preferences/app-preferences";
 import { englishShown } from "../support/no-english";
