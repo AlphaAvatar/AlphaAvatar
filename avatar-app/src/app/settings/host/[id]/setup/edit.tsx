@@ -64,7 +64,7 @@ function Shown({ managed, bundle, focus }: { readonly managed: ReturnType<typeof
       onDiscard={() => void editor.discard()}
       onRead={() => void editor.read()}
       onCheck={() => void editor.check()}
-      onSave={() => void editor.save()}
+      onSave={(options) => void editor.save(options)}
       onInstall={() => void editor.install()}
       onCancel={() => void editor.cancel()}
       onCheckAsked={() => void editor.checkAsked()}

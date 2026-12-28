@@ -101,7 +101,7 @@ class OpenAIResponsesLLM(StreamingLLMBase):
         self._config = config.model_copy(deep=True)
         self._options = ResponsesInputConfig.model_validate(config.input_options)
         self._client = ResponsesClient(
-            OpenAIClientConfig.model_validate(config.extra), timeout=config.timeout
+            OpenAIClientConfig.model_validate(config.extra.given()), timeout=config.timeout
         )
         self._preparations: set[asyncio.Task[Any]] = set()
         self._close_task: asyncio.Task[None] | None = None

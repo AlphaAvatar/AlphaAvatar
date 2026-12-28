@@ -2408,7 +2408,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "55d5bb843c468b50",
+  "protocol": "fca466de1cc27d98",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -6233,6 +6233,12 @@
     "ServerSetting": {
       "additionalProperties": false,
       "properties": {
+        "key_path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "kind": {
           "const": "server",
           "type": "string"
@@ -6271,6 +6277,7 @@
         "path",
         "kind",
         "value",
+        "key_path",
         "of",
         "remote_https"
       ],
@@ -6727,6 +6734,12 @@
     "TaskModel": {
       "additionalProperties": false,
       "properties": {
+        "key_path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "kind": {
           "enum": [
             "llm",
@@ -6761,6 +6774,12 @@
               "type": "null"
             }
           ]
+        },
+        "server_path": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -6769,6 +6788,8 @@
         "provider",
         "model",
         "server",
+        "server_path",
+        "key_path",
         "providers"
       ],
       "type": "object"
@@ -7050,7 +7071,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 16,
+  "semantic_revision": 17,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

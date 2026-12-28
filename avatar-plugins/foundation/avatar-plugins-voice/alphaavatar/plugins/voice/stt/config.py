@@ -38,7 +38,7 @@ class OpenAISTTConfig(BaseModel):
     base_url: str | None = Field(
         default=None,
         description="A server of your own with OpenAI's API in place of OpenAI's; null: OpenAI.",
-        json_schema_extra=server(remote_https=True),
+        json_schema_extra=server(key="api_key_env", remote_https=True),
     )
     api_key_env: str | None = Field(
         default=None,

@@ -270,6 +270,20 @@ def _shown_switches(out: Report, described: list[dict[str, Any]]) -> None:
         _listed(out, found, bool(found["value"]))
 
 
+def _task_answer(found: dict[str, Any], chosen: dict[str, Any]) -> dict[tuple[str, ...], Any]:
+    """A task's provider and model ``chosen``, and its server of one's own if any (``server``),
+    with that server's key variable named after it, each where the task's module declares it."""
+    from alphaavatar.agents.utils.env_utils import server_key
+
+    answer: dict[tuple[str, ...], Any] = {
+        tuple(found["path"]): {"provider": chosen["provider"], "model": chosen["model"]}
+    }
+    if (url := chosen["server"]) is not None:
+        answer[tuple(found["server_path"])] = url
+        answer[tuple(found["key_path"])] = server_key(url)
+    return answer
+
+
 def _models(out: Report, described: list[dict[str, Any]]) -> dict[tuple[str, ...], Any]:
     """Each model the installed packages say the settings choose, by the keys leading to it:
     a task's provider, from those its backend serves (a model already chosen for one of its
@@ -279,7 +293,8 @@ def _models(out: Report, described: list[dict[str, Any]]) -> dict[tuple[str, ...
     from alphaavatar.agents.utils.env_utils import server_key
 
     answered: dict[tuple[str, ...], Any] = {}
-    earlier: list[tuple[str, str, dict[str, Any]]] = []  # Kind, where, and what was chosen.
+    # Kind, where, and what was chosen: provider, model and a server of one's own (None: none).
+    earlier: list[tuple[str, str, dict[str, Any]]] = []
     servers: list[str] = []  # Each server typed, offered again to the next.
     for found in described:
         path = tuple(found["path"])
@@ -299,7 +314,7 @@ def _models(out: Report, described: list[dict[str, Any]]) -> dict[tuple[str, ...
                 )
                 servers.append(url)
                 answered[path] = url
-                answered[(*path[:-1], "api_key_env")] = server_key(url)
+                answered[tuple(found["key_path"])] = server_key(url)
             continue
 
         served = found["providers"]
@@ -318,7 +333,7 @@ def _models(out: Report, described: list[dict[str, Any]]) -> dict[tuple[str, ...
 
         picked = out.choose(f"Provider for {where}", options, default)
         if isinstance(picked, dict):
-            answered[path] = dict(picked)
+            answered |= _task_answer(found, picked)
             continue
 
         url = None
@@ -338,10 +353,8 @@ def _models(out: Report, described: list[dict[str, Any]]) -> dict[tuple[str, ...
             offered = [found["model"], *offered] if offered else []
         current = found["model"] if same else None
         model = _picked_or_typed(out, f"  Model for {where}", offered, current, typed=True)
-        chosen = {"provider": picked, "model": model}
-        if url is not None:
-            chosen["extra"] = {"base_url": url, "api_key_env": server_key(url)}
-        answered[path] = chosen
+        chosen = {"provider": picked, "model": model, "server": url}
+        answered |= _task_answer(found, chosen)
         earlier.append((found["kind"], where, chosen))
     return answered
 

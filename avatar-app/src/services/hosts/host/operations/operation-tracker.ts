@@ -48,6 +48,13 @@ export type TrackedState<Change extends string> =
    * null before it read any): kept as it is, nothing new asked until `check` reads it. */
   | { readonly step: "storage"; readonly change: Change | null };
 
+/** How what was asked ended, as the Host says it: whole (`operation`), or as it keeps it without
+ * its result (`summary`), which says the same end; null while it has not ended. */
+export function endedAs(state: TrackedState<string>): EndedOperationView["state"] | null {
+  if (state.step !== "ended") return null;
+  return state.operation?.state ?? state.summary?.state ?? null;
+}
+
 const IDLE = { step: "idle" } as const;
 
 /** The Host keeps that operation whole no longer (`not_found`): it is read back by request ID. */

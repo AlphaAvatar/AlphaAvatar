@@ -1,8 +1,8 @@
 /**
- * The client against answers a real Host gave (recorded by `pnpm test:integration` with
- * ALPHAAVATAR_RECORD_FIXTURES=1; see tests/integration/support/fixtures.ts), validated by the
+ * The client against answers a real Host gave (recorded by `pnpm test:integration:record`; see
+ * tests/integration/support/fixtures.ts), validated by the
  * types generated from the Host's contract. The Host's tests validate the same answers against
- * its protocol models (avatar-host/tests/management/test_protocol.py): a Host change the
+ * its protocol models (avatar-host/tests/management/api/test_protocol.py): a Host change the
  * contract does not describe fails on both sides once the fixtures are recorded again.
  */
 import { readFileSync } from "node:fs";

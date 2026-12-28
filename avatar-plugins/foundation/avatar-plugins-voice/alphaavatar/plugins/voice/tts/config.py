@@ -46,7 +46,7 @@ class TTSConfig(BaseModel):
         default=None,
         description="A server of your own with the provider's API in place of its own; null: "
         "the provider's.",
-        json_schema_extra=server(remote_https=True),
+        json_schema_extra=server(key="api_key_env", remote_https=True),
     )
     api_key_env: str | None = Field(
         default=None,

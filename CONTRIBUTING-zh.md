@@ -195,7 +195,7 @@ pnpm install --frozen-lockfile
 pnpm typecheck && pnpm lint && pnpm test && pnpm build:web
 ```
 
-Quality 工作流的 `app` 任务运行同样的检查。`pnpm test:integration` 让管理面客户端对着真实的 Host 运行：Host 来自本仓库的 `.venv`，运行在临时应用目录中；它不需要配置、模型或付费服务。Host API 有变化时，设置 `ALPHAAVATAR_RECORD_FIXTURES=1` 运行它，重新记录契约测试所用的应答，并检查这些样本的改动。
+Quality 工作流的 `app` 任务运行同样的检查。`pnpm test:integration` 让管理面客户端对着真实的 Host 运行：Host 来自本仓库的 `.venv`，运行在临时应用目录中；它不需要配置、模型或付费服务，也不写任何样本。Host API 有变化时，运行 `pnpm test:integration:record`：它运行同样的测试，并重新记录契约测试所用的应答；之后检查这些样本的改动。
 
 管理协议只有一个来源：Host 的协议模型（`avatar-host/alphaavatar/host/service/management/api/`）。修改之后，先在仓库根目录导出契约，再从它生成 App 的类型和校验：
 

@@ -179,7 +179,11 @@ if TYPE_CHECKING:
 #     written values this version refuses, each left out, its default in its place, and named
 #     where it is written (``refused``); a refusal of anything else still refuses the form. How the
 #     last upgrade of the installation ended is read (``setup.upgrade``).
-SEMANTIC_REVISION = 16
+# 17: a provider task's server of one's own and the variable of its key are its declared
+#     settings (``extra.base_url``, ``extra.api_key_env``), so a form saves them as any typed
+#     setting; its other ``extra`` settings stay its backend's, unknown to a form. A form says where a server and its key's variable are
+#     written, as the module declares them (``server_path``, ``key_path``).
+SEMANTIC_REVISION = 17
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"

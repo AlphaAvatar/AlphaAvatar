@@ -677,7 +677,19 @@ async def test_a_request_id_is_its_target_s_too_after_a_restart_as_before(paths,
             ),
             None,
         ),
-        # A mapping no model types says nothing of its texts.
+        # A task's server of one's own and its key's variable, as its module declares them.
+        (
+            Change(
+                ("tools", "mcp", "vdb_config", "embedding", "extra", "base_url"),
+                "http://127.0.0.1:8000/v1",
+            ),
+            None,
+        ),
+        (
+            Change(("tools", "mcp", "vdb_config", "embedding", "extra", "api_key_env"), "MY_KEY"),
+            None,
+        ),
+        # A backend's own setting, which no module declares, says nothing of its texts.
         (
             Change(("tools", "mcp", "vdb_config", "embedding", "extra", "note"), "a text"),
             "invalid_change",
@@ -691,7 +703,9 @@ async def test_a_request_id_is_its_target_s_too_after_a_restart_as_before(paths,
         "a header naming its credential after its scheme",
         "a header interpolating its credential after its scheme",
         "a header interpolating its credential after an escaped backslash",
-        "an untyped mapping's text",
+        "a task's server of one's own",
+        "a task's server key's variable",
+        "a backend's own text",
     ],
 )
 async def test_what_a_text_s_module_declares_decides_whether_it_is_written(

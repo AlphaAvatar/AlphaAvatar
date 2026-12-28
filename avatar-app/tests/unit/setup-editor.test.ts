@@ -13,11 +13,11 @@ import { describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { StorageError } from "../../src/platform/storage/types";
-import { HostError, type Journal, type OperationRequestAnswer, type OperationView, type SaveForm, type SaveReview, type SetupForm } from "../../src/protocol";
+import { HostError, type EndedOperationView, type Journal, type OperationRequestAnswer, type OperationView, type SaveForm, type SaveReview, type SetupForm } from "../../src/protocol";
 import type { HostClient, OperationAsk } from "../../src/services/hosts/host/connection/host-client";
 import { HeldOperations } from "../../src/services/hosts/host/operations/held-operations";
 import { HostOperations } from "../../src/services/hosts/host/operations/host-operations";
-import { chooseProfile, decide, decideProfile, formValue, newDraft, rebase, saveOf, setValue, shownValue, stale } from "../../src/services/hosts/host/setup/edit/draft";
+import { chooseProfile, decide, decideProfile, formValue, newDraft, rebase, replacing, saveOf, setValue, shownValue, stale } from "../../src/services/hosts/host/setup/edit/draft";
 import { SetupDrafts } from "../../src/services/hosts/host/setup/edit/drafts";
 import { fieldAt, sectionNodes } from "../../src/services/hosts/host/setup/edit/form-model";
 import { SetupEditor } from "../../src/services/hosts/host/setup/edit/setup-editor";
@@ -68,13 +68,13 @@ describe("a draft of the person's changes alone", () => {
   });
 
   it("is saved over its own revisions, each profile chosen at the revision the form offered it", () => {
-    const voice = FORM.profiles.find((one) => one.name === VOICE)!;
+    const context = FORM.profiles.find((one) => one.fits.some((fit) => fit.section === "context"))!;
     let draft = setValue(newDraft(FORM, 1), FORM, LANGUAGE, "en", 2);
-    draft = chooseProfile(draft, { ...FORM, sections: FORM.sections.map((one) => (one.section === "voice" ? { ...one, file: "bundles/alpha" } : one)) }, "voice", voice.name.replace(/^profiles\//, ""), 3);
+    draft = chooseProfile(draft, { ...FORM, sections: FORM.sections.map((one) => (one.section === "context" ? { ...one, file: "bundles/alpha" } : one)) }, "context", context.name.replace(/^profiles\//, ""), 3);
     const asked: SaveForm = saveOf(draft, ["alpha"]);
-    expect(asked.changes).toEqual([{ path: LANGUAGE, value: "en" }]);
-    expect(asked.profiles).toEqual({ voice: voice.name.replace(/^profiles\//, "") });
-    expect(asked.revisions[voice.name]).toBe(voice.revision);
+    expect(asked.changes).toEqual([{ path: LANGUAGE, value: "en" }, { path: ["context"], remove: true }]);
+    expect(asked.profiles).toEqual({ context: context.name.replace(/^profiles\//, "") });
+    expect(asked.revisions[context.name]).toBe(context.revision);
     expect(asked.revisions["bundles/alpha"]).toBe(FORM.files.find((one) => one.name === "bundles/alpha")!.revision);
     expect(asked.reaches).toEqual(["alpha"]);
   });
@@ -206,16 +206,20 @@ function operation(kind: OperationView["kind"], state: OperationView["state"], r
 
 let locks = 0;
 const secretsOf = new WeakMap<MemoryRecords, MemorySecrets>();
-/** An editor of bundle alpha on this device (`records` and its secrets: a restart keeps both). */
+const draftsOf = new WeakMap<MemoryRecords, SetupDrafts>();
+/** An editor of bundle alpha on this device (`records` and its secrets: a restart keeps both;
+ * one store of drafts for the device, as the App has). */
 function editorOf(records: MemoryRecords, host: Host) {
   locks += 1;
   const secrets = secretsOf.get(records) ?? new MemorySecrets();
   secretsOf.set(records, secrets);
+  const shared = draftsOf.get(records) ?? new SetupDrafts({ secrets });
+  draftsOf.set(records, shared);
   const store = new HeldOperations({ records, secrets, lock: runtimeLock(`setup-${locks}`), sha256 });
   const client = host.client();
   const operate = <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, signal: AbortSignal) => (signal.aborted ? Promise.reject(signal.reason) : work(client, signal));
   const operations = new HostOperations({ operate }, store.scope("entry-1", "remembered"), { sha256 });
-  const drafts = new SetupDrafts({ secrets }).scope("entry-1", "remembered");
+  const drafts = shared.scope("entry-1", "remembered");
   const ended = { count: 0 };
   const editor = new SetupEditor({ port: { operate }, operations, drafts, bundle: "alpha", hostId: () => HOST, ended: () => (ended.count += 1), now: () => 1000 });
   return { editor, operations, drafts, secrets, ended };
@@ -348,5 +352,181 @@ describe("editing a saved bundle", () => {
     expect(host.canceled).toEqual(["op1"]);
     expect(editor.snapshot().asked).toMatchObject({ step: "ended", change: "install", operation: { state: "canceled" } });
     expect((await drafts.get("alpha"))?.changes).toHaveLength(1);
+  });
+});
+
+describe("a draft checked again and saved as the files hold it", () => {
+  const voice = (form: SetupForm, path: readonly string[], value: unknown, revision: string) => {
+    const read = changed(form, path, value);
+    return { ...read, files: read.files.map((one) => (one.name === VOICE ? { ...one, revision } : one)) };
+  };
+
+  it("checks a conflict left to decide again on every reading: shown and decided at what the files hold now", () => {
+    const draft = setValue(newDraft(FORM, 1), FORM, LANGUAGE, "en", 2);
+    const once = voice(FORM, LANGUAGE, "de", `sha256:${"1".repeat(64)}`);
+    const left = rebase(draft, once, 3);
+    expect(left.conflicts.map((one) => one.theirs)).toEqual(["de"]);
+
+    // Saved again elsewhere: the overlap shows the value the files hold now, not the one before.
+    const twice = voice(FORM, LANGUAGE, "fr", `sha256:${"2".repeat(64)}`);
+    const again = rebase(left, twice, 4);
+    expect(again.conflicts.map((one) => one.theirs)).toEqual(["fr"]);
+    expect(again.revisions[VOICE]).toBe(`sha256:${"2".repeat(64)}`);
+    // Decided over what is read now, the save is bound to that reading's revisions.
+    const decided = decide(again, twice, LANGUAGE, "mine", 5);
+    expect(decided.changes).toEqual([expect.objectContaining({ path: LANGUAGE, value: "en", base: "fr" })]);
+    expect(saveOf(decided).revisions[VOICE]).toBe(`sha256:${"2".repeat(64)}`);
+
+    // Set back where the draft read it: no overlap is left, the change stands.
+    const back = voice(FORM, LANGUAGE, formValue(FORM, LANGUAGE), `sha256:${"3".repeat(64)}`);
+    expect(rebase(again, back, 6)).toMatchObject({ conflicts: [], changes: [expect.objectContaining({ path: LANGUAGE, value: "en" })] });
+    // Set elsewhere to what the draft sets: nothing is left to change.
+    const theirs = voice(FORM, LANGUAGE, "en", `sha256:${"4".repeat(64)}`);
+    expect(rebase(again, theirs, 7)).toMatchObject({ conflicts: [], changes: [] });
+  });
+
+  it("writes the default shown in place of a value refused, which the file still holds", () => {
+    const location = LANGUAGE.join(".");
+    const refused = { ...FORM, refused: [{ location, problem: "is not one of the values it takes", file: `configs/${VOICE}.yaml`, line: 12 }] };
+    const shown = formValue(refused, LANGUAGE);
+    const draft = setValue(newDraft(refused, 1), refused, LANGUAGE, shown, 2);
+    expect(saveOf(draft).changes).toEqual([{ path: LANGUAGE, value: shown }]);
+    // Where nothing was refused, setting what is read changes nothing.
+    expect(setValue(newDraft(FORM, 1), FORM, LANGUAGE, shown, 2).changes).toEqual([]);
+  });
+
+  it("switches a section the bundle writes itself only with its removal, confirmed, and edits it only once saved", async () => {
+    const inline = { ...FORM, sections: FORM.sections.map((one) => (one.section === "voice" ? { ...one, file: "bundles/alpha" } : one)) };
+    const name = VOICE.replace(/^profiles\//, "");
+    const draft = chooseProfile(newDraft(inline, 1), inline, "voice", name, 2);
+    expect(replacing(draft, draft.profiles[0]!)).toBe(true);
+    expect(saveOf(draft)).toMatchObject({ changes: [{ path: ["voice"], remove: true }], profiles: { voice: name } });
+    // Until the switch is saved and read again, the section is not edited.
+    expect(setValue(draft, inline, LANGUAGE, "en", 3)).toBe(draft);
+    // A section with changes of its own is not switched: they are saved or undone first.
+    const edited = setValue(newDraft(inline, 1), inline, LANGUAGE, "en", 2);
+    expect(chooseProfile(edited, inline, "voice", name, 3)).toBe(edited);
+
+    // Saved only once the person confirmed what it removes.
+    const host = new Host();
+    host.form = inline;
+    const { editor } = editorOf(new MemoryRecords(), host);
+    editor.open();
+    await until(() => editor.snapshot().form.state === "read");
+    editor.choose("voice", name);
+    await until(() => editor.snapshot().draft?.profiles.length === 1);
+    await editor.check();
+    await editor.save();
+    expect(host.asked).toHaveLength(0);
+    await editor.save({ replacing: true });
+    expect(host.asked.map((one) => one.ask.body)).toEqual([expect.objectContaining({ changes: [{ path: ["voice"], remove: true }], profiles: { voice: name } })]);
+  });
+});
+
+/** A secret store whose writes and removals each wait for `release`, in any order asked. */
+class SlowSecrets extends MemorySecrets {
+  readonly waiting: (() => void)[] = [];
+
+  #held<T>(work: () => Promise<T>): Promise<T> {
+    return new Promise<void>((done) => this.waiting.push(done)).then(work);
+  }
+
+  override set(name: string, value: string, persistence: "session" | "remembered") {
+    return this.#held(() => super.set(name, value, persistence));
+  }
+
+  override delete(name: string) {
+    return this.#held(() => super.delete(name));
+  }
+}
+
+describe("a draft's writes on this device", () => {
+  it("land in the order asked: a later change, a discard or a save is never undone by an earlier write", async () => {
+    const secrets = new SlowSecrets();
+    const drafts = new SetupDrafts({ secrets }).scope("entry-1", "remembered");
+    const first = setValue(newDraft(FORM, 1), FORM, LANGUAGE, "en", 2);
+    const second = setValue(first, FORM, LANGUAGE, "de", 3);
+    const writes = [drafts.put(first), drafts.put(second), drafts.remove("alpha"), drafts.put(second)];
+    const reading = drafts.get("alpha");
+    // Each waits its turn: the store is asked for one at a time, the later ones released first.
+    for (let released = 0; released < 4; released += 1) {
+      await until(() => secrets.waiting.length === 1);
+      secrets.waiting.shift()!();
+    }
+    await Promise.all(writes);
+    expect(await reading).toEqual(second);
+    const discarded = drafts.remove("alpha");
+    await until(() => secrets.waiting.length === 1);
+    secrets.waiting.shift()!();
+    await discarded;
+    expect(await drafts.get("alpha")).toBeNull();
+  });
+
+  it("discarded right after rapid changes, are found gone on the page opened again, whichever write ends first", async () => {
+    const records = new MemoryRecords();
+    const secrets = new SlowSecrets();
+    secretsOf.set(records, secrets);
+    const host = new Host();
+    const first = editorOf(records, host);
+    first.editor.open();
+    await until(() => first.editor.snapshot().form.state === "read");
+    first.editor.set(LANGUAGE, "en");
+    first.editor.set(MODEL, "whisper-1");
+    let discarded = false;
+    void first.editor.discard().then(() => (discarded = true));
+    // The store ends the latest of what it was asked first: each write waits its turn, so the
+    // discard is never followed by a write asked before it.
+    for (let tries = 0; !discarded && tries < 400; tries += 1) {
+      await new Promise((done) => setTimeout(done, 0));
+      secrets.waiting.pop()?.();
+    }
+    expect(discarded).toBe(true);
+    first.editor.leave();
+    const again = editorOf(records, host);
+    again.editor.open();
+    await until(() => again.editor.snapshot().form.state === "read" && again.editor.snapshot().draft !== null);
+    expect(again.editor.snapshot().draft?.changes).toEqual([]);
+    expect(await again.drafts.get("alpha")).toBeNull();
+  });
+
+  it("are not changed while a save asked from here is under way: what it sent is what it lets go", async () => {
+    const host = new Host();
+    host.waits = [new Promise<OperationView>(() => undefined)];
+    const { editor } = editorOf(new MemoryRecords(), host);
+    editor.open();
+    await until(() => editor.snapshot().form.state === "read");
+    editor.set(LANGUAGE, "en");
+    await until(() => editor.snapshot().draft?.changes.length === 1);
+    await editor.check();
+    void editor.save();
+    await until(() => editor.snapshot().asked.step === "accepted");
+    const sent = editor.snapshot().draft;
+    editor.set(MODEL, "whisper-1");
+    expect(editor.snapshot().draft).toBe(sent);
+  });
+
+  it("saved, and told so only as the Host keeps the save without its result, are let go", async () => {
+    const records = new MemoryRecords();
+    const host = new Host();
+    host.start = async () => {
+      throw new HostError("timeout", "no answer");
+    };
+    const first = editorOf(records, host);
+    first.editor.open();
+    await until(() => first.editor.snapshot().form.state === "read");
+    first.editor.set(LANGUAGE, "en");
+    await until(() => first.editor.snapshot().draft?.changes.length === 1);
+    await first.editor.check();
+    await first.editor.save();
+    first.editor.leave();
+
+    const summary: EndedOperationView = { id: "op1", kind: "setup.save", state: "succeeded", error: null, key: null, requested_by: null, created_at: "2026-12-28T00:00:00Z", ended_at: "2026-12-28T00:00:01Z" };
+    host.request = async (key) => ({ key, found: "ended", operation: null, ended: { ...summary, key }, journal: READING });
+    const again = editorOf(records, host);
+    again.editor.open();
+    await until(() => again.editor.snapshot().asked.step === "ended");
+    await until(() => again.editor.snapshot().draft?.changes.length === 0);
+    expect(await again.drafts.get("alpha")).toBeNull();
+    expect(host.asked).toHaveLength(1);
   });
 });

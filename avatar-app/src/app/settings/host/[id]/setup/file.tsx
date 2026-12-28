@@ -60,6 +60,8 @@ function Shown({
       line={line}
       state={state}
       onEdit={(text) => control.edit(text)}
+      onDecide={(index, keep) => control.decide(index, keep)}
+      onDiscard={() => control.discard()}
       onSave={() => void control.save()}
       onRead={() => void control.read()}
       onCheckAsked={() => void control.checkAsked()}

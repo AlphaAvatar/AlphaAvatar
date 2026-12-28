@@ -348,7 +348,7 @@ def check_keys(own: str, model_server: Server, speech_server: Server, tmp_path: 
     # What goes to OpenAI reads OpenAI's key, and it is asked for only then.
     assert (OPENAI_KEY in names) == (own in ("models", "speech"))
     if own == "speech":
-        assert "api_key_env" not in avatar.loop.init_config["model"].get("extra", {})
+        assert (avatar.loop.init_config["model"].get("extra") or {}).get("api_key_env") is None
         assert embedder._model.openai_api_key.get_secret_value() == keys[OPENAI_KEY]
     if own == "models":
         speech = (avatar.voice.stt.init_config, avatar.voice.tts.init_config)

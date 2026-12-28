@@ -30,7 +30,7 @@ def _create_openai_embedding(config: ProviderTaskConfig):
             "Please install it with: pip install langchain-openai"
         ) from e
 
-    kwargs = dict(config.extra or {})
+    kwargs = config.extra.given()
     # Explicitly, as the LLMs read theirs: unset, the client would fall back to OPENAI_API_KEY.
     env_name = kwargs.pop("api_key_env", OPENAI_EMBEDDINGS.credential)
     key = kwargs.pop("api_key", None) or credential(env_name)
@@ -71,7 +71,7 @@ def _create_google_embedding(config: ProviderTaskConfig):
             "Please install it with: pip install langchain-google-genai"
         ) from e
 
-    kwargs = dict(config.extra or {})
+    kwargs = config.extra.given()
     # An API key as the LLMs read theirs: given, or from the environment, .env or stored, a
     # blank one none; GEMINI_API_KEY too, as the SDK reads it, unless another variable is named.
     env_name = kwargs.pop("api_key_env", GOOGLE_EMBEDDINGS.credential)

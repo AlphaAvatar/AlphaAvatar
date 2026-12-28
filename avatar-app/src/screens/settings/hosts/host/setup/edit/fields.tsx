@@ -141,7 +141,8 @@ export function FieldEditor({ node, value, changed, onSet, onUnset, onRevert }: 
   );
 }
 
-/** A task's provider and model, and a server of one's own where its provider's API can stand in:
+/** A task's provider and model, and a server of one's own where its provider's API can stand in,
+ * written where the task's module declares it (`server_path`, its key's variable `key_path`):
  * provider, model and server as the draft shows them (`valueOf`). */
 export function TaskModelEditor({ model, valueOf, onSet }: { readonly model: TaskModel; readonly valueOf: (path: Path) => unknown; readonly onSet: (path: Path, value: unknown) => void }) {
   const t = useText().editing;
@@ -151,8 +152,8 @@ export function TaskModelEditor({ model, valueOf, onSet }: { readonly model: Tas
   const chosen = String(valueOf(modelPath) ?? model.model);
   const served = model.providers.find((one) => one.name === provider);
   const offered = served?.models ?? [];
-  const serverPath = [...model.path, "extra", "base_url"];
-  const keyPath = [...model.path, "extra", "api_key_env"];
+  const serverPath = model.server_path;
+  const keyPath = model.key_path;
   const server = valueOf(serverPath);
   const own = typeof server === "string" && !masked(server) ? server : model.server;
   const [ownServer, setOwnServer] = useState(own !== null);
@@ -211,12 +212,13 @@ export function AskedEditor({ setting, value, onSet }: { readonly setting: Asked
 }
 
 /** A server of one's own for `setting.of`, in place of its provider's (null), with the variable
- * holding its key beside it (`keyPath`): never derived here, the person names it. */
+ * holding its key where its mark declares it (`key_path`): never derived here, the person names
+ * it. */
 export function ServerEditor({ setting, value, keyValue, onSet }: { readonly setting: ServerSetting; readonly value: unknown; readonly keyValue: unknown; readonly onSet: (path: Path, value: unknown) => void }) {
   const t = useText().editing;
   const current = value === undefined ? setting.value : value;
   const [own, setOwn] = useState(typeof current === "string");
-  const keyPath = [...setting.path.slice(0, -1), "api_key_env"];
+  const keyPath = setting.key_path;
   return (
     <View style={styles.stack}>
       <Toggle label={t.ownServer} value={own} note={t.serverLine} onChange={(next) => (setOwn(next), next ? undefined : onSet(setting.path, null))} />

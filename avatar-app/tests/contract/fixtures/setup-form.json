@@ -120,7 +120,7 @@
       },
       {
         "name": "profiles/alpha/plugins/foundation/loop/main",
-        "revision": "sha256:6706b95e7271588dc6b45f9d95b0d5949531c9536ef4054ac5c8c9f435652c71",
+        "revision": "sha256:9433fe0001c5d8e66cc4aa93ce7696d08d2fbc58e594b0ec1347d28e19696fb8",
         "bundles": [
           "alpha"
         ],
@@ -168,7 +168,7 @@
       },
       {
         "name": "profiles/alpha/plugins/perception/memory/main",
-        "revision": "sha256:6516d1df184a83c232b7facb79027df06b74f2a5fce126f02748ecdb988a482f",
+        "revision": "sha256:1568be7452a637554362fc6e219ab804cdb154da30cfcf27b4d1b5877c2eede7",
         "bundles": [
           "alpha"
         ],
@@ -176,7 +176,7 @@
       },
       {
         "name": "profiles/alpha/plugins/perception/persona/main",
-        "revision": "sha256:a36d6d010f12b2987cb26f97393f9b1979176f8a7a37c193646865495823595d",
+        "revision": "sha256:7fe643a160c13e68024f41ae2dcf48c4655609a6046e788af0416c52c7839769",
         "bundles": [
           "alpha"
         ],
@@ -184,7 +184,7 @@
       },
       {
         "name": "profiles/alpha/plugins/tools/tools/main",
-        "revision": "sha256:d200dc797efe73e413585af291577355199a9e7cad4389e6017ba06ba73c8af3",
+        "revision": "sha256:ef9bb653d8f3e709fffd110e4b456cc413b057674398e3c5eb18b15fd4c02a8b",
         "bundles": [
           "alpha"
         ],
@@ -562,7 +562,10 @@
             "prompt_version": null,
             "input_adapter": null,
             "input_options": {},
-            "extra": {}
+            "extra": {
+              "base_url": null,
+              "api_key_env": null
+            }
           },
           "trace": {
             "enabled": true,
@@ -769,7 +772,10 @@
                     "prompt_version": null,
                     "input_adapter": null,
                     "input_options": {},
-                    "extra": {}
+                    "extra": {
+                      "base_url": null,
+                      "api_key_env": null
+                    }
                   }
                 }
               }
@@ -814,7 +820,10 @@
                     "prompt_version": null,
                     "input_adapter": null,
                     "input_options": {},
-                    "extra": {}
+                    "extra": {
+                      "base_url": null,
+                      "api_key_env": null
+                    }
                   }
                 }
               }
@@ -843,7 +852,10 @@
                     "prompt_version": null,
                     "input_adapter": "[hidden]",
                     "input_options": {},
-                    "extra": {}
+                    "extra": {
+                      "base_url": null,
+                      "api_key_env": null
+                    }
                   }
                 }
               }
@@ -872,7 +884,10 @@
             "prompt_version": null,
             "input_adapter": null,
             "input_options": {},
-            "extra": {}
+            "extra": {
+              "base_url": null,
+              "api_key_env": null
+            }
           },
           "client_path": null,
           "url": null,
@@ -896,7 +911,10 @@
             "prompt_version": null,
             "input_adapter": null,
             "input_options": {},
-            "extra": {}
+            "extra": {
+              "base_url": null,
+              "api_key_env": null
+            }
           },
           "client_path": null,
           "url": null,
@@ -931,7 +949,10 @@
                     "prompt_version": null,
                     "input_adapter": null,
                     "input_options": {},
-                    "extra": {}
+                    "extra": {
+                      "base_url": null,
+                      "api_key_env": null
+                    }
                   }
                 }
               }
@@ -985,7 +1006,10 @@
               "prompt_version": null,
               "input_adapter": null,
               "input_options": {},
-              "extra": {}
+              "extra": {
+                "base_url": null,
+                "api_key_env": null
+              }
             },
             "client_path": null,
             "url": null,
@@ -2087,6 +2111,41 @@
             "title": "PersonaStoreConfig",
             "type": "object"
           },
+          "ProviderTaskExtra": {
+            "additionalProperties": true,
+            "description": "What a task gives its backend's client: a server of one's own and the variable its key is\nread from, which every backend reads, declared; any other setting, a key given here\n(``api_key``) among them, is the backend's own, passed on as written (``given``).",
+            "properties": {
+              "base_url": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "A server of your own with the provider's API in place of the provider's; null: the provider's.",
+                "title": "Base Url"
+              },
+              "api_key_env": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The environment variable holding its key; null: the provider's own.",
+                "title": "Api Key Env"
+              }
+            },
+            "title": "ProviderTaskExtra",
+            "type": "object"
+          },
           "RouterConfig": {
             "additionalProperties": false,
             "description": "Interaction Router plugin selection and plugin-owned options.",
@@ -2442,9 +2501,7 @@
                 "type": "object"
               },
               "extra": {
-                "additionalProperties": true,
-                "title": "Extra",
-                "type": "object"
+                "$ref": "#/$defs/ProviderTaskExtra"
               }
             },
             "title": "VectorEmbeddingConfig",
@@ -2834,15 +2891,48 @@
                   "type": "object"
                 },
                 "extra": {
-                  "additionalProperties": true,
-                  "title": "Extra",
-                  "type": "object"
+                  "$ref": "#/$defs/ProviderTaskExtra"
                 }
               },
               "required": [
                 "model"
               ],
               "title": "ProviderTaskConfig",
+              "type": "object"
+            },
+            "ProviderTaskExtra": {
+              "additionalProperties": true,
+              "description": "What a task gives its backend's client: a server of one's own and the variable its key is\nread from, which every backend reads, declared; any other setting, a key given here\n(``api_key``) among them, is the backend's own, passed on as written (``given``).",
+              "properties": {
+                "base_url": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "A server of your own with the provider's API in place of the provider's; null: the provider's.",
+                  "title": "Base Url"
+                },
+                "api_key_env": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "The environment variable holding its key; null: the provider's own.",
+                  "title": "Api Key Env"
+                }
+              },
+              "title": "ProviderTaskExtra",
               "type": "object"
             },
             "ProviderTraceConfig": {
@@ -3039,6 +3129,7 @@
               ],
               "default": null,
               "description": "A server of your own with OpenAI's API in place of OpenAI's; null: OpenAI.",
+              "key": "api_key_env",
               "remote_https": true,
               "setup": "server",
               "title": "Base Url"
@@ -3122,6 +3213,7 @@
               ],
               "default": null,
               "description": "A server of your own with the provider's API in place of its own; null: the provider's.",
+              "key": "api_key_env",
               "remote_https": true,
               "setup": "server",
               "title": "Base Url"
@@ -4173,15 +4265,48 @@
                   "type": "object"
                 },
                 "extra": {
-                  "additionalProperties": true,
-                  "title": "Extra",
-                  "type": "object"
+                  "$ref": "#/$defs/ProviderTaskExtra"
                 }
               },
               "required": [
                 "model"
               ],
               "title": "ProviderTaskConfig",
+              "type": "object"
+            },
+            "ProviderTaskExtra": {
+              "additionalProperties": true,
+              "description": "What a task gives its backend's client: a server of one's own and the variable its key is\nread from, which every backend reads, declared; any other setting, a key given here\n(``api_key``) among them, is the backend's own, passed on as written (``given``).",
+              "properties": {
+                "base_url": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "A server of your own with the provider's API in place of the provider's; null: the provider's.",
+                  "title": "Base Url"
+                },
+                "api_key_env": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "The environment variable holding its key; null: the provider's own.",
+                  "title": "Api Key Env"
+                }
+              },
+              "title": "ProviderTaskExtra",
               "type": "object"
             },
             "ProviderTraceConfig": {
@@ -4512,15 +4637,48 @@
                   "type": "object"
                 },
                 "extra": {
-                  "additionalProperties": true,
-                  "title": "Extra",
-                  "type": "object"
+                  "$ref": "#/$defs/ProviderTaskExtra"
                 }
               },
               "required": [
                 "model"
               ],
               "title": "ProviderTaskConfig",
+              "type": "object"
+            },
+            "ProviderTaskExtra": {
+              "additionalProperties": true,
+              "description": "What a task gives its backend's client: a server of one's own and the variable its key is\nread from, which every backend reads, declared; any other setting, a key given here\n(``api_key``) among them, is the backend's own, passed on as written (``given``).",
+              "properties": {
+                "base_url": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "A server of your own with the provider's API in place of the provider's; null: the provider's.",
+                  "title": "Base Url"
+                },
+                "api_key_env": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "The environment variable holding its key; null: the provider's own.",
+                  "title": "Api Key Env"
+                }
+              },
+              "title": "ProviderTaskExtra",
               "type": "object"
             },
             "ProviderTraceConfig": {
@@ -5891,7 +6049,9 @@
         "path": [
           "loop",
           "init_config",
-          "trace"
+          "model",
+          "extra",
+          "base_url"
         ],
         "line": 19,
         "expression": false
@@ -5900,8 +6060,9 @@
         "path": [
           "loop",
           "init_config",
-          "trace",
-          "enabled"
+          "model",
+          "extra",
+          "api_key_env"
         ],
         "line": 20,
         "expression": false
@@ -5910,8 +6071,7 @@
         "path": [
           "loop",
           "init_config",
-          "trace",
-          "save_prompt"
+          "trace"
         ],
         "line": 21,
         "expression": false
@@ -5921,7 +6081,7 @@
           "loop",
           "init_config",
           "trace",
-          "save_raw_response"
+          "enabled"
         ],
         "line": 22,
         "expression": false
@@ -5931,7 +6091,7 @@
           "loop",
           "init_config",
           "trace",
-          "max_pending"
+          "save_prompt"
         ],
         "line": 23,
         "expression": false
@@ -5940,9 +6100,29 @@
         "path": [
           "loop",
           "init_config",
-          "reasoning"
+          "trace",
+          "save_raw_response"
         ],
         "line": 24,
+        "expression": false
+      },
+      {
+        "path": [
+          "loop",
+          "init_config",
+          "trace",
+          "max_pending"
+        ],
+        "line": 25,
+        "expression": false
+      },
+      {
+        "path": [
+          "loop",
+          "init_config",
+          "reasoning"
+        ],
+        "line": 26,
         "expression": false
       },
       {
@@ -5952,7 +6132,7 @@
           "reasoning",
           "default_effort"
         ],
-        "line": 25,
+        "line": 27,
         "expression": false
       },
       {
@@ -5962,7 +6142,7 @@
           "reasoning",
           "supported_efforts"
         ],
-        "line": 26,
+        "line": 28,
         "expression": false
       },
       {
@@ -5973,7 +6153,7 @@
           "supported_efforts",
           "0"
         ],
-        "line": 26,
+        "line": 28,
         "expression": false
       },
       {
@@ -5984,7 +6164,7 @@
           "supported_efforts",
           "1"
         ],
-        "line": 26,
+        "line": 28,
         "expression": false
       },
       {
@@ -5995,7 +6175,7 @@
           "supported_efforts",
           "2"
         ],
-        "line": 26,
+        "line": 28,
         "expression": false
       },
       {
@@ -6006,7 +6186,7 @@
           "supported_efforts",
           "3"
         ],
-        "line": 26,
+        "line": 28,
         "expression": false
       },
       {
@@ -6017,7 +6197,7 @@
           "supported_efforts",
           "4"
         ],
-        "line": 26,
+        "line": 28,
         "expression": false
       },
       {
@@ -6028,27 +6208,6 @@
           "supported_efforts",
           "5"
         ],
-        "line": 26,
-        "expression": false
-      },
-      {
-        "path": [
-          "loop",
-          "init_config",
-          "reasoning",
-          "difficulty_efforts"
-        ],
-        "line": 27,
-        "expression": false
-      },
-      {
-        "path": [
-          "loop",
-          "init_config",
-          "reasoning",
-          "difficulty_efforts",
-          "simple"
-        ],
         "line": 28,
         "expression": false
       },
@@ -6057,8 +6216,7 @@
           "loop",
           "init_config",
           "reasoning",
-          "difficulty_efforts",
-          "moderate"
+          "difficulty_efforts"
         ],
         "line": 29,
         "expression": false
@@ -6069,7 +6227,7 @@
           "init_config",
           "reasoning",
           "difficulty_efforts",
-          "complex"
+          "simple"
         ],
         "line": 30,
         "expression": false
@@ -6078,7 +6236,9 @@
         "path": [
           "loop",
           "init_config",
-          "tool_policies"
+          "reasoning",
+          "difficulty_efforts",
+          "moderate"
         ],
         "line": 31,
         "expression": false
@@ -6087,7 +6247,9 @@
         "path": [
           "loop",
           "init_config",
-          "feedback_timeout"
+          "reasoning",
+          "difficulty_efforts",
+          "complex"
         ],
         "line": 32,
         "expression": false
@@ -6096,9 +6258,27 @@
         "path": [
           "loop",
           "init_config",
-          "max_retiring_runs"
+          "tool_policies"
         ],
         "line": 33,
+        "expression": false
+      },
+      {
+        "path": [
+          "loop",
+          "init_config",
+          "feedback_timeout"
+        ],
+        "line": 34,
+        "expression": false
+      },
+      {
+        "path": [
+          "loop",
+          "init_config",
+          "max_retiring_runs"
+        ],
+        "line": 35,
         "expression": false
       },
       {
@@ -7585,7 +7765,12 @@
           "memory",
           "init_config",
           "conversation",
-          "pipeline"
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.conversation_delta",
+          "extra",
+          "base_url"
         ],
         "line": 45,
         "expression": false
@@ -7595,8 +7780,12 @@
           "memory",
           "init_config",
           "conversation",
-          "pipeline",
-          "extraction"
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.conversation_delta",
+          "extra",
+          "api_key_env"
         ],
         "line": 46,
         "expression": false
@@ -7606,9 +7795,18 @@
           "memory",
           "init_config",
           "conversation",
+          "pipeline"
+        ],
+        "line": 47,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "init_config",
+          "conversation",
           "pipeline",
-          "extraction",
-          "session_gate"
+          "extraction"
         ],
         "line": 48,
         "expression": false
@@ -7620,9 +7818,21 @@
           "conversation",
           "pipeline",
           "extraction",
+          "session_gate"
+        ],
+        "line": 50,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "init_config",
+          "conversation",
+          "pipeline",
+          "extraction",
           "relations"
         ],
-        "line": 51,
+        "line": 53,
         "expression": false
       },
       {
@@ -7633,7 +7843,7 @@
           "pipeline",
           "consolidation"
         ],
-        "line": 52,
+        "line": 54,
         "expression": false
       },
       {
@@ -7645,7 +7855,7 @@
           "consolidation",
           "mode"
         ],
-        "line": 53,
+        "line": 55,
         "expression": false
       },
       {
@@ -7657,7 +7867,7 @@
           "consolidation",
           "resolve_superseded_items"
         ],
-        "line": 56,
+        "line": 58,
         "expression": false
       },
       {
@@ -7669,7 +7879,7 @@
           "consolidation",
           "item_ops"
         ],
-        "line": 57,
+        "line": 59,
         "expression": false
       },
       {
@@ -7682,7 +7892,7 @@
           "item_ops",
           "0"
         ],
-        "line": 57,
+        "line": 59,
         "expression": false
       },
       {
@@ -7694,7 +7904,7 @@
           "consolidation",
           "candidate_source"
         ],
-        "line": 58,
+        "line": 60,
         "expression": false
       },
       {
@@ -7706,7 +7916,7 @@
           "consolidation",
           "similarity_threshold"
         ],
-        "line": 62,
+        "line": 64,
         "expression": false
       },
       {
@@ -7718,7 +7928,7 @@
           "consolidation",
           "max_candidates_per_item"
         ],
-        "line": 63,
+        "line": 65,
         "expression": false
       },
       {
@@ -7730,7 +7940,7 @@
           "consolidation",
           "timeout"
         ],
-        "line": 64,
+        "line": 66,
         "expression": false
       },
       {
@@ -7738,16 +7948,6 @@
           "memory",
           "init_config",
           "tool"
-        ],
-        "line": 65,
-        "expression": false
-      },
-      {
-        "path": [
-          "memory",
-          "init_config",
-          "tool",
-          "enabled"
         ],
         "line": 67,
         "expression": false
@@ -7757,18 +7957,7 @@
           "memory",
           "init_config",
           "tool",
-          "provider"
-        ],
-        "line": 68,
-        "expression": false
-      },
-      {
-        "path": [
-          "memory",
-          "init_config",
-          "tool",
-          "provider",
-          "task"
+          "enabled"
         ],
         "line": 69,
         "expression": false
@@ -7778,8 +7967,7 @@
           "memory",
           "init_config",
           "tool",
-          "provider",
-          "gateway"
+          "provider"
         ],
         "line": 70,
         "expression": false
@@ -7790,8 +7978,7 @@
           "init_config",
           "tool",
           "provider",
-          "gateway",
-          "trace"
+          "task"
         ],
         "line": 71,
         "expression": false
@@ -7802,9 +7989,7 @@
           "init_config",
           "tool",
           "provider",
-          "gateway",
-          "trace",
-          "enabled"
+          "gateway"
         ],
         "line": 72,
         "expression": false
@@ -7816,8 +8001,7 @@
           "tool",
           "provider",
           "gateway",
-          "trace",
-          "save_prompt"
+          "trace"
         ],
         "line": 73,
         "expression": false
@@ -7830,7 +8014,7 @@
           "provider",
           "gateway",
           "trace",
-          "save_raw_response"
+          "enabled"
         ],
         "line": 74,
         "expression": false
@@ -7843,7 +8027,7 @@
           "provider",
           "gateway",
           "trace",
-          "max_pending"
+          "save_prompt"
         ],
         "line": 75,
         "expression": false
@@ -7855,7 +8039,8 @@
           "tool",
           "provider",
           "gateway",
-          "tasks"
+          "trace",
+          "save_raw_response"
         ],
         "line": 76,
         "expression": false
@@ -7867,8 +8052,8 @@
           "tool",
           "provider",
           "gateway",
-          "tasks",
-          "memory.tool_delta"
+          "trace",
+          "max_pending"
         ],
         "line": 77,
         "expression": false
@@ -7880,9 +8065,7 @@
           "tool",
           "provider",
           "gateway",
-          "tasks",
-          "memory.tool_delta",
-          "kind"
+          "tasks"
         ],
         "line": 78,
         "expression": false
@@ -7895,8 +8078,7 @@
           "provider",
           "gateway",
           "tasks",
-          "memory.tool_delta",
-          "backend"
+          "memory.tool_delta"
         ],
         "line": 79,
         "expression": false
@@ -7910,7 +8092,7 @@
           "gateway",
           "tasks",
           "memory.tool_delta",
-          "provider"
+          "kind"
         ],
         "line": 80,
         "expression": false
@@ -7924,7 +8106,7 @@
           "gateway",
           "tasks",
           "memory.tool_delta",
-          "model"
+          "backend"
         ],
         "line": 81,
         "expression": false
@@ -7938,7 +8120,7 @@
           "gateway",
           "tasks",
           "memory.tool_delta",
-          "temperature"
+          "provider"
         ],
         "line": 82,
         "expression": false
@@ -7952,7 +8134,7 @@
           "gateway",
           "tasks",
           "memory.tool_delta",
-          "timeout"
+          "model"
         ],
         "line": 83,
         "expression": false
@@ -7966,7 +8148,7 @@
           "gateway",
           "tasks",
           "memory.tool_delta",
-          "prompt_version"
+          "temperature"
         ],
         "line": 84,
         "expression": false
@@ -7980,7 +8162,7 @@
           "gateway",
           "tasks",
           "memory.tool_delta",
-          "input_adapter"
+          "timeout"
         ],
         "line": 85,
         "expression": false
@@ -7994,7 +8176,7 @@
           "gateway",
           "tasks",
           "memory.tool_delta",
-          "input_options"
+          "prompt_version"
         ],
         "line": 86,
         "expression": false
@@ -8008,7 +8190,7 @@
           "gateway",
           "tasks",
           "memory.tool_delta",
-          "extra"
+          "input_adapter"
         ],
         "line": 87,
         "expression": false
@@ -8017,9 +8199,67 @@
         "path": [
           "memory",
           "init_config",
-          "environment"
+          "tool",
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.tool_delta",
+          "input_options"
         ],
         "line": 88,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "init_config",
+          "tool",
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.tool_delta",
+          "extra"
+        ],
+        "line": 89,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "init_config",
+          "tool",
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.tool_delta",
+          "extra",
+          "base_url"
+        ],
+        "line": 90,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "init_config",
+          "tool",
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.tool_delta",
+          "extra",
+          "api_key_env"
+        ],
+        "line": 91,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "init_config",
+          "environment"
+        ],
+        "line": 92,
         "expression": false
       },
       {
@@ -8029,7 +8269,7 @@
           "environment",
           "enabled"
         ],
-        "line": 90,
+        "line": 94,
         "expression": false
       },
       {
@@ -8039,7 +8279,7 @@
           "environment",
           "include_audio"
         ],
-        "line": 91,
+        "line": 95,
         "expression": false
       },
       {
@@ -8049,7 +8289,7 @@
           "environment",
           "provider"
         ],
-        "line": 92,
+        "line": 96,
         "expression": false
       },
       {
@@ -8060,7 +8300,7 @@
           "provider",
           "task"
         ],
-        "line": 93,
+        "line": 97,
         "expression": false
       },
       {
@@ -8071,7 +8311,7 @@
           "provider",
           "gateway"
         ],
-        "line": 94,
+        "line": 98,
         "expression": false
       },
       {
@@ -8083,7 +8323,7 @@
           "gateway",
           "trace"
         ],
-        "line": 95,
+        "line": 99,
         "expression": false
       },
       {
@@ -8096,7 +8336,7 @@
           "trace",
           "enabled"
         ],
-        "line": 96,
+        "line": 100,
         "expression": false
       },
       {
@@ -8109,7 +8349,7 @@
           "trace",
           "save_prompt"
         ],
-        "line": 97,
+        "line": 101,
         "expression": false
       },
       {
@@ -8122,7 +8362,7 @@
           "trace",
           "save_raw_response"
         ],
-        "line": 98,
+        "line": 102,
         "expression": false
       },
       {
@@ -8135,59 +8375,6 @@
           "trace",
           "max_pending"
         ],
-        "line": 99,
-        "expression": false
-      },
-      {
-        "path": [
-          "memory",
-          "init_config",
-          "environment",
-          "provider",
-          "gateway",
-          "tasks"
-        ],
-        "line": 100,
-        "expression": false
-      },
-      {
-        "path": [
-          "memory",
-          "init_config",
-          "environment",
-          "provider",
-          "gateway",
-          "tasks",
-          "memory.env_delta"
-        ],
-        "line": 101,
-        "expression": false
-      },
-      {
-        "path": [
-          "memory",
-          "init_config",
-          "environment",
-          "provider",
-          "gateway",
-          "tasks",
-          "memory.env_delta",
-          "kind"
-        ],
-        "line": 102,
-        "expression": false
-      },
-      {
-        "path": [
-          "memory",
-          "init_config",
-          "environment",
-          "provider",
-          "gateway",
-          "tasks",
-          "memory.env_delta",
-          "backend"
-        ],
         "line": 103,
         "expression": false
       },
@@ -8198,9 +8385,7 @@
           "environment",
           "provider",
           "gateway",
-          "tasks",
-          "memory.env_delta",
-          "provider"
+          "tasks"
         ],
         "line": 104,
         "expression": false
@@ -8213,8 +8398,7 @@
           "provider",
           "gateway",
           "tasks",
-          "memory.env_delta",
-          "model"
+          "memory.env_delta"
         ],
         "line": 105,
         "expression": false
@@ -8228,7 +8412,7 @@
           "gateway",
           "tasks",
           "memory.env_delta",
-          "temperature"
+          "kind"
         ],
         "line": 106,
         "expression": false
@@ -8242,7 +8426,7 @@
           "gateway",
           "tasks",
           "memory.env_delta",
-          "timeout"
+          "backend"
         ],
         "line": 107,
         "expression": false
@@ -8256,7 +8440,7 @@
           "gateway",
           "tasks",
           "memory.env_delta",
-          "prompt_version"
+          "provider"
         ],
         "line": 108,
         "expression": false
@@ -8270,7 +8454,7 @@
           "gateway",
           "tasks",
           "memory.env_delta",
-          "input_adapter"
+          "model"
         ],
         "line": 109,
         "expression": false
@@ -8284,7 +8468,7 @@
           "gateway",
           "tasks",
           "memory.env_delta",
-          "input_options"
+          "temperature"
         ],
         "line": 110,
         "expression": false
@@ -8298,7 +8482,7 @@
           "gateway",
           "tasks",
           "memory.env_delta",
-          "extra"
+          "timeout"
         ],
         "line": 111,
         "expression": false
@@ -8308,7 +8492,11 @@
           "memory",
           "init_config",
           "environment",
-          "scheduler"
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.env_delta",
+          "prompt_version"
         ],
         "line": 112,
         "expression": false
@@ -8318,8 +8506,11 @@
           "memory",
           "init_config",
           "environment",
-          "scheduler",
-          "max_pending_batches"
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.env_delta",
+          "input_adapter"
         ],
         "line": 113,
         "expression": false
@@ -8329,8 +8520,11 @@
           "memory",
           "init_config",
           "environment",
-          "scheduler",
-          "max_batch_events"
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.env_delta",
+          "input_options"
         ],
         "line": 114,
         "expression": false
@@ -8340,8 +8534,11 @@
           "memory",
           "init_config",
           "environment",
-          "scheduler",
-          "max_batch_payload_bytes"
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.env_delta",
+          "extra"
         ],
         "line": 115,
         "expression": false
@@ -8351,8 +8548,12 @@
           "memory",
           "init_config",
           "environment",
-          "scheduler",
-          "max_batch_duration_sec"
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.env_delta",
+          "extra",
+          "base_url"
         ],
         "line": 116,
         "expression": false
@@ -8362,8 +8563,12 @@
           "memory",
           "init_config",
           "environment",
-          "scheduler",
-          "max_context_messages"
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.env_delta",
+          "extra",
+          "api_key_env"
         ],
         "line": 117,
         "expression": false
@@ -8373,8 +8578,7 @@
           "memory",
           "init_config",
           "environment",
-          "scheduler",
-          "max_context_chars"
+          "scheduler"
         ],
         "line": 118,
         "expression": false
@@ -8385,7 +8589,7 @@
           "init_config",
           "environment",
           "scheduler",
-          "process_timeout_sec"
+          "max_pending_batches"
         ],
         "line": 119,
         "expression": false
@@ -8396,7 +8600,7 @@
           "init_config",
           "environment",
           "scheduler",
-          "max_attempts"
+          "max_batch_events"
         ],
         "line": 120,
         "expression": false
@@ -8407,7 +8611,7 @@
           "init_config",
           "environment",
           "scheduler",
-          "shutdown_timeout_sec"
+          "max_batch_payload_bytes"
         ],
         "line": 121,
         "expression": false
@@ -8415,7 +8619,32 @@
       {
         "path": [
           "memory",
-          "vdb_config"
+          "init_config",
+          "environment",
+          "scheduler",
+          "max_batch_duration_sec"
+        ],
+        "line": 122,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "init_config",
+          "environment",
+          "scheduler",
+          "max_context_messages"
+        ],
+        "line": 123,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "init_config",
+          "environment",
+          "scheduler",
+          "max_context_chars"
         ],
         "line": 124,
         "expression": false
@@ -8423,8 +8652,21 @@
       {
         "path": [
           "memory",
-          "vdb_config",
-          "embedding"
+          "init_config",
+          "environment",
+          "scheduler",
+          "process_timeout_sec"
+        ],
+        "line": 125,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "init_config",
+          "environment",
+          "scheduler",
+          "max_attempts"
         ],
         "line": 126,
         "expression": false
@@ -8432,9 +8674,10 @@
       {
         "path": [
           "memory",
-          "vdb_config",
-          "embedding",
-          "kind"
+          "init_config",
+          "environment",
+          "scheduler",
+          "shutdown_timeout_sec"
         ],
         "line": 127,
         "expression": false
@@ -8442,29 +8685,7 @@
       {
         "path": [
           "memory",
-          "vdb_config",
-          "embedding",
-          "backend"
-        ],
-        "line": 128,
-        "expression": false
-      },
-      {
-        "path": [
-          "memory",
-          "vdb_config",
-          "embedding",
-          "provider"
-        ],
-        "line": 129,
-        "expression": false
-      },
-      {
-        "path": [
-          "memory",
-          "vdb_config",
-          "embedding",
-          "model"
+          "vdb_config"
         ],
         "line": 130,
         "expression": false
@@ -8473,18 +8694,7 @@
         "path": [
           "memory",
           "vdb_config",
-          "embedding",
-          "temperature"
-        ],
-        "line": 131,
-        "expression": false
-      },
-      {
-        "path": [
-          "memory",
-          "vdb_config",
-          "embedding",
-          "timeout"
+          "embedding"
         ],
         "line": 132,
         "expression": false
@@ -8494,7 +8704,7 @@
           "memory",
           "vdb_config",
           "embedding",
-          "prompt_version"
+          "kind"
         ],
         "line": 133,
         "expression": false
@@ -8504,7 +8714,7 @@
           "memory",
           "vdb_config",
           "embedding",
-          "input_adapter"
+          "backend"
         ],
         "line": 134,
         "expression": false
@@ -8514,7 +8724,7 @@
           "memory",
           "vdb_config",
           "embedding",
-          "input_options"
+          "provider"
         ],
         "line": 135,
         "expression": false
@@ -8524,7 +8734,7 @@
           "memory",
           "vdb_config",
           "embedding",
-          "extra"
+          "model"
         ],
         "line": 136,
         "expression": false
@@ -8533,7 +8743,18 @@
         "path": [
           "memory",
           "vdb_config",
-          "client_path"
+          "embedding",
+          "temperature"
+        ],
+        "line": 137,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "vdb_config",
+          "embedding",
+          "timeout"
         ],
         "line": 138,
         "expression": false
@@ -8542,7 +8763,18 @@
         "path": [
           "memory",
           "vdb_config",
-          "url"
+          "embedding",
+          "prompt_version"
+        ],
+        "line": 139,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "vdb_config",
+          "embedding",
+          "input_adapter"
         ],
         "line": 140,
         "expression": false
@@ -8551,7 +8783,18 @@
         "path": [
           "memory",
           "vdb_config",
-          "host"
+          "embedding",
+          "input_options"
+        ],
+        "line": 141,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "vdb_config",
+          "embedding",
+          "extra"
         ],
         "line": 142,
         "expression": false
@@ -8560,16 +8803,20 @@
         "path": [
           "memory",
           "vdb_config",
-          "port"
+          "embedding",
+          "extra",
+          "base_url"
         ],
-        "line": 144,
+        "line": 145,
         "expression": false
       },
       {
         "path": [
           "memory",
           "vdb_config",
-          "api_key"
+          "embedding",
+          "extra",
+          "api_key_env"
         ],
         "line": 147,
         "expression": false
@@ -8578,7 +8825,7 @@
         "path": [
           "memory",
           "vdb_config",
-          "prefer_grpc"
+          "client_path"
         ],
         "line": 149,
         "expression": false
@@ -8587,9 +8834,54 @@
         "path": [
           "memory",
           "vdb_config",
-          "collection_name"
+          "url"
         ],
         "line": 151,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "vdb_config",
+          "host"
+        ],
+        "line": 153,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "vdb_config",
+          "port"
+        ],
+        "line": 155,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "vdb_config",
+          "api_key"
+        ],
+        "line": 158,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "vdb_config",
+          "prefer_grpc"
+        ],
+        "line": 160,
+        "expression": false
+      },
+      {
+        "path": [
+          "memory",
+          "vdb_config",
+          "collection_name"
+        ],
+        "line": 162,
         "expression": false
       },
       {
@@ -8721,9 +9013,31 @@
         "path": [
           "persona",
           "vdb_config",
+          "embedding",
+          "extra",
+          "base_url"
+        ],
+        "line": 24,
+        "expression": false
+      },
+      {
+        "path": [
+          "persona",
+          "vdb_config",
+          "embedding",
+          "extra",
+          "api_key_env"
+        ],
+        "line": 26,
+        "expression": false
+      },
+      {
+        "path": [
+          "persona",
+          "vdb_config",
           "client_path"
         ],
-        "line": 23,
+        "line": 28,
         "expression": false
       },
       {
@@ -8732,7 +9046,7 @@
           "vdb_config",
           "url"
         ],
-        "line": 25,
+        "line": 30,
         "expression": false
       },
       {
@@ -8741,7 +9055,7 @@
           "vdb_config",
           "host"
         ],
-        "line": 27,
+        "line": 32,
         "expression": false
       },
       {
@@ -8750,7 +9064,7 @@
           "vdb_config",
           "port"
         ],
-        "line": 29,
+        "line": 34,
         "expression": false
       },
       {
@@ -8759,7 +9073,7 @@
           "vdb_config",
           "api_key"
         ],
-        "line": 32,
+        "line": 37,
         "expression": false
       },
       {
@@ -8768,7 +9082,7 @@
           "vdb_config",
           "prefer_grpc"
         ],
-        "line": 34,
+        "line": 39,
         "expression": false
       },
       {
@@ -8777,7 +9091,7 @@
           "vdb_config",
           "profiler_collection_name"
         ],
-        "line": 36,
+        "line": 41,
         "expression": false
       },
       {
@@ -8786,7 +9100,7 @@
           "vdb_config",
           "speaker_collection_name"
         ],
-        "line": 38,
+        "line": 43,
         "expression": false
       },
       {
@@ -8795,7 +9109,7 @@
           "vdb_config",
           "face_collection_name"
         ],
-        "line": 40,
+        "line": 45,
         "expression": false
       },
       {
@@ -8803,7 +9117,7 @@
           "persona",
           "init_config"
         ],
-        "line": 43,
+        "line": 48,
         "expression": false
       },
       {
@@ -8812,7 +9126,7 @@
           "init_config",
           "profiler"
         ],
-        "line": 44,
+        "line": 49,
         "expression": false
       },
       {
@@ -8822,7 +9136,7 @@
           "profiler",
           "enabled"
         ],
-        "line": 46,
+        "line": 51,
         "expression": false
       },
       {
@@ -8832,7 +9146,7 @@
           "profiler",
           "provider"
         ],
-        "line": 47,
+        "line": 52,
         "expression": false
       },
       {
@@ -8843,7 +9157,7 @@
           "provider",
           "profile_delta_task"
         ],
-        "line": 48,
+        "line": 53,
         "expression": false
       },
       {
@@ -8854,7 +9168,7 @@
           "provider",
           "gateway"
         ],
-        "line": 49,
+        "line": 54,
         "expression": false
       },
       {
@@ -8866,7 +9180,7 @@
           "gateway",
           "trace"
         ],
-        "line": 50,
+        "line": 55,
         "expression": false
       },
       {
@@ -8879,7 +9193,7 @@
           "trace",
           "enabled"
         ],
-        "line": 51,
+        "line": 56,
         "expression": false
       },
       {
@@ -8892,7 +9206,7 @@
           "trace",
           "save_prompt"
         ],
-        "line": 52,
+        "line": 57,
         "expression": false
       },
       {
@@ -8905,7 +9219,7 @@
           "trace",
           "save_raw_response"
         ],
-        "line": 53,
+        "line": 58,
         "expression": false
       },
       {
@@ -8918,73 +9232,6 @@
           "trace",
           "max_pending"
         ],
-        "line": 54,
-        "expression": false
-      },
-      {
-        "path": [
-          "persona",
-          "init_config",
-          "profiler",
-          "provider",
-          "gateway",
-          "tasks"
-        ],
-        "line": 55,
-        "expression": false
-      },
-      {
-        "path": [
-          "persona",
-          "init_config",
-          "profiler",
-          "provider",
-          "gateway",
-          "tasks",
-          "persona.profile_delta"
-        ],
-        "line": 56,
-        "expression": false
-      },
-      {
-        "path": [
-          "persona",
-          "init_config",
-          "profiler",
-          "provider",
-          "gateway",
-          "tasks",
-          "persona.profile_delta",
-          "kind"
-        ],
-        "line": 57,
-        "expression": false
-      },
-      {
-        "path": [
-          "persona",
-          "init_config",
-          "profiler",
-          "provider",
-          "gateway",
-          "tasks",
-          "persona.profile_delta",
-          "backend"
-        ],
-        "line": 58,
-        "expression": false
-      },
-      {
-        "path": [
-          "persona",
-          "init_config",
-          "profiler",
-          "provider",
-          "gateway",
-          "tasks",
-          "persona.profile_delta",
-          "provider"
-        ],
         "line": 59,
         "expression": false
       },
@@ -8995,9 +9242,7 @@
           "profiler",
           "provider",
           "gateway",
-          "tasks",
-          "persona.profile_delta",
-          "model"
+          "tasks"
         ],
         "line": 60,
         "expression": false
@@ -9010,8 +9255,7 @@
           "provider",
           "gateway",
           "tasks",
-          "persona.profile_delta",
-          "temperature"
+          "persona.profile_delta"
         ],
         "line": 61,
         "expression": false
@@ -9025,7 +9269,7 @@
           "gateway",
           "tasks",
           "persona.profile_delta",
-          "timeout"
+          "kind"
         ],
         "line": 62,
         "expression": false
@@ -9039,7 +9283,7 @@
           "gateway",
           "tasks",
           "persona.profile_delta",
-          "prompt_version"
+          "backend"
         ],
         "line": 63,
         "expression": false
@@ -9053,7 +9297,7 @@
           "gateway",
           "tasks",
           "persona.profile_delta",
-          "input_adapter"
+          "provider"
         ],
         "line": 64,
         "expression": false
@@ -9067,7 +9311,7 @@
           "gateway",
           "tasks",
           "persona.profile_delta",
-          "input_options"
+          "model"
         ],
         "line": 65,
         "expression": false
@@ -9081,7 +9325,7 @@
           "gateway",
           "tasks",
           "persona.profile_delta",
-          "extra"
+          "temperature"
         ],
         "line": 66,
         "expression": false
@@ -9090,7 +9334,12 @@
         "path": [
           "persona",
           "init_config",
-          "speaker"
+          "profiler",
+          "provider",
+          "gateway",
+          "tasks",
+          "persona.profile_delta",
+          "timeout"
         ],
         "line": 67,
         "expression": false
@@ -9099,8 +9348,26 @@
         "path": [
           "persona",
           "init_config",
-          "speaker",
-          "enabled"
+          "profiler",
+          "provider",
+          "gateway",
+          "tasks",
+          "persona.profile_delta",
+          "prompt_version"
+        ],
+        "line": 68,
+        "expression": false
+      },
+      {
+        "path": [
+          "persona",
+          "init_config",
+          "profiler",
+          "provider",
+          "gateway",
+          "tasks",
+          "persona.profile_delta",
+          "input_adapter"
         ],
         "line": 69,
         "expression": false
@@ -9109,8 +9376,12 @@
         "path": [
           "persona",
           "init_config",
-          "speaker",
-          "inference_queue_size"
+          "profiler",
+          "provider",
+          "gateway",
+          "tasks",
+          "persona.profile_delta",
+          "input_options"
         ],
         "line": 70,
         "expression": false
@@ -9119,8 +9390,12 @@
         "path": [
           "persona",
           "init_config",
-          "speaker",
-          "identity_wait_sec"
+          "profiler",
+          "provider",
+          "gateway",
+          "tasks",
+          "persona.profile_delta",
+          "extra"
         ],
         "line": 71,
         "expression": false
@@ -9129,8 +9404,13 @@
         "path": [
           "persona",
           "init_config",
-          "speaker",
-          "max_segments"
+          "profiler",
+          "provider",
+          "gateway",
+          "tasks",
+          "persona.profile_delta",
+          "extra",
+          "base_url"
         ],
         "line": 72,
         "expression": false
@@ -9139,8 +9419,13 @@
         "path": [
           "persona",
           "init_config",
-          "speaker",
-          "max_speaker_caches"
+          "profiler",
+          "provider",
+          "gateway",
+          "tasks",
+          "persona.profile_delta",
+          "extra",
+          "api_key_env"
         ],
         "line": 73,
         "expression": false
@@ -9149,8 +9434,7 @@
         "path": [
           "persona",
           "init_config",
-          "speaker",
-          "identity_match_threshold"
+          "speaker"
         ],
         "line": 74,
         "expression": false
@@ -9160,17 +9444,7 @@
           "persona",
           "init_config",
           "speaker",
-          "track_match_threshold"
-        ],
-        "line": 75,
-        "expression": false
-      },
-      {
-        "path": [
-          "persona",
-          "init_config",
-          "speaker",
-          "track_match_margin"
+          "enabled"
         ],
         "line": 76,
         "expression": false
@@ -9180,7 +9454,7 @@
           "persona",
           "init_config",
           "speaker",
-          "segment_consistency_threshold"
+          "inference_queue_size"
         ],
         "line": 77,
         "expression": false
@@ -9190,7 +9464,7 @@
           "persona",
           "init_config",
           "speaker",
-          "short_segment_sec"
+          "identity_wait_sec"
         ],
         "line": 78,
         "expression": false
@@ -9200,7 +9474,7 @@
           "persona",
           "init_config",
           "speaker",
-          "short_merge_sec"
+          "max_segments"
         ],
         "line": 79,
         "expression": false
@@ -9209,7 +9483,8 @@
         "path": [
           "persona",
           "init_config",
-          "face"
+          "speaker",
+          "max_speaker_caches"
         ],
         "line": 80,
         "expression": false
@@ -9218,8 +9493,18 @@
         "path": [
           "persona",
           "init_config",
-          "face",
-          "enabled"
+          "speaker",
+          "identity_match_threshold"
+        ],
+        "line": 81,
+        "expression": false
+      },
+      {
+        "path": [
+          "persona",
+          "init_config",
+          "speaker",
+          "track_match_threshold"
         ],
         "line": 82,
         "expression": false
@@ -9228,8 +9513,8 @@
         "path": [
           "persona",
           "init_config",
-          "face",
-          "sample_interval_sec"
+          "speaker",
+          "track_match_margin"
         ],
         "line": 83,
         "expression": false
@@ -9238,8 +9523,8 @@
         "path": [
           "persona",
           "init_config",
-          "face",
-          "frame_queue_sec"
+          "speaker",
+          "segment_consistency_threshold"
         ],
         "line": 84,
         "expression": false
@@ -9248,8 +9533,8 @@
         "path": [
           "persona",
           "init_config",
-          "face",
-          "max_faces"
+          "speaker",
+          "short_segment_sec"
         ],
         "line": 85,
         "expression": false
@@ -9258,8 +9543,8 @@
         "path": [
           "persona",
           "init_config",
-          "face",
-          "max_face_caches"
+          "speaker",
+          "short_merge_sec"
         ],
         "line": 86,
         "expression": false
@@ -9268,8 +9553,7 @@
         "path": [
           "persona",
           "init_config",
-          "face",
-          "identity_match_threshold"
+          "face"
         ],
         "line": 87,
         "expression": false
@@ -9279,9 +9563,69 @@
           "persona",
           "init_config",
           "face",
+          "enabled"
+        ],
+        "line": 89,
+        "expression": false
+      },
+      {
+        "path": [
+          "persona",
+          "init_config",
+          "face",
+          "sample_interval_sec"
+        ],
+        "line": 90,
+        "expression": false
+      },
+      {
+        "path": [
+          "persona",
+          "init_config",
+          "face",
+          "frame_queue_sec"
+        ],
+        "line": 91,
+        "expression": false
+      },
+      {
+        "path": [
+          "persona",
+          "init_config",
+          "face",
+          "max_faces"
+        ],
+        "line": 92,
+        "expression": false
+      },
+      {
+        "path": [
+          "persona",
+          "init_config",
+          "face",
+          "max_face_caches"
+        ],
+        "line": 93,
+        "expression": false
+      },
+      {
+        "path": [
+          "persona",
+          "init_config",
+          "face",
+          "identity_match_threshold"
+        ],
+        "line": 94,
+        "expression": false
+      },
+      {
+        "path": [
+          "persona",
+          "init_config",
+          "face",
           "track_match_threshold"
         ],
-        "line": 88,
+        "line": 95,
         "expression": false
       },
       {
@@ -9291,7 +9635,7 @@
           "face",
           "track_match_margin"
         ],
-        "line": 89,
+        "line": 96,
         "expression": false
       },
       {
@@ -9506,9 +9850,33 @@
           "tools",
           "mcp",
           "vdb_config",
+          "embedding",
+          "extra",
+          "base_url"
+        ],
+        "line": 38,
+        "expression": false
+      },
+      {
+        "path": [
+          "tools",
+          "mcp",
+          "vdb_config",
+          "embedding",
+          "extra",
+          "api_key_env"
+        ],
+        "line": 40,
+        "expression": false
+      },
+      {
+        "path": [
+          "tools",
+          "mcp",
+          "vdb_config",
           "client_path"
         ],
-        "line": 37,
+        "line": 42,
         "expression": false
       },
       {
@@ -9518,7 +9886,7 @@
           "vdb_config",
           "url"
         ],
-        "line": 39,
+        "line": 44,
         "expression": false
       },
       {
@@ -9528,7 +9896,7 @@
           "vdb_config",
           "host"
         ],
-        "line": 41,
+        "line": 46,
         "expression": false
       },
       {
@@ -9538,7 +9906,7 @@
           "vdb_config",
           "port"
         ],
-        "line": 43,
+        "line": 48,
         "expression": false
       },
       {
@@ -9548,7 +9916,7 @@
           "vdb_config",
           "api_key"
         ],
-        "line": 46,
+        "line": 51,
         "expression": false
       },
       {
@@ -9558,7 +9926,7 @@
           "vdb_config",
           "prefer_grpc"
         ],
-        "line": 48,
+        "line": 53,
         "expression": false
       },
       {
@@ -9568,7 +9936,7 @@
           "vdb_config",
           "collection_name"
         ],
-        "line": 50,
+        "line": 55,
         "expression": false
       },
       {
@@ -9577,7 +9945,7 @@
           "mcp",
           "servers"
         ],
-        "line": 52,
+        "line": 57,
         "expression": false
       }
     ],
@@ -9733,6 +10101,20 @@
         "provider": "openai",
         "model": "gpt-5.6-luna",
         "server": null,
+        "server_path": [
+          "loop",
+          "init_config",
+          "model",
+          "extra",
+          "base_url"
+        ],
+        "key_path": [
+          "loop",
+          "init_config",
+          "model",
+          "extra",
+          "api_key_env"
+        ],
         "providers": [
           {
             "name": "openai",
@@ -9760,6 +10142,28 @@
         "provider": "openai",
         "model": "gpt-4o",
         "server": null,
+        "server_path": [
+          "memory",
+          "init_config",
+          "conversation",
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.conversation_delta",
+          "extra",
+          "base_url"
+        ],
+        "key_path": [
+          "memory",
+          "init_config",
+          "conversation",
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.conversation_delta",
+          "extra",
+          "api_key_env"
+        ],
         "providers": [
           {
             "name": "openai",
@@ -9812,6 +10216,28 @@
         "provider": "openai",
         "model": "gpt-4o",
         "server": null,
+        "server_path": [
+          "memory",
+          "init_config",
+          "tool",
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.tool_delta",
+          "extra",
+          "base_url"
+        ],
+        "key_path": [
+          "memory",
+          "init_config",
+          "tool",
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.tool_delta",
+          "extra",
+          "api_key_env"
+        ],
         "providers": [
           {
             "name": "openai",
@@ -9864,6 +10290,28 @@
         "provider": "google",
         "model": "gemini-2.5-flash",
         "server": null,
+        "server_path": [
+          "memory",
+          "init_config",
+          "environment",
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.env_delta",
+          "extra",
+          "base_url"
+        ],
+        "key_path": [
+          "memory",
+          "init_config",
+          "environment",
+          "provider",
+          "gateway",
+          "tasks",
+          "memory.env_delta",
+          "extra",
+          "api_key_env"
+        ],
         "providers": [
           {
             "name": "google",
@@ -9890,6 +10338,28 @@
         "provider": "openai",
         "model": "gpt-4o",
         "server": null,
+        "server_path": [
+          "persona",
+          "init_config",
+          "profiler",
+          "provider",
+          "gateway",
+          "tasks",
+          "persona.profile_delta",
+          "extra",
+          "base_url"
+        ],
+        "key_path": [
+          "persona",
+          "init_config",
+          "profiler",
+          "provider",
+          "gateway",
+          "tasks",
+          "persona.profile_delta",
+          "extra",
+          "api_key_env"
+        ],
         "providers": [
           {
             "name": "openai",
@@ -9938,6 +10408,20 @@
         "provider": "openai",
         "model": "text-embedding-3-small",
         "server": null,
+        "server_path": [
+          "memory",
+          "vdb_config",
+          "embedding",
+          "extra",
+          "base_url"
+        ],
+        "key_path": [
+          "memory",
+          "vdb_config",
+          "embedding",
+          "extra",
+          "api_key_env"
+        ],
         "providers": [
           {
             "name": "openai",
@@ -9968,6 +10452,20 @@
         "provider": "openai",
         "model": "text-embedding-3-small",
         "server": null,
+        "server_path": [
+          "persona",
+          "vdb_config",
+          "embedding",
+          "extra",
+          "base_url"
+        ],
+        "key_path": [
+          "persona",
+          "vdb_config",
+          "embedding",
+          "extra",
+          "api_key_env"
+        ],
         "providers": [
           {
             "name": "openai",
@@ -10016,6 +10514,12 @@
         ],
         "kind": "server",
         "value": null,
+        "key_path": [
+          "voice",
+          "stt",
+          "init_config",
+          "api_key_env"
+        ],
         "of": "openai_segment",
         "remote_https": true
       },
@@ -10074,6 +10578,12 @@
         ],
         "kind": "server",
         "value": null,
+        "key_path": [
+          "voice",
+          "tts",
+          "init_config",
+          "api_key_env"
+        ],
         "of": "openai",
         "remote_https": true
       }
@@ -10335,7 +10845,7 @@
       },
       {
         "name": "profiles/alpha/plugins/foundation/loop/main",
-        "revision": "sha256:6706b95e7271588dc6b45f9d95b0d5949531c9536ef4054ac5c8c9f435652c71",
+        "revision": "sha256:9433fe0001c5d8e66cc4aa93ce7696d08d2fbc58e594b0ec1347d28e19696fb8",
         "bundles": [
           "alpha"
         ],
@@ -10455,7 +10965,7 @@
       },
       {
         "name": "profiles/alpha/plugins/perception/memory/main",
-        "revision": "sha256:6516d1df184a83c232b7facb79027df06b74f2a5fce126f02748ecdb988a482f",
+        "revision": "sha256:1568be7452a637554362fc6e219ab804cdb154da30cfcf27b4d1b5877c2eede7",
         "bundles": [
           "alpha"
         ],
@@ -10498,7 +11008,7 @@
       },
       {
         "name": "profiles/alpha/plugins/perception/persona/main",
-        "revision": "sha256:a36d6d010f12b2987cb26f97393f9b1979176f8a7a37c193646865495823595d",
+        "revision": "sha256:7fe643a160c13e68024f41ae2dcf48c4655609a6046e788af0416c52c7839769",
         "bundles": [
           "alpha"
         ],
@@ -10612,7 +11122,7 @@
       },
       {
         "name": "profiles/alpha/plugins/tools/tools/main",
-        "revision": "sha256:d200dc797efe73e413585af291577355199a9e7cad4389e6017ba06ba73c8af3",
+        "revision": "sha256:ef9bb653d8f3e709fffd110e4b456cc413b057674398e3c5eb18b15fd4c02a8b",
         "bundles": [
           "alpha"
         ],
@@ -10728,7 +11238,7 @@
       },
       {
         "name": "profiles/beta/plugins/foundation/loop/main",
-        "revision": "sha256:d6369cec53a6d4a86bf11e61cb4b797f81b79b57944736a67f3afc900d585f89",
+        "revision": "sha256:018dd378bc4eb2a83529b004f5945a8126fb81952eb691cd8e969f860dd00f99",
         "bundles": [
           "beta"
         ],
@@ -10848,7 +11358,7 @@
       },
       {
         "name": "profiles/beta/plugins/perception/memory/main",
-        "revision": "sha256:0d8c3627054f6c401b96b283680fe8bbaed738dd2a8ee4367932ac0c1151db85",
+        "revision": "sha256:23c423469bc8366347a73b980e9efe87c39f1d0d148589f70bf2a4af4f96070f",
         "bundles": [
           "beta"
         ],
@@ -10891,7 +11401,7 @@
       },
       {
         "name": "profiles/beta/plugins/perception/persona/main",
-        "revision": "sha256:52c14a01ffb0be63c4de412c89e706f0fcdf72b240ab60b4fc9d838128750b77",
+        "revision": "sha256:1249f8401d70bce39aad8a95d963d7dc3bcfca7ef7a033c1a474d670bc65d098",
         "bundles": [
           "beta"
         ],
@@ -11005,7 +11515,7 @@
       },
       {
         "name": "profiles/beta/plugins/tools/tools/main",
-        "revision": "sha256:1f9888b8b4f9b525c534a6a6f5dfe0ced81624033754af9831272dd606580017",
+        "revision": "sha256:25c644a678b1ed057e698d9e057b0e4e044d2ca8c383ded01b2cceca38e75290",
         "bundles": [
           "beta"
         ],
@@ -11121,7 +11631,7 @@
       },
       {
         "name": "profiles/delta/plugins/foundation/loop/main",
-        "revision": "sha256:32c6b79fc7f908e95e601a4d8701cf495748b8d9a6efcdd80f3dc381b246a0ce",
+        "revision": "sha256:8dfa72495470ef6ae11e659a259cec38dd6ab0794ef76c9aca9f3ebb5bab844d",
         "bundles": [
           "delta"
         ],
@@ -11241,7 +11751,7 @@
       },
       {
         "name": "profiles/delta/plugins/perception/memory/main",
-        "revision": "sha256:363cab007db05bfbe653def97ac827f94326d58f24f0da0373196a22f13496d5",
+        "revision": "sha256:d04b659edb47a21814da176998aad2a1644a0129d79306cbeeb438c6facad905",
         "bundles": [
           "delta"
         ],
@@ -11284,7 +11794,7 @@
       },
       {
         "name": "profiles/delta/plugins/perception/persona/main",
-        "revision": "sha256:062762a87579f3b6564bf6b8f10f045adf912e1beb3b5d151c6c8f83b4106506",
+        "revision": "sha256:77f8e3555121c66dc0d4c64283fc2be1e786cabecede9bce50a7aff19bc9de2d",
         "bundles": [
           "delta"
         ],
@@ -11398,7 +11908,7 @@
       },
       {
         "name": "profiles/delta/plugins/tools/tools/main",
-        "revision": "sha256:03c1665e0ed5bf3b278d1e0de5d207e1d898a636dceccfddb1ad045e6ffe7197",
+        "revision": "sha256:b49eb1e9b5e0b5e090d0ffc8dba6044cd52c3d258ad3878861e0571b56912145",
         "bundles": [
           "delta"
         ],
@@ -11514,7 +12024,7 @@
       },
       {
         "name": "profiles/gamma/plugins/foundation/loop/main",
-        "revision": "sha256:b4716ccc677aad4a7806fc1e9ecf9079d476f7187d419c89c356bed0ca3df111",
+        "revision": "sha256:275f0ce2d04eb9e62b45db06ba18a81b1995feb917ea616512a8a0e8c12d5bba",
         "bundles": [
           "gamma"
         ],
@@ -11634,7 +12144,7 @@
       },
       {
         "name": "profiles/gamma/plugins/perception/memory/main",
-        "revision": "sha256:d0c91bf62af59cc8d935d5026090c21645d98f84005d4fe7991bccece833cac6",
+        "revision": "sha256:efd898d3b614138b29abfe341bd5464a90b393de5ffef51ae2c7b0ba04745672",
         "bundles": [
           "gamma"
         ],
@@ -11677,7 +12187,7 @@
       },
       {
         "name": "profiles/gamma/plugins/perception/persona/main",
-        "revision": "sha256:4fe512f847e4bc78cb3ec25ddbb49e04525f2b0c81b36bfcc0c077f57f539988",
+        "revision": "sha256:4a11d60edcf8abf9a86777fa72e13956fd50b1ae13dab6c4b7f9ed112479a151",
         "bundles": [
           "gamma"
         ],
@@ -11791,7 +12301,7 @@
       },
       {
         "name": "profiles/gamma/plugins/tools/tools/main",
-        "revision": "sha256:edb033590fcc0a9429e10485ea9319b665deb7e95bf3229c5e4970d0f8d9b7de",
+        "revision": "sha256:ea9763f4bfdce96d43b6b2232d6bee9b4fe9161c240b45faa75020d1c4b71728",
         "bundles": [
           "gamma"
         ],

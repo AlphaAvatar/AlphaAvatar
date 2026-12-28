@@ -101,7 +101,8 @@ class LangChainEmbeddingPlugin(AvatarModulePlugin):
         from .embeddings.models import _vertex
 
         google = ServedProvider.find((GOOGLE_EMBEDDINGS,), task.provider) is not None
-        if google and (task.extra.get("google_api_key") or _vertex(dict(task.extra))):
+        given = task.extra.given()
+        if google and (given.get("google_api_key") or _vertex(given)):
             return ()
         return super().task_credentials(task, purpose)
 

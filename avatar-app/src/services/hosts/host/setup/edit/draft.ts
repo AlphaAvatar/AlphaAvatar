@@ -13,9 +13,16 @@
  *   then checked again. The file's own new changes, being in the file, stay whatever is decided.
  * - **Masked is never compared or sent.** A value the Host masks cannot be told changed or not:
  *   where either side is masked, it is the person's to decide; a masked value is never a change.
+ * - **Shown is not written.** Where the Host left out a value it refuses and shows its default,
+ *   setting that default is a change: the file holds the refused value until it is written.
+ * - **A section's source changes alone.** Choosing a profile for a section is saved before its
+ *   settings are edited again (the Host refuses both in one save): the section's settings are
+ *   not edited while the choice waits, and a section with changes of its own is not switched.
+ *   Where the bundle writes the section itself, the choice removes what it writes there, its
+ *   lines and their comments, which the person confirms before the save (`replacing`).
  */
 import type { SaveForm, SetupForm } from "../../../../../protocol";
-import { keyOf, masked, same, valueAt, type Path } from "./form-model";
+import { keyOf, locationOf, masked, same, valueAt, type Path } from "./form-model";
 
 export interface DraftChange {
   readonly path: Path;
@@ -110,12 +117,38 @@ function withChanges(draft: Draft, changes: readonly DraftChange[], at: number):
   return { ...draft, changes, at };
 }
 
+/** Whether `form` left out a value it refuses at, above or under `path` (`refused`): what it
+ * shows there is its default, not what the file holds. */
+function refusedAt(form: Pick<SetupForm, "refused">, path: Path): boolean {
+  const at = locationOf(path);
+  return form.refused.some((problem) => problem.location === at || at.startsWith(`${problem.location}.`) || problem.location.startsWith(`${at}.`));
+}
+
+/** The profile chosen in `draft` for `section`, waiting to be saved (null: none). */
+export function switching(draft: Draft, section: string): DraftProfile | null {
+  return draft.profiles.find((profile) => profile.section === section) ?? null;
+}
+
+/** Whether `draft` changes a setting of `section`. */
+export function changedIn(draft: Draft, section: string): boolean {
+  return draft.changes.some((change) => change.path[0] === section) || draft.conflicts.some((conflict) => conflict.path[0] === section);
+}
+
+/** Whether choosing `profile` removes what the bundle writes for its section: a profile chosen
+ * where the bundle wrote the section itself as the form read it. */
+export function replacing(draft: Pick<Draft, "bundle">, profile: DraftProfile): boolean {
+  return profile.name !== null && profile.base === `bundles/${draft.bundle}`;
+}
+
 /** `draft` with `path` set to `value` (or its key removed, `remove`), over what `form` read
- * there; set back to that, nothing is changed there. A masked value is never a change. */
+ * there; set back to that, nothing is changed there, unless what was read there is a default
+ * shown in place of a value refused. A masked value is never a change. A section whose profile
+ * is chosen and not yet saved is not edited. */
 export function setValue(draft: Draft, form: SetupForm, path: Path, value: unknown, at: number, remove = false): Draft {
+  if (switching(draft, path[0] ?? "") !== null) return draft;
   const others = draft.changes.filter((change) => keyOf(change.path) !== keyOf(path));
   const base = formValue(form, path);
-  if (!remove && (masked(value) || same(value, base))) return withChanges(draft, others, at);
+  if (!remove && (masked(value) || (same(value, base) && !refusedAt(form, path)))) return withChanges(draft, others, at);
   return withChanges(draft, [...others, { path, value: remove ? null : value, remove, base }], at);
 }
 
@@ -129,8 +162,10 @@ export function revert(draft: Draft, path: Path, at: number): Draft {
 }
 
 /** `draft` with the profile `name` (null: none) chosen for `section`, at the revision `form`
- * offered it; the section's current file chosen again, nothing is chosen. */
+ * offered it; the section's current file chosen again, nothing is chosen. A section with changes
+ * of its own in the draft is not switched: they are saved or undone first. */
 export function chooseProfile(draft: Draft, form: SetupForm, section: string, name: string | null, at: number): Draft {
+  if (changedIn(draft, section)) return draft;
   const others = draft.profiles.filter((profile) => profile.section !== section);
   const base = form.sections.find((one) => one.section === section)?.file ?? "";
   if (name !== null && base === `profiles/${name}`) return { ...draft, profiles: others, at };
@@ -144,16 +179,18 @@ export function empty(draft: Draft): boolean {
 }
 
 /** What a review or a save of `draft` asks: over the revisions the draft is over, each chosen
- * profile's as the form offered it among them; its changes alone; `reaches`, the bundles shown
+ * profile's as the form offered it among them; its changes alone, and the removal of what the
+ * bundle writes for each section a profile replaces (`replacing`); `reaches`, the bundles shown
  * as reached (a save's, as its review answered them). */
 export function saveOf(draft: Draft, reaches: readonly string[] = []): SaveForm {
   const revisions: Record<string, string> = { ...draft.revisions };
   for (const profile of draft.profiles) {
     if (profile.name !== null && profile.revision !== null) revisions[`profiles/${profile.name}`] = profile.revision;
   }
+  const removed = draft.profiles.filter((profile) => replacing(draft, profile)).map((profile) => ({ path: [profile.section], remove: true }));
   return {
     revisions,
-    changes: draft.changes.map((change) => (change.remove ? { path: [...change.path], remove: true } : { path: [...change.path], value: change.value })),
+    changes: [...draft.changes.map((change) => (change.remove ? { path: [...change.path], remove: true } : { path: [...change.path], value: change.value })), ...removed],
     profiles: Object.fromEntries(draft.profiles.map((profile) => [profile.section, profile.name])),
     reaches: [...reaches],
   };
@@ -175,11 +212,13 @@ export function stale(draft: Draft, form: SetupForm): boolean {
  * as the draft read it kept, now over the new revisions; one the files now hold already dropped;
  * any other left to decide (`conflicts`), as is a profile chosen where the section's file
  * changed, or chosen and changed itself since (its choice made again, at what it is now, or
- * not). Where either side is masked, whether it changed cannot be told: left to decide. */
+ * not). Where either side is masked, whether it changed cannot be told: left to decide. What
+ * was left to decide before is checked again the same way, against what the files hold now:
+ * never shown or decided over a value read earlier. */
 export function rebase(draft: Draft, form: SetupForm, at: number): Draft {
   const changes: DraftChange[] = [];
-  const conflicts: Conflict[] = [...draft.conflicts];
-  for (const change of draft.changes) {
+  const conflicts: Conflict[] = [];
+  for (const change of [...draft.changes, ...draft.conflicts.map((conflict) => conflict.mine)]) {
     const theirs = formValue(form, change.path);
     const told = !masked(theirs) && !masked(change.base);
     if (told && same(theirs, change.base)) changes.push(change);
@@ -187,8 +226,8 @@ export function rebase(draft: Draft, form: SetupForm, at: number): Draft {
     else conflicts.push({ path: change.path, mine: change, theirs });
   }
   const profiles: DraftProfile[] = [];
-  const profileConflicts: ProfileConflict[] = [...draft.profileConflicts];
-  for (const profile of draft.profiles) {
+  const profileConflicts: ProfileConflict[] = [];
+  for (const profile of [...draft.profiles, ...draft.profileConflicts.map((conflict) => conflict.mine)]) {
     const now = form.sections.find((one) => one.section === profile.section)?.file ?? "";
     const changed = profile.name !== null && profile.revision !== offeredAt(form, profile.name);
     if (now === profile.base && !changed) profiles.push(profile);

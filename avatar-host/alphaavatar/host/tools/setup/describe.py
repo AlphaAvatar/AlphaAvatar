@@ -72,7 +72,9 @@ def _task(path: tuple[str, ...], task: ProviderTaskConfig) -> dict[str, Any]:
         "kind": task.kind.value,
         "provider": task.provider,
         "model": task.model,
-        "server": task.extra.get("base_url"),
+        "server": task.extra.base_url,
+        "server_path": [*path, *task.SERVER],
+        "key_path": [*path, *task.SERVER_KEY],
         "providers": [
             {"name": p.name, "title": p.title, "server": p.server, "models": list(p.models)}
             for p in served
@@ -248,6 +250,7 @@ def models(config: AvatarConfig) -> list[dict[str, Any]]:
                     "path": list(path),
                     "kind": "server",
                     "value": value,
+                    "key_path": [*path[:-1], mark["key"]],
                     "of": implementation,
                     "remote_https": mark["remote_https"],
                 }

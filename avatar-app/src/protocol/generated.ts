@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "55d5bb843c468b50";
-export const SEMANTIC_REVISION = 16;
+export const PROTOCOL = "fca466de1cc27d98";
+export const SEMANTIC_REVISION = 17;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -899,6 +899,7 @@ export const saveReviewSchema = z.strictObject({
 export type SaveReview = z.infer<typeof saveReviewSchema>;
 
 export const serverSettingSchema = z.strictObject({
+  key_path: z.array(z.string()),
   kind: z.literal("server"),
   of: z.string().nullable(),
   path: z.array(z.string()),
@@ -939,12 +940,14 @@ export const taskProviderSchema = z.strictObject({
 export type TaskProvider = z.infer<typeof taskProviderSchema>;
 
 export const taskModelSchema = z.strictObject({
+  key_path: z.array(z.string()),
   kind: z.enum(["llm", "embedding"]),
   model: z.string(),
   path: z.array(z.string()),
   provider: z.string(),
   providers: z.array(taskProviderSchema),
   server: z.string().nullable(),
+  server_path: z.array(z.string()),
 });
 export type TaskModel = z.infer<typeof taskModelSchema>;
 

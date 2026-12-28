@@ -156,11 +156,11 @@ class AvatarModulePlugin(ABC):
         (``base_url``) is the key's service, not the provider whose API it speaks."""
         extra = task.extra
         served = ServedProvider.find(self.providers(), task.provider)
-        if served is None or served.credential is None or extra.get("api_key"):
+        if served is None or served.credential is None or extra.given().get("api_key"):
             return ()
 
-        variable = str(extra.get("api_key_env") or served.credential)
-        source = None if extra.get("base_url") else served.title
+        variable = str(extra.api_key_env or served.credential)
+        source = None if extra.base_url else served.title
         needs = [CredentialNeed(variable, purpose, required=served.required, source=source)]
         if served.fallback is not None and variable == served.credential:
             instead = f"{source} where {variable} holds none" if source else None

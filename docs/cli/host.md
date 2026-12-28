@@ -736,7 +736,9 @@ hash of all of it.
   each setting a selected part's implementation reads itself, as it declares it (its `init_config`;
   a mapping whose entries it reads, such as MCP's servers, each by its server schema), the Host's
   session backend's among them, with its JSON Schema (`settings`), and the Host's and the Avatar's
-  (`schemas`), the capabilities, models and servers Setup asks (`switches`, `models`), the credentials the parts read and those their settings name, such as an MCP server's
+  (`schemas`), the capabilities, models and servers Setup asks (`switches`, `models`; a provider
+  task's server of one's own and the variable of its key, `server_path` and `key_path`, and a
+  server setting's key variable, `key_path`, where their modules declare them), the credentials the parts read and those their settings name, such as an MCP server's
   headers, by `${oc.env:NAME}` or `<NAME>` whatever each header is called, each as start reads it, by the rule it is read by (`needs`: `source`, where the value read
   comes from, and `state`, whether that holds one: `set`, `blank` or `unset`; a credential's
   empty or blank value gives way to the next source, while an ordinary variable's, such as one

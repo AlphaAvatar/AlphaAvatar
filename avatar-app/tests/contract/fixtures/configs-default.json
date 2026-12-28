@@ -26,7 +26,7 @@
       },
       {
         "name": "demo/plugins/foundation/loop/main",
-        "revision": "sha256:4d8e31cc55c4573d202363b5d753a22b487a3464b7330dc2cb635ea30ab85100"
+        "revision": "sha256:161996fde3805df1743ee9ca04c88e82af2c31958db4f6afa2e6c6a5e7595c0b"
       },
       {
         "name": "demo/plugins/foundation/vision/main",
@@ -42,11 +42,11 @@
       },
       {
         "name": "demo/plugins/perception/memory/main",
-        "revision": "sha256:7cdda14b9994f6c2b99897b1e207e3d5ac71aeb8a8cde33a95b17869dd1c242a"
+        "revision": "sha256:b382288b860ea3d9042a06327030f52c34cfb868c5ba36606df5ab553d081ba1"
       },
       {
         "name": "demo/plugins/perception/persona/main",
-        "revision": "sha256:2444ea5644a991fe7a10897e4f35392c100bcc8017b98eb3b247f0acf5853797"
+        "revision": "sha256:4a408e8dff05524ddb6ac02be4e5224ae73ceb3191392151ac1b72d9c9201d23"
       },
       {
         "name": "demo/plugins/perception/router/main",
@@ -58,7 +58,7 @@
       },
       {
         "name": "demo/plugins/tools/tools/main",
-        "revision": "sha256:b501922e8898cffe21c258b9b3f0211914421b0cec12b28606618292a430d570"
+        "revision": "sha256:d1383b4e1b3fdc54252d923ac4edee09a4c1f7f06e26f9f826c47b061f81bd2c"
       }
     ]
   }

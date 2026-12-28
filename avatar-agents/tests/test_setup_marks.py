@@ -44,13 +44,15 @@ FACTORIES = [
 class Marked(BaseModel):
     enabled: Switch = Field(default=True)
     voice: str | None = Field(default="ash", json_schema_extra=asked(("ash",), custom=True))
-    url: str | None = Field(default=None, json_schema_extra=server())
+    url: str | None = Field(default=None, json_schema_extra=server(key="url_key"))
+    url_key: str | None = None
 
 
 class Misused(BaseModel):
     on: str = Field(default="yes", json_schema_extra=SWITCH)
     voice: str = Field(default="coral", json_schema_extra=asked(("ash",)))
-    url: str = Field(default="https://speech.example", json_schema_extra=server())
+    url: str = Field(default="https://speech.example", json_schema_extra=server(key="url_key"))
+    other: str | None = Field(default=None, json_schema_extra=server(key="other_key"))
     level: int = Field(default=1, json_schema_extra={"setup": "dial"})
     plugin: int = Field(default=1, json_schema_extra=SELECTS)
     servers: dict = Field(default_factory=dict, json_schema_extra={"setup": "credentials"})
@@ -65,6 +67,7 @@ def test_a_mark_its_field_cannot_answer_is_named_by_its_keys() -> None:
         "memory.init_config.voice: its default 'coral' is not one of its options",
         "memory.init_config.url: a server is a string or null, null by default (the provider's "
         "own)",
+        "memory.init_config.other: its key's variable is written in 'other_key', no field here",
         "memory.init_config.level: an unknown setup mark 'dial'",
         "memory.init_config.plugin: a selection is a string, or a string or null (Off)",
         "memory.init_config.servers: a credentials mark is made by credentials()",
@@ -72,6 +75,8 @@ def test_a_mark_its_field_cannot_answer_is_named_by_its_keys() -> None:
     ]
     with pytest.raises(ValueError, match="needs options, or custom input"):
         asked(())
+    with pytest.raises(ValueError, match="names the field its key's variable"):
+        server(key=" ")
     # A switch is a bool, given or by default.
     with pytest.raises(ValidationError):
         Marked(enabled="yes")

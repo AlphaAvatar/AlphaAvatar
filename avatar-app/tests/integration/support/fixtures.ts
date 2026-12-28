@@ -1,7 +1,8 @@
 /**
- * Records a real Host's answers as the contract tests' fixtures. With
- * ALPHAAVATAR_RECORD_FIXTURES=1, `pnpm test:integration` writes each answer the test saves to
- * tests/contract/fixtures/, with what differs between runs or machines made fixed: the Host's
+ * Records a real Host's answers as the contract tests' fixtures. Run by
+ * `pnpm test:integration:record` (which turns recording on, `recordAnswers`), the integration
+ * tests write each answer a test saves to tests/contract/fixtures/; `pnpm test:integration`
+ * writes none. What differs between runs or machines is made fixed: the Host's
  * ID, identity key, address, home and process, and its signatures (a fixture's are not
  * checked: what it shows is the answers' shape, not a signature).
  */
@@ -11,7 +12,8 @@ import { join, resolve } from "node:path";
 import type { HttpTransport } from "../../../src/platform/http";
 import type { RunningHost } from "./host";
 
-const RECORD = process.env.ALPHAAVATAR_RECORD_FIXTURES === "1";
+/** Whether the answers saved are written (`recordAnswers`). */
+let recording = false;
 const FIXTURES = resolve(__dirname, "../../contract/fixtures");
 
 export const FIXED = {
@@ -30,6 +32,11 @@ interface Exchange {
   readonly text: string;
 }
 
+/** Write the answers each test saves, for this test file's run. */
+export function recordAnswers(): void {
+  recording = true;
+}
+
 export class Recorder {
   #last: Exchange | undefined;
 
@@ -46,7 +53,7 @@ export class Recorder {
 
   /** Save the last answer as `<name>.json`, when recording. */
   async save(name: string, host: RunningHost, hostId: string, identityKey: string): Promise<void> {
-    if (!RECORD || this.#last === undefined) return;
+    if (!recording || this.#last === undefined) return;
 
     const { method, url, status, text } = this.#last;
     const fixed = (value: string) =>

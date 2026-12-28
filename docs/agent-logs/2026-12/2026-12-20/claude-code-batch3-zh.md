@@ -4043,3 +4043,91 @@ App 中相应的行为在单元 C 实现，说明写进 App 的文档（§19.15�
 2. 登录授权是否全部放进单元 D，还是 LiveKit 进单元 D、其他服务商随后。
 
 **未纳入单元 D 的剩余边界。** App 中继续升级（需要 Host 接口）；原文编辑的未发送内容跨重启保存；无法略去的拒绝（如必填未写）只能在原文中修复；install.sh 在交接之前的失败不记录升级结果；macOS 真实 Host 测试偶发卡住（原因未找到）；App 页面集成测试中 §19.1 的过时期望。
+
+### 19.17 5fb8874a 复审：单元 C 的 7 项 P2 修复与后续计划修订（2026-12-28）
+
+**来由。** 用户推送单元 C（§19.15–§19.16），提交为 `5fb8874ad617984e34081179348774068b58b9f1`。复审要求本轮先修复 7 项 P2，同时修订后续实施计划，并定下一条强制产品要求：整个流程必须让普通用户（包括老人、小孩等不会用终端的人）在 App 中完成；CLI 能完成的用户任务，App 不能缺少对应的完整流程；不能把执行命令、手改 YAML、自行重启 Host 当作普通用户的必经步骤或完成方案。进行中用户补充：单元 D 本轮先交付 LiveKit Cloud 授权与完整 Setup 流程，OpenRouter、OpenAI 等模型服务商的登录授权留到后续版本，不作为本轮验收或收尾条件；LiveKit Cloud 授权的设计由设计 agent 核对补齐，设计缺口以补齐后的原件为准。用户又问到 `ALPHAAVATAR_RECORD_FIXTURES`：尽量减少全局变量，确需使用时写进 `.env.template`。
+
+**开始前的状态。** HEAD 与 `origin/dev/v0.7.0` 都是 `5fb8874a`，工作区干净（只有忽略的文件）。
+
+**5fb8874a 的 CI（按完整 SHA）。**
+
+| 工作流 | 运行 | 尝试 | 结果 | 说明 |
+| --- | --- | --- | --- | --- |
+| Quality | 52292863598 | 1 | 通过 | 范围 `Changed: 221 paths`，`Tests: avatar-host/tests`，`App: yes`；1511 项通过（18:43），checkout 前后比较在测试步骤中；App 78 组 1524 项 |
+| Docs site | 52292864212 | 1 | 通过 | |
+| Linux package | 52292863638 | 1 | 通过 | |
+| iOS App | 52292863646 | 1 | 通过 | |
+| macOS bundle | 52292863597 | 1 | 未执行 | 作业 `bundle` 一直没有分到 runner（没有 runner 名、0 个步骤），排队约 15 分钟后被取消，运行因此标为失败；不是测试失败。没有重跑，交用户决定 |
+
+macOS native 没有触发。
+
+**7 项 P2 的修复。**
+1. **原文保存冲突后覆盖外部修改。** 原因：`original-file.ts` 重读后保留旧全文，却换用了新版本号。修复：编辑记着它所基于的文件（版本号与全文，`TextEdit.base`），保存只基于这个版本号；重新读取到更新的版本时，按双方共同的起点逐行合并（新的 `setup/file/merge.ts`：最长公共子序列找出双方都保留的行，之间的每一段按一方未改则取另一方、双方相同取其一、否则为重叠处理）：只有一方改动的行直接合并，并提示本人检查后再保存（`merged`）；双方改动不同的行逐处由本人决定（`merge`，全部决定之前不保存），或放弃自己的修改。页面说明冲突与合并；文件变为遮蔽时不合并、不保存。
+2. **草稿写入与丢弃的竞态。** 修复：`SetupDrafts`（App 中唯一的实例）按每份草稿（Host 条目与配置包）把写入、删除和读取排成队列，一次一个、按请求顺序进行；保存进行中或结果未知时不修改草稿，保存成功后再删除。
+3. **重读时沿用过时的冲突。** 修复：`rebase` 每次把已有的字段冲突和配置档冲突与修改一起按最新表单重新核对：文件回到草稿读取时的值则恢复为修改，文件已如草稿所设则去掉，其余冲突改为文件现在的值；决定后修改的基准是当时的值，保存绑定那次读取的版本号。
+4. **终态摘要被显示为失败。** 修复：`operation-tracker.ts` 新增 `endedAs`：完整的操作或 Host 保留的终态摘要都给出真实结局。原文页按成功、失败、取消、中断分别显示，成功时放下编辑、避免重复提交，冲突时说明会合并；编辑器在只有摘要的成功时同样删除草稿（`setup-editor.ts` 有同样的问题，一并修复）。
+5. **修成默认值被当作没有修改。** 修复：`setValue` 在设置的位置（或其上下）有 Host 拒绝并略去的值时，即使与显示的默认值相同也生成修改，文件中的非法值随之被写成这个默认值。
+6. **配置档来源切换不完整。** Host 的规则：为配置包自己写着的部分选择配置档时，必须在同一次保存中删除这个部分；同一次保存不能再改这个部分的设置。修复：有未保存修改的部分不能切换；切换后在保存并重新读取之前，这个部分（包括它的模型和实现）不能编辑，页面说明原因；从配置包内写着的部分切换为配置档时，保存请求带上删除这个部分，校验页按行列出将从配置包中删除的设置（连同其中的注释），本人确认后才能保存（`save({ replacing: true })`）；选择“不用配置档”时说明保存后由配置包自己写、未写的读取默认值；切换不改动配置档文件本身。保存成功后重新读取，之后的编辑写进所选的文件。
+7. **自有模型服务器控件无法保存。** 原因：`ProviderTaskConfig.extra` 声明为 `dict[str, Any]`，Host 的 `declared` 把其下的值判为 untyped。修复（所属模块 avatar-agents）：`extra` 改为 `ProviderTaskExtra`，声明各 backend 都读取的 `base_url`、`api_key_env`，其余设置（`api_key` 在内）仍是 backend 自己的，原样传给客户端（`given()`，读取方 `module.task_credentials`、langchain 的 LLM 与嵌入、OpenAI Responses 都改用它）；`ProviderTaskConfig.SERVER`、`SERVER_KEY` 声明服务器和密钥变量的位置，`server()` 标记新增 `key`（语音的两处改为 `key="api_key_env"`，`check_marks` 核对它是同级字段）。Host 的表单在 `models` 中给出 `server_path`、`key_path`，CLI 的 `alphaavatar setup` 和 App 都按它们写入，不再写死 `extra`、`base_url`、`api_key_env`。没有在 Host 增加字段、请求头或服务商名单。`config init` 写出的任务因此多了 `extra.base_url: null`、`extra.api_key_env: null` 两行，与语音设置的写法一致。
+- 契约：`SEMANTIC_REVISION` 17，协议 `fca466de1cc27d98`；App 的 `generated.ts` 重新生成，契约答复从真实 Host 重新录制（16 个文件）。
+
+**录制开关。** `ALPHAAVATAR_RECORD_FIXTURES`（Batch 1 起）只由 App 的集成测试工具读取，Host 和 App 运行时都不读；`.env.template` 是源码检出时 Host 运行用的环境变量（python-dotenv 加载），`pnpm test:integration` 不读它，写进去不起作用。按用户“尽量减少全局变量”的要求，改为专门的脚本 `pnpm test:integration:record`（`jest.record.config.js` 在每个测试文件之前加载 `tests/integration/support/record.ts`，调用 `recordAnswers()`）；`pnpm test:integration` 不写任何样本。验证：普通运行后样本的哈希与修改时间不变，录制脚本运行后写入。CONTRIBUTING 中英两版与契约测试的说明同步；历史日志保持原样。
+
+**测试。**
+- App：`tests/unit/setup-editor.test.ts` 新增 7 项（冲突每次重读都重新核对、决定绑定最新版本；被拒值修成默认值；切换的删除、锁定、确认；写入按顺序；快速修改后丢弃再重进，不论存储先完成哪个写入；保存进行中不修改草稿；只有摘要的保存成功后放下草稿），原有的“按自己的版本号保存”改为在另一个部分选择配置档（原用例构造的正是 Host 拒绝的组合）；新增 `tests/unit/original-file.test.ts`（4 项：合并规则；期间被保存时不基于新版本号保存旧全文、合并后基于新版本号保存；重叠逐处决定、再次被保存时按最新版本重新合并；只有摘要的成功放下编辑、不再请求）；`tests/screens/host-setup-edit.test.tsx` 新增 2 项（切换时锁定、列出删除的行、确认后才能保存；重叠逐处决定，摘要的成功与中断）；`tests/integration/setup.integration.test.ts` 新增 4 项（真实 Host：原文在 App 改 A、Host 上改 B，冲突后合并保存，A 和 B 及注释都保留；被拒值修成默认值，注释与其他行保留；配置包内写着的部分切换为配置档，确认后保存，其余内容和别处的注释保留、配置档文件不变，读回后在配置档中编辑；任务的自有服务器写在声明的位置）。
+- Host 与 agents：`test_saves.py` 新增两个用例（任务的服务器、密钥变量可写），原“untyped 映射的文字”改为“backend 自己的设置”仍被拒绝；`test_setup_marks.py` 覆盖 `server(key=)` 与同级字段核对；`test_choices.py` 的一处断言改为按值判断（任务的 `extra` 现在总有两个声明的键）。
+
+**验证。**
+- 修复前（`prefix/`，把改过的源文件换回 `5fb8874a` 的版本运行新测试，再按哈希还原，26/26）：只换回 App 源码时，单元与页面测试 47 项中 12 项失败（覆盖 7 项中的 1–6），真实 Host 集成 11 项中 3 项失败（第 1、5、6 项）；只换回 Python 源码时，Host 的两个服务器保存用例被拒（第 7 项）。第一次两侧同时换回时，Host 的表单缺新字段，App 的新协议类型拒绝整个表单，10 项因此失败，不能作为证据，已拆开重跑；`test_setup_marks` 因旧的 `server()` 不接受 `key` 无法收集，单独排除。
+- 变异（`mutations/`）：16 项中 15 项被拦下；第 1 项（保存改用读到的版本号而不是编辑的基准）未被拦下：每次读取都会先合并（或在文件遮蔽、尚有重叠时不能保存），保存时两者在现有逻辑下总是相同，属等价变异；真正挡住覆盖的是“读取后合并”，对应的第 2 项被拦下。源文件按哈希还原（10/10）。
+- 本地：App 类型检查、lint、`pnpm protocol --check` 通过；单元与页面测试 79 组 1537 项通过；真实 Host 集成测试 99 项中 98 项通过，失败的仍是 §19.1 的过时期望；Python：按范围规则选中 Agents、Host、context、loop、provider、voice、memory、persona、router、RAG 和 App，2045 项通过（17:46），前后 `git status --porcelain --ignored` 相同，环境之外 0 个 `.pyc`（运行期间两份文件按 `ruff format` 只改了排版）。静态检查（ruff、format 1024 个文件、`git diff --check`、`uv lock --check`、check_workspace、`version.py check`、协议 `fca466de1cc27d98`、check_docs 108/0）都通过。文档站从克隆构建：站点测试 76 项通过，858 个地址，新内容中英两版都有，alphaavatar-docs 无改动，克隆已删除。
+
+**本轮之外的发现（只报告）。** App 页面集成测试中 §19.1 的过时期望仍未处理；`host.contract.test.ts` 注释中的测试路径已过时（`tests/management/test_protocol.py`），顺手改为 `tests/management/api/test_protocol.py`。
+
+**后续计划的修订（单元 D 起）。** 原则：CLI 能完成的用户任务，App 都要有完整流程；不以终端操作作为最终出口；多服务商登录授权是新增能力，与补齐已有 CLI 任务分开安排，未确认的方案不自行扩大。
+
+CLI 与 App 的用户任务对照：
+
+| 用户任务 | CLI | App 现状 | App 的完成路径 | 恢复 | 负责 |
+| --- | --- | --- | --- | --- | --- |
+| 新建配置包并首次设置 | `config init`、`setup` | 无（只显示“没有找到配置包”） | 新建 → 选择能力 → 查看安装计划 → 安装 → 模型和凭据 → 检查 → 启用 → 必要时重启并重连 → 启动 | 空间不足、取消、失败、断线、离开页面、App 重启、结果不明 | Setup 单元 D |
+| 已有配置后续增加能力（App 中选择，或手改 YAML 已选） | `setup <bundle>` | 只有带草稿的补装 | 没有草稿也能从表单缺少的包直接查看安装计划并补装；安装后继续读取新能力的设置 | 同上 | Setup 单元 D |
+| 凭据：填写、保留、替换、删除 | `setup` 询问并可存储 | 只列出需求与状态 | 一律存到所选 Host；替换确认并说明共用影响；删除；结果不明时按本次写入的依据确认，不凭“已设置”认定 | 同上 | Setup 单元 D |
+| LiveKit Cloud 授权 | （LiveKit 的 `lk cloud auth`） | 无 | 在 Setup 的凭据一步授权，回到 Setup 继续，直到完成设置；令牌经核对能生成 key 才做，否则照常填写凭据 | 取消、超时、失败、过期 | Setup 单元 D |
+| 设为默认配置包（启用） | `setup` 结束时 | 无 | 首次流程最后一步与 Setup 页 | — | Setup 单元 D |
+| 检查配置包 | `config check` | 修复页按配置包检查，编辑页保存前校验 | Setup 页对任一配置包检查 | 长操作恢复 | Setup 单元 D |
+| 重启 Host 以使用新装的环境 | `host stop` 再启动 | 无 | 说明运行中的 Avatar 和会话会结束 → 本人确认 → 重启 → 自动重连并核对环境 | 未恢复时的指引 | Setup 单元 D |
+| 编辑已有配置 | 手改 YAML、`config check` | 已有（单元 C，本轮修复） | — | 已有 | 已完成 |
+| Avatar 启动、停止 | `dev`、`start`、`stop` | 已有 | — | 已有 | 已完成 |
+| 检查更新、发起升级、修复后继续、失败重试、结果恢复 | `upgrade` | 只有升级后的修复 | 检查可用版本 → 确认 → 升级（Host 交接给目标版本并重启）→ 修复配置 → 继续 → 结果 | Host 重启、断线、App 重启、失败后重试 | 升级部分 |
+| Doctor | `doctor` | 无页面（Host 已有 `doctor.run` 操作） | 选择检查 → 运行 → 进度 → 结果 → 取消 | 长操作恢复 | Doctor 部分 |
+| 清理旧环境与构建 | `cleanup` | 无 | 列出可清理项与占用空间 → 确认 → 清理 | 长操作恢复 | 升级部分 |
+| 配对、设备、远程访问、中继 | `host pair`、`host devices`、`host relay` | 已有（Batch 2） | — | — | 已完成 |
+| Host 自身的状态 | `host status`、`host locate` | 已有 | — | — | 已完成 |
+
+用户决定（2026-12-28）：Setup 在 Batch 3 中是独立的一部分，单元为 A、B、C、D；单元 D 作为 Setup 的收尾，Setup 需要补全的实现和已知缺陷都放进单元 D，不再拆分。Doctor 和升级与 Setup 一样，各是 Batch 3 中独立的部分，单元各自编号，不接在 Setup 之后。模型服务商的登录授权仍留到以后的版本。
+
+- **Setup 单元 D（Setup 收尾）：**
+  1. 完整 Setup。Host：子进程改用同一基础包上的 `current` 环境；重启 Host 作为与 Avatar 启停同样独立的操作（`host.restart`，用户要求，2026-12-28：不限于安装包等特定运行环境，任何由 `alphaavatar host start` 运行的 Host 都可在 App 中重启；先说明运行中的 Avatar 和会话会结束、本人确认，完整关闭后以启动时的参数与环境重新启动，App 自动重连并核对；macOS 桌面应用管理的 Host 不需要）；安装前的计划（包数、下载大小、所需与可用空间）；凭据写入带请求 ID 并可读回本次写入的结果。App：首次使用与后续补装两条完整路径（含无草稿入口与手改 YAML 的情形），凭据的填写、保留、替换、删除与共用影响（一律存到所选 Host），启用，检查入口，重启并重连。
+  2. LiveKit Cloud 授权与 Setup 衔接：按它公开的标准 OAuth 授权（下文做法（1）），授权后回到 Setup 继续，直到完成设置。实现时先用真实的 LiveKit 账号核对令牌能否生成 key：能用就做；不能用就不做这项授权，LiveKit 的凭据与其他服务一样填写，不改用其他做法，也不作为单元 D 的验收条件（用户决定，2026-12-28）。
+  3. 已知缺陷与边界：原文编辑中未发送的内容跨重启保留；App 页面集成测试中 §19.1 的过时期望（与 Host 现在的答复核对后改正）；macOS 真实 Host 测试偶发卡住继续收集诊断。
+  4. 验收：两条路径覆盖空间不足、取消、失败、断线、离开页面、App 重启和结果未知；真实安装包上验证“空改动补装”“安装后继续设置”、重启与重连；凭据结果未知时的确认依据。设计缺口以设计 agent 补齐后的原件为准。OpenRouter、OpenAI 等的登录授权不在单元 D，也不作为验收条件。
+- **升级部分（Batch 3 中独立的一部分，单元另行编号）：** App 中的检查更新、发起升级、修复后继续、失败重试和结果恢复，Host 相应的接口（可用版本、作为操作的升级及交接与重启、进度、跨重启恢复）；纠正“升级待完成”时检查通过却说“可以启动”的问题（只改文案不能代替实现继续升级）；install.sh 在交接之前自己的失败记录进升级结果；旧环境与构建的清理（升级和安装留下的，Host 需要的接口与安全边界：不清理正在运行的环境）。
+- **Doctor 部分（Batch 3 中独立的一部分，单元另行编号）：** App 的 Doctor 页（Host 已有 `doctor.run` 操作）：选择检查、运行、进度、结果、取消与恢复。
+- **以后的版本：** 模型服务商的登录授权（OpenRouter、OpenAI 等），按插件声明，Host 运行并保存，App 与 CLI 共用。
+- **每个部分都实现对应的设计页面**（用户要求，2026-12-28），以设计 agent 复审、补齐后的原件为准，四种尺寸、中英文、320 宽与 200% 字号都核对：Setup 单元 D 对应设计文件的 Setup 页（`02 — APP — Settings — Host — Setup`：首次设置的 01 区与 04B 的 Installation、Models and voice、Recovery 各组，凭据、LiveKit Cloud 授权、重启 Host、无草稿补装等补齐后的画框）；升级部分对应 `02 — APP — Settings — Updates` 页以及 Setup 页中升级与修复相关的画框；Doctor 部分对应 `02 — APP — Settings — Host — Doctor` 页。设计上的问题（缺画框、状态不全、与 Host 实际行为不符的表达）归设计 agent：实现中发现时记入交接合同交给它，按它补齐后的原件实现，不自行设计或修改画框。
+- 每个单元完成后停在 review。
+
+**LiveKit Cloud 授权（用户要求重新调研，2026-12-28）。** RTC 需要项目的服务器地址、API key 和 secret。核对结果：
+- LiveKit Cloud 有标准的 OAuth 授权服务器，元数据公开（`https://api.livekit.cloud/.well-known/oauth-authorization-server`，以及 MCP 服务器的 `/.well-known/oauth-protected-resource/mcp`；未带凭据的请求得到 `401`、`WWW-Authenticate: Bearer realm="public-api", resource_metadata=…`）：授权地址 `/oauth/authorize`、令牌地址 `/oauth/token`、吊销地址 `/oauth/revoke`；授权码模式，必须 PKCE（S256）；公开客户端（`token_endpoint_auth_methods_supported: none`）；`refresh_token`；scope 为 `livekit` 与 `offline_access`；`client_id_metadata_document_supported: true`（客户端以自己托管在 HTTPS 地址上的元数据文档的地址作为 client_id，无需事先注册；没有动态注册的接口）。受保护的资源是 `https://api.livekit.cloud/mcp`。
+- 文档只把它写成 AI 助手经 MCP 服务器使用（“opens a LiveKit sign-in page … approve the app”，服务器以本人的角色行事）；Enterprise 的工作区可以关闭 MCP，或只允许批准的客户端。文档没有写这个 OAuth 是否供其他应用使用，也没有写它的令牌能否调用 Cloud API 的 REST 接口（REST 文档只写 `lk cloud auth` 得到的会话令牌）；MCP 服务器不返回 API key 的 secret。
+- 生成 key 与 secret 的 REST 接口有文档：`POST https://api.livekit.cloud/v0/projects/{projectId}/keys`（Admin 角色，secret 只返回一次，`isServiceAccount` 为真时不随创建者离开而失效）。
+- 可选的做法：（1）AlphaAvatar 作为这个 OAuth 的客户端（项目托管客户端元数据文档；App 经回调、CLI 经本机回调完成授权，Host 换取并保存令牌），再用令牌列出项目、生成服务账号 key 存到 Host。标准、不依赖额外程序，App 与 CLI 共用；未验证：令牌能否调用 REST 接口。（2）在 Host 上调用官方 `lk` CLI（`lk cloud auth --legacy-auth` 直接得到所选项目的 key、secret 和地址；或新登录得到会话令牌后经 REST 生成 key），有文档，现在就可行，需要按需安装 `lk`。（3）直接实现 `lk` 内部的 `/cli/auth` 协议：没有对外承诺，不建议。
+- 用户决定（2026-12-28）：按标准做法（1），不另向 LiveKit 征询；单元 D 中先用真实账号核对令牌能否生成 key，能用就做，不能用就不做这项授权（凭据照常填写），不改用（2）或（3）。证据见 `livekit/`（只读取公开元数据，没有登录或发送任何凭据）。
+
+**交接合同（设计端，由设计 agent 修订原件；这里只列工程要求）。** Setup 单元 D：凭据存储的表达（一律存到所选 Host，写明哪台、仅 Host 的用户可读、替换影响共用的配置包，去掉“不存储”的选择）；LiveKit Cloud 授权的各状态（等待浏览器确认、成功显示项目与地址、取消、失败、过期）及回到 Setup 继续（令牌经核对能生成 key 才实现）；重启 Host（确认影响、重启中、已恢复、未恢复）；无草稿时的补装入口；配置档来源切换的确认（列出将删除的设置与行）。升级部分：App 中升级的各步、“升级待完成”时检查通过的文案、旧环境清理。Doctor 部分：核对现有的 Doctor 画框，缺的补齐。
+
+**剩余限制。** 本轮只修复 7 项 P2，未开始 Setup 单元 D、升级部分和 Doctor 部分；单元 C 的其余边界见 §19.15–§19.16。真实平台（桌面、真机）未验证。
+
+**证据。** `/home/ecs-user/alphaavatar-ci-evidence/2026-12-28-review-5fb8874a/`（README 逐项说明）。

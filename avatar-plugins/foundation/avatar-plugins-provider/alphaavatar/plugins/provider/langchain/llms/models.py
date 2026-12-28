@@ -39,7 +39,7 @@ _OWNED_FIELDS = {
 
 
 def _build_common_kwargs(config: ProviderTaskConfig) -> dict[str, Any]:
-    extra = dict(config.extra)
+    extra = config.extra.given()
     if fields := _OWNED_FIELDS.intersection(extra):
         raise ValueError(f"Provider owns client fields: {', '.join(sorted(fields))}")
     if extra.get("reuse_last_container"):

@@ -229,13 +229,17 @@ class TaskProvider(Answer):
 
 class TaskModel(Answer):
     """A provider task's model: its provider and model as written, its server of one's own
-    (null: the provider's), and the providers its backend serves with the models each offers."""
+    (null: the provider's), where that server and the variable of its key are written, as the
+    task's module declares them (``server_path``, ``key_path``), and the providers its backend
+    serves with the models each offers."""
 
     path: list[str]
     kind: Literal["llm", "embedding"]
     provider: str
     model: str
     server: str | None
+    server_path: list[str]
+    key_path: list[str]
     providers: list[TaskProvider]
 
 
@@ -255,12 +259,14 @@ class AskedSetting(Answer):
 
 
 class ServerSetting(Answer):
-    """A server of one's own in place of the provider's (null), for the implementation ``of``;
-    ``remote_https``: one on another machine is reached over HTTPS only."""
+    """A server of one's own in place of the provider's (null), for the implementation ``of``,
+    the variable of its key written at ``key_path``, as its mark declares it; ``remote_https``:
+    one on another machine is reached over HTTPS only."""
 
     path: list[str]
     kind: Literal["server"]
     value: str | None
+    key_path: list[str]
     of: str | None
     remote_https: bool
 

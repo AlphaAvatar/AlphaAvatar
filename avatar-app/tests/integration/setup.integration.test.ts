@@ -7,7 +7,11 @@
  * lost read back after the App restarted, never asked again; an installation refused where this
  * Host's Setup installs nothing; the last upgrade as the Host keeps it; a file's text read masked
  * and never saved where it holds a credential's value, saved where it does not; a bundle whose
- * written value this version refuses read with it left out and located.
+ * written value this version refuses read with it left out and located. After the unit's review:
+ * a text edited here and saved meanwhile elsewhere merged, both kept; a refused value repaired to
+ * the default shown written; a section the bundle writes itself switched to a profile with its
+ * removal confirmed, the rest kept, then edited in the profile; a task's server of one's own
+ * saved where its module declares it.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -266,6 +270,136 @@ describe("Setup's editing of a saved bundle on a real Host", () => {
     expect(await readFile(file, "utf8")).toBe(`${before}# A note written in the App.\n`);
     await plain.done();
     plain.leave();
+  });
+
+  /** A new bundle `name` (as config init makes one) and its bundle file. */
+  async function bundleOf(name: string): Promise<string> {
+    expect((await host.local("POST", "/api/configs/bundles", { name, avatar_id: name })).status).toBe(201);
+    return join(host.home, "configs", "bundles", `${name}.yaml`);
+  }
+
+  /** A text's page of `name` over a paired connection, what it asks kept on this device. */
+  function textOf(name: string): OriginalFile {
+    locks += 1;
+    const port: OperationsPort = { operate: (work, signal) => work(paired, signal) };
+    const store = new HeldOperations({ records, secrets, lock: runtimeLock(`setup-it-${locks}`), sha256: hash });
+    const operations = new HostOperations(port, store.scope("entry", "remembered"), { sha256: hash });
+    return new OriginalFile({ port, operations, kind: "profiles", name, hostId: () => hostId, ended: () => undefined });
+  }
+
+  it("merges a text edited here with what was saved meanwhile elsewhere: never saved over it, both changes kept", async () => {
+    await bundleOf("epsilon");
+    const file = profile("epsilon", "voice");
+    const before = await readFile(file, "utf8");
+    const page = textOf("epsilon/plugins/foundation/voice/main");
+    page.open();
+    await until(() => page.snapshot().read.state === "read");
+    // Here: the language. Meanwhile, on the Host: the speech synthesis, and a note.
+    page.edit(before.replace("    language: null\n", "    language: en  # set in the App\n"));
+    const theirs = before.replace("  plugin: openai\n", "  plugin: openai  # kept by hand\n").concat("# A note written on the Host.\n");
+    await writeFile(file, theirs);
+    await page.save();
+    await until(() => page.snapshot().asked.step === "refused" || page.snapshot().asked.step === "ended");
+    expect(await readFile(file, "utf8")).toBe(theirs); // Refused: nothing written over it
+    await page.done();
+    await until(() => page.snapshot().merged);
+    await page.save();
+    await until(() => page.snapshot().asked.step === "ended");
+    expect(page.snapshot().asked).toMatchObject({ change: "write", operation: { state: "succeeded" } });
+    const after = await readFile(file, "utf8");
+    expect(after).toBe(theirs.replace("    language: null\n", "    language: en  # set in the App\n"));
+    page.leave();
+  });
+
+  it("writes the default shown in place of a value refused, the file's comments and other lines kept", async () => {
+    await bundleOf("zeta");
+    const file = profile("zeta", "voice");
+    const refused = (await readFile(file, "utf8")).replace("    max_concurrent_requests: 4\n", "    max_concurrent_requests: many  # by hand\n");
+    await writeFile(file, refused);
+    const editor = editorOf("zeta");
+    editor.open();
+    await until(() => editor.snapshot().form.state === "read");
+    const read = editor.snapshot().form;
+    if (read.state !== "read") throw new Error("Not read");
+    expect(read.form.refused.map((one) => one.location)).toEqual(["voice.stt.init_config.max_concurrent_requests"]);
+    const path = ["voice", "stt", "init_config", "max_concurrent_requests"];
+    const shown = (read.form.values as { voice: { stt: { init_config: { max_concurrent_requests: number } } } }).voice.stt.init_config.max_concurrent_requests;
+    editor.set(path, shown);
+    await until(() => editor.snapshot().draft?.changes.length === 1);
+    await editor.check();
+    expect(editor.snapshot().review).toMatchObject({ state: "checked" });
+    await editor.save();
+    await until(() => editor.snapshot().asked.step === "ended");
+    expect(editor.snapshot().asked).toMatchObject({ operation: { state: "succeeded" } });
+    expect(await readFile(file, "utf8")).toBe(refused.replace("max_concurrent_requests: many  # by hand", `max_concurrent_requests: ${shown}  # by hand`));
+    editor.leave();
+  });
+
+  it("switches a section the bundle writes itself to a profile only confirmed, the rest kept; then edits it in the profile", async () => {
+    const bundle = await bundleOf("eta");
+    const voice = profile("eta", "voice");
+    const own = await readFile(voice, "utf8");
+    // By hand: the bundle writes voice itself, its profile no longer named; a comment elsewhere.
+    const body = own.split("\n").filter((line) => !line.startsWith("#") && line !== "").map((line) => `  ${line}`).join("\n");
+    const written = (await readFile(bundle, "utf8")).replace("  voice: eta/plugins/foundation/voice/main\n", "").replace("avatar:\n", "# Kept: written by hand.\navatar:\n").concat(`voice:\n  # Mine, in the bundle.\n${body}\n`);
+    await writeFile(bundle, written);
+    const editor = editorOf("eta");
+    editor.open();
+    await until(() => editor.snapshot().form.state === "read");
+    const read = editor.snapshot().form;
+    if (read.state !== "read") throw new Error("Not read");
+    expect(read.form.sections.find((one) => one.section === "voice")?.file).toBe("bundles/eta");
+    editor.choose("voice", "eta/plugins/foundation/voice/main");
+    await until(() => editor.snapshot().draft?.profiles.length === 1);
+    editor.set(["voice", "stt", "init_config", "language"], "en"); // Not while the switch waits
+    expect(editor.snapshot().draft?.changes).toEqual([]);
+    await editor.check();
+    expect(editor.snapshot().review).toMatchObject({ state: "checked" });
+    await editor.save(); // Not confirmed: nothing sent
+    expect(editor.snapshot().asked).toEqual({ step: "idle" });
+    await editor.save({ replacing: true });
+    await until(() => editor.snapshot().asked.step === "ended");
+    expect(editor.snapshot().asked).toMatchObject({ operation: { state: "succeeded" } });
+    const switched = await readFile(bundle, "utf8");
+    expect(switched).not.toContain("# Mine, in the bundle.");
+    expect(switched).toContain("# Kept: written by hand.");
+    expect(switched).toContain("voice: eta/plugins/foundation/voice/main");
+    expect(await readFile(voice, "utf8")).toBe(own);
+
+    // Read again: the section is the profile's, and edited there.
+    await editor.done();
+    await until(() => editor.snapshot().form.state === "read" && editor.snapshot().draft?.profiles.length === 0);
+    editor.set(["voice", "stt", "init_config", "language"], "en");
+    await until(() => editor.snapshot().draft?.changes.length === 1);
+    await editor.check();
+    await editor.save();
+    await until(() => editor.snapshot().asked.step === "ended");
+    expect(await readFile(voice, "utf8")).toBe(own.replace("    language: null\n", "    language: en\n"));
+    expect(await readFile(bundle, "utf8")).toBe(switched);
+    editor.leave();
+  });
+
+  it("saves a task's server of one's own and its key's variable where the task's module declares them", async () => {
+    await bundleOf("theta");
+    const file = join(host.home, "configs", "profiles", "theta", "plugins", "foundation", "loop", "main.yaml");
+    const before = await readFile(file, "utf8");
+    const editor = editorOf("theta");
+    editor.open();
+    await until(() => editor.snapshot().form.state === "read");
+    const read = editor.snapshot().form;
+    if (read.state !== "read") throw new Error("Not read");
+    const task = read.form.models.find((one) => one.kind === "llm" && one.path.join(".") === "loop.init_config.model");
+    if (task === undefined || task.kind !== "llm") throw new Error("No loop model");
+    editor.set(task.server_path, "http://127.0.0.1:8000/v1");
+    editor.set(task.key_path, "MY_SERVER_KEY");
+    await until(() => editor.snapshot().draft?.changes.length === 2);
+    await editor.check();
+    expect(editor.snapshot().review).toMatchObject({ state: "checked" });
+    await editor.save();
+    await until(() => editor.snapshot().asked.step === "ended");
+    expect(editor.snapshot().asked).toMatchObject({ operation: { state: "succeeded" } });
+    expect(await readFile(file, "utf8")).toBe(before.replace("      base_url: null\n      api_key_env: null\n", "      base_url: http://127.0.0.1:8000/v1\n      api_key_env: MY_SERVER_KEY\n"));
+    editor.leave();
   });
 
   it("reads a bundle whose written value this version refuses, that setting left out and located", async () => {

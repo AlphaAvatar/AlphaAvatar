@@ -25,8 +25,8 @@ import type { HostOperations, OperationsPort } from "../../operations/host-opera
 import { supervisorPort } from "../../avatar/avatar-control";
 import type { HostEntry } from "../../../host-registry";
 import type { AppServices } from "../../../../runtime";
-import { OperationTracker, type TrackedState } from "../../operations/operation-tracker";
-import { chooseProfile, decide, decideProfile, empty, newDraft, rebase, revert, saveOf, setValue, stale, type Draft } from "./draft";
+import { endedAs, OperationTracker, type TrackedState } from "../../operations/operation-tracker";
+import { chooseProfile, decide, decideProfile, empty, newDraft, rebase, replacing, revert, saveOf, setValue, stale, type Draft } from "./draft";
 import type { ScopedDrafts } from "./drafts";
 import type { Path } from "./form-model";
 
@@ -127,12 +127,12 @@ export class SetupEditor {
   }
 
   /** A save or installation ended: the form read again, and a save that succeeded lets its draft
-   * go (what it saved is the file now). */
+   * go (what it saved is the file now), whether the Host told its end whole or as it keeps it. */
   #ended(ended: () => void): void {
     ended();
     const asked = this.#tracker.snapshot();
     if (asked.step !== "ended") return;
-    const saved = asked.change === "save" && asked.operation?.state === "succeeded";
+    const saved = asked.change === "save" && endedAs(asked) === "succeeded";
     void (async () => {
       if (saved) await this.#saved();
       await this.read();
@@ -219,10 +219,14 @@ export class SetupEditor {
     return read.state === "read" ? read.form : null;
   }
 
+  /** Change the draft, unless a save asked from here is under way or not known: what it sent is
+   * the draft, which is let go once it is saved. */
   #change(edit: (draft: Draft, form: SetupForm) => Draft): void {
     const form = this.#form();
     const draft = this.#state.draft;
+    const asked = this.#state.asked;
     if (form === null || draft === null) return;
+    if (asked.step !== "idle" && asked.step !== "ended" && asked.step !== "refused" && asked.change === "save") return;
     void this.#keep(edit(draft, form));
   }
 
@@ -290,10 +294,13 @@ export class SetupEditor {
   }
 
   /** Save the draft as its check answered it: the same draft, the bundles that check showed it
-   * reaches. Asked once, written down first; what became of it is the Host's to say. */
-  save(): Promise<void> {
+   * reaches; where a profile chosen removes what the bundle writes for its section, only once
+   * the person confirmed it (`replacing`). Asked once, written down first; what became of it is
+   * the Host's to say. */
+  save({ replacing: confirmed = false }: { readonly replacing?: boolean } = {}): Promise<void> {
     const review = this.#state.review;
     if (review.state !== "checked" || review.draft !== this.#state.draft) return Promise.resolve();
+    if (!confirmed && review.draft.profiles.some((profile) => replacing(review.draft, profile))) return Promise.resolve();
     const body = saveOf(review.draft, review.review.reaches);
     return this.#tracker.ask("save", () => ({ endpoint: "setup.save", params: { name: this.#bundle }, body }));
   }

@@ -209,9 +209,9 @@ pnpm typecheck && pnpm lint && pnpm test && pnpm build:web
 
 The Quality workflow's `app` job runs the same. `pnpm test:integration` runs the management
 client against a real Host from this repository's `.venv`, in a temporary application home; it
-needs no configuration, model or paid service. After a Host API change, run it with
-`ALPHAAVATAR_RECORD_FIXTURES=1` to record the contract tests' answers again, and review the
-fixtures' diff.
+needs no configuration, model or paid service, and writes no fixture. After a Host API change,
+`pnpm test:integration:record` runs the same tests and records the contract tests' answers
+again; review the fixtures' diff.
 
 The management protocol has one source, the Host's protocol models
 (`avatar-host/alphaavatar/host/service/management/api/`). After changing them, export the

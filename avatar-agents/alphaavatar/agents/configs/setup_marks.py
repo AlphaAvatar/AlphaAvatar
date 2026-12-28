@@ -55,11 +55,13 @@ def asked(options: Sequence[str] = (), *, custom: bool = False) -> dict[str, Any
     return {"setup": "asked", "options": listed, "custom": custom}
 
 
-def server(*, remote_https: bool = False) -> dict[str, Any]:
+def server(*, key: str, remote_https: bool = False) -> dict[str, Any]:
     """A server of one's own in place of the provider's, a URL or null (the provider's): asked
-    with a key variable named after it. ``remote_https``: one on another machine is reached
-    over HTTPS only."""
-    return {"setup": "server", "remote_https": remote_https}
+    with a key variable named after it, written in the field beside it named ``key``.
+    ``remote_https``: one on another machine is reached over HTTPS only."""
+    if not isinstance(key, str) or not key.strip():
+        raise ValueError("A server mark names the field its key's variable is written in")
+    return {"setup": "server", "remote_https": remote_https, "key": key}
 
 
 def profile(layer: str) -> dict[str, Any]:
@@ -138,7 +140,7 @@ def _problem(field: FieldInfo, found: Mapping[str, Any]) -> str | None:
     elif found["setup"] == "server":
         if set(types) != {str, NoneType} or default is not None:
             return "a server is a string or null, null by default (the provider's own)"
-        if not isinstance(found.get("remote_https"), bool):
+        if not isinstance(found.get("remote_https"), bool) or not isinstance(found.get("key"), str):
             return "a server's mark is made by server()"
     else:
         return f"an unknown setup mark {found['setup']!r}"
@@ -156,6 +158,14 @@ def check_marks(model: type[BaseModel], path: str = "") -> list[str]:
         at = f"{path}.{name}" if path else name
         if (found := mark(field)) is not None and (problem := _problem(field, found)):
             problems.append(f"{at}: {problem}")
+        elif (
+            found is not None
+            and found["setup"] == "server"
+            and found["key"] not in model.model_fields
+        ):
+            problems.append(
+                f"{at}: its key's variable is written in {found['key']!r}, no field here"
+            )
         for inner in _types(field.annotation):
             if isinstance(inner, type) and issubclass(inner, BaseModel):
                 problems += check_marks(inner, at)

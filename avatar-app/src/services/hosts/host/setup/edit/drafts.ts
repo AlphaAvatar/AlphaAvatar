@@ -4,6 +4,11 @@
  * the person. A draft may hold what a person typed where a credential's name goes, so it is kept
  * as a secret (`SecretStore`), as the Host's own credential is, never in plain text; one read back
  * in no known form is said so (`StorageError`, `corrupt`), never taken for none.
+ *
+ * One draft's writes, removals and readings run one at a time, in the order asked, whichever
+ * page asks them: a later change is never overwritten by an earlier write finishing late, a
+ * draft discarded or saved is never written back by a write asked before, and a page opened
+ * again reads what the last of them left.
  */
 import { z } from "zod";
 
@@ -39,9 +44,26 @@ export interface ScopedDrafts {
 
 export class SetupDrafts {
   readonly #secrets: SecretStore;
+  /** What was last asked of each draft, by its secret's name: the next waits for it. */
+  readonly #pending = new Map<string, Promise<void>>();
 
   constructor({ secrets }: { readonly secrets: SecretStore }) {
     this.#secrets = secrets;
+  }
+
+  /** `work` on the draft `name`, once everything asked of it before has settled. */
+  #serial<T>(name: string, work: () => Promise<T>): Promise<T> {
+    const before = this.#pending.get(name) ?? Promise.resolve();
+    const run = before.then(work);
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#pending.set(name, settled);
+    void settled.then(() => {
+      if (this.#pending.get(name) === settled) this.#pending.delete(name);
+    });
+    return run;
   }
 
   /** The drafts of `scope`, kept as `persistence` (the Host's own credential's), or as the
@@ -52,7 +74,7 @@ export class SetupDrafts {
     const name = (bundle: string) => secretName(`${prefix}${bundle}`);
     return {
       get: async (bundle) => {
-        const text = await this.#secrets.get(name(bundle));
+        const text = await this.#serial(name(bundle), () => this.#secrets.get(name(bundle)));
         if (text === null) return null;
         let parsed: unknown;
         try {
@@ -64,9 +86,12 @@ export class SetupDrafts {
         if (!checked.success || checked.data.draft.bundle !== bundle) throw new StorageError("corrupt", "A Setup draft kept on this device is not in a known form");
         return checked.data.draft as Draft;
       },
-      put: (draft) => this.#secrets.set(name(draft.bundle), JSON.stringify({ version: 1, draft }), kept),
-      remove: (bundle) => this.#secrets.delete(name(bundle)),
-      bundles: async () => (await this.#secrets.names()).filter((one) => one.startsWith(prefix)).map((one) => one.slice(prefix.length)),
+      put: (draft) => this.#serial(name(draft.bundle), () => this.#secrets.set(name(draft.bundle), JSON.stringify({ version: 1, draft }), kept)),
+      remove: (bundle) => this.#serial(name(bundle), () => this.#secrets.delete(name(bundle))),
+      bundles: async () => {
+        await Promise.all([...this.#pending.values()]);
+        return (await this.#secrets.names()).filter((one) => one.startsWith(prefix)).map((one) => one.slice(prefix.length));
+      },
     };
   }
 }

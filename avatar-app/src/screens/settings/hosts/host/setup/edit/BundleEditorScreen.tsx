@@ -10,13 +10,13 @@ import { useState, type ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { ButtonRow, FactCard, Notice, PageHeading } from "../../../../../../components/content/blocks";
-import { Button, type ButtonProps } from "../../../../../../components/controls/inputs";
+import { Button, Toggle, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useText, type Messages } from "../../../../../../i18n";
 import type { OperationView, SaveReview, SetupForm } from "../../../../../../protocol";
 import type { Draft } from "../../../../../../services/hosts/host/setup/edit/draft";
 import type { FormNode, Path } from "../../../../../../services/hosts/host/setup/edit/form-model";
-import { changeAt, empty, fieldAtLocation, keyOf, locationOf, sectionNodes, shownValue, writtenAt } from "../../../../../../services/react";
+import { changeAt, changedIn, empty, endedAs, fieldAtLocation, keyOf, locationOf, replacing, sectionNodes, shownValue, switching, writtenAt } from "../../../../../../services/react";
 import type { SetupEditorState } from "../../../../../../services/hosts/host/setup/edit/setup-editor";
 import { colors, space, type } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
@@ -51,7 +51,9 @@ export interface BundleEditorProps extends HostPageProps {
   readonly onDiscard: () => void;
   readonly onRead: () => void;
   readonly onCheck: () => void;
-  readonly onSave: () => void;
+  /** Save the checked draft; `replacing`: the person confirmed what choosing a profile removes
+   * from the bundle. */
+  readonly onSave: (options: { readonly replacing: boolean }) => void;
   readonly onInstall: () => void;
   readonly onCancel: () => void;
   readonly onCheckAsked: () => void;
@@ -258,6 +260,29 @@ function Overview({ form, draft, props, setView }: { readonly form: SetupForm; r
   );
 }
 
+/** What choosing a profile for `section` does once saved: where the bundle writes the section
+ * itself, those settings, their lines and the comments among them are removed from it; choosing
+ * none, the section is read from the bundle, its defaults where it writes none; a profile's own
+ * file is never changed by it. Until it is saved and read again, the section is not edited. */
+function SwitchImpact({ form, draft, section, t }: { readonly form: SetupForm; readonly draft: Draft; readonly section: string; readonly t: Words }) {
+  const chosen = switching(draft, section);
+  if (chosen === null) return null;
+  const written = form.written.filter((key) => key.path[0] === section);
+  const lines = written.map((key) => key.line);
+  const keys = [...new Set(written.filter((key) => key.path.length === 2).map((key) => key.path[1]!))];
+  const target = chosen.name === null ? t.writtenInBundle : `profiles/${chosen.name}`;
+  return (
+    <RowGroup>
+      <InfoRow label={sectionTitle(form, section)} value={`${chosen.base} → ${target}`} lines={[t.switchPending(target)]} />
+      {replacing(draft, chosen) ? (
+        <InfoRow label={t.replacingRemoved(chosen.base)} value={lines.length > 0 ? t.replacingLines(Math.min(...lines), Math.max(...lines)) : t.replacingNothing} lines={[keys.join(", "), t.replacingComments]} />
+      ) : chosen.name === null ? (
+        <InfoRow label={t.switchToBundle} value={t.switchToBundleLine} />
+      ) : null}
+    </RowGroup>
+  );
+}
+
 /** The check: under way, refused (each setting at fault located), or what saving would do. */
 function Review({ form, review, props, t, setView }: { readonly form: SetupForm; readonly review: SetupEditorState["review"]; readonly props: BundleEditorProps; readonly t: Words; readonly setView: (view: EditorView) => void }) {
   if (review.state === "checking" || review.state === "none") return <FactCard outlined fact={{ caption: props.bundle, title: t.checkingTitle, lines: [t.checkingLine] }} />;
@@ -408,6 +433,8 @@ export function BundleEditorScreen(props: BundleEditorProps) {
   const t = text.editing;
   const { entry, editor, bundle, focus } = props;
   const [view, setView] = useState<EditorView>(() => (focus === null ? { kind: "overview" } : { kind: "section", section: focus.split(".")[0]! }));
+  // What choosing a profile removes from the bundle, confirmed for the draft checked (null: not).
+  const [confirmedFor, setConfirmedFor] = useState<Draft | null>(null);
   const form = editor.form.state === "read" ? editor.form.form : null;
   const draft = editor.draft;
   const back = (): void => setView({ kind: "overview" });
@@ -428,7 +455,7 @@ export function BundleEditorScreen(props: BundleEditorProps) {
     // What was asked comes first: nothing new while it is held.
     const unknown = asked.step === "unknown";
     const ended = asked.step === "ended" || asked.step === "refused";
-    const saved = asked.step === "ended" && asked.change === "save" && asked.operation?.state === "succeeded";
+    const saved = asked.change === "save" && endedAs(asked) === "succeeded";
     actions = [
       ...(asked.step === "accepted" && asked.change === "install" && asked.operation.cancellable ? [{ label: t.cancelInstall, danger: "quiet" as const, onPress: props.onCancel }] : []),
       ...(unknown || asked.step === "storage" || (asked.step === "accepted" && asked.stale) ? [{ label: t.checkStatus, primary: true, onPress: props.onCheckAsked }] : []),
@@ -473,11 +500,14 @@ export function BundleEditorScreen(props: BundleEditorProps) {
     case "model": {
       const model = form.models.find((one) => keyOf(one.path) === view.key);
       title = model === undefined ? t.models : model.path.includes("tasks") ? t.modelOf(model.path[model.path.length - 1]!) : model.path.join(".");
+      const waiting = model === undefined ? null : switching(draft, model.path[0]!);
       body =
-        model === undefined ? null : model.kind === "setting" ? (
+        model === undefined ? null : waiting !== null ? (
+          <Notice>{t.switchPending(waiting.name === null ? t.writtenInBundle : `profiles/${waiting.name}`)}</Notice>
+        ) : model.kind === "setting" ? (
           <AskedEditor setting={model} value={shownValue(draft, form, model.path)} onSet={(value) => props.onSet(model.path, value)} />
         ) : model.kind === "server" ? (
-          <ServerEditor setting={model} value={shownValue(draft, form, model.path)} keyValue={shownValue(draft, form, [...model.path.slice(0, -1), "api_key_env"])} onSet={props.onSet} />
+          <ServerEditor setting={model} value={shownValue(draft, form, model.path)} keyValue={shownValue(draft, form, model.key_path)} onSet={props.onSet} />
         ) : (
           <TaskModelEditor model={model} valueOf={(path) => shownValue(draft, form, path)} onSet={props.onSet} />
         );
@@ -488,7 +518,13 @@ export function BundleEditorScreen(props: BundleEditorProps) {
       const part = form.parts.find((one) => one.location === view.location)!;
       const path = part.location.split(".");
       const value = shownValue(draft, form, path);
+      const waiting = switching(draft, path[0]!);
       title = part.title;
+      if (waiting !== null) {
+        body = <Notice>{t.switchPending(waiting.name === null ? t.writtenInBundle : `profiles/${waiting.name}`)}</Notice>;
+        actions = [done];
+        break;
+      }
       body = (
         <View style={styles.stack}>
           <Text style={styles.note}>{part.location}</Text>
@@ -508,11 +544,14 @@ export function BundleEditorScreen(props: BundleEditorProps) {
       const section = form.sections.find((one) => one.section === view.section)!;
       const shared = form.files.find((file) => file.name === section.file)?.bundles.filter((name) => name !== bundle) ?? [];
       const chosen = draft.profiles.find((one) => one.section === view.section);
+      const blocked = changedIn(draft, view.section);
       title = t.profileOf(sectionTitle(form, view.section));
       body = (
         <View style={styles.stack}>
           {shared.length > 0 ? <Notice>{t.sharedImpact([bundle, ...shared].join(", "))}</Notice> : null}
-          <ProfilesEditor section={view.section} current={section.file} chosen={chosen === undefined ? undefined : chosen.name} profiles={form.profiles} onChoose={(name) => props.onChoose(view.section, name)} />
+          {blocked ? <Notice>{t.switchBlocked}</Notice> : null}
+          {chosen !== undefined ? <SwitchImpact form={form} draft={draft} section={view.section} t={t} /> : null}
+          <ProfilesEditor section={view.section} current={section.file} chosen={chosen === undefined ? undefined : chosen.name} profiles={form.profiles} onChoose={(name) => (blocked ? undefined : props.onChoose(view.section, name))} />
         </View>
       );
       actions = [done];
@@ -520,8 +559,14 @@ export function BundleEditorScreen(props: BundleEditorProps) {
     }
     case "section": {
       const found = sectionNodes(form).find((one) => one.section.section === view.section);
+      const waiting = switching(draft, view.section);
       title = sectionTitle(form, view.section);
-      body = found === undefined ? null : <NodeEditor node={found.node} form={form} draft={draft} props={props} focus={focus} />;
+      body =
+        waiting !== null ? (
+          <Notice>{t.switchPending(waiting.name === null ? t.writtenInBundle : `profiles/${waiting.name}`)}</Notice>
+        ) : found === undefined ? null : (
+          <NodeEditor node={found.node} form={form} draft={draft} props={props} focus={focus} />
+        );
       actions = [done];
       break;
     }
@@ -563,10 +608,24 @@ export function BundleEditorScreen(props: BundleEditorProps) {
       const review = editor.review;
       title = review.state === "checked" ? t.impactTitle : review.state === "refused" ? t.issueTitle : t.checkingTitle;
       lead = review.state === "checked" ? t.preserved : review.state === "refused" ? t.issueLead : undefined;
-      body = <Review form={form} review={review} props={props} t={t} setView={setView} />;
+      const replaced = review.state === "checked" ? review.draft.profiles.filter((profile) => replacing(review.draft, profile)) : [];
+      const confirmed = review.state === "checked" && confirmedFor === review.draft;
+      body = (
+        <View style={styles.stack}>
+          <Review form={form} review={review} props={props} t={t} setView={setView} />
+          {replaced.length > 0 && review.state === "checked" ? (
+            <SettingsGroup title={t.replacingTitle}>
+              {replaced.map((profile) => (
+                <SwitchImpact key={profile.section} form={form} draft={review.draft} section={profile.section} t={t} />
+              ))}
+              <Toggle label={t.replacingConfirm} value={confirmed} onChange={(on) => setConfirmedFor(on ? review.draft : null)} />
+            </SettingsGroup>
+          ) : null}
+        </View>
+      );
       actions =
         review.state === "checked"
-          ? [{ label: t.saveChanges, primary: true, onPress: props.onSave }, { label: t.backToEditing, onPress: back }]
+          ? [{ label: t.saveChanges, primary: true, disabled: replaced.length > 0 && !confirmed, onPress: () => props.onSave({ replacing: confirmed }) }, { label: t.backToEditing, onPress: back }]
           : review.state === "refused" && review.code === "revision_conflict" && pending
             ? [{ label: t.decideLater, primary: true, onPress: () => setView({ kind: "conflicts" }) }, { label: t.backToEditing, onPress: back }]
             : [{ label: t.backToEditing, primary: review.state === "refused", onPress: back }];

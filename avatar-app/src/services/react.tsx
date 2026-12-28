@@ -17,8 +17,9 @@ import type { AppRuntime, AppServices } from "./runtime";
 
 // Setup's form and draft as the pages read them: pure functions over the Host's answer and the
 // person's draft, the same the editor's service decides with.
-export { changeAt, empty, shownValue } from "./hosts/host/setup/edit/draft";
+export { changeAt, changedIn, empty, replacing, shownValue, switching } from "./hosts/host/setup/edit/draft";
 export { fieldAtLocation, keyOf, locationOf, masked, sectionNodes, writtenAt } from "./hosts/host/setup/edit/form-model";
+export { endedAs } from "./hosts/host/operations/operation-tracker";
 
 const ServicesContext = createContext<AppServices | null>(null);
 

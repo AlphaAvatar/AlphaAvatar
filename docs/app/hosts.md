@@ -401,16 +401,28 @@ holding `manage` edits; this computer's Host is managed in the application's own
 - **Profiles by their full path.** A section's choices are the profiles the Host offers for it,
   each by its whole name with where it fits and how, who else reads it and its revision; choosing
   one sends that revision with the save, so a profile changed since refuses it. Changing a file
-  others read says which bundles it affects before the check.
+  others read says which bundles it affects before the check. A section's source is switched on
+  its own: a section with unsaved changes is not switched, and a section switched is not edited
+  until the switch is saved and the form read again, its settings then written in the file now
+  chosen. Where the bundle writes the section itself, choosing a profile removes those settings
+  from the bundle, their lines and comments with them: the check lists them by line, and the
+  save waits until the person confirms it. Choosing none, the bundle writes the section, its
+  defaults read where it writes nothing; a profile's file is never changed by a switch.
 - **Credentials, never merged by name.** What the parts read is listed once for each source and
   state the Host reports, a variable read two ways shown twice; no value is shown. A setting that
   holds a credential takes only its name (`${oc.env:NAME}`, `<NAME>`, `Bearer <NAME>`); the value
-  is stored on the Host.
+  is stored on the Host. A server of one's own, and the variable holding its key, are written
+  where the module declares them (the form's `server_path` and `key_path`).
 - **The draft is the person's.** Only what the person set is in the draft, each over the value the
   form read where it was set, and the profiles chosen, over the revisions the form read. It is kept
   on this device as a secret (as the Host's credential is), per saved Host and bundle, across a page
   left, a tab closed or the App restarted, until it is saved or discarded; leaving with one asks to
-  keep editing, keep it and leave, or discard it. A masked value is never part of it.
+  keep editing, keep it and leave, or discard it. A masked value is never part of it. Its writes
+  to this device, its removal and its reading run one at a time in the order asked, whichever
+  page asks: a later change is never overwritten by an earlier write ending late, and a draft
+  discarded or saved is never written back. While a save asked from here is under way or not
+  known, the draft is not changed. Where the Host left out a value it refuses and shows the
+  default, setting that default is a change: the file still holds the refused value.
 - **Checked, then saved.** A draft is checked first (`.../review`, nothing saved): a setting at
   fault is located, one a field types shown there, any other in its file's text; a change a file
   cannot take safely (`config_uneditable`) leads to its text. Checked, the page says what would be
@@ -422,7 +434,9 @@ holding `manage` edits; this computer's Host is managed in the application's own
   save; the form is read again and the draft merged over it: a change whose setting is unchanged is
   kept, one the file now holds already is dropped, and every overlap, a chosen profile changed
   since included, is the person's to decide (keep theirs or the draft's, or decide later), then
-  checked again. Nothing undecided is sent, and an old draft never overwrites the latest file.
+  checked again. What was left to decide is checked again on every reading, so it is shown and
+  decided at what the files hold now, the save bound to that reading's revisions. Nothing
+  undecided is sent, and an old draft never overwrites the latest file.
 - **Packages on demand.** When the check says the draft needs packages this Host lacks, they are
   listed by what needs them, apart from model weights, which are fetched at the first start or by
   Doctor. Installing them is asked only when the person confirms (`setup.install`), never saving
@@ -432,7 +446,13 @@ holding `manage` edits; this computer's Host is managed in the application's own
 - **Saved is not running.** A save never restarts the Avatar: the page says what was saved, and
   whether the running Avatar read a file saved since (its next start uses it) or does not run.
 - **A file's text.** Read as the Host shows it, credentials masked, the lines a check located
-  shown apart; saved over its revision (`config.write`) only where the Host answers `editable`. A
+  shown apart; saved over its revision (`config.write`) only where the Host answers `editable`.
+  The text edited keeps the file it was made over and is saved over that revision alone. Saved
+  meanwhile elsewhere, the save is refused, and the file read again is merged with the edit line
+  by line over the text both began from: lines only one side changed are taken and shown to check
+  before saving; lines both changed otherwise are each the person's to decide, nothing saved until
+  every one is. A write's end is said as the Host says it, whole or kept without its result:
+  saved lets the edit go, any other end keeps it. A
   text holding a credential's value, an `api_key: ${a.b}` among them (an interpolation reading
   no variable is masked as a value there), is answered not editable: the page says why and offers
   the repair (the setting changed in the form to a variable or a placeholder, the credential stored

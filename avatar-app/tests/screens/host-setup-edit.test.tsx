@@ -21,7 +21,7 @@ import { RepairScreen, type RepairProps } from "../../src/screens/settings/hosts
 import type { ConnectionState } from "../../src/services/hosts/host/connection/connection-view";
 import { current } from "../../src/services/hosts/host/connection/connection-view";
 import type { HostEntry } from "../../src/services/hosts/host-registry";
-import { newDraft, setValue, type Draft } from "../../src/services/hosts/host/setup/edit/draft";
+import { chooseProfile, newDraft, setValue, type Draft } from "../../src/services/hosts/host/setup/edit/draft";
 import type { SetupEditorState } from "../../src/services/hosts/host/setup/edit/setup-editor";
 import type { RepairState } from "../../src/services/hosts/host/setup/repair/repair";
 import { MOBILE, NOW, avatarView, connected, runOf, savedHost } from "../support/screens";
@@ -141,6 +141,29 @@ describe("a saved bundle's editor", () => {
     expect(shown.props.onSave).toHaveBeenCalledTimes(1);
   });
 
+  it("a profile chosen where the bundle writes the section itself: the section locked, what it removes shown, saved only confirmed", async () => {
+    const entry = savedHost();
+    const inline: SetupForm = { ...FORM, sections: FORM.sections.map((one) => (one.section === "voice" ? { ...one, file: "bundles/alpha" } : one)), written: [...FORM.written.filter((key) => key.path[0] !== "voice"), { path: ["voice"], line: 20, expression: false }, { path: ["voice", "stt"], line: 21, expression: false }, { path: ["voice", "stt", "init_config"], line: 23, expression: false }] };
+    const draft = chooseProfile(newDraft(inline, NOW), inline, "voice", "alpha/plugins/foundation/voice/main", NOW);
+    const read = { form: { state: "read" as const, form: inline, at: NOW } };
+    const shown = editor(entry, state(read, draft), connected(entry), { focus: "voice.stt.init_config.language" });
+    const page = await render(shown.element);
+    expect(screen.getByText(/^Switching to profiles\/alpha\/plugins\/foundation\/voice\/main: save this switch first/)).toBeTruthy();
+    expect(screen.queryByText("language")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+
+    const review: SaveReview = { bundle: "alpha", files: [], reaches: ["alpha"], unread_bundles: [], unavailable: [], dependencies: [] };
+    const { editor: _old, connection: _was, focus: _focus, ...handlers } = shown.props;
+    await page.rerender(editor(entry, state({ ...read, review: { state: "checked", review, draft } }, draft), connected(entry), handlers).element);
+    await fireEvent.press(screen.getByRole("button", { name: "Check changes" }));
+    expect(screen.getByRole("header", { name: "Settings removed from the bundle" })).toBeTruthy();
+    expect(screen.getByText("Lines 20–23")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save changes" }).props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(screen.getByRole("switch", { name: "Remove these settings from the bundle" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Save changes" }));
+    expect(shown.props.onSave).toHaveBeenCalledWith({ replacing: true });
+  });
+
   it("refused by the check: each setting at fault located, a form field shown, any other its file's text", async () => {
     const entry = savedHost();
     const draft = setValue(newDraft(FORM, NOW), FORM, LANGUAGE, "en", NOW);
@@ -238,8 +261,10 @@ function fileProps(entry: HostEntry, change: Partial<OriginalFileProps> = {}): O
     onRetry: jest.fn(),
     name: "profiles/alpha/plugins/foundation/context/main",
     line: null,
-    state: { read: { state: "reading" }, edited: null, asked: { step: "idle" } },
+    state: { read: { state: "reading" }, edited: null, merge: null, merged: false, asked: { step: "idle" } },
     onEdit: jest.fn(),
+    onDecide: jest.fn(),
+    onDiscard: jest.fn(),
     onSave: jest.fn(),
     onRead: jest.fn(),
     onCheckAsked: jest.fn(),
@@ -254,7 +279,7 @@ describe("a file's text", () => {
   it("holding a credential's value: shown masked, why, and where to repair it; never a save", async () => {
     const entry = savedHost();
     const file = { kind: "profiles" as const, name: "alpha/plugins/foundation/context/main", revision: `sha256:${"3".repeat(64)}`, text: "plugin: default\napi_key: '[redacted]'\n", editable: false, problem: "It holds a credential's value: store it instead" };
-    const props = fileProps(entry, { line: 2, state: { read: { state: "read", file, at: NOW }, edited: null, asked: { step: "idle" } } });
+    const props = fileProps(entry, { line: 2, state: { read: { state: "read", file, at: NOW }, edited: null, merge: null, merged: false, asked: { step: "idle" } } });
     await render(<OriginalFileScreen {...props} />);
     expect(screen.getByText(/^Shown with values hidden · It holds a credential's value/)).toBeTruthy();
     expect(screen.getByText(/The configuration may still load and start\./)).toBeTruthy();
@@ -266,12 +291,34 @@ describe("a file's text", () => {
   it("shown as it is: saved once edited, over its revision", async () => {
     const entry = savedHost();
     const file = { kind: "profiles" as const, name: "alpha/plugins/foundation/context/main", revision: `sha256:${"3".repeat(64)}`, text: "plugin: default\n", editable: true, problem: null };
-    const props = fileProps(entry, { state: { read: { state: "read", file, at: NOW }, edited: null, asked: { step: "idle" } } });
+    const props = fileProps(entry, { state: { read: { state: "read", file, at: NOW }, edited: null, merge: null, merged: false, asked: { step: "idle" } } });
     const page = await render(<OriginalFileScreen {...props} />);
     expect(screen.getByRole("button", { name: "Save text" }).props.accessibilityState.disabled).toBe(true);
-    await page.rerender(<OriginalFileScreen {...props} state={{ read: { state: "read", file, at: NOW }, edited: "plugin: default\n# mine\n", asked: { step: "idle" } }} />);
+    await page.rerender(<OriginalFileScreen {...props} state={{ read: { state: "read", file, at: NOW }, edited: { text: "plugin: default\n# mine\n", base: { revision: file.revision, text: file.text } }, merge: null, merged: false, asked: { step: "idle" } }} />);
     await fireEvent.press(screen.getByRole("button", { name: "Save text" }));
     expect(props.onSave).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a file's text saved while it was edited, or its save told ended", () => {
+  const file = { kind: "profiles" as const, name: "alpha/plugins/foundation/context/main", revision: `sha256:${"4".repeat(64)}`, text: "plugin: default\nlanguage: de\n", editable: true, problem: null };
+  it("leaves each overlap to the person, and says a save told ended only as the Host keeps it as its end", async () => {
+    const entry = savedHost();
+    const merge = { theirs: { revision: file.revision, text: file.text }, chunks: [{ kind: "same" as const, lines: ["plugin: default"] }, { kind: "conflict" as const, base: ["language: zh"], mine: ["language: en"], theirs: ["language: de"] }], choices: [null] };
+    const edited = { text: "plugin: default\nlanguage: en\n", base: { revision: `sha256:${"3".repeat(64)}`, text: "plugin: default\nlanguage: zh\n" } };
+    const props = fileProps(entry, { state: { read: { state: "read", file, at: NOW }, edited, merge, merged: false, asked: { step: "idle" } } });
+    const page = await render(<OriginalFileScreen {...props} />);
+    expect(screen.getByText("Overlap 1 of 1")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save text" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Keep your edit" }));
+    expect(props.onDecide).toHaveBeenCalledWith(0, "mine");
+
+    const summary = { id: "op1", kind: "config.write" as const, state: "succeeded" as const, error: null, key: "k", requested_by: null, created_at: "", ended_at: "" };
+    await page.rerender(<OriginalFileScreen {...props} state={{ read: { state: "read", file, at: NOW }, edited: null, merge: null, merged: false, asked: { step: "ended", change: "write", operation: null, summary } }} />);
+    expect(screen.getByText("Text saved")).toBeTruthy();
+    expect(screen.queryByText("Changes not saved")).toBeNull();
+    await page.rerender(<OriginalFileScreen {...props} state={{ read: { state: "read", file, at: NOW }, edited, merge: null, merged: false, asked: { step: "ended", change: "write", operation: null, summary: { ...summary, state: "interrupted" } } }} />);
+    expect(screen.getByText("Save interrupted")).toBeTruthy();
   });
 });
 
