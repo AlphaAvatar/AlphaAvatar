@@ -166,7 +166,12 @@ if TYPE_CHECKING:
 #     A part selected but idle (MCP with no server) is selected as any: installed, resolved, its
 #     settings and what installs it in the form, a bundle refused while it is not installed;
 #     only start creates nothing of it.
-SEMANTIC_REVISION = 14
+# 15: a profile a save chooses is bound to the revision the form offered it at, given in its
+#     revisions by its name as a file it writes is: changed since (``revision_conflict``) or not
+#     given (``invalid_change``), it refuses the save. A text names a credential only by what
+#     loading reads: an interpolation reading a variable (``${oc.env:NAME}``; ``\${`` is text) or
+#     a ``<NAME>`` placeholder, alone or after its scheme.
+SEMANTIC_REVISION = 15
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"

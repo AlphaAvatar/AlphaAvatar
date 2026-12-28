@@ -25,9 +25,10 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class FormSave:
-    """What a save of a bundle's form asks: the revision of each file as the form read it, by
-    the form's names; its changes by their paths in the configuration; each section's profile
-    chosen (None: none); and the bundles its caller showed as reached."""
+    """What a save of a bundle's form asks: the revision of each file as the form read it, and of
+    each profile it chooses as the form offered it, by the form's names; its changes by their
+    paths in the configuration; each section's profile chosen (None: none); and the bundles its
+    caller showed as reached."""
 
     revisions: Mapping[str, str]
     changes: tuple[Change, ...]

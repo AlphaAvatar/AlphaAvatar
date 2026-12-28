@@ -15,7 +15,7 @@ from .identity import IdentityBasis, IdentityRef
 from .participant import Participant, ParticipantId
 from .request import AssociationRequest, IdentityRequest
 from .session import SessionEvent, SessionSnapshot, SessionStreamRead
-from .validation import validate_identity
+from .validation import validate_identity, validate_sequence
 
 __all__ = [
     "AssociationRequest",
@@ -28,4 +28,5 @@ __all__ = [
     "SessionSnapshot",
     "SessionStreamRead",
     "validate_identity",
+    "validate_sequence",
 ]

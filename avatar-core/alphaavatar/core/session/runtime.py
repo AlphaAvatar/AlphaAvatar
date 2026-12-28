@@ -13,11 +13,10 @@
 # limitations under the License.
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import replace
 from threading import RLock
 from types import MappingProxyType
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from uuid import uuid4
 
 from alphaavatar.core.time import RuntimeClock, RuntimeTime
@@ -31,9 +30,12 @@ from .schemas import (
     SessionEvent,
     SessionSnapshot,
     validate_identity,
+    validate_sequence,
 )
-from .schemas.validation import validate_sequence
 from .stream import SessionStream
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 class IdentityPolicy(Protocol):
@@ -43,7 +45,9 @@ class IdentityPolicy(Protocol):
         self, request: IdentityRequest, *, participant: Participant, snapshot: SessionSnapshot
     ) -> bool: ...
 
-    def select(self, request: AssociationRequest, *, snapshot: SessionSnapshot) -> str | None: ...
+    def select(
+        self, request: AssociationRequest, *, snapshot: SessionSnapshot
+    ) -> ParticipantId | None: ...
 
 
 class DefaultIdentityPolicy:
@@ -54,11 +58,15 @@ class DefaultIdentityPolicy:
     ) -> bool:
         return request.reason is not None
 
-    def select(self, request: AssociationRequest, *, snapshot: SessionSnapshot) -> str | None:
+    def select(
+        self, request: AssociationRequest, *, snapshot: SessionSnapshot
+    ) -> ParticipantId | None:
         return None
 
 
 class SessionRuntime:
+    """One session's participants, their accepted identity bindings and its events."""
+
     def __init__(
         self,
         *,
@@ -67,28 +75,29 @@ class SessionRuntime:
         event_maxlen: int = 256,
         identity_policy: IdentityPolicy | None = None,
     ) -> None:
+        # Its ID and clock, when it began, and the policy that accepts identity changes.
         self._session_id = validate_identity(
             uuid4().hex if session_id is None else session_id, name="session_id"
         )
-
         self._clock = clock if clock is not None else RuntimeClock()
         self._created_at = self._clock.now()
-        self._lock = RLock()
+        self._identity_policy = (
+            identity_policy if identity_policy is not None else DefaultIdentityPolicy()
+        )
 
+        # The lock over its state, which its bounded event stream shares.
+        self._lock = RLock()
         self._events = SessionStream(
             session_id=self._session_id, maxlen=event_maxlen, _lock=self._lock
         )
 
-        # participant -> user
-        self._participants: dict[str, Participant] = {}
-        # Keep identity changes independently of the bounded notification stream.
-        self._identity_history: dict[str, list[SessionEvent]] = {}
-
+        # Its participants, their identity histories in full, and which one is primary.
+        self._participants: dict[ParticipantId, Participant] = {}
+        self._identity_history: dict[ParticipantId, list[SessionEvent]] = {}
         self._primary_participant_id: ParticipantId | None = None
+
+        # Lifecycle: whether it has closed.
         self._closed = False
-        self._identity_policy = (
-            identity_policy if identity_policy is not None else DefaultIdentityPolicy()
-        )
 
     @property
     def session_id(self) -> str:
@@ -112,12 +121,12 @@ class SessionRuntime:
             return self._closed
 
     @property
-    def participants(self) -> Mapping[str, Participant]:
+    def participants(self) -> Mapping[ParticipantId, Participant]:
         with self._lock:
             return MappingProxyType(dict(self._participants))
 
     @property
-    def primary_participant_id(self) -> str | None:
+    def primary_participant_id(self) -> ParticipantId | None:
         with self._lock:
             return self._primary_participant_id
 
@@ -157,7 +166,6 @@ class SessionRuntime:
         selected = self._identity_policy.select(request, snapshot=snapshot)
         if selected is None:
             return None
-
         if not isinstance(selected, str):
             raise TypeError(
                 "IdentityPolicy.select must return a participant ID or None synchronously"
@@ -182,9 +190,11 @@ class SessionRuntime:
     ) -> Participant | None:
         if identity_revision is not None:
             validate_sequence(identity_revision, name="identity_revision")
+
         with self._lock:
             if identity_revision is None:
                 return self._participants.get(participant_id)
+
             history = self._identity_history.get(participant_id, ())
             return (
                 history[identity_revision].participant if identity_revision < len(history) else None
@@ -209,6 +219,7 @@ class SessionRuntime:
             joined_at=self._clock.now(),
             timezone=timezone,
         )
+
         with self._lock:
             if self._closed:
                 raise RuntimeError("Cannot join a closed session")
@@ -293,10 +304,8 @@ class SessionRuntime:
                 or self._events.latest_sequence != snapshot.sequence
             ):
                 return IdentityOutcome.STALE
-
             if not allowed:
                 return IdentityOutcome.REJECTED
-
             if current.user_id == request.user_id:
                 return IdentityOutcome.UNCHANGED
 
@@ -327,6 +336,7 @@ class SessionRuntime:
         with self._lock:
             if self._closed:
                 return self._snapshot()
+
             event = SessionEvent(
                 session_id=self._session_id,
                 sequence=self._events.latest_sequence + 1,

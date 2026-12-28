@@ -801,9 +801,12 @@ hash of all of it.
   save's files that are one file; a profile leading out of its own directory; and a text that
   would not read back as the file with exactly these changes. It is made over the revision of
   each file as the form read it (`revisions`, by the form's `files` names; the bundle's always,
-  and each file it writes): a file changed since refuses it (`revision_conflict`, 409, `details`
-  naming the files changed and every file as it is now, a revision or `missing`, `outside`), for
-  the form to be read again and the changes made anew where they overlap. A profile named
+  and each file it writes), and of each profile it chooses as the form offered it (its
+  `profiles` entry's `revision`, by its `name`): a file or a profile chosen changed since
+  refuses it (`revision_conflict`, 409, `details` naming the files changed and every file as it
+  is now, a revision or `missing`, `outside`), for the form to be read again and the changes made
+  anew where they overlap; a profile chosen with no revision given refuses it too
+  (`invalid_change`, 422). A profile named
   through a link within its directory is written in the file the link leads to, by that file's
   name (`file`), so that what shares it goes on sharing it. `.../review` checks a save without
   making it, as a new start would load the bundle with the files as the save would write them
@@ -827,7 +830,9 @@ hash of all of it.
   written over was not, and one at another was changed since. What a text may be is what the
   modules declare of its setting, as the form masks it: under a setting marked as holding
   credentials (an MCP server's headers, whatever each header is called) only a text naming a
-  credential (`${oc.env:NAME}`, `<NAME>`) is written, and any other is refused
+  credential as loading reads it is written: one holding an interpolation that reads a variable
+  (`${oc.env:NAME}`; an escaped `\${` is text, which reads none), or a `<NAME>` placeholder alone
+  or after its scheme (`Bearer <NAME>`), and any other is refused
   (`credential_value`, 422); a text in a mapping no model types, or in the settings of a part no
   installed package serves, which say nothing of their texts, is refused (`invalid_change`) unless
   it names one. A value the form showed masked, sent back as shown, is refused (`invalid_change`),

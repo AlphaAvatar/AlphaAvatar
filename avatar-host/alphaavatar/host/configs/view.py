@@ -111,9 +111,12 @@ def _secrets(value: Any, key: str = "") -> set[str]:
 
 def names_credential(value: str) -> bool:
     """Whether a text names a credential rather than holding one, as loading reads it: an
-    interpolation, which reads a variable, or a ``<NAME>`` placeholder, alone or after its
-    scheme (``Bearer <NAME>``)."""
-    return "${" in value or bool(_PLACEHOLDER.fullmatch(_SCHEME.sub("", value).strip()))
+    interpolation reading a variable (``${oc.env:NAME}``, as OmegaConf's own grammar reads it,
+    ``env_calls``: ``\\${`` is text, reading none), or a ``<NAME>`` placeholder, alone or after
+    its scheme (``Bearer <NAME>``)."""
+    from .credentials.needs import env_calls
+
+    return any(env_calls(value)) or bool(_PLACEHOLDER.fullmatch(_SCHEME.sub("", value).strip()))
 
 
 def holds_credential(key: str, value: str) -> bool:

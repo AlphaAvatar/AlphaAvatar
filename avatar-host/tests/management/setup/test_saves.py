@@ -59,10 +59,16 @@ def _file(paths: ApplicationPaths, name: str) -> Path:
 
 
 def _asked(paths: ApplicationPaths, *changes: Change, bundle: str = "alpha", **more) -> FormSave:
-    """A save as a form read now asks it: over the revisions the bundle's files have."""
-    return FormSave(
-        files.snapshot(paths, bundle), changes, more.get("profiles", {}), more.get("reaches", ())
-    )
+    """A save as a form read now asks it: over the revisions the bundle's files have, and each
+    profile it chooses at the revision the form offers it at."""
+    chosen = more.get("profiles", {})
+    offered = files.profile_revisions(paths)
+    revisions = files.snapshot(paths, bundle) | {
+        f"profiles/{name}": offered[f"profiles/{name}"]
+        for name in chosen.values()
+        if f"profiles/{name}" in offered
+    }
+    return FormSave(revisions, changes, chosen, more.get("reaches", ()))
 
 
 def _edited(path: Path, old: str, new: str) -> str:
@@ -266,11 +272,58 @@ async def test_a_profile_is_chosen_among_its_sections_and_written_as_the_referen
     ).replace(inline, "") + inline.lstrip().join(["  ", ""])
 
 
+async def test_a_profile_chosen_is_saved_only_at_the_revision_the_form_read_it_at(paths):
+    """A profile chosen is bound to the revision the form read it at, as a file written is:
+    changed since, or chosen with no revision given, it refuses the save, nothing written (the
+    bundle, the profile, any other file); as it was read, it is chosen."""
+    quiet = "alpha/plugins/foundation/voice/quiet"
+    profile = _file(paths, f"profiles/{quiet}")
+    profile.write_bytes(_file(paths, VOICE).read_bytes())
+    chosen = {"voice": quiet}
+    setup = _setup(paths)
+
+    def state():
+        return {path: path.read_bytes() for path in paths.configs.root.rglob("*.yaml")}
+
+    async def refused(asked: FormSave) -> ManagementError:
+        before = state()
+        for call in (setup.review, setup.save):
+            with pytest.raises(ManagementError) as refusal:
+                await call(OWNER, "alpha", asked)
+            assert state() == before
+        return refusal.value
+
+    # Changed after the form read it, before the save is planned.
+    asked = _asked(paths, profiles=chosen, reaches=("alpha",))
+    profile.write_bytes(profile.read_bytes() + b"# edited since the form read it\n")
+    refusal = await refused(asked)
+    assert (refusal.code, refusal.result["conflicts"]) == (
+        "revision_conflict",
+        [f"profiles/{quiet}"],
+    )
+
+    # Chosen with no revision given.
+    asked = _asked(paths, profiles=chosen, reaches=("alpha",))
+    given = {name: base for name, base in asked.revisions.items() if name != f"profiles/{quiet}"}
+    refusal = await refused(FormSave(given, (), chosen, ("alpha",)))
+    assert refusal.code == "invalid_change" and f"profiles/{quiet}" in refusal.message
+
+    # As it was read: chosen.
+    _, operation = await _saved(setup, _asked(paths, profiles=chosen))
+    assert operation.state == "succeeded"
+    assert f"voice: {quiet}" in _file(paths, "bundles/alpha").read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize(
     ("change", "code"),
     [
         (
             Change(("voice", "stt", "init_config", "api_key"), "sk-a-written-key"),
+            "credential_value",
+        ),
+        # Escaped, as OmegaConf reads it, the text reads no variable: it is the value itself.
+        (
+            Change(("voice", "stt", "init_config", "api_key"), r"\${sk-a-written-key}"),
             "credential_value",
         ),
         (
@@ -425,7 +478,7 @@ async def test_a_save_is_written_only_while_what_decided_it_holds(paths):
     named = "voice: alpha/plugins/foundation/voice/main"
 
     def plan(*changes, profiles=None):
-        given = files.snapshot(paths, "alpha")
+        given = _asked(paths, profiles=profiles or {}).revisions
         return saving.plan_save(paths, "alpha", given, changes, profiles or {}, known)
 
     def state():
@@ -577,10 +630,50 @@ async def test_a_request_id_is_its_target_s_too_after_a_restart_as_before(paths,
             ),
             "credential_value",
         ),
+        # Escaped, as OmegaConf reads it, the text reads no variable: it is the value itself.
+        (
+            Change(
+                ("tools", "mcp", "servers", "docs"),
+                {
+                    "url": "https://mcp.invalid/",
+                    "headers": {"X-Any": r"\${a-new-literal-key-0042}"},
+                },
+            ),
+            "credential_value",
+        ),
         (
             Change(
                 ("tools", "mcp", "servers", "docs"),
                 {"url": "https://mcp.invalid/", "headers": {"X-Custom": "<TOKEN>"}},
+            ),
+            None,
+        ),
+        (
+            Change(
+                ("tools", "mcp", "servers", "docs"),
+                {"url": "https://mcp.invalid/", "headers": {"X-Custom": "${oc.env:TOKEN}"}},
+            ),
+            None,
+        ),
+        (
+            Change(
+                ("tools", "mcp", "servers", "docs"),
+                {"url": "https://mcp.invalid/", "headers": {"Authorization": "Bearer <TOKEN>"}},
+            ),
+            None,
+        ),
+        (
+            Change(
+                ("tools", "mcp", "servers", "docs"),
+                {"url": "https://mcp.invalid/", "headers": {"X-Custom": "Basic ${oc.env:TOKEN}"}},
+            ),
+            None,
+        ),
+        # An escaped backslash, then an interpolation, which reads its variable.
+        (
+            Change(
+                ("tools", "mcp", "servers", "docs"),
+                {"url": "https://mcp.invalid/", "headers": {"X-Custom": r"\\${oc.env:TOKEN}"}},
             ),
             None,
         ),
@@ -590,9 +683,20 @@ async def test_a_request_id_is_its_target_s_too_after_a_restart_as_before(paths,
             "invalid_change",
         ),
     ],
-    ids=["a header's value", "a header naming its credential", "an untyped mapping's text"],
+    ids=[
+        "a header's value",
+        "a header's escaped text",
+        "a header naming its credential",
+        "a header interpolating its credential",
+        "a header naming its credential after its scheme",
+        "a header interpolating its credential after its scheme",
+        "a header interpolating its credential after an escaped backslash",
+        "an untyped mapping's text",
+    ],
 )
-async def test_what_a_text_s_module_declares_decides_whether_it_is_written(paths, change, code):
+async def test_what_a_text_s_module_declares_decides_whether_it_is_written(
+    paths, change, code, caplog
+):
     files.update_credentials(paths, {"TOKEN": "a-stored-token-0042"}, [])
     tools = "profiles/alpha/plugins/tools/tools/main"
     before = _file(paths, tools).read_bytes()
@@ -600,11 +704,13 @@ async def test_what_a_text_s_module_declares_decides_whether_it_is_written(paths
     if code is None:
         review = await setup.review(OWNER, "alpha", _asked(paths, change))
         assert [f["name"] for f in review["files"]] == [tools]
+        assert "a-stored-token-0042" not in f"{review}{caplog.text}"
         return
     with pytest.raises(ManagementError) as refused:
         await setup.review(OWNER, "alpha", _asked(paths, change))
     assert refused.value.code == code
-    assert "a-new-literal-key-0042" not in refused.value.message
+    answer = f"{refused.value.message}{refused.value.result}{caplog.text}"
+    assert "a-new-literal-key-0042" not in answer and "a-stored-token-0042" not in answer
     assert _file(paths, tools).read_bytes() == before
 
 

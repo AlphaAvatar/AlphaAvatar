@@ -1,11 +1,11 @@
 {
   "method": "GET",
-  "path": "/api/pairing/requests/W_liO-11ZfJNTZCNAv-rYA",
+  "path": "/api/pairing/requests/o1AmsQbcvvOOWCIZcoA8TA",
   "status": 200,
   "body": {
-    "id": "W_liO-11ZfJNTZCNAv-rYA",
+    "id": "o1AmsQbcvvOOWCIZcoA8TA",
     "state": "approved",
-    "comparison_code": "273690",
-    "device_id": "0ec697cd483b7c5c"
+    "comparison_code": "940622",
+    "device_id": "aff59e0bb348abba"
   }
 }

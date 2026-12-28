@@ -42,7 +42,7 @@ class SessionSnapshot:
     session_id: str
     sequence: int
     primary_participant_id: ParticipantId | None
-    participants: Mapping[str, Participant]
+    participants: Mapping[ParticipantId, Participant]
     closed: bool
     created_at: RuntimeTime
 

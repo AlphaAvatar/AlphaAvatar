@@ -3869,3 +3869,48 @@ Roadmap CFG-01（中英）已改写：profile 候选单元已完成，写明各�
 证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-28-mcp-idle-install/`（README 逐项说明）。
 
 下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布。
+
+### 19.13 40fcfd3b 复审：所选 profile 的版本号、转义文字不是凭据引用，以及 session 的 `ParticipantId`（2026-12-28）
+
+**来由。** 用户提交并推送了 §19.11–§19.12 的改动（40fcfd3b），复审提出剩余的 2 项 P2；同时要求按编码规范检查 `avatar-core/alphaavatar/core/session/runtime.py`，参与者的 ID 用 `ParticipantId` 而不是 `str`，`SessionSnapshot` 和 `PrimaryParticipantIdentityPolicy` 也一样；全部改完再测试。不开始单元 C，不做桌面或真机核验，不提交、不推送。
+
+**40fcfd3b 的 CI（按这个提交的 SHA，`40fcfd3bfc4f1bd546c03afa20c8747ecc4d943e`）。**
+- Quality 52241905949：第 1 次通过。范围 `Changed: 70 paths / Tests: avatar-agents/tests avatar-host/tests` 加 8 个插件包（context、loop、provider、voice、memory、persona、router、rag）的测试 `/ App: yes`：选中的测试 2017 项通过（19 分 41 秒），App 测试 76 组 1488 项通过。这是按范围规则选中的测试，不是整个 Python 工作区（avatar-core、avatar-rtc，以及 MCP、DeepResearch、Character、Status 插件的测试没有选中）。
+- iOS App 52241905963：上次复审时仍在运行；本轮核对时已结束，第 1 次通过（simulator，06:44–07:35 UTC）。
+- Linux package 52241905906、Docs site 52241906314、macOS bundle 52241905881：第 1 次通过；macOS bundle 的真实 Host 测试通过，进度到 “tear down: done”。macOS native 没有触发（没有改 Swift 源码）。
+- macOS 真实 Host 测试偶发卡住的原因仍未找到；这次通过不代表已经解决。
+
+**修改。**
+1. **所选 profile 绑定表单给出它时的版本号**（`saving.plan_save`）：表单为每个 profile 候选给出读取时的版本号（`profiles[].revision`），保存时把它放进 `revisions`，按候选的名称（`profiles/<名称>`），与要写入的文件相同。计划时先核对每个所选 profile：没有给出版本号，拒绝（`invalid_change`，“the revision it was read at is not given”）；版本号已变（或已无法读取），与要写入的文件一起列为冲突，拒绝（`revision_conflict`，`details` 给出每个文件现在的状态）。通过后，这个已确认的版本号连同名称所在路径和实际路径放入 `watched`，写入时在锁内再核对一次（原有的保护）。此前计划时只读取所选 profile 现在的版本号放入 `watched`，不与请求比较：表单读取之后、计划之前的修改，以及完全不给版本号，都能通过。所属目录的限制、同一目录中的链接、多个 Avatar 按完整路径引用同一个 profile，都不变。
+2. **转义文字不是凭据引用**（`view.names_credential`）：此前只检查文字中有没有 `${`，OmegaConf 中转义的 `\${...}` 加载后是普通文字、不读取任何变量，却被当成引用，可以写进模块声明为 `SECRET` 的设置（不论名称的 MCP 请求头），也让凭据名称的键下的这种文字躲过关键字规则（`holds_credential`）。现在按加载所用的 OmegaConf 语法识别（`credentials.needs.env_calls`，已用于凭据需求）：含有读取变量的插值（`${oc.env:NAME}`，带默认值的也算）才是引用；`\${` 是普通文字；`\\${oc.env:NAME}`（转义的反斜杠之后的插值）仍读取变量。`<NAME>` 占位符（单独，或在 `Bearer`/`Basic` 之后）不变。模块的声明仍是判断依据，没有请求头名单、MCP 特例或服务商特例；变量的优先级和默认值的语义不变。随之变化的一点：读取的不是变量的插值（如引用另一个设置的 `${a.b}`，或其他解析器）不再算凭据引用；仓库中的示例、文档和测试里只有 `${oc.env:...}`，也没有注册其他解析器。
+3. **session 的参与者 ID 与编码规范**（不改行为）：`SessionRuntime` 的 `_participants`、`_identity_history`、`participants`、`primary_participant_id`，`IdentityPolicy.select`、`DefaultIdentityPolicy.select`，`SessionSnapshot.participants`，以及 Agents 的 `PrimaryParticipantIdentityPolicy.select`，都改用 `ParticipantId`。按规范：`SessionRuntime` 加上类的文档字符串；构造函数的字段按用途分组，每组一行注释（原来的 “participant -> user” 不准确）；只用于注解的 `Mapping`（以及 policy 模块中只用于注解的导入）放到 `TYPE_CHECKING` 下；`validate_sequence` 由 `schemas` 导出，不再从它的子模块导入；值与它的守卫写在一起，守卫之后的代码空一行。
+
+**契约。** `SEMANTIC_REVISION` 15（所选 profile 的版本号；凭据引用按加载的语法识别）；协议 `b77bf7e373d38f5b`；App 的 `generated.ts` 重新生成；契约答复从真实 Host 重新录制，只有录制的 ID、配对码、时间、端口和协议变化。App 尚未构造 Setup 的保存（单元 C），没有其他改动。
+
+**测试。**
+- 新增 `test_a_profile_chosen_is_saved_only_at_the_revision_the_form_read_it_at`（经 `review` 和 `save`）：表单读取后、计划前候选被修改，`revision_conflict`（列出这个候选）；不给候选的版本号，`invalid_change`；每次都核对配置目录中所有文件的字节未变；候选未变时正常保存，bundle 引用它。“计划之后被修改”的保护仍由 `test_a_save_is_written_only_while_what_decided_it_holds` 覆盖（它的计划现在也给出候选的版本号）。
+- 凭据引用（`test_what_a_text_s_module_declares_decides_whether_it_is_written`）：任意名称的请求头（`X-Any`）写入 `\${a-new-literal-key-0042}`，`credential_value`，文件不变；明文照旧被拒绝；`${oc.env:TOKEN}`、`<TOKEN>`、`Bearer <TOKEN>`、`Basic ${oc.env:TOKEN}`、`\\${oc.env:TOKEN}` 都能保存；答复（消息和 `result`）和日志中都没有新值，也没有已存凭据的值。关键字规则（`test_what_the_form_cannot_change_is_refused_and_nothing_written`）：`api_key` 下的 `\${sk-a-written-key}` 为 `credential_value`。
+- 因新规则而改写：`test_saves.py` 的 `_asked` 像表单那样，为所选的 profile 给出表单中的版本号；写入条件那项测试的计划也一样。
+
+**验证。**
+- 修复前（`prefix/tests.txt`：本轮两项修复之前的工作区，已有新测试）：3 项失败、14 项通过。所选 profile 那项：候选在表单读取后被修改，检查照常通过（DID NOT RAISE）；转义的请求头被当成引用，检查通过（DID NOT RAISE）；`api_key` 下的转义文字通过了关键字规则，只是随后加载时被拒绝（`config_refused`：这个 stt 实现没有 `api_key` 设置），即关键字规则没有拦住它。修复后同一组 17 项全部通过（`work/tests.txt`）。
+- 变异：7 项（不给版本号也通过、版本号变化也通过、所选 profile 不进锁内复核、任何 `${` 都算引用、按 `${` 前有无反斜杠判断转义、占位符不再算引用、认证方式之后的占位符不再算引用），全部被对应的测试拦下，每项都是断言失败，不是导入或名称错误；源文件按哈希核对已复原，没有遗留进程（`mutations/`）。
+- 本地：按 Quality 的范围规则，本轮相对 40fcfd3b 改动的 28 个文件选中 avatar-agents、avatar-core、avatar-host、avatar-rtc 和 8 个插件包的测试，以及 App（因为改了 avatar-core；MCP、DeepResearch、Character、Status 插件的测试仍不在其中）：2084 项通过（16 分 59 秒），环境之外没有 `.pyc`；前后 `git status --porcelain --ignored` 只差这份日志（运行期间我在写它）。App：类型检查、lint、`pnpm protocol --check`、测试 1488 项通过；集成测试（从真实 Host 重新录制契约答复）88 项中 87 项通过，失败的仍是 §19.1 已报告的过时期望。静态检查（ruff、format 1021 个文件、`git diff --check`、`uv lock --check`、check_workspace、`version.py check`、协议导出 `b77bf7e373d38f5b`、check_docs 108 个文档 0 个问题）都通过。文档站从克隆构建：站点测试 76 项通过，858 个地址，Host 指南和 Roadmap 的中英两版都有新内容（转义文字按 `\${` 显示），alphaavatar-docs 的受跟踪文件没有改动，克隆已删除。
+- 源码环境，经真实 Host 的接口（`source/`）：bwrap 沙箱，空 HOME，checkout 的 `.venv` 中的 Host，checkout 只读挂载；`config init reference`，再复制一个 voice profile（`quiet`）作为候选。经 socket：表单列出候选及其版本号；不给候选的版本号，检查和保存都是 `invalid_change`（422）；表单读取后在外部修改候选，检查和保存都是 `revision_conflict`（409，列出这个候选），配置目录中所有文件的哈希不变；重新读取表单后检查通过，带请求 ID 保存 `succeeded`，bundle 引用 `quiet`。存入凭据 `DOCS_TOKEN` 后，任意名称的请求头 `X-Any` 写入 `\${a-new-literal-key-0042}` 和明文都是 `credential_value`（422），`${oc.env:DOCS_TOKEN}`、`<DOCS_TOKEN>`、`Authorization: Bearer <DOCS_TOKEN>`、`Basic ${oc.env:DOCS_TOKEN}` 都检查通过，这些检查没有改动任何文件；`Bearer <DOCS_TOKEN>` 带请求 ID 保存 `succeeded`，再读表单时请求头为 `[redacted]`；之后 `config check` 通过。第一次运行在我的脚本处失败：系统的 `python3` 是 3.6，不支持字典的 `|`，请求体都没有写出，Host 对这些请求答复 400，什么都没写（`first-try-probe.txt`）；改正后在新的主目录中重跑。
+- 真实安装包（`real/`）：`0.6.9-40fcfd3bfc4f-dirty.20261228074056`，由本轮改动后的工作区构建，构建前后 checkout 相同；构建自带的规划检查：默认 bundle 217 个包、774 MB，关闭 RAG 时 95 个。bwrap 沙箱（空 HOME，安装包只读挂载，只有 CI 的占位凭据）中安装、`config init reference`、关闭 Persona 的人脸识别（不下载模型）、`setup reference`（12 个 AlphaAvatar 包），再运行同一个 Host 接口的检查：每一步的答复与源码环境相同，之后 `config check` 通过。
+- 两处都扫描了答复、Host 的输出和主目录中的日志：没有新值，也没有已存凭据的值；只有我写的请求体，以及按设计保存凭据的凭据文件中有它们。
+
+**本轮之外、只报告未处理的发现。**
+- `SessionRuntime.join()`：`generated` 不是 bool 时抛出的是 `ValueError`，消息却是 “Generated identity admission requires a user namespace”，与实际原因不符。唯一的调用方（`ParticipantRuntime.join`）总是传 bool，没有改。
+- App 页面集成测试中 §19.1 的过时期望仍未处理。
+
+**剩余限制。**
+- 读取的不是变量的插值（如引用另一个设置的 `${a.b}`，或其他解析器）现在不算凭据引用，在保存凭据的设置中被拒绝，只能编辑原文；仓库中目前没有这样的用法。
+- App 尚未构造 Setup 的保存（单元 C）：选择 profile 时须把表单给出的候选版本号放进 `revisions`。
+- 锁只约束经 Host 的写入：持锁核对之后的外部编辑，与此前相同，仍不在保护之内。
+- 没有在真实安装包中经 Host 启动 Avatar（需要真实的 LiveKit），只核对到 `config check`。
+- macOS 真实 Host 测试偶发卡住的原因仍未找到。
+
+证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-28-review-40fcfd3b/`（README 逐项说明）。
+
+下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 C，不做桌面或真机核验。修复提交推送后，按那个提交的 SHA 核对 CI。

@@ -13,14 +13,20 @@
 # limitations under the License.
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from alphaavatar.core.session import DefaultIdentityPolicy
-from alphaavatar.core.session.schemas import AssociationRequest, SessionSnapshot
+
+if TYPE_CHECKING:
+    from alphaavatar.core.session.schemas import AssociationRequest, ParticipantId, SessionSnapshot
 
 
 class PrimaryParticipantIdentityPolicy(DefaultIdentityPolicy):
     """Bootstrap one face and speaker for an unambiguous primary device."""
 
-    def select(self, request: AssociationRequest, *, snapshot: SessionSnapshot) -> str | None:
+    def select(
+        self, request: AssociationRequest, *, snapshot: SessionSnapshot
+    ) -> ParticipantId | None:
         primary = snapshot.primary_participant_id
         if (
             primary is None

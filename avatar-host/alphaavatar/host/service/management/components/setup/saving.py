@@ -237,16 +237,18 @@ def plan_save(
 ) -> SavePlan:
     """What saving a bundle's form writes: each change in the file holding its section, as the
     bundle composes it (``_grouped``), and the choice of profiles in the bundle (``_selections``),
-    each file over the revision the form read it at (``revisions``, by the form's names), written
-    where it is, through a link within its directory, so that what shares it goes on sharing it;
-    with whom it reaches (``_impact``). Only the changes are made (``edit_text``); a file they
-    leave as it is is not written. What decides the save, the bundle, each file it writes and
-    each profile it chooses, by its revision and where its name leads, is kept for the write to
-    check again (``watched``).
+    each file over the revision the form read it at (``revisions``, by the form's names), and each
+    profile chosen at the one the form offered it at, written where it is, through a link within
+    its directory, so that what shares it goes on sharing it; with whom it reaches (``_impact``).
+    Only the changes are made (``edit_text``); a file they leave as it is is not written. What
+    decides the save, the bundle, each file it writes and each profile it chooses, by its
+    revision so confirmed and where its name leads, is kept for the write to check again
+    (``watched``).
 
     Refused, nothing read past the refusal: two of its files that are one file
-    (``config_uneditable``); a profile leading out of its own directory; a file changed since it
-    was read (``revision_conflict``, with every file as it is now); a change the form cannot make
+    (``config_uneditable``); a profile leading out of its own directory; a file it writes or a
+    profile it chooses changed since it was read (``revision_conflict``, with every file as it is
+    now), or given no revision (``invalid_change``); a change the form cannot make
     (``invalid_change``); a credential's value, as the keys it is written under say
     (``credential_value``; what the modules declare is checked once the configuration is loaded,
     ``check_declared``); and a change a file cannot take as written (``config_uneditable``, its
@@ -281,6 +283,17 @@ def plan_save(
             raise _refused(name, f"it is the file {other} is, which one save writes once")
 
     planned, conflicts, watched = [], [], [(own, named, named.resolve(), revision(held))]
+    for name, path in chosen:  # Each chosen as the form read it, as each file written is
+        if (base := revisions.get(name)) is None:
+            raise ManagementError(
+                "invalid_change", f"{name}: the revision it was read at is not given"
+            )
+        real = path.resolve()
+        if _revision_of(real) != base:
+            conflicts.append(name)
+        else:
+            watched.append((name, path, real, base))
+
     for name in sorted(places, key=lambda name: name == own):  # The bundle last
         key, path = "bundle" if name == own else name, places[name]
         if name != own:
@@ -317,11 +330,6 @@ def plan_save(
             planned.append((name, path, real, base, written))
     if conflicts:
         raise _conflict(paths, revisions, conflicts)
-
-    for name, path in chosen:  # Read as the check reads it: a change of it changes the check
-        if (now := _revision_of(path.resolve())) is None:
-            raise ManagementError("invalid_change", f"{name} cannot be read")
-        watched.append((name, path, path.resolve(), now))
 
     impact, reaches, unread = _impact(paths, [(name, path) for name, path, *_ in planned])
     files = tuple(
