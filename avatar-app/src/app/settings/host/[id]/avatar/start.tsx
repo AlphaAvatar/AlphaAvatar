@@ -3,7 +3,7 @@
  * once (written down first), and the Avatar page follows what the Host answers.
  */
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { paths, useNavigate } from "../../../../../components/shell/navigation";
 import { AvatarReviewScreen, startInput } from "../../../../../screens/settings/hosts/host/avatar/AvatarScreen";
@@ -35,6 +35,22 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
   const away = state.step === "accepted" || state.step === "unknown" || state.step === "ended" || state.step === "storage";
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when what was asked is answered
   useEffect(() => (away ? back() : undefined), [away]);
+  // A Host that must restart to use what was installed never starts the Avatar before it does:
+  // its restart is reviewed instead (a Host that cannot say is not held back).
+  const [restartNeeded, setRestartNeeded] = useState<boolean | null>(null);
+  useEffect(() => {
+    const reading = new AbortController();
+    services.connections
+      .of(entry.id)
+      .operate((client, signal) => client.setupParts({ signal }), { signal: reading.signal })
+      .then(
+        (parts) => setRestartNeeded(parts.environment?.restart_required ?? false),
+        () => setRestartNeeded(false),
+      );
+    return () => reading.abort();
+  }, [services, entry.id]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the restart is known needed
+  useEffect(() => (restartNeeded && state.step === "idle" ? navigate.replace(paths.hostRestart(entry.id)) : undefined), [restartNeeded]);
   return (
     <AvatarReviewScreen
       entry={entry}
@@ -52,7 +68,7 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
         // The bundle as reviewed, named and bound to its revision: one saved after, even once the
         // Host accepted the start, fails it before anything runs.
         const input = startInput(connection);
-        if (input.kind === "ready") void control.ask("start", { target: input.name, revision: input.revision });
+        if (input.kind === "ready" && restartNeeded !== true) void control.ask("start", { target: input.name, revision: input.revision });
       }}
     />
   );

@@ -33,7 +33,7 @@ from .configs import (
     DefaultBundle,
     SaveConfig,
 )
-from .credentials import Credential, Credentials, UpdateCredentials
+from .credentials import Credential, Credentials, WriteCredentials
 from .devices import DeviceAnswer, DeviceList, DeviceView
 from .doctor import DoctorCheck, DoctorChecks, RunDoctor
 from .endpoint import Endpoint, Header
@@ -47,6 +47,7 @@ from .host import (
     HostStatus,
     Management,
     PairingAvailability,
+    RestartHost,
     SignedChallenge,
     SignedDocument,
     Stopping,
@@ -103,6 +104,7 @@ from .remote import (
 )
 from .setup import (
     FormChange,
+    InstallPlan,
     PlannedFile,
     SaveForm,
     SaveReview,
@@ -154,6 +156,7 @@ __all__ = [
     "HostDocument",
     "HostIdentity",
     "HostStatus",
+    "InstallPlan",
     "InvitationRoute",
     "IssuedCode",
     "Journal",
@@ -194,6 +197,7 @@ __all__ = [
     "RemoteSettingView",
     "RemoteStatus",
     "RequestedBy",
+    "RestartHost",
     "RunDoctor",
     "SaveConfig",
     "SaveForm",
@@ -207,9 +211,9 @@ __all__ = [
     "Stopping",
     "SubmitLocal",
     "SubmitPairing",
-    "UpdateCredentials",
     "UpgradeAnswer",
     "VersionMismatch",
     "Versions",
     "WindowShown",
+    "WriteCredentials",
 ]

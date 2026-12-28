@@ -313,7 +313,7 @@ def serve(
                 return await service.run()
 
         try:
-            return asyncio.run(run())
+            code = asyncio.run(run())
         except HostRunning as error:
             found = error.found or {}
             print(
@@ -331,6 +331,16 @@ def serve(
             return 1
     finally:
         logs.close()
+
+    # Stopped to start again (``host.restart``): this process becomes the Host started as it was,
+    # its arguments and environment, with the Python of the packages current holds.
+    if (python := service.restart_with) is not None:
+        try:
+            os.execve(python, [python, "-m", "alphaavatar.host.main", *sys.argv[1:]], environ)
+        except OSError as error:
+            print(f"Cannot start the Host again:\n{format_error(error)}", file=sys.stderr)
+            return 1
+    return code
 
 
 def locate() -> int:
@@ -440,6 +450,59 @@ def shutdown() -> int:
 
         time.sleep(0.2)
     report.status(ReportStatus.OK, "Host stopped")
+    report.write()
+    return 0
+
+
+def restart(*, stop_avatar: bool) -> int:
+    """``alphaavatar host restart``: the running Host started again as it was started, with the
+    packages current holds (what an installation added since); its Avatar stopped, its sessions
+    ending, only with ``stop_avatar``. Waits until the Host answers again, a new start."""
+    from alphaavatar.host.service.management.client import HostUnavailable, running_host
+
+    report = Report()
+    report.title("Host restart")
+    paths = _home()
+    if (client := _client(report)) is None:
+        return NO_HOST
+
+    before = (running_host(paths) or {}).get("started_at")
+    status, answer = client.call("POST", "/api/host/restart", {"stop_avatar": stop_avatar})
+    if status != 202:
+        _refused(report, answer)
+        if answer.get("error", {}).get("code") == "avatar_running":
+            report.command("alphaavatar host restart --stop-avatar")
+            report.write()
+        return 1
+
+    report.pending("Restarting the Host…")
+    try:
+        operation = client.settle(answer["operation"])
+    except HostUnavailable:
+        operation = {"state": "succeeded"}  # Closed as it restarts: its start again tells.
+    if operation["state"] != "succeeded":
+        error = operation.get("error") or {}
+        report.status(ReportStatus.ERROR, error.get("message", "Not restarted"))
+        report.write()
+        return 1
+
+    deadline = time.monotonic() + 120
+    while True:
+        try:
+            found = running_host(paths, wait=0)
+        except HostUnavailable:
+            found = None  # Its lock still held as it closes: still restarting.
+        if found is not None and found.get("started_at") != before:
+            break
+        if time.monotonic() > deadline:
+            report.status(ReportStatus.ERROR, "The Host has not started again yet")
+            report.write()
+            report.command("alphaavatar host status")
+            report.write()
+            return 1
+
+        time.sleep(0.2)
+    report.status(ReportStatus.OK, f"Host started again (pid {found['pid']})")
     report.write()
     return 0
 

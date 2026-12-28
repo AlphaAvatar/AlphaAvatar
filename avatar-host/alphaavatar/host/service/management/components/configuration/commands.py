@@ -28,7 +28,6 @@ import contextlib
 import json
 import os
 import signal
-import sys
 from collections import deque
 from typing import TYPE_CHECKING, Any
 
@@ -106,8 +105,11 @@ async def _stop(process: asyncio.subprocess.Process, grace: float) -> None:
 
 
 def command(*arguments: str) -> list[str]:
-    """The Host CLI with ``arguments``, run by this interpreter."""
-    return [sys.executable, "-m", "alphaavatar.host.main", *arguments]
+    """The Host CLI with ``arguments``, run by the Python the Host's children run with
+    (``interpreter``): in an installation, the packages current holds."""
+    from alphaavatar.host.tools.setup.environment import interpreter
+
+    return [interpreter(), "-m", "alphaavatar.host.main", *arguments]
 
 
 def configuration_arguments(target: str | None, overrides: Sequence[str]) -> list[str]:

@@ -187,15 +187,50 @@ class ConfigurationService:
         found = files.credentials
         return await asyncio.to_thread(found, self._paths, self._environ)
 
-    async def update_credentials(
-        self, principal: Principal, values: Mapping[str, str], remove: Sequence[str]
+    async def _credentials_written(
+        self, values: Mapping[str, str], remove: Sequence[str], progress: Progress
     ) -> dict[str, Any]:
-        """Store ``values`` and remove ``remove``; the credentials as they are then."""
+        """The write, run to its end once begun (``to_its_end``); the credentials as they are
+        then, names and sources alone."""
+        from ..operations import to_its_end
+
+        progress.phase("writing")
+        await to_its_end(files.update_credentials, self._paths, values, remove)
+        return await asyncio.to_thread(files.credentials, self._paths, self._environ)
+
+    def _one_write(self) -> None:
+        """Refuse a credentials write while another runs: each is read over the stored ones."""
+        if (running := self._operations.running("credentials.write")) is not None:
+            message = f"Credentials are being written (operation {running.id})"
+            raise ManagementError(
+                "operation_in_progress", message, result={"operation": running.id}
+            )
+
+    async def write_credentials(
+        self,
+        principal: Principal,
+        values: Mapping[str, str],
+        remove: Sequence[str],
+        *,
+        request: OperationRequest | None = None,
+    ) -> Operation:
+        """Store ``values`` and remove ``remove`` in one commit, as an operation
+        (``credentials.write``) recorded before anything is written: its target the names, its
+        result the credentials as they are then, never a value. A value that cannot be stored
+        is refused before (``invalid_credentials``). The same request again answers its
+        operation, so a write whose answer was lost is read back, never written twice."""
         permit(principal, Action.CREDENTIALS_WRITE)
-        update = files.update_credentials
-        await asyncio.to_thread(update, self._paths, values, remove)
-        found = files.credentials
-        return await asyncio.to_thread(found, self._paths, self._environ)
+        if (known := self._operations.repeated(request)) is not None:
+            return known
+        files.check_credentials(values, remove)
+        return await self._operations.start(
+            "credentials.write",
+            partial(self._credentials_written, dict(values), list(remove)),
+            target={"set": sorted(values), "remove": sorted(remove)},
+            request=request,
+            cancellable=False,
+            check=self._one_write,
+        )
 
     """Doctor"""
 

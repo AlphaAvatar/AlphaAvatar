@@ -29,6 +29,8 @@ OperationKind = Literal[
     "config.write",
     "setup.save",
     "setup.install",
+    "credentials.write",
+    "host.restart",
     "doctor",
 ]
 

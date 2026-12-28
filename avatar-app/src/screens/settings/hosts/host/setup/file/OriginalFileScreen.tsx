@@ -148,6 +148,8 @@ export function OriginalFileScreen(props: OriginalFileProps) {
   const behind = state.edited !== null && state.edited.base.revision !== file.revision;
   return shell(
     <View style={styles.stack}>
+      {state.kept === "unreadable" ? <Notice>{t.editUnreadable}</Notice> : null}
+      {state.kept === "unwritable" ? <Notice>{t.editUnwritable}</Notice> : null}
       {state.merged ? <Notice>{t.mergedLine}</Notice> : null}
       {behind ? <Notice>{t.behindLine}</Notice> : null}
       <Text style={styles.note}>{t.fileRevision(state.edited?.base.revision ?? file.revision)}</Text>

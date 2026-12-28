@@ -47,6 +47,7 @@ class Action(StrEnum):
     HOST_CHALLENGE = "host.challenge"
     HOST_STATUS = "host.status"
     HOST_STOP = "host.stop"
+    HOST_RESTART = "host.restart"
     OPERATIONS_READ = "operations.read"
     OPERATIONS_CANCEL = "operations.cancel"
     AVATAR_READ = "avatar.read"

@@ -92,6 +92,15 @@ def _add_host(commands: argparse._SubParsersAction) -> None:
     status = actions.add_parser("status", help="Show the running Host and its Avatar")
     status.add_argument("--json", action="store_true", help="Print JSON for tools")
     actions.add_parser("stop", help="Stop the running Host and its Avatar")
+    restart = actions.add_parser(
+        "restart",
+        help="Start the running Host again as it was started, with the packages installed since",
+    )
+    restart.add_argument(
+        "--stop-avatar",
+        action="store_true",
+        help="Stop its running Avatar, and the sessions with it, to restart",
+    )
     actions.add_parser(
         "locate",
         help="Print, as JSON for tools, this application home and its running Host, if any",
@@ -295,6 +304,8 @@ def _host(args: argparse.Namespace) -> int:
             return host.status(as_json=args.json)
         if args.action == "stop":
             return host.shutdown()
+        if args.action == "restart":
+            return host.restart(stop_avatar=args.stop_avatar)
         if args.action == "locate":
             return host.locate()
         if args.action == "pair":

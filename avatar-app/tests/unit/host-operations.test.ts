@@ -14,7 +14,7 @@ import { describe, expect, it } from "@jest/globals";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { HostError, type Journal, type OperationRequestAnswer, type OperationView } from "../../src/protocol";
 import type { HostClient, OperationAsk } from "../../src/services/hosts/host/connection/host-client";
-import { HeldOperations } from "../../src/services/hosts/host/operations/held-operations";
+import { HeldOperations, sealed } from "../../src/services/hosts/host/operations/held-operations";
 import { HostOperations, neverAccepted, type OperationsPort } from "../../src/services/hosts/host/operations/host-operations";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
@@ -111,7 +111,7 @@ describe("long operations asked of a Host", () => {
     expect(heldWhenSent).toEqual(["KKKKKKKKKKKKKKKKKKKKK1"]);
     expect(asked.kind).toBe("accepted");
     const held = await operations.held();
-    expect(held).toEqual([{ hostId: HOST, key: "KKKKKKKKKKKKKKKKKKKKK1", endpoint: "avatar.start", bodySha256: await sha256(JSON.stringify(START.body)), reading: READING, operationId: "op1", copies: 1, askedAt: 1_000 }]);
+    expect(held).toEqual([{ hostId: HOST, key: "KKKKKKKKKKKKKKKKKKKKK1", endpoint: "avatar.start", bodySha256: expect.stringMatching(/^[0-9a-f]{64}$/), reading: READING, operationId: "op1", copies: 1, askedAt: 1_000 }]);
     await operations.settle(held[0]!);
     expect(await operations.held()).toEqual([]);
   });
@@ -218,10 +218,10 @@ describe("long operations asked of a Host", () => {
   it("reads a request written down before any endpoint named a path, and sends it again as it was", async () => {
     const records = new MemoryRecords();
     const secrets = new MemorySecrets();
-    const body = JSON.stringify(START.body);
-    const held = { hostId: HOST, key: "K".repeat(22), endpoint: "avatar.start", bodySha256: await sha256(body), reading: READING, operationId: null, copies: 1, askedAt: 1 };
+    const { kept, digest } = await sealed(JSON.stringify(START.body), "N".repeat(22), sha256);
+    const held = { hostId: HOST, key: "K".repeat(22), endpoint: "avatar.start", bodySha256: digest, reading: READING, operationId: null, copies: 1, askedAt: 1 };
     await records.set("alphaavatar.operations", JSON.stringify({ version: 3, held: { "entry-1": [held] } }));
-    await secrets.set(`alphaavatar.operation.${held.key}`, body, "remembered");
+    await secrets.set(`alphaavatar.operation.${held.key}`, kept, "remembered");
     const { host, operations } = setup(records, new FakeHost(), secrets);
     const [found] = await operations.held();
     expect(found).toEqual(held);
@@ -255,8 +255,11 @@ describe("long operations asked of a Host", () => {
     await operations.ask(HOST, check, READING, never);
 
     expect(JSON.stringify([...records.values.entries()])).not.toContain(SECRET);
-    expect(secrets.values.get("alphaavatar.operation.KKKKKKKKKKKKKKKKKKKKK1")).toEqual({ value: JSON.stringify(check.body), persistence: "session" });
+    const kept = secrets.values.get("alphaavatar.operation.KKKKKKKKKKKKKKKKKKKKK1")!;
+    expect([JSON.parse(JSON.parse(kept.value).body), kept.persistence]).toEqual([check.body, "session"]);
     const [held] = await operations.held();
+    // The record's digest is of the body with a nonce kept beside it alone: nothing of the body.
+    expect(held!.bodySha256).not.toBe(await sha256(JSON.stringify(check.body)));
     await operations.settle(held!);
     expect(secrets.values.size).toBe(0);
 
@@ -300,7 +303,7 @@ describe("long operations asked of a Host", () => {
 
     const kept = { target: "original", overrides: ["a=1"] };
     expect(host.asked[0]!.ask.body).toEqual(kept);
-    expect(JSON.parse(secrets.values.get("alphaavatar.operation.KKKKKKKKKKKKKKKKKKKKK1")!.value)).toEqual(kept);
+    expect(JSON.parse(JSON.parse(secrets.values.get("alphaavatar.operation.KKKKKKKKKKKKKKKKKKKKK1")!.value).body)).toEqual(kept);
   });
 
   it("sends its reading with every copy; a copy sent again that the Host refuses for it stays not known (review of 3f5fa63, P2)", async () => {

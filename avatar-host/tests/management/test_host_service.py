@@ -1272,3 +1272,130 @@ async def test_an_answer_its_model_does_not_describe_is_never_sent(channels, mon
     status, refused = await channels.call("local", "GET", "/api/host/status")
     assert status == 500 and refused["error"]["code"] == "internal"
     assert "/private" not in str(refused)
+
+
+async def test_a_restart_checks_its_python_stops_the_avatar_only_as_asked_then_stops_to_start_again(
+    paths, owned_addresses, socket_root, monkeypatch
+):
+    """``host.restart`` stops nothing before the Python it starts with answers; a running
+    Avatar is stopped only where the caller says so; written as succeeded, the Host closes and
+    names that Python for ``host start`` to replace its process with."""
+    from alphaavatar.host.tools.setup import environment
+
+    service = HostService(
+        paths,
+        ManagementConfig(local_port=0, bind="127.0.0.1", port=0),
+        environ={"PYTHONDONTWRITEBYTECODE": "1"},
+        load=lambda target, overrides: configured(paths, target or "demo"),
+        launch=lambda config: StandIn(),
+    )
+    async with serving(service, owned_addresses) as running:
+        reached = Channels(service)
+        try:
+            status, started = await reached.call(
+                "local", "POST", "/api/avatar/start", body={"target": "demo"}
+            )
+            assert (await reached.settle(started["operation"]))["state"] == "succeeded"
+            status, refused = await reached.call("local", "POST", "/api/host/restart")
+            assert status == 409 and refused["error"]["code"] == "avatar_running"
+
+            found = environment.interpreter
+            monkeypatch.setattr(environment, "interpreter", lambda any_base=False: "/bin/false")
+            body, key = {"stop_avatar": True}, {"Idempotency-Key": REQUEST}
+            status, asked = await reached.call(
+                "local", "POST", "/api/host/restart", body=body, headers=key
+            )
+            failed = await reached.settle(asked["operation"])
+            assert status == 202 and failed["state"] == "failed"
+            assert failed["error"]["code"] == "restart_unavailable"
+            assert service.avatar.run.state.value == "running" and service.restart_with is None
+            assert not running.done()
+
+            monkeypatch.setattr(environment, "interpreter", found)
+            status, asked = await reached.call(
+                "local",
+                "POST",
+                "/api/host/restart",
+                body=body,
+                headers={"Idempotency-Key": TEXT_KEY},
+            )
+            ended = await reached.settle(asked["operation"])
+            assert (
+                ended["state"] == "succeeded" and ended["result"]["interpreter"] == sys.executable
+            )
+            assert await asyncio.wait_for(running, 60) == 0
+            assert service.restart_with == sys.executable
+            assert service.avatar.run.state.value == "stopped"
+        finally:
+            await reached.close()
+
+
+async def test_a_restart_is_refused_bound_to_an_avatar_and_while_other_work_runs(
+    paths, owned_addresses, socket_root
+):
+    bound = host(paths, bound=True)
+    async with serving(bound, owned_addresses):
+        reached = Channels(bound)
+        try:
+            status, refused = await reached.call("local", "POST", "/api/host/restart")
+            assert status == 409 and refused["error"]["code"] == "restart_unavailable"
+        finally:
+            await reached.close()
+
+    service = host(paths)
+    async with serving(service, owned_addresses):
+        reached = Channels(service)
+        release = asyncio.Event()
+
+        async def installing(progress):
+            await release.wait()
+            return {}
+
+        try:
+            await service.operations.start("setup.install", installing)
+            status, refused = await reached.call("local", "POST", "/api/host/restart")
+            assert status == 409 and refused["error"]["code"] == "operation_in_progress"
+            assert service.restart_with is None
+        finally:
+            release.set()
+            await reached.close()
+
+
+async def test_credentials_are_written_as_an_operation_read_back_by_names_never_values(
+    channels, paths
+):
+    """A write is recorded before it is made, its target and its repeat compared by names; its
+    result the credentials as they then are; a value that cannot be stored refused before."""
+    key = {"Idempotency-Key": FORM_KEY}
+    body = {"set": {"MY_SERVICE_KEY": "synthetic-value-0042"}}
+    status, asked = await channels.call(
+        "local", "PATCH", "/api/credentials", body=body, headers=key
+    )
+    ended = await channels.settle(asked["operation"])
+    assert status == 202 and ended["kind"] == "credentials.write" and ended["state"] == "succeeded"
+    assert ended["target"] == {"set": ["MY_SERVICE_KEY"], "remove": []}
+    assert {"name": "MY_SERVICE_KEY", "source": "stored", "stored": True} in ended["result"][
+        "credentials"
+    ]
+    assert "synthetic-value-0042" not in json.dumps(ended)
+
+    status, again = await channels.call(
+        "local", "PATCH", "/api/credentials", body=body, headers=key
+    )
+    assert status == 202 and again["operation"]["id"] == ended["id"]
+    status, found = await channels.call("local", "GET", f"/api/operations/requests/{FORM_KEY}")
+    assert found["found"] == "operation" and found["operation"]["state"] == "succeeded"
+    journal = b"".join(
+        path.read_bytes() for path in paths.host.operations_dir.rglob("*") if path.is_file()
+    )
+    assert b"synthetic-value-0042" not in journal
+
+    status, refused = await channels.call(
+        "local", "PATCH", "/api/credentials", body={"set": {"MY_SERVICE_KEY": "two\nlines"}}
+    )
+    assert status == 422 and refused["error"]["code"] == "invalid_credentials"
+    status, removed = await channels.call(
+        "local", "PATCH", "/api/credentials", body={"remove": ["NOT_STORED"]}
+    )
+    failed = await channels.settle(removed["operation"])
+    assert failed["state"] == "failed" and failed["error"]["code"] == "invalid_credentials"

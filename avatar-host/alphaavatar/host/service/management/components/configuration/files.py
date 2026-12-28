@@ -516,6 +516,19 @@ def credentials(paths: ApplicationPaths, environ: Mapping[str, str]) -> dict[str
     return {"credentials": items, "stored_changed_at": changed, "problem": problem}
 
 
+def check_credentials(values: Mapping[str, str], remove: Iterable[str]) -> None:
+    """Refuse, before anything is written, a write of nothing, or a value that cannot be stored
+    (``invalid_credentials``: the message names it, never its value)."""
+    from alphaavatar.host.configs.credentials.sources import check_values
+
+    if not values and not list(remove):
+        raise ManagementError("invalid_request", "Nothing to store or remove")
+    try:
+        check_values(values)
+    except ValueError as error:
+        raise ManagementError("invalid_credentials", str(error)) from None
+
+
 def update_credentials(
     paths: ApplicationPaths, values: Mapping[str, str], remove: Iterable[str]
 ) -> None:

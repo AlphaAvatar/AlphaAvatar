@@ -57,6 +57,15 @@ mode = (here / "mode").read_text()
 (here / "request.json").write_text(sys.stdin.read())
 def say(line):
     print(json.dumps(line), flush=True)
+if json.loads((here / "request.json").read_text()).get("plan"):
+    if mode == "fails":
+        say({"error": {"code": "install_failed", "message": "This machine lacks glibc 2.39"}})
+        sys.exit(1)
+    say({"result": {"holds": False, "packages": 2, "download_bytes": 30,
+                    "local_inference_packages": 1, "local_inference_up_to_bytes": 70,
+                    "room_bytes": 1000000, "needs_bytes": 400, "machine": [],
+                    "unpublished": False}})
+    sys.exit(0)
 def stopped(signum, frame):
     if mode == "late":
         say({"result": {"environment": "envs/late", "packages": [], "download_bytes": 0,
@@ -104,7 +113,10 @@ def child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (here / "child.py").write_text(CHILD)
     (here / "mode").write_text("ok")
     command = (sys.executable, "-I", "-B", str(here / "child.py"), str(here))
-    monkeypatch.setattr(setup_service, "ADDITIONAL", command)
+    setup = setup_service._setup
+    monkeypatch.setattr(
+        setup_service, "_setup", lambda tool: command if tool == "additional" else setup(tool)
+    )
     monkeypatch.setattr(capabilities, "offered", lambda: {})
     return here
 
@@ -132,6 +144,23 @@ async def test_a_host_whose_setup_installs_nothing_refuses_an_installation(paths
         await setup.install(OWNER, "alpha", _asked(paths, Change(LANGUAGE, "en")))
     assert refused.value.code == "install_unavailable"
     assert setup._operations.recent() == []
+
+
+async def test_an_installation_is_planned_before_it_is_asked_and_nothing_is_written(paths, child):
+    """Read before asking: the form's configuration as the save would write it, planned by the
+    installation's child, nothing installed, saved or started; one it cannot plan says why."""
+    before = _configs(paths)
+    setup = _setup(paths, artifacts="/srv/wheels")
+    planned = await setup.plan(OWNER, "alpha", _asked(paths, Change(LANGUAGE, "en")))
+    assert planned["packages"] == 2 and planned["needs_bytes"] == 400
+    asked = json.loads((child / "request.json").read_text())
+    assert asked["plan"] is True and asked["artifacts"] == "/srv/wheels" and asked["save"]
+    assert setup._operations.recent() == [] and _configs(paths) == before
+
+    (child / "mode").write_text("fails")
+    with pytest.raises(ManagementError) as refused:
+        await setup.plan(OWNER, "alpha", _asked(paths))
+    assert refused.value.code == "install_unavailable" and "glibc" in refused.value.message
 
 
 async def test_an_installation_reports_each_package_and_saves_nothing(

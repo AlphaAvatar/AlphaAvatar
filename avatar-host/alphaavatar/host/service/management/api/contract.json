@@ -154,6 +154,80 @@
         "scope": "manage"
       },
       "answer": {
+        "$ref": "#/schemas/OperationAnswer"
+      },
+      "body": {
+        "$ref": "#/schemas/RestartHost"
+      },
+      "cancellation": {
+        "endpoint": null,
+        "refused": "not_cancellable"
+      },
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "origin_refused",
+        "avatar_running",
+        "operation_ended",
+        "operation_in_progress",
+        "request_conflict",
+        "request_expired",
+        "restart_unavailable",
+        "too_large",
+        "invalid_media_type",
+        "misdirected",
+        "other_host",
+        "version_mismatch",
+        "rate_limited",
+        "internal",
+        "host_stopping",
+        "operations_unavailable"
+      ],
+      "headers": [
+        {
+          "name": "Idempotency-Key",
+          "required": false
+        },
+        {
+          "name": "AlphaAvatar-Journal",
+          "required": false
+        }
+      ],
+      "id": "host.restart",
+      "idempotency": {
+        "compares_body": true,
+        "compares_caller": true,
+        "compares_path": true,
+        "conflict": "request_conflict",
+        "ended_kept": 64,
+        "ended_kept_without_result": 1024,
+        "forgotten_result": "operation_ended",
+        "format": "base64url_22",
+        "header": "Idempotency-Key",
+        "kept": "with_the_record",
+        "read_back": "operations.request",
+        "reading_format": "<epoch>:<sequence>",
+        "reading_header": "AlphaAvatar-Journal",
+        "reading_moved_past": "request_expired",
+        "recorded_before_answer": true,
+        "scope": "host",
+        "survives_restart": true
+      },
+      "method": "POST",
+      "path": "/api/host/restart",
+      "path_params": [],
+      "query": null,
+      "status": 202,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
         "$ref": "#/schemas/OperationList"
       },
       "body": null,
@@ -1065,6 +1139,60 @@
         "scope": "manage"
       },
       "answer": {
+        "$ref": "#/schemas/InstallPlan"
+      },
+      "body": {
+        "$ref": "#/schemas/SaveForm"
+      },
+      "cancellation": null,
+      "errors": [
+        "invalid_name",
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "origin_refused",
+        "not_found",
+        "revision_conflict",
+        "too_large",
+        "invalid_media_type",
+        "misdirected",
+        "other_host",
+        "config_refused",
+        "config_uneditable",
+        "credential_value",
+        "install_unavailable",
+        "invalid_change",
+        "version_mismatch",
+        "rate_limited",
+        "internal",
+        "unreadable"
+      ],
+      "headers": [],
+      "id": "setup.plan",
+      "idempotency": null,
+      "method": "POST",
+      "path": "/api/setup/bundles/{name}/plan",
+      "path_params": [
+        {
+          "name": "name",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
         "$ref": "#/schemas/OperationAnswer"
       },
       "body": {
@@ -1189,18 +1317,25 @@
         "scope": "manage"
       },
       "answer": {
-        "$ref": "#/schemas/Credentials"
+        "$ref": "#/schemas/OperationAnswer"
       },
       "body": {
-        "$ref": "#/schemas/UpdateCredentials"
+        "$ref": "#/schemas/WriteCredentials"
       },
-      "cancellation": null,
+      "cancellation": {
+        "endpoint": null,
+        "refused": "not_cancellable"
+      },
       "errors": [
         "invalid_request",
         "version_required",
         "unauthorized",
         "forbidden",
         "origin_refused",
+        "operation_ended",
+        "operation_in_progress",
+        "request_conflict",
+        "request_expired",
         "too_large",
         "invalid_media_type",
         "misdirected",
@@ -1208,16 +1343,45 @@
         "invalid_credentials",
         "version_mismatch",
         "rate_limited",
-        "internal"
+        "internal",
+        "host_stopping",
+        "operations_unavailable"
       ],
-      "headers": [],
-      "id": "credentials.update",
-      "idempotency": null,
+      "headers": [
+        {
+          "name": "Idempotency-Key",
+          "required": false
+        },
+        {
+          "name": "AlphaAvatar-Journal",
+          "required": false
+        }
+      ],
+      "id": "credentials.write",
+      "idempotency": {
+        "compares_body": true,
+        "compares_caller": true,
+        "compares_path": true,
+        "conflict": "request_conflict",
+        "ended_kept": 64,
+        "ended_kept_without_result": 1024,
+        "forgotten_result": "operation_ended",
+        "format": "base64url_22",
+        "header": "Idempotency-Key",
+        "kept": "with_the_record",
+        "read_back": "operations.request",
+        "reading_format": "<epoch>:<sequence>",
+        "reading_header": "AlphaAvatar-Journal",
+        "reading_moved_past": "request_expired",
+        "recorded_before_answer": true,
+        "scope": "host",
+        "survives_restart": true
+      },
       "method": "PATCH",
       "path": "/api/credentials",
       "path_params": [],
       "query": null,
-      "status": 200,
+      "status": 202,
       "versioned": true
     },
     {
@@ -2355,6 +2519,10 @@
       "details": null,
       "status": 409
     },
+    "restart_unavailable": {
+      "details": null,
+      "status": 409
+    },
     "revision_conflict": {
       "details": null,
       "status": 409
@@ -2399,6 +2567,8 @@
     "configuration_changed",
     "avatar_failed",
     "install_failed",
+    "invalid_credentials",
+    "restart_unavailable",
     "internal"
   ],
   "prefix": "/api/",
@@ -2408,7 +2578,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "fca466de1cc27d98",
+  "protocol": "661fa0099855377a",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -3455,6 +3625,8 @@
             "config.write",
             "setup.save",
             "setup.install",
+            "credentials.write",
+            "host.restart",
             "doctor"
           ],
           "type": "string"
@@ -3915,6 +4087,53 @@
         "name",
         "installed",
         "package"
+      ],
+      "type": "object"
+    },
+    "InstallPlan": {
+      "additionalProperties": false,
+      "properties": {
+        "download_bytes": {
+          "type": "integer"
+        },
+        "holds": {
+          "type": "boolean"
+        },
+        "local_inference_packages": {
+          "type": "integer"
+        },
+        "local_inference_up_to_bytes": {
+          "type": "integer"
+        },
+        "machine": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "needs_bytes": {
+          "type": "integer"
+        },
+        "packages": {
+          "type": "integer"
+        },
+        "room_bytes": {
+          "type": "integer"
+        },
+        "unpublished": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "holds",
+        "packages",
+        "download_bytes",
+        "local_inference_packages",
+        "local_inference_up_to_bytes",
+        "room_bytes",
+        "needs_bytes",
+        "machine",
+        "unpublished"
       ],
       "type": "object"
     },
@@ -4660,6 +4879,8 @@
             "config.write",
             "setup.save",
             "setup.install",
+            "credentials.write",
+            "host.restart",
             "doctor"
           ],
           "type": "string"
@@ -4776,6 +4997,8 @@
             "config.write",
             "setup.save",
             "setup.install",
+            "credentials.write",
+            "host.restart",
             "doctor"
           ],
           "type": "string"
@@ -4880,6 +5103,8 @@
                 "config.write",
                 "setup.save",
                 "setup.install",
+                "credentials.write",
+                "host.restart",
                 "doctor"
               ],
               "type": "string"
@@ -6035,6 +6260,16 @@
       ],
       "type": "object"
     },
+    "RestartHost": {
+      "additionalProperties": false,
+      "properties": {
+        "stop_avatar": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "RouteSource": {
       "enum": [
         "asked",
@@ -6864,25 +7099,6 @@
       ],
       "type": "object"
     },
-    "UpdateCredentials": {
-      "additionalProperties": false,
-      "properties": {
-        "remove": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "set": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object"
-        }
-      },
-      "type": "object"
-    },
     "UpgradeAnswer": {
       "additionalProperties": false,
       "properties": {
@@ -7047,6 +7263,25 @@
       ],
       "type": "object"
     },
+    "WriteCredentials": {
+      "additionalProperties": false,
+      "properties": {
+        "remove": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "set": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "WrittenKey": {
       "additionalProperties": false,
       "properties": {
@@ -7071,7 +7306,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 17,
+  "semantic_revision": 18,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

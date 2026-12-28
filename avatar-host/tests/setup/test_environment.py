@@ -292,6 +292,36 @@ def test_each_plan_fetched_is_heard_by_its_bytes_and_what_runs_is_told_from_curr
     assert environment.running_state() is None
 
 
+def test_the_hosts_children_run_with_currents_python_where_it_runs_over_the_same_base(
+    setup_layout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What an installation switched current to is what the Host's children run with at once,
+    the Host itself running on as it began: current's Python over the same base; over another
+    (an upgrade's), this one, unless the Host starts again (``any_base``); outside an
+    installed package, this one."""
+    installation, plan, sources, _ = setup_layout
+    monkeypatch.setattr(sys, "prefix", str(installation.base / "python"))
+    monkeypatch.setattr(Installation, "running", classmethod(lambda cls: installation))
+    base_python = str(installation.base / "python" / "bin" / "python3")
+    assert environment.interpreter() == base_python
+
+    target = install(installation, plan, sources, check=print, enable=print)
+    assert environment.interpreter() == str(target / "bin" / "python")
+    assert environment.interpreter(any_base=True) == str(target / "bin" / "python")
+
+    recorded = json.loads((target / environment.PLAN_FILE).read_text())
+    (target / environment.PLAN_FILE).write_text(json.dumps(recorded | {"base": "another"}))
+    assert environment.interpreter() == sys.executable
+    assert environment.interpreter(any_base=True) == str(target / "bin" / "python")
+
+    def outside(cls):
+        raise SetupError("setup installs into an AlphaAvatar package")
+
+    monkeypatch.setattr(Installation, "running", classmethod(outside))
+    assert environment.interpreter() == sys.executable
+    assert environment.interpreter(any_base=True) == sys.executable
+
+
 def test_the_current_environment_holding_the_parts_describes_the_bundle_itself(
     setup_layout,
 ) -> None:

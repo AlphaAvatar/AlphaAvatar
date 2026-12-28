@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
-import sys
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -38,12 +37,18 @@ if TYPE_CHECKING:
     from ..operations.schemas import Operation, OperationRequest
     from .schemas import FormSave, SavePlan
 
-# Setup's own reading of a bundle, run by this interpreter: the packages this Host runs.
-DESCRIBE = (sys.executable, "-m", "alphaavatar.host.tools.setup.describe")
-# What a bundle needs installed, installed by this interpreter's setup (``tools.setup.additional``).
-ADDITIONAL = (sys.executable, "-m", "alphaavatar.host.tools.setup.additional")
 # How long an installation stopped has to undo what it made before it is killed.
 INSTALL_GRACE = 120.0
+
+
+def _setup(tool: str) -> tuple[str, ...]:
+    """Setup's ``tools.setup.<tool>`` (``describe``, its reading of a bundle; ``additional``,
+    what a bundle needs installed, installed), run by the Python the Host's children run with
+    (``interpreter``): in an installation, the packages current holds, those installed since
+    this Host began among them."""
+    from alphaavatar.host.tools.setup.environment import interpreter
+
+    return (interpreter(), "-m", f"alphaavatar.host.tools.setup.{tool}")
 
 
 class SetupService:
@@ -91,7 +96,7 @@ class SetupService:
         changed = [list(keys) for keys, _ in saving.changed_texts(given.changes)]
         request = {"home": str(self._paths.root), "bundle": name, "save": texts, "paths": changed}
         finished = await run_command(
-            DESCRIBE,
+            _setup("describe"),
             environ=self._environ,
             scrub=await self._configuration.scrubber(),
             request=json.dumps(request).encode(),
@@ -135,7 +140,7 @@ class SetupService:
         texts = {str(planned.path): planned.text for planned in plan.files}
         request = {"home": str(self._paths.root), "bundle": name, "save": texts}
         finished = await run_command(
-            ADDITIONAL,
+            _setup("additional"),
             environ=self._environ,
             scrub=await self._configuration.scrubber(),
             progress=progress,
@@ -166,22 +171,25 @@ class SetupService:
             )
 
     async def parts(self, principal: Principal) -> dict[str, Any]:
-        """Each setting that selects an implementation, with what it can select here."""
+        """Each setting that selects an implementation, with what it can select here, read in a
+        child process (``tools.setup.describe``): installed or not as current has it, an
+        installation since this Host began included; and what this Host runs against current
+        (``running_state``)."""
+        from alphaavatar.host.tools.setup.environment import running_state
+
         permit(principal, Action.CONFIGS_READ)
-
-        def offered() -> dict[str, Any]:
-            from alphaavatar.host.configs.diagnosis.capabilities import offered
-            from alphaavatar.host.tools.setup.choices import parts
-            from alphaavatar.host.tools.setup.environment import running_state
-
-            catalog = offered()
-            return {
-                "installs": catalog is not None,
-                "parts": parts(catalog),
-                "environment": running_state(),
-            }
-
-        return await asyncio.to_thread(offered)
+        finished = await run_command(
+            _setup("describe"),
+            environ=self._environ,
+            scrub=await self._configuration.scrubber(),
+            request=json.dumps({"home": str(self._paths.root), "parts": True}).encode(),
+        )
+        answer = finished.output
+        if finished.code != 0 or not isinstance(answer, dict) or "parts" not in answer:
+            error = answer.get("error") if isinstance(answer, dict) else None
+            result = {"error": error, "log": list(finished.log)}
+            raise ManagementError("internal", "Setup could not read the parts", result=result)
+        return {**answer, "environment": await asyncio.to_thread(running_state)}
 
     async def upgrade(self, principal: Principal) -> dict[str, Any]:
         """How the last upgrade of the installation this Host runs from ended, as its executor,
@@ -231,7 +239,7 @@ class SetupService:
         profiles = await asyncio.to_thread(files.profile_revisions, self._paths)
         request = {"home": str(self._paths.root), "bundle": name, "form": True}
         finished = await run_command(
-            DESCRIBE,
+            _setup("describe"),
             environ=self._environ,
             scrub=await self._configuration.scrubber(),
             request=json.dumps(request).encode(),
@@ -264,6 +272,38 @@ class SetupService:
         it would write, whom it reaches, and what the configuration would then need."""
         permit(principal, Action.CONFIGS_WRITE)
         return (await self._planned(name, given)).to_dict()
+
+    async def plan(self, principal: Principal, name: str, given: FormSave) -> dict[str, Any]:
+        """What installing for the bundle ``name``'s form, saved, would do, before anything is:
+        checked as ``review`` checks the save, then planned in a child process as
+        ``install`` would plan it (``tools.setup.additional``'s plan), nothing installed.
+        Refused where this Host's Setup installs nothing (``install_unavailable``), and where it
+        cannot be planned (``install_unavailable``, why in its message)."""
+        from alphaavatar.host.configs.diagnosis.capabilities import offered
+
+        permit(principal, Action.SETUP_INSTALL)
+        if await asyncio.to_thread(offered) is None:
+            raise ManagementError(
+                "install_unavailable",
+                "This Host's Setup installs no packages: it runs from no installed package with "
+                "its catalog",
+            )
+
+        plan = await self._planned(name, given)
+        texts = {str(planned.path): planned.text for planned in plan.files}
+        request = {"home": str(self._paths.root), "bundle": name, "save": texts, "plan": True}
+        finished = await run_command(
+            _setup("additional"),
+            environ=self._environ,
+            scrub=await self._configuration.scrubber(),
+            request=json.dumps(request | {"artifacts": self._artifacts}).encode(),
+        )
+        answer = finished.output if isinstance(finished.output, dict) else {}
+        if isinstance(result := answer.get("result"), dict):
+            return result
+        error = answer.get("error") if isinstance(answer.get("error"), dict) else {}
+        message = error.get("message") or f"Setup ended with exit code {finished.code}"
+        raise ManagementError("install_unavailable", message, result={"log": list(finished.log)})
 
     async def install(
         self,

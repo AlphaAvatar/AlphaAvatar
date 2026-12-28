@@ -102,9 +102,14 @@ export interface HostSetupProps extends HostPageProps {
   readonly editable: boolean;
   readonly onEdit: (bundle: string) => void;
   readonly onRepair: () => void;
+  /** Whether the Host reports a restart needed to use what an installation added (null: not read). */
+  readonly restartNeeded: boolean | null;
+  readonly onRestart: () => void;
+  /** Set up a new configuration (Setup · first use). */
+  readonly onNew: () => void;
 }
 
-export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDevicesAndAccess, drafts, editable, onEdit, onRepair }: HostSetupProps) {
+export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDevicesAndAccess, drafts, editable, onEdit, onRepair, restartNeeded, onRestart, onNew }: HostSetupProps) {
   const text = useText();
   const t = text.host;
   const e = text.editing;
@@ -122,7 +127,14 @@ export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDe
           <FactCard outlined fact={saved} />
         </GridCell>
       </Grid>
-      {editable && listed.length > 0 ? (
+      {editable && restartNeeded ? (
+        <View style={styles.cards}>
+          <RowGroup>
+            <SettingRow label={text.restart.entry} detail={text.restart.entryLine} onPress={onRestart} />
+          </RowGroup>
+        </View>
+      ) : null}
+      {editable ? (
         <View style={styles.cards}>
           <SettingsGroup title={e.saved}>
             <Text style={styles.line}>{e.savedLead}</Text>
@@ -130,7 +142,8 @@ export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDe
               {listed.map((bundle) => (
                 <SettingRow key={bundle.name} label={e.edit(bundle.name)} detail={drafts.includes(bundle.name) ? e.draftKept : e.savedSettings} onPress={() => onEdit(bundle.name)} />
               ))}
-              <SettingRow label={e.repairEntry} onPress={onRepair} />
+              <SettingRow label={text.first.entry} detail={text.first.entryLine} onPress={onNew} />
+              {listed.length > 0 ? <SettingRow label={e.repairEntry} onPress={onRepair} /> : null}
             </RowGroup>
           </SettingsGroup>
         </View>

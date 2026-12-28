@@ -50,6 +50,9 @@ export const paths = {
   hostSetupFile: (id: string, file: string, { line, bundle }: { readonly line?: number | null; readonly bundle?: string } = {}) =>
     `/settings/host/${encodeURIComponent(id)}/setup/file?file=${encodeURIComponent(file)}${line === undefined || line === null ? "" : `&line=${line}`}${bundle === undefined ? "" : `&bundle=${encodeURIComponent(bundle)}`}`,
   hostSetupRepair: (id: string) => `/settings/host/${encodeURIComponent(id)}/setup/repair`,
+  hostSetupCredentials: (id: string, bundle: string) => `/settings/host/${encodeURIComponent(id)}/setup/credentials?bundle=${encodeURIComponent(bundle)}`,
+  hostRestart: (id: string) => `/settings/host/${encodeURIComponent(id)}/restart`,
+  hostSetupNew: (id: string, bundle?: string) => `/settings/host/${encodeURIComponent(id)}/setup/new${bundle === undefined ? "" : `?bundle=${encodeURIComponent(bundle)}`}`,
   /** A Host's Avatar, and the pages that review starting or stopping it before anything is sent. */
   hostAvatar: (id: string) => `/settings/host/${encodeURIComponent(id)}/avatar`,
   hostAvatarStart: (id: string) => `/settings/host/${encodeURIComponent(id)}/avatar/start`,

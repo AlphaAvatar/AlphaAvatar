@@ -73,6 +73,7 @@ from .schemas import (
     Hello,
     HostDocument,
     HostStatus,
+    InstallPlan,
     IssuedCode,
     LocalOperation,
     LocalOperationBody,
@@ -93,6 +94,7 @@ from .schemas import (
     RemoteSetting,
     RemoteSettingQuery,
     RemoteStatus,
+    RestartHost,
     RunDoctor,
     SaveConfig,
     SaveForm,
@@ -106,10 +108,10 @@ from .schemas import (
     Stopping,
     SubmitLocal,
     SubmitPairing,
-    UpdateCredentials,
     UpgradeAnswer,
     VersionMismatch,
     WindowShown,
+    WriteCredentials,
 )
 from .schemas.endpoint import Endpoint, Header
 
@@ -183,7 +185,17 @@ if TYPE_CHECKING:
 #     settings (``extra.base_url``, ``extra.api_key_env``), so a form saves them as any typed
 #     setting; its other ``extra`` settings stay its backend's, unknown to a form. A form says where a server and its key's variable are
 #     written, as the module declares them (``server_path``, ``key_path``).
-SEMANTIC_REVISION = 17
+# 18: the Host restarts as an operation (``host.restart``): checked to start with the packages
+#     current holds, the Avatar stopped where the caller said so (else ``avatar_running``), the
+#     operation written, then the Host closed whole and started again as it was started, its
+#     process replaced; refused bound to its Avatar or with no packages that start
+#     (``restart_unavailable``). Credentials are written as an operation (``credentials.write``),
+#     its request compared by the names it sets and removes, never their values; its result the
+#     credentials as they are then. Setup's children, a check and Doctor run with the packages
+#     current holds where it runs over the same base, ``setup.parts`` read so too. What
+#     installing for a form would do is read before it is asked (``setup.plan``): the packages
+#     and download of each stage, the room needed and free, what refuses it.
+SEMANTIC_REVISION = 18
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"
@@ -233,6 +245,7 @@ ERRORS: dict[str, int] = {
     "credential_value": 422,
     "invalid_credentials": 422,
     "install_unavailable": 422,
+    "restart_unavailable": 409,
     "version_mismatch": 426,
     "rate_limited": 429,
     "internal": 500,
@@ -261,6 +274,8 @@ OPERATION_ERRORS = (
     "configuration_changed",
     "avatar_failed",
     "install_failed",
+    "invalid_credentials",
+    "restart_unavailable",
     "internal",
 )
 
@@ -336,6 +351,28 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     ),
     Endpoint("host.status", "GET", "/api/host/status", Action.HOST_STATUS, HostStatus),
     Endpoint("host.stop", "POST", "/api/host/stop", Action.HOST_STOP, Stopping, status=202),
+    Endpoint(
+        "host.restart",
+        "POST",
+        "/api/host/restart",
+        Action.HOST_RESTART,
+        OperationAnswer,
+        status=202,
+        body=RestartHost,
+        headers=(_KEY, _READING),
+        errors=(
+            "avatar_running",
+            "restart_unavailable",
+            "operation_in_progress",
+            "request_conflict",
+            "request_expired",
+            "operation_ended",
+            "host_stopping",
+            "operations_unavailable",
+        ),
+        idempotency=IDEMPOTENT,
+        cancellation=UNCANCELABLE,
+    ),
     # Operations
     Endpoint(
         "operations.list",
@@ -529,6 +566,15 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         cancellation=UNCANCELABLE,
     ),
     Endpoint(
+        "setup.plan",
+        "POST",
+        "/api/setup/bundles/{name}/plan",
+        Action.SETUP_INSTALL,
+        InstallPlan,
+        body=SaveForm,
+        errors=(*_SAVE_REFUSALS, "install_unavailable"),
+    ),
+    Endpoint(
         "setup.install",
         "POST",
         "/api/setup/bundles/{name}/install",
@@ -553,13 +599,25 @@ ENDPOINTS: tuple[Endpoint, ...] = (
     # Credentials
     Endpoint("credentials.get", "GET", "/api/credentials", Action.CREDENTIALS_READ, Credentials),
     Endpoint(
-        "credentials.update",
+        "credentials.write",
         "PATCH",
         "/api/credentials",
         Action.CREDENTIALS_WRITE,
-        Credentials,
-        body=UpdateCredentials,
-        errors=("invalid_credentials",),
+        OperationAnswer,
+        status=202,
+        body=WriteCredentials,
+        headers=(_KEY, _READING),
+        errors=(
+            "invalid_credentials",
+            "operation_in_progress",
+            "request_conflict",
+            "request_expired",
+            "operation_ended",
+            "host_stopping",
+            "operations_unavailable",
+        ),
+        idempotency=IDEMPOTENT,
+        cancellation=UNCANCELABLE,
     ),
     # Doctor
     Endpoint("doctor.checks", "GET", "/api/doctor/checks", Action.DOCTOR_READ, DoctorChecks),

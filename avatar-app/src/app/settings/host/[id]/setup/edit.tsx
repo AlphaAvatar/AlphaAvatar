@@ -70,6 +70,8 @@ function Shown({ managed, bundle, focus }: { readonly managed: ReturnType<typeof
       onCheckAsked={() => void editor.checkAsked()}
       onDone={() => void editor.done()}
       onBack={back}
+      onPlan={() => void editor.plan()}
+      onCredentials={() => navigate.go(paths.hostSetupCredentials(entry.id, bundle))}
       onOpenFile={(file, line) => navigate.go(paths.hostSetupFile(entry.id, file, { line, bundle }))}
       onAvatar={() => navigate.replace(paths.hostAvatar(entry.id))}
     />

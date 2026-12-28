@@ -74,6 +74,13 @@ class Stopping(Answer):
     stopping: bool
 
 
+class RestartHost(Body):
+    """Restart the Host; ``stop_avatar``: the Avatar runs or starts, and the person agreed that
+    it stops, its sessions ending."""
+
+    stop_avatar: bool = False
+
+
 class HostDocument(Answer):
     """What the Host signs of itself, as the text a ``SignedDocument`` carries: who it is
     (``host_id`` follows from ``identity_key``), the pins of the TLS keys its network listener

@@ -4,28 +4,29 @@ import { TransportError, type HttpMethod, type HttpResponse, type HttpTransport,
 import {
   ANSWERS,
   APP_VERSIONS,
-  DeviceCredential,
-  ENDPOINTS,
-  HELLO_PATH,
-  HostError,
-  PROTOCOL_HEADER,
-  VERSION_HEADER,
-  helloSchema,
-  normalizeHostAddress,
-  refusal,
-  relayRoute,
   type AvatarView,
+  type ChooseDefault,
   type CodeOperation,
   type ConfigList,
   type ConfigText,
   type Configuration,
+  type CreatedBundle,
+  type Credentials,
+  type DefaultBundle,
+  DeviceCredential,
   type DeviceView,
   type EndpointId,
+  ENDPOINTS,
   type Hello,
+  HELLO_PATH,
+  helloSchema,
+  HostError,
   type HostStatus,
+  type InstallPlan,
   type IssuedCode,
   type Journal,
   type LocalState,
+  normalizeHostAddress,
   type OperationList,
   type OperationRequestAnswer,
   type OperationSummary,
@@ -34,22 +35,28 @@ import {
   type PairingPoll,
   type PairingRequest,
   type PairingView,
+  PROTOCOL_HEADER,
+  refusal,
+  relayRoute,
   type RelayRoute,
   type RemoteAccess,
   type RemoteSetting,
   type RemoteStatus,
+  type RestartHost,
   type RunDoctor,
-  type SignedChallenge,
-  type SignedDocument,
-  type Scope,
   type SaveConfig,
   type SaveForm,
   type SaveReview,
+  type Scope,
   type SetupForm,
   type SetupParts,
+  type SignedChallenge,
+  type SignedDocument,
   type StartAvatar,
   type StopAvatar,
   type UpgradeAnswer,
+  VERSION_HEADER,
+  type WriteCredentials,
 } from "../../../../protocol";
 
 /** How long each kind of call may take, the answer's body included (plan §13.10). */
@@ -94,6 +101,8 @@ export type OperationAsk =
   | { readonly endpoint: "configs.write"; readonly params: { readonly kind: ConfigText["kind"]; readonly name: string }; readonly body: SaveConfig }
   | { readonly endpoint: "setup.save"; readonly params: { readonly name: string }; readonly body: SaveForm }
   | { readonly endpoint: "setup.install"; readonly params: { readonly name: string }; readonly body: SaveForm }
+  | { readonly endpoint: "credentials.write"; readonly body: WriteCredentials }
+  | { readonly endpoint: "host.restart"; readonly body: RestartHost }
   | { readonly endpoint: "doctor.run"; readonly body: RunDoctor };
 
 /** A pairing request as this device makes it: its own ID, and the hash of the credential it
@@ -519,6 +528,29 @@ export class HostClient {
    * as start reads it in a process of its own: it may take a while, so it has the long bound. */
   setupForm(name: string, options: CallOptions = {}): Promise<SetupForm> {
     return this.#call("setup.form", this.#timeouts.form, { ...options, auth: true, params: { name } });
+  }
+
+  /** `POST /api/configs/bundles` (scope `manage`): a new bundle `name` for the Avatar
+   * `avatarId`, with its profiles; the default bundle after it (this one where none was). */
+  createBundle(name: string, avatarId: string, options: CallOptions = {}): Promise<CreatedBundle> {
+    return this.#call("configs.create_bundle", this.#timeouts.read, { ...options, auth: true, body: { name, avatar_id: avatarId } });
+  }
+
+  /** `PUT /api/configs/default` (scope `manage`): `bundle` made the one an Avatar starts. */
+  setDefault(bundle: ChooseDefault["bundle"], options: CallOptions = {}): Promise<DefaultBundle> {
+    return this.#call("configs.set_default", this.#timeouts.read, { ...options, auth: true, body: { bundle } });
+  }
+
+  /** `GET /api/credentials` (scope `manage`): each credential the Host knows of by its name,
+   * where a start reads it from and whether it is stored; never a value. */
+  credentials(options: CallOptions = {}): Promise<Credentials> {
+    return this.#call("credentials.get", this.#timeouts.read, { ...options, auth: true });
+  }
+
+  /** `POST /api/setup/bundles/{name}/plan` (scope `manage`): what installing for the form's
+   * configuration would do, before it is asked; planned in a process of its own. */
+  setupPlan(name: string, body: SaveForm, options: CallOptions = {}): Promise<InstallPlan> {
+    return this.#call("setup.plan", this.#timeouts.form, { ...options, auth: true, params: { name }, body });
   }
 
   /** `POST /api/setup/bundles/{name}/review` (scope `manage`): a save checked and not made. */

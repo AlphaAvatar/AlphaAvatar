@@ -33,6 +33,8 @@ const ENDPOINTS: Record<OperationAsk["endpoint"], AvatarChange | null> = {
   "configs.write": null,
   "setup.save": null,
   "setup.install": null,
+  "credentials.write": null,
+  "host.restart": null,
   "doctor.run": null,
 };
 

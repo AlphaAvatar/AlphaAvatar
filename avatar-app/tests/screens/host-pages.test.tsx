@@ -68,7 +68,7 @@ function pageProps(entry: HostEntry, connection: ConnectionState, more: Partial<
 
 /** Setup's props: the page's, no draft kept, editing as `editable` says (none by default). */
 function setupProps(entry: HostEntry, connection: ConnectionState, more: Partial<Parameters<typeof HostSetupScreen>[0]> = {}): Parameters<typeof HostSetupScreen>[0] {
-  return { ...pageProps(entry, connection), drafts: [], editable: false, onEdit: jest.fn(), onRepair: jest.fn(), ...more };
+  return { ...pageProps(entry, connection), drafts: [], editable: false, onEdit: jest.fn(), onRepair: jest.fn(), restartNeeded: false, onRestart: jest.fn(), onNew: jest.fn(), ...more };
 }
 
 type ConnectionPageProps = Parameters<typeof HostConnectionScreen>[0];
@@ -1246,7 +1246,9 @@ describe("the Host page's management target", () => {
     });
     const refresh = jest.fn();
     const drafts = new SetupDrafts({ secrets: new MemorySecrets() });
-    mockServices.current = { client: MOBILE, registry: { ...registry, select }, supervisor: { ...store<ConnectionView>(connected(a)), refresh }, pairing: {}, drafts };
+    // Setup reads whether the Host must restart over the Host's own connection: never answered here.
+    const connections = { of: () => ({ operate: () => new Promise(() => undefined) }) };
+    mockServices.current = { client: MOBILE, registry: { ...registry, select }, supervisor: { ...store<ConnectionView>(connected(a)), refresh }, pairing: {}, drafts, connections };
     mockParams.id = "host-b";
 
     await render(<Page />);

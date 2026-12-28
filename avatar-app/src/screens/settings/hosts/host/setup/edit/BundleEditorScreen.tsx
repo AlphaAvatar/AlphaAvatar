@@ -55,11 +55,15 @@ export interface BundleEditorProps extends HostPageProps {
    * from the bundle. */
   readonly onSave: (options: { readonly replacing: boolean }) => void;
   readonly onInstall: () => void;
+  /** Read what installing for the draft (or, with no change, the saved settings) would do. */
+  readonly onPlan: () => void;
   readonly onCancel: () => void;
   readonly onCheckAsked: () => void;
   readonly onDone: () => void;
   readonly onBack: () => void;
   readonly onOpenFile: (file: string, line: number | null) => void;
+  /** Add, replace or remove what the selected parts read, on this Host (Setup · Credentials). */
+  readonly onCredentials: () => void;
   readonly onAvatar: () => void;
 }
 
@@ -141,6 +145,19 @@ function Overview({ form, draft, props, setView }: { readonly form: SetupForm; r
   const unmapped = form.refused.filter((one) => fieldAtLocation(nodes, one.location) === null);
   return (
     <View style={styles.stack}>
+      {form.unavailable.length > 0 ? (
+        // Selected, in a file saved or edited elsewhere, and not installed: installed without a change.
+        <RowGroup>
+          <SettingRow
+            label={t.installMissing}
+            detail={form.unavailable.map((one) => `${one.location}: ${one.implementation}`).join(" · ")}
+            onPress={() => {
+              setView({ kind: "plan" });
+              props.onPlan();
+            }}
+          />
+        </RowGroup>
+      ) : null}
       {form.refused.length > 0 ? (
         <SettingsGroup title={t.refused}>
           <Text style={styles.note}>{t.refusedLead}</Text>
@@ -240,6 +257,7 @@ function Overview({ form, draft, props, setView }: { readonly form: SetupForm; r
               lines={[need.purpose, need.required ? t.required : t.optionalKey]}
             />
           ))}
+          <SettingRow label={t.manageKeys} onPress={props.onCredentials} />
         </RowGroup>
       </SettingsGroup>
       <SettingsGroup title={t.files}>
@@ -351,7 +369,15 @@ function Review({ form, review, props, t, setView }: { readonly form: SetupForm;
       {lacking.length > 0 ? (
         <SettingsGroup title={t.planTitle}>
           <RowGroup>
-            <SettingRow label={t.missingPackages} detail={lacking.map((one) => one.what).join(" · ")} value={lacking.flatMap((one) => one.packages).join(", ")} onPress={() => setView({ kind: "plan" })} />
+            <SettingRow
+              label={t.missingPackages}
+              detail={lacking.map((one) => one.what).join(" · ")}
+              value={lacking.flatMap((one) => one.packages).join(", ")}
+              onPress={() => {
+                setView({ kind: "plan" });
+                props.onPlan();
+              }}
+            />
           </RowGroup>
         </SettingsGroup>
       ) : null}
@@ -644,21 +670,39 @@ export function BundleEditorScreen(props: BundleEditorProps) {
     }
     case "plan": {
       const review = editor.review.state === "checked" ? editor.review.review : null;
-      const lacking = review === null ? [] : missing(review);
-      const installs = editor.parts?.installs === true && form.installs;
+      const lacking = review === null ? form.unavailable.map((one) => ({ what: `${one.location}: ${one.implementation}`, packages: one.package === null ? [] : [one.package] })) : missing(review);
+      const read = editor.plan;
+      const plan = read.state === "planned" && read.draft === draft ? read.plan : null;
+      // Installed only as the Host planned it for this draft: room enough, a machine it runs on.
+      const blocked = plan === null || plan.room_bytes < plan.needs_bytes || plan.machine.length > 0 || plan.unpublished;
+      const installs = editor.parts?.installs === true && form.installs && read.state !== "refused";
       title = t.planTitle;
       body = (
         <View style={styles.stack}>
-          <Text style={styles.note}>{t.planLead}</Text>
+          <Text style={styles.note}>{review === null ? t.planSaved : t.planLead}</Text>
           <RowGroup>
             {lacking.map((one) => (
               <InfoRow key={one.what} label={one.what} value={one.packages.join(", ")} />
             ))}
           </RowGroup>
-          <Text style={styles.note}>{installs ? t.weights : t.noInstall}</Text>
+          {read.state === "planning" || (read.state === "planned" && plan === null) ? <FactCard outlined fact={{ caption: bundle, title: t.planning, lines: [] }} /> : null}
+          {read.state === "refused" ? <Notice>{`${t.noInstall} · ${read.message}`}</Notice> : null}
+          {plan !== null ? (
+            <RowGroup>
+              <InfoRow label={t.planPackages} value={t.planCount(plan.packages, plan.download_bytes)} lines={plan.holds ? [t.planHolds] : []} />
+              <InfoRow label={t.planLocal} value={t.planUpTo(plan.local_inference_packages, plan.local_inference_up_to_bytes)} />
+              <InfoRow label={t.planRoom} value={t.planSpace(plan.needs_bytes, plan.room_bytes)} />
+            </RowGroup>
+          ) : null}
+          {plan !== null && plan.room_bytes < plan.needs_bytes ? <Notice>{t.planMoreSpace}</Notice> : null}
+          {plan !== null && plan.machine.length > 0 ? <Notice>{t.planMachine(plan.machine.join("; "))}</Notice> : null}
+          {plan !== null && plan.unpublished ? <Notice>{t.planUnpublished}</Notice> : null}
+          <Text style={styles.note}>{installs ? `${t.weights} ${t.planRestart}` : t.noInstall}</Text>
         </View>
       );
-      actions = installs ? [{ label: t.installPackages, primary: true, onPress: props.onInstall }, { label: t.changeSettings, onPress: back }] : [{ label: t.changeSettings, primary: true, onPress: back }];
+      actions = installs
+        ? [{ label: t.installPackages, primary: true, disabled: blocked, onPress: props.onInstall }, { label: t.planAgain, onPress: props.onPlan }, { label: t.changeSettings, onPress: back }]
+        : [{ label: t.changeSettings, primary: true, onPress: back }];
       break;
     }
     case "leave": {

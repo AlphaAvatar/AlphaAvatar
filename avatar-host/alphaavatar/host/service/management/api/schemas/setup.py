@@ -424,6 +424,25 @@ class PlannedFile(Answer):
     bundles: list[str]
 
 
+class InstallPlan(Answer):
+    """What installing for a bundle's form, saved, would do, before anything is: whether the
+    current environment holds what its parts need already (``holds``); the first stage's
+    packages and download, then the most its capabilities' local inference may add; the room
+    the installation needs (0: its environment is there) and the room the installation has;
+    what this machine lacks for it; and whether this build's own packages are published
+    nowhere, so it cannot install (``unpublished``)."""
+
+    holds: bool
+    packages: int
+    download_bytes: int
+    local_inference_packages: int
+    local_inference_up_to_bytes: int
+    room_bytes: int
+    needs_bytes: int
+    machine: list[str]
+    unpublished: bool
+
+
 class SaveReview(Answer):
     """A save checked and not made: the files it writes (none where every change is already
     written), the bundles it reaches, those whose files cannot be read, so whether it reaches

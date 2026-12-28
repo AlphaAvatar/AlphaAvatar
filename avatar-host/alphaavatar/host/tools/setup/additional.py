@@ -49,35 +49,19 @@ def _unpublished(build: str) -> str:
     )
 
 
-def install_additional(request: dict[str, Any], report: Report) -> dict[str, Any]:
-    """What the bundle ``request`` names needs installed and this installation lacks, its files
-    read as a save would write them (``save``, by file): planned and installed as setup installs
-    a bundle, the parts first, then what the runners of the capabilities on require for local
-    inference; checked in the new environment as the save would load the bundle; then current
-    switched to it. Nothing is enabled, stored or written in the configuration; model weights
-    are no package, fetched by each runner as it starts. The Host keeps running what it began
-    with (``Installation.runs``) until it starts again: ``restart_required``. ``report`` hears
-    the phase and the bytes of each plan fetched."""
+def _planned(request: dict[str, Any]) -> tuple[Any, ...]:
+    """What the bundle ``request`` names needs, its files read as a save would write them
+    (``save``, by file), planned as setup plans a bundle: the installation, its sources, the
+    requirements the parts need, the first plan (with what the current environment holds) and
+    the most its capabilities' local inference may add (``plan_upper``)."""
     from alphaavatar.host.configs import load_selections, select_bundle
     from alphaavatar.host.configs.credentials.sources import load_environment
     from alphaavatar.host.workspace import ApplicationPaths
 
     from . import choices
-    from .environment import (
-        Installation,
-        SetupError,
-        Sources,
-        check_machine,
-        check_native,
-        check_room,
-        describe_bundle,
-        holds,
-        install,
-        plan_whole,
-    )
+    from .environment import Installation, Sources
     from .plan import plan_install, plan_upper
 
-    report({"phase": "planning"})
     installation = Installation.running()
     manifest, catalog = installation.manifest, installation.catalog
     paths = ApplicationPaths.from_root(Path(request["home"]))
@@ -95,9 +79,61 @@ def install_additional(request: dict[str, Any], report: Report) -> dict[str, Any
     plan = plan_install(
         catalog, {*needed, *installation.installed_requirements()}, base=manifest["id"]
     )
-    check_machine(plan)
-    check_room(installation, plan_upper(catalog, plan))
     sources = Sources(request.get("artifacts"), manifest.get("release"))
+    return paths, installation, sources, needed, plan, plan_upper(catalog, plan)
+
+
+def plan_additional(request: dict[str, Any]) -> dict[str, Any]:
+    """What installing for the bundle ``request`` names would do, before anything is: whether
+    the current environment holds what its parts need already (``holds``); the first stage's
+    packages and download, then the most its capabilities' local inference may add; the room
+    the installation needs and the room its prefix has (none needed where its environment is
+    there); and what would refuse it: what this machine lacks, or a build whose own packages
+    are published nowhere (``unpublished``)."""
+    from .environment import holds, machine_problems
+
+    _, installation, sources, _, plan, upper = _planned(request)
+    free = os.statvfs(installation.prefix)
+    held = holds(installation, plan)
+    return {
+        "holds": held,
+        "packages": len(plan.artifacts),
+        "download_bytes": plan.download_bytes,
+        "local_inference_packages": len(upper.artifacts) - len(plan.artifacts),
+        "local_inference_up_to_bytes": upper.download_bytes - plan.download_bytes,
+        "room_bytes": free.f_bavail * free.f_frsize,
+        "needs_bytes": 0 if installation.reusable(upper) else 4 * upper.download_bytes,
+        "machine": machine_problems(plan.glibc, plan.cpu),
+        "unpublished": not sources.own and not held,
+    }
+
+
+def install_additional(request: dict[str, Any], report: Report) -> dict[str, Any]:
+    """What the bundle ``request`` names needs installed and this installation lacks, its files
+    read as a save would write them (``save``, by file): planned and installed as setup installs
+    a bundle, the parts first, then what the runners of the capabilities on require for local
+    inference; checked in the new environment as the save would load the bundle; then current
+    switched to it. Nothing is enabled, stored or written in the configuration; model weights
+    are no package, fetched by each runner as it starts. The Host keeps running what it began
+    with (``Installation.runs``) until it starts again: ``restart_required``. ``report`` hears
+    the phase and the bytes of each plan fetched."""
+    from .environment import (
+        SetupError,
+        check_machine,
+        check_native,
+        check_room,
+        describe_bundle,
+        holds,
+        install,
+        plan_whole,
+    )
+    from .plan import plan_install
+
+    report({"phase": "planning"})
+    paths, installation, sources, needed, plan, upper = _planned(request)
+    manifest, catalog = installation.manifest, installation.catalog
+    check_machine(plan)
+    check_room(installation, upper)
     if not sources.own and not holds(installation, plan):
         raise SetupError(_unpublished(manifest["id"]))
 
@@ -178,8 +214,8 @@ def _interrupt(signum: int, frame: Any) -> None:
 
 def main() -> int:
     """A request on stdin (``install_additional``'s, and where this build's own wheels are,
-    ``artifacts``); one JSON line on stdout for each report, then the answer: ``result``, or
-    ``error`` with its code. SIGINT, SIGTERM and SIGHUP stop it as Ctrl+C stops setup: whatever
+    ``artifacts``; with ``plan``, ``plan_additional``'s, nothing installed); one JSON line on
+    stdout for each report, then the answer: ``result``, or ``error`` with its code. SIGINT, SIGTERM and SIGHUP stop it as Ctrl+C stops setup: whatever
     it made goes, current as it was, unless it had switched."""
     from alphaavatar.host.configs import format_failure
 
@@ -197,7 +233,10 @@ def main() -> int:
         answers.flush()
 
     try:
-        result = install_additional(json.load(sys.stdin), report)
+        request = json.load(sys.stdin)
+        result = (
+            plan_additional(request) if request.get("plan") else install_additional(request, report)
+        )
     except KeyboardInterrupt:
         message = "The installation was stopped: current is as it was"
         report({"error": {"code": "canceled", "message": message}})

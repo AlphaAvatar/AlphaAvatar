@@ -22,7 +22,7 @@
 import { randomKey, sha256Hex } from "../../../../platform/crypto/random";
 import { HostError, endedOperationViewSchema, type EndedOperationView, type Journal, type OperationList, type OperationView } from "../../../../protocol";
 import type { HostClient, OperationAsk } from "../connection/host-client";
-import type { HeldOperation, ScopedOperations } from "./held-operations";
+import { sealed, type HeldOperation, type ScopedOperations } from "./held-operations";
 
 const ENDED = new Set<OperationView["state"]>(["succeeded", "failed", "canceled", "interrupted"]);
 /** How long one wait on the Host lasts before it is asked again (the Host's own bound is 60). */
@@ -159,8 +159,9 @@ export class HostOperations {
     const read = reading === null ? null : { epoch: reading.epoch, sequence: reading.sequence, forgotten_through: reading.forgotten_through };
     const key = this.#newKey();
     const askedAt = this.#now();
-    const held: HeldOperation = { hostId, key, endpoint, ...named, bodySha256: await this.#sha256(body), reading: read, operationId: null, copies: 1, askedAt };
-    await this.#held.hold(held, body);
+    const { kept, digest } = await sealed(body, randomKey(16), this.#sha256);
+    const held: HeldOperation = { hostId, key, endpoint, ...named, bodySha256: digest, reading: read, operationId: null, copies: 1, askedAt };
+    await this.#held.hold(held, kept);
     return this.#send(held, snapshot, signal);
   }
 

@@ -45,6 +45,8 @@ POLICY: dict[Action, Scope | Requirement] = {
     Action.HOST_CHALLENGE: Requirement.PUBLIC,
     Action.HOST_STATUS: Scope.MANAGE,
     Action.HOST_STOP: Requirement.OWNER,
+    # Started again as it was, the packages current holds: what an installation asks for.
+    Action.HOST_RESTART: Scope.MANAGE,
     Action.OPERATIONS_READ: Scope.MANAGE,
     Action.OPERATIONS_CANCEL: Scope.MANAGE,
     Action.AVATAR_READ: Scope.MANAGE,

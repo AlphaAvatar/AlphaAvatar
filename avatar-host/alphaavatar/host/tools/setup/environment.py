@@ -207,6 +207,31 @@ class Installation:
         return self._current_plan().get("base")
 
 
+def _python_of(path: Path) -> Path:
+    """The Python of ``path``, an environment (``envs/<id>``) or a version of an installation."""
+    return (
+        path / "bin" / "python"
+        if path.parent.name == "envs"
+        else path / "python" / "bin" / "python3"
+    )
+
+
+def interpreter(*, any_base: bool = False) -> str:
+    """The Python a Host runs its commands' children with (Setup's reads, a check, Doctor, an
+    installation): in an installation, current's where it runs over the base package this one
+    runs, so what an installation added since is read at once, the Host itself running on as
+    it began; this one anywhere else. ``any_base``: current's over any base, as the Host starts
+    again (an upgrade switched to included)."""
+    try:
+        installation = Installation.running()
+        current = installation.current()
+        same = any_base or installation.current_base() == installation.manifest["id"]
+    except (SetupError, OSError, ValueError, KeyError):
+        return sys.executable
+    python = _python_of(current) if current is not None and same else None
+    return str(python) if python is not None and python.is_file() else sys.executable
+
+
 def running_state() -> dict[str, Any] | None:
     """In an installed package, what this Python runs and what current points to now, each as
     ``versions/<id>`` or ``envs/<id>`` of its prefix (current null: none), and whether they

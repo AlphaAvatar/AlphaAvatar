@@ -38,6 +38,7 @@ import logging
 import os
 import sys
 import time
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -54,6 +55,7 @@ from .components.configuration import ConfigurationService
 from .components.devices import Devices
 from .components.entries import Listeners
 from .components.operations import Operations
+from .components.operations.enums import OperationState
 from .components.pairing import Pairing, invitation
 from .components.remote import RemoteAccess, RemoteRoutes
 from .components.remote.enums import RouteSource
@@ -78,11 +80,16 @@ if TYPE_CHECKING:
     from alphaavatar.host.workspace import ApplicationPaths
 
     from .components.avatar import Runtime
+    from .components.operations import Progress
+    from .components.operations.schemas import Operation, OperationRequest
     from .config import ManagementConfig
     from .security.schemas import Principal
     from .security.tls import ServedCertificate
 
 logger = logging.getLogger(__name__)
+
+# How long the Python a restart starts with has to answer its version before it is refused.
+RESTART_CHECK = 60.0
 
 
 class HostRunning(Exception):
@@ -185,6 +192,10 @@ class HostService:
         self.started_at: float | None = None
         self.build: dict[str, Any] | None = None
         self._stop = asyncio.Event()
+        # The Python this Host starts again with once stopped for a restart (None: it ends), and
+        # the task that stops it once the last restart's operation is written.
+        self.restart_with: str | None = None
+        self._restarting: asyncio.Task[None] | None = None
 
     @property
     def socket_path(self) -> str | None:
@@ -395,6 +406,94 @@ class HostService:
         """Stop this Host, as its own user asks: the policy keeps it theirs."""
         permit(principal, Action.HOST_STOP)
         self.request_stop()
+
+    def _restart_check(self) -> None:
+        """Refuse a restart while other work of this Host's runs, a restart among it: stopping
+        would end it unfinished. The Avatar's own start or stop is the restart's to end."""
+        for operation in self.operations.recent():
+            if not operation.terminal and not operation.kind.startswith("avatar."):
+                message = f"{operation.kind} is under way (operation {operation.id})"
+                raise ManagementError(
+                    "operation_in_progress", message, result={"operation": operation.id}
+                )
+
+    async def _restart(self, interpreter: str, progress: Progress) -> dict[str, Any]:
+        """A restart's work: ``interpreter`` checked to start this Host's CLI, nothing stopped
+        until then (``restart_unavailable``); then the Avatar stopped, its sessions with it."""
+        progress.phase("checking")
+        checked = await asyncio.create_subprocess_exec(
+            interpreter,
+            "-B",
+            "-m",
+            "alphaavatar.host.main",
+            "--version",
+            env=self.environ,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            output, _ = await asyncio.wait_for(checked.communicate(), RESTART_CHECK)
+        except TimeoutError:
+            with contextlib.suppress(ProcessLookupError):
+                checked.kill()
+            await checked.wait()
+            output = b""
+        if checked.returncode != 0:
+            last = output.decode("utf-8", errors="replace").strip().splitlines()[-1:] or [""]
+            raise ManagementError(
+                "restart_unavailable",
+                f"This Host's packages do not start ({interpreter}); it keeps running",
+                result={"interpreter": interpreter, "log": last},
+            )
+
+        progress.phase("stopping")
+        await self.avatar.aclose()
+        progress.phase("restarting")
+        return {"interpreter": interpreter, "started_at": stamp(self.started_at)}
+
+    async def _restart_after(self, operation: Operation, interpreter: str) -> None:
+        """Once the restart's operation is written as succeeded, stop to start again."""
+        if (await self.operations.settled(operation)).state == OperationState.SUCCEEDED:
+            self.restart_with = interpreter
+            self.request_stop()
+
+    async def restart(
+        self, principal: Principal, *, stop_avatar: bool, request: OperationRequest | None = None
+    ) -> Operation:
+        """Restart this Host as an operation (``host.restart``): checked first to start with
+        the packages current holds (an installation's since it began among them), then the
+        Avatar stopped, its sessions ending, and the operation written; then the Host closes
+        whole and starts again as it was started, its arguments and environment, with current's
+        Python (``serve``). Refused for a Host bound to its Avatar (``restart_unavailable``), for
+        a running or starting Avatar the caller did not say to stop (``avatar_running``), and
+        while other work runs. The same request again answers its operation."""
+        from alphaavatar.host.tools.setup.environment import interpreter
+
+        permit(principal, Action.HOST_RESTART)
+        if (known := self.operations.repeated(request)) is not None:
+            return known
+        if self._bound:
+            raise ManagementError(
+                "restart_unavailable",
+                "This Host runs bound to its Avatar (alphaavatar start or dev): it ends with it",
+            )
+        run = self.avatar.run
+        if run is not None and run.state.active and not stop_avatar:
+            raise ManagementError(
+                "avatar_running", "The Avatar runs: restarting the Host stops it and its sessions"
+            )
+
+        python = interpreter(any_base=True)
+        operation = await self.operations.start(
+            "host.restart",
+            partial(self._restart, python),
+            request=request,
+            cancellable=False,
+            check=self._restart_check,
+        )
+        self._restarting = asyncio.create_task(self._restart_after(operation, python))
+        return operation
 
     """Lifecycle"""
 

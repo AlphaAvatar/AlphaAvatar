@@ -6,6 +6,7 @@ Run the Host management service, and manage the Host that runs for an applicatio
 alphaavatar host start [--local-port PORT] [--bind ADDRESS] [--port PORT] [--url URL]
 alphaavatar host status [--json]
 alphaavatar host stop
+alphaavatar host restart [--stop-avatar]
 alphaavatar host locate
 alphaavatar host pair [--url URL] [--approve REQUEST | --reject REQUEST]
 alphaavatar host devices [--revoke DEVICE]
@@ -28,6 +29,7 @@ execution processes and shared inference.
 | `alphaavatar start <config>`, none running | A Host of its own, then its Avatar | Both; that Host also ends when its Avatar stops or fails |
 | `alphaavatar stop` | — | The running Host's Avatar; the Host keeps running |
 | `alphaavatar host stop` | — | The running Host, and its Avatar first |
+| `alphaavatar host restart` | The running Host again, as it was started | — |
 
 - One Host runs per application home. A second `host start` refuses, naming the one running.
 - A Host that `start` began behaves as `start` always has: it runs in the foreground, ends with its
@@ -129,7 +131,7 @@ one line per request: when it began (`at=`, ms since the epoch), its method and 
 query), status, duration and the caller's address. Off by default; the iOS App workflow turns it
 on.
 
-## `host status`, `host stop` and `stop`
+## `host status`, `host stop`, `host restart` and `stop`
 
 - `host status` shows the running Host: its version, protocol revision, build, home, network URL,
   identity fingerprint, its Avatar's state and, after a failure, the failure's stage and reason. `--json`
@@ -137,6 +139,14 @@ on.
 - `stop` stops the Avatar and waits until its run has released what it owns. With no Avatar
   running it says so and exits 1.
 - `host stop` stops the Host and waits until it has released the application home.
+- `host restart` starts the running Host again as it was started, with the packages `current`
+  holds: what Setup installed since it began, which its Avatar uses only once it starts again. It
+  first checks that those packages start, stopping nothing otherwise; then it stops the Avatar, its
+  sessions ending, closes the Host whole and starts it again in the same process, its arguments
+  and environment as before. A running or starting Avatar is stopped only with `--stop-avatar`;
+  without it the command says so and stops nothing. It waits until the Host answers again, a new
+  start. A Host that `start` or `dev` began, bound to its Avatar, ends with it and is not
+  restarted. An App asks the same (`POST /api/host/restart`).
 
 These exit 1 when no Host runs for the home. They exit 1 too when the running Host is of another
 release version or protocol revision than the CLI, as one still running from before an upgrade
@@ -639,6 +649,7 @@ hash of all of it.
 | `GET /api/host/identity` | anyone | The Host's document, signed by its identity key: ID, key, TLS keys, routes, versions, sequence, validity |
 | `POST /api/host/challenge` | anyone | A device's nonce (and the origin it reached), signed by the identity, bound to the connection |
 | `GET /api/host/status` | manage | The Host, its protocol revision and build, its Avatar and the operations running |
+| `POST /api/host/restart` | manage | Restart the Host as an operation (`host.restart`): `stop_avatar` for a running Avatar (`host restart`, above) |
 | `GET /api/avatar` | manage | The Avatar's state, its run (what it loaded, the revision of each file read, its failure), the runtime's status while it runs, and `restart_required` when a file it read has been saved since |
 | `POST /api/avatar/start`, `/api/avatar/stop` | manage | Start (`target`, `overrides`) or stop the Avatar, as an operation; a start's operation names its `run`, and a stop given `run` stops that run only. A start given `reviewed` (each file's revision as its caller reviewed it, by the name it is chosen by, such as `{"bundles/home": "sha256:…"}`; a bundle reached through a link inside the home keeps its own name) checks the bytes it loads against them: one saved since, even after the start was accepted, fails it (`configuration_changed`) before anything runs |
 | `GET /api/configs` | manage | Bundles and profiles with their revisions (one a link leads outside its directory is not one), and the default bundle |
@@ -650,8 +661,9 @@ hash of all of it.
 | `GET /api/setup/upgrade` | manage | How the last upgrade of the Host's installation ended (Repair after an upgrade, below) |
 | `GET /api/setup/bundles/{name}` | manage | A bundle as Setup's form shows it (Setup's form, below) |
 | `POST /api/setup/bundles/{name}/review`, `.../save` | manage | A form's changes checked, or saved as an operation (Saving a form, below) |
+| `POST /api/setup/bundles/{name}/plan` | manage | What installing for a form's changes would do, before it is asked (Installing what a form needs, below) |
 | `POST /api/setup/bundles/{name}/install` | manage | What a form's changes need installed, installed as an operation (Installing what a form needs, below) |
-| `GET`, `PATCH /api/credentials` | manage | Where each credential comes from; store (`set`) or remove (`remove`) stored ones in one commit |
+| `GET`, `PATCH /api/credentials` | manage | Where each credential comes from; store (`set`) or remove (`remove`) stored ones in one commit, as an operation (`credentials.write`) |
 | `GET /api/doctor/checks`, `POST /api/doctor` | manage | Doctor's checks; run Doctor (`metrics`, `rounds`, `authorize`), as an operation |
 | `GET /api/operations`, `GET /api/operations/{id}`, `POST .../cancel` | manage | Long operations: list (with where the Host's record of them stands), read (`?wait=` seconds for the next change), cancel |
 | `GET /api/operations/requests/{key}` | manage | What became of the request named `key`: its operation, ended without its result, or none, with where the record stands; never starts anything |
@@ -847,7 +859,12 @@ hash of all of it.
   it names one. A value the form showed masked, sent back as shown, is refused (`invalid_change`),
   and so is a credential this Host stores or reads, or one under a key named as a credential's
   (`credential_value`). A credential is stored as one (`PATCH /api/credentials`), its own commit,
-  never joined to a file's save, and named in the file. A save asks nothing of the request beyond
+  never joined to a file's save, and named in the file. That write is an operation
+  (`credentials.write`), recorded before it is made: its target the names it sets and removes, its
+  result the credentials as they then are, never a value; a repeat of the same request ID is
+  compared by those names, so a write whose answer was lost is read back by its request ID and
+  never made twice. A value that cannot be stored (a blank one, a line break) is refused before
+  (`invalid_credentials`, 422); removing one not stored fails the operation with that code. A save asks nothing of the request beyond
   its hash (the operations' record keeps no body), and its target holds no text.
 - **A text naming a credential** is, wherever the modules mark a setting as holding credentials
   or its key is a credential's, one that reads a variable as loading reads it: an interpolation
@@ -881,7 +898,17 @@ hash of all of it.
   (`restart_required`, with the `environment` installed and the `packages` and bytes it added), as
   `GET /api/setup/parts`' `environment` does (`runs`, `current`). A Host that runs from no
   installed package with its catalog refuses it (`install_unavailable`, 422); one built as no
-  release finds its own wheels where `alphaavatar host start --artifacts` says.
+  release finds its own wheels where `alphaavatar host start --artifacts` says. Before asking,
+  `.../plan` (the same body) reads what it would do, nothing installed: whether the current
+  environment holds what the parts need already (`holds`), the first stage's `packages` and
+  `download_bytes`, then the most the capabilities' local inference may add
+  (`local_inference_packages`, `local_inference_up_to_bytes`), the room the installation needs and
+  has (`needs_bytes`, 0 where its environment is there; `room_bytes`), what this machine lacks
+  (`machine`), and whether this build's own packages are published nowhere (`unpublished`).
+  What an installation switched to is read at once: Setup's forms, their checks, `config check`
+  and Doctor run in processes of their own with the packages `current` holds, where it runs over
+  the same base (`GET /api/setup/parts` reads what is installed so too); the Avatar runs in the
+  Host's own process, so it uses them once the Host restarts (`POST /api/host/restart`).
 - **Repair after an upgrade** (`GET /api/setup/upgrade`) reads how the last upgrade of the
   installation the Host runs from ended, as [`alphaavatar upgrade`](upgrade.md) keeps it in
   `<prefix>/.upgrade.json`: `upgraded` (current switched to the target; its bundles checked once

@@ -251,6 +251,16 @@ def load_environment(
     return load_credentials(application_paths(overrides) if paths is None else paths, file)
 
 
+def check_values(values: Mapping[str, str]) -> None:
+    """Refuse a value that cannot be stored as ``values`` gives it: a name a variable cannot
+    have, a blank value, a line break; the message names it, never its value."""
+    for name, value in values.items():
+        if not NAME.fullmatch(name) or not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Invalid credential {name}")
+        if any(character in value for character in "\r\n\x00"):
+            raise ValueError(f"{name} holds a line break")
+
+
 def write_credentials_locked(
     paths: ApplicationPaths, values: Mapping[str, str], remove: Iterable[str] = ()
 ) -> Path:
@@ -263,12 +273,7 @@ def write_credentials_locked(
     and a run killed before that leaves the settings, and so every bundle, reading what they
     read.
     """
-    for name, value in values.items():
-        if not NAME.fullmatch(name) or not isinstance(value, str) or not value.strip():
-            raise ValueError(f"Invalid credential {name}")
-        if any(character in value for character in "\r\n\x00"):
-            raise ValueError(f"{name} holds a line break")
-
+    check_values(values)
     stored = stored_credentials(paths)
     if missing := sorted(set(remove) - set(stored)):
         raise ValueError(f"Not stored, so not removed: {', '.join(missing)}")

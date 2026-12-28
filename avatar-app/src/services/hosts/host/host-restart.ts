@@ -1,0 +1,203 @@
+/**
+ * Restarting a Host from the App (`host.restart`): asked once, written down first, taken up again
+ * after the App restarts, never sent again blindly (`OperationTracker`). The Host writes its
+ * operation's end, then closes and starts again as it was started, with the packages current
+ * holds. So the restart is known done only once the connection reads the Host again: started
+ * after its operation ended (`back`); not within `RECOVERY_MS`, it is said not back yet (`late`),
+ * still watched. An answer lost as the Host closed is read back by its request ID once the Host
+ * answers again.
+ *
+ * - **Asked for the running Avatar too.** The Host refuses a restart over a running or starting
+ *   Avatar unless asked to stop it (`stopAvatar`), as the person confirms its sessions end.
+ * - **Read again while it comes back.** Until it is back or late, the connection is checked again
+ *   every `REFRESH_MS`, so its return is seen as soon as it answers.
+ * - **Back is not ready.** Back, what it runs is read again (`setup.parts`' `environment`): ready
+ *   only where it runs what current holds; one still reporting a restart needed is not.
+ */
+import type { AppServices } from "../../runtime";
+import type { HostEntry } from "../host-registry";
+import { supervisorPort } from "./avatar/avatar-control";
+import type { BorrowedSupervisor } from "./connection/connection-supervisor";
+import type { HostOperations } from "./operations/host-operations";
+import { endedAs, OperationTracker, type TrackedState } from "./operations/operation-tracker";
+
+/** How long a Host restarted has to be read started again before it is said not back yet. */
+export const RECOVERY_MS = 120_000;
+/** How often the connection is checked again while a restarted Host comes back. */
+export const REFRESH_MS = 2_000;
+
+/** Whether a Host restarted from here is back: none ended yet (null); its operation ended as
+ * succeeded at `endedAt`, and the Host read started since (`back`), not yet (`waiting`), or not
+ * within `RECOVERY_MS` (`late`). */
+export interface RestartReturn {
+  readonly endedAt: string;
+  readonly state: "waiting" | "back" | "late";
+  /** Once back: what it runs, read again (`checking`), runs what current holds (`ready`), still
+   * reports a restart needed (`stale`), or could not be read (`unread`); null before. */
+  readonly ready: "checking" | "ready" | "stale" | "unread" | null;
+}
+
+export interface HostRestartState {
+  readonly asked: TrackedState<"restart">;
+  readonly back: RestartReturn | null;
+}
+
+type Supervisor = Pick<BorrowedSupervisor, "operate" | "snapshot" | "subscribe" | "refresh">;
+
+/** When `asked`'s operation ended, as the Host says it, where it ended as succeeded. */
+function endedAt(asked: TrackedState<"restart">): string | null {
+  if (endedAs(asked) !== "succeeded" || asked.step !== "ended") return null;
+  return asked.operation?.ended_at ?? asked.summary?.ended_at ?? null;
+}
+
+export class HostRestart {
+  readonly #tracker: OperationTracker<"restart">;
+  readonly #supervisor: () => Supervisor;
+  readonly #now: () => number;
+  readonly #listeners = new Set<() => void>();
+  #state: HostRestartState;
+  /** When the Host was first seen not back after its operation ended (null: not waiting). */
+  #waitingSince: number | null = null;
+  #timer: ReturnType<typeof setInterval> | null = null;
+  #unsubscribe: (() => void) | null = null;
+  /** The Host's start time when a lost answer was last read back: read back once per return. */
+  #checkedAt: string | null = null;
+  /** What it runs as read once back, by the start time it was read at. */
+  #ready: { readonly at: string; readonly state: NonNullable<RestartReturn["ready"]> } | null = null;
+
+  /** `hostId`: the identity its connection verified (null while not known); `supervisor`: its
+   * connection, looked up at each use. */
+  constructor(operations: HostOperations, { hostId, supervisor, now = Date.now }: { readonly hostId: () => string | null; readonly supervisor: () => Supervisor; readonly now?: () => number }) {
+    this.#supervisor = supervisor;
+    this.#now = now;
+    this.#tracker = new OperationTracker(operations, {
+      hostId,
+      changeOf: (held) => (held.endpoint === "host.restart" ? "restart" : null),
+      ended: () => supervisor().refresh(),
+    });
+    this.#state = { asked: this.#tracker.snapshot(), back: null };
+    this.#tracker.subscribe(() => this.#update());
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  readonly snapshot = (): HostRestartState => this.#state;
+
+  /** Whether the Host is read started after `ended`, as its connection has it now. */
+  #started(ended: string): boolean {
+    const host = this.#supervisor().snapshot().host;
+    return host.freshness === "current" && Date.parse(host.value.startedAt) > Date.parse(ended);
+  }
+
+  #update(): void {
+    const asked = this.#tracker.snapshot();
+    const ended = endedAt(asked);
+    let back: RestartReturn | null = null;
+    if (ended !== null) {
+      if (this.#started(ended)) {
+        back = { endedAt: ended, state: "back", ready: this.#readyOf() };
+        this.#waitingSince = null;
+      } else {
+        this.#waitingSince ??= this.#now();
+        back = { endedAt: ended, state: this.#now() - this.#waitingSince >= RECOVERY_MS ? "late" : "waiting", ready: null };
+      }
+    } else {
+      this.#waitingSince = null;
+    }
+    this.#readBack(asked);
+    this.#watch(back !== null && back.state !== "back");
+    this.#state = { asked, back };
+    for (const listener of this.#listeners) listener();
+  }
+
+  /** What the Host started again runs, read once for each start: `checking` until read. */
+  #readyOf(): RestartReturn["ready"] {
+    const host = this.#supervisor().snapshot().host;
+    if (host.freshness !== "current") return null;
+    const at = host.value.startedAt;
+    if (this.#ready?.at === at) return this.#ready.state;
+    this.#ready = { at, state: "checking" };
+    void Promise.resolve()
+      .then(() => this.#supervisor().operate((client, signal) => client.setupParts({ signal }), {}))
+      .then(
+        (parts): NonNullable<RestartReturn["ready"]> => (parts.environment?.restart_required ? "stale" : "ready"),
+        (): NonNullable<RestartReturn["ready"]> => "unread",
+      )
+      .then((state) => {
+        if (this.#ready?.at !== at) return;
+        this.#ready = { at, state };
+        this.#update();
+      });
+    return "checking";
+  }
+
+  /** Read again what the Host runs, once back (a restart still reported needed, after a while). */
+  recheck(): void {
+    this.#ready = null;
+    this.#update();
+  }
+
+  /** A request whose answer was lost as the Host closed, read back once it answers again. */
+  #readBack(asked: TrackedState<"restart">): void {
+    const host = this.#supervisor().snapshot().host;
+    const lost = asked.step === "unknown" || (asked.step === "accepted" && asked.stale);
+    if (!lost || host.freshness !== "current" || host.value.startedAt === this.#checkedAt) return;
+    this.#checkedAt = host.value.startedAt;
+    void this.#tracker.check();
+  }
+
+  /** Check the connection again every `REFRESH_MS` while `waiting`; stop once not. */
+  #watch(waiting: boolean): void {
+    if (waiting && this.#timer === null) {
+      this.#timer = setInterval(() => {
+        this.#supervisor().refresh();
+        this.#update();
+      }, REFRESH_MS);
+    } else if (!waiting && this.#timer !== null) {
+      clearInterval(this.#timer);
+      this.#timer = null;
+    }
+  }
+
+  /** The page is shown: the newest restart asked from here and not let go taken up, the
+   * connection followed. */
+  start(): void {
+    this.#unsubscribe ??= this.#supervisor().subscribe(() => this.#update());
+    this.#tracker.start();
+  }
+
+  /** The page left: the waiting stops, nothing else. */
+  leave(): void {
+    this.#unsubscribe?.();
+    this.#unsubscribe = null;
+    this.#watch(false);
+    this.#tracker.leave();
+  }
+
+  /** Ask the Host to restart: written down first, then sent once, against the Host's record as
+   * read now; `stopAvatar`, the person agreed that its running Avatar stops. Anything still held
+   * is read back instead: nothing new is asked over it. */
+  ask({ stopAvatar }: { readonly stopAvatar: boolean }): Promise<void> {
+    return this.#tracker.ask("restart", () => ({ endpoint: "host.restart", body: { stop_avatar: stopAvatar } }));
+  }
+
+  /** Read again what is not known: by its operation, else by its request ID; never asked anew. */
+  check(): Promise<void> {
+    return this.#tracker.check();
+  }
+
+  /** Its end was shown: let the request go. */
+  done(): Promise<void> {
+    return this.#tracker.done();
+  }
+}
+
+/** The restart of a saved Host: over its own connection, what it asks kept under its entry. */
+export function hostRestart(entry: HostEntry, { connections, hostOperations }: Pick<AppServices, "connections" | "hostOperations">): HostRestart {
+  const supervisor = () => connections.of(entry.id);
+  const operations = hostOperations(supervisorPort(supervisor), entry.id, entry.credential.persistence ?? "remembered");
+  return new HostRestart(operations, { hostId: () => entry.identity.hostId, supervisor });
+}

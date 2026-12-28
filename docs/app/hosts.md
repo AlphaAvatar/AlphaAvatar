@@ -478,6 +478,46 @@ holding `manage` edits; this computer's Host is managed in the application's own
   checked again as start would load it (`config check`); it passes only when that check says so.
   Nothing is migrated, overwritten or guessed.
 
+### Setup: a new configuration, credentials and restarting the Host
+
+Setup's other pages complete what `alphaavatar setup` does on the Host, each step confirmed on its
+own:
+
+- **A new configuration** (`setup/new`) is created with its name and Avatar ID, as `config init`
+  makes it, installing and starting nothing. A name taken says so and offers a free one; a creation
+  whose answer was lost is read from the Host's configurations, never asked again. Its features,
+  models and installation are its editor's; its credentials their own page; then it is checked as
+  saved (`config check`, an operation) and made the default only once the check passed. A default
+  that could not change is retried alone, nothing saved again; one not known is read from the
+  Host's default.
+- **Installing, planned first.** Before installing, the editor reads what it would do
+  (`setup.plan`): the packages and download of each stage and the room needed and free; it is not
+  asked while the room, the machine or a build published nowhere refuses it. A part selected in
+  the saved settings (a file edited by hand included) and not installed is installed from the
+  editor's overview with no change to make. What an installation added is read at once: the form
+  and its checks run with the packages `current` holds.
+- **Credentials** (`setup/credentials?bundle=<name>`) lists what the bundle's parts read, set or
+  not and where from, never a value. A key is added, replaced or removed on the chosen Host only
+  once confirmed, the configurations sharing it said first, the safe action first; each is a
+  `credentials.write` operation, written down first. One not known is read back by its request ID
+  and never sent again; once no reading can tell, its tracking is stopped only as the person asks,
+  its result kept as unknown on this device until the Host's current credentials were read again
+  and a new change confirmed, or the key kept as it now is (a key there proves nothing of the
+  earlier write); while they cannot be read, nothing is written. Every way into a key, from Setup,
+  the editor or a new configuration, leads to this page, so the earlier change is checked before
+  any edit and again as one is sent. A confirmation holds only for the key as it was read: read
+  again with another source or state, it is set aside. A saved key says nothing of whether its
+  service works.
+- **Restarting the Host** (`/settings/host/<id>/restart`) is offered once the Host reports a
+  restart needed to use what was installed, from Setup, an enabled configuration and the Avatar's
+  start, which goes there first while one is needed. It says what stops (a running Avatar and its
+  sessions), the safe action first, then asks `host.restart`; the Host is back once its connection
+  reads it started after that operation ended, and ready only once it runs what `current` holds.
+  Not back within two minutes, it is said not recovered and still watched; nothing is asked again
+  while its result is not known.
+- **A file's text edited and not saved** is kept on this device (as a secret, as a draft is) and
+  found again after the App restarts, merged with the file as read then.
+
 ## The Web App: developers and demos
 
 On Linux, and for demos, the App runs in a browser, a client authorized of its own.

@@ -66,6 +66,9 @@ interface Sent {
 }
 
 const sent: Sent[] = [];
+
+/** `text` as a regular expression matches it, character for character. */
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Origins whose requests go to a closed port instead: the device losing its way to that Host. */
 const cutOff = new Set<string>();
 let deadOrigin = "http://127.0.0.1:9";
@@ -441,15 +444,19 @@ describe("the App's pages against real Hosts", () => {
     };
 
     // A bundle not the default, by name: its stage and message as reported, on the Avatar's row
-    // and on the running configuration's card.
-    expect((await started("home")).stage).toBe("construct Host");
+    // and on the running configuration's card. Start checks the credentials its parts read before
+    // it builds anything: none set here, it stops there, naming them.
+    const failure = await started("home");
+    expect(failure.stage).toBe("check the credentials");
+    expect(failure.message).toContain("LIVEKIT_URL");
+    const failed = new RegExp(`^Last attempt failed during check the credentials · ${escaped(failure.message.split("\n")[0]!)}`);
     await find("Failed · Last run used home · Restart not applicable");
     expect(screen.getByText("The last run used the home bundle, started by name.")).toBeTruthy(); // Its last run, chosen by name
-    expect(await screen.findAllByText(/^Last attempt failed during construct Host · error: ValueError/)).toHaveLength(1);
+    expect(await screen.findAllByText(failed)).toHaveLength(1);
     await find(/^(Last seen: )?2 bundles$/);
     expect(screen.getByText(/^(Last seen: )?lab$/)).toBeTruthy(); // The saved default (was "Default bundle: lab.")
     await open(<HostOverview />, { id: a.id });
-    expect(row(/^Avatar, /)).toMatch(/^Avatar, Failed\nLast attempt failed during construct Host · error: ValueError/);
+    expect(row(/^Avatar, /)).toMatch(new RegExp(`^Avatar, Failed\n${failed.source.slice(1)}`));
 
     // The default bundle, by name: started by name, not called "not the default".
     await started("lab");

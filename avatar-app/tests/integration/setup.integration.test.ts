@@ -246,7 +246,7 @@ describe("Setup's editing of a saved bundle on a real Host", () => {
     locks += 1;
     const store = new HeldOperations({ records, secrets, lock: runtimeLock(`setup-it-${locks}`), sha256: hash });
     const operations = new HostOperations(port, store.scope("entry", "remembered"), { sha256: hash });
-    const masked = new OriginalFile({ port, operations, kind: "profiles", name: "alpha/plugins/foundation/context/main", hostId: () => hostId, ended: () => undefined });
+    const masked = new OriginalFile({ port, operations, kind: "profiles", name: "alpha/plugins/foundation/context/main", edits: new SetupDrafts({ secrets }).edits("entry", "remembered"), hostId: () => hostId, ended: () => undefined });
     masked.open();
     await until(() => masked.snapshot().read.state === "read");
     const shown = masked.snapshot().read;
@@ -260,7 +260,7 @@ describe("Setup's editing of a saved bundle on a real Host", () => {
     masked.leave();
 
     await writeFile(file, before);
-    const plain = new OriginalFile({ port, operations, kind: "profiles", name: "alpha/plugins/foundation/context/main", hostId: () => hostId, ended: () => undefined });
+    const plain = new OriginalFile({ port, operations, kind: "profiles", name: "alpha/plugins/foundation/context/main", edits: new SetupDrafts({ secrets }).edits("entry", "remembered"), hostId: () => hostId, ended: () => undefined });
     plain.open();
     await until(() => plain.snapshot().read.state === "read");
     plain.edit(`${before}# A note written in the App.\n`);
@@ -284,7 +284,7 @@ describe("Setup's editing of a saved bundle on a real Host", () => {
     const port: OperationsPort = { operate: (work, signal) => work(paired, signal) };
     const store = new HeldOperations({ records, secrets, lock: runtimeLock(`setup-it-${locks}`), sha256: hash });
     const operations = new HostOperations(port, store.scope("entry", "remembered"), { sha256: hash });
-    return new OriginalFile({ port, operations, kind: "profiles", name, hostId: () => hostId, ended: () => undefined });
+    return new OriginalFile({ port, operations, kind: "profiles", name, edits: new SetupDrafts({ secrets }).edits("entry", "remembered"), hostId: () => hostId, ended: () => undefined });
   }
 
   it("merges a text edited here with what was saved meanwhile elsewhere: never saved over it, both changes kept", async () => {

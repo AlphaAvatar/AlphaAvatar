@@ -19,10 +19,14 @@
  *   with: the same revision again keeps what was decided so far; another is merged anew; the
  *   edit's own revision back again, or a text no longer shown as it is, leaves nothing compared,
  *   the edit kept as it is.
+ * - **Kept until saved or let go.** The text edited is kept on this device (as a secret, as a
+ *   draft is) whenever it changes: the page left or the App restarted finds it again, over the
+ *   file it was made over, merged with the file as it is read then. Saved or discarded, it goes.
  * - **Ended as the Host says.** Whether the Host tells the write's end whole or as it keeps it
  *   without its result, a text saved is let go here; any other end keeps it, to be saved again.
  */
 import { HostError, type ConfigText } from "../../../../../protocol";
+import type { ScopedEdits } from "../edit/drafts";
 import type { HeldOperation } from "../../operations/held-operations";
 import type { HostOperations, OperationsPort } from "../../operations/host-operations";
 import { supervisorPort } from "../../avatar/avatar-control";
@@ -62,8 +66,11 @@ export type TextRead =
 
 export interface OriginalFileState {
   readonly read: TextRead;
-  /** The text as edited, over what it was made over (null: not edited). Kept on this page alone. */
+  /** The text as edited, over what it was made over (null: not edited). */
   readonly edited: TextEdit | null;
+  /** What this device keeps of the edit: as written, or what failed (the edit shown is the one in
+   * memory, never lost while the page is open). */
+  readonly kept: "kept" | "unreadable" | "unwritable";
   /** Overlaps with the file saved since, left to decide (null: none). Nothing is saved meanwhile. */
   readonly merge: TextMerge | null;
   /** Whether the edit now holds what was saved since too: to be checked before it is saved. */
@@ -83,6 +90,9 @@ export class OriginalFile {
   readonly #tracker: OperationTracker<"write">;
   readonly #kind: FileKind;
   readonly #name: string;
+  readonly #edits: ScopedEdits;
+  /** Whether the edit kept on this device was read back (once, as the page first reads the file). */
+  #restored = false;
   readonly #now: () => number;
   readonly #listeners = new Set<() => void>();
   #state: OriginalFileState;
@@ -93,6 +103,7 @@ export class OriginalFile {
     operations,
     kind,
     name,
+    edits,
     hostId,
     ended,
     now = Date.now,
@@ -101,6 +112,7 @@ export class OriginalFile {
     readonly operations: HostOperations;
     readonly kind: FileKind;
     readonly name: string;
+    readonly edits: ScopedEdits;
     readonly hostId: () => string | null;
     readonly ended: () => void;
     readonly now?: () => number;
@@ -108,6 +120,7 @@ export class OriginalFile {
     this.#port = port;
     this.#kind = kind;
     this.#name = name;
+    this.#edits = edits;
     this.#now = now;
     const changeOf = (held: HeldOperation) => (held.endpoint === "configs.write" && held.params?.["kind"] === kind && held.params?.["name"] === name ? "write" : null);
     this.#tracker = new OperationTracker<"write">(operations, {
@@ -120,7 +133,7 @@ export class OriginalFile {
         if (asked.step === "ended") void this.read();
       },
     });
-    this.#state = { read: { state: "reading" }, edited: null, merge: null, merged: false, asked: this.#tracker.snapshot() };
+    this.#state = { read: { state: "reading" }, edited: null, kept: "kept", merge: null, merged: false, asked: this.#tracker.snapshot() };
     this.#tracker.subscribe(() => this.#set({ asked: this.#tracker.snapshot() }));
   }
 
@@ -132,8 +145,38 @@ export class OriginalFile {
   readonly snapshot = (): OriginalFileState => this.#state;
 
   #set(change: Partial<OriginalFileState>): void {
+    const before = this.#state.edited;
     this.#state = { ...this.#state, ...change };
     for (const listener of this.#listeners) listener();
+    if ("edited" in change && change.edited !== before) void this.#keep(change.edited ?? null);
+  }
+
+  /** The edit, as it is now, kept on this device (null: none kept). */
+  async #keep(edit: TextEdit | null): Promise<void> {
+    try {
+      await this.#edits.put(`${this.#kind}/${this.#name}`, edit);
+      if (this.#state.kept === "unwritable") this.#set({ kept: "kept" });
+    } catch {
+      this.#set({ kept: "unwritable" });
+    }
+  }
+
+  /** The edit kept on this device, read back once, before the file first read is merged under
+   * it; one there is already on the page stays. */
+  async #restore(): Promise<void> {
+    if (this.#restored) return;
+    this.#restored = true;
+    let edit: TextEdit | null;
+    try {
+      edit = await this.#edits.get(`${this.#kind}/${this.#name}`);
+    } catch {
+      this.#set({ kept: "unreadable" });
+      return;
+    }
+    if (edit !== null && this.#state.edited === null) {
+      this.#state = { ...this.#state, edited: edit };
+      for (const listener of this.#listeners) listener();
+    }
   }
 
   /** The page is shown: a write asked from here taken up, the file read. */
@@ -156,6 +199,7 @@ export class OriginalFile {
     try {
       const file = await this.#port.operate((client, own) => client.readConfig(this.#kind, this.#name, { signal: own }), signal);
       if (signal.aborted) return;
+      await this.#restore();
       this.#set({ read: { state: "read", file, at: this.#now() } });
       this.#over(file);
     } catch (error) {
@@ -246,9 +290,11 @@ export class OriginalFile {
 }
 
 /** A saved Host's file `kind`/`name`: over its own connection, a write kept under its entry. */
-export function originalFile(entry: HostEntry, kind: FileKind, name: string, { connections, hostOperations }: Pick<AppServices, "connections" | "hostOperations">): OriginalFile {
+export function originalFile(entry: HostEntry, kind: FileKind, name: string, { connections, hostOperations, drafts }: Pick<AppServices, "connections" | "hostOperations" | "drafts">): OriginalFile {
   const supervisor = () => connections.of(entry.id);
   const port = supervisorPort(supervisor);
-  const operations = hostOperations(port, entry.id, entry.credential.persistence ?? "remembered");
-  return new OriginalFile({ port, operations, kind, name, hostId: () => entry.identity.hostId, ended: () => supervisor().refresh() });
+  const persistence = entry.credential.persistence ?? "remembered";
+  const operations = hostOperations(port, entry.id, persistence);
+  const edits = drafts.edits(entry.id, persistence);
+  return new OriginalFile({ port, operations, kind, name, edits, hostId: () => entry.identity.hostId, ended: () => supervisor().refresh() });
 }

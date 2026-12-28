@@ -61,6 +61,14 @@ while True:
     connection.close()
 """
 
+# The Host's restarts, as its socket lists them, read by a client in a process of its own.
+LIST_RESTARTS = """
+import json, sys
+from alphaavatar.host.service.management.client import HostClient
+
+print(json.dumps(HostClient(sys.argv[1]).call("GET", "/api/operations?kind=host.restart")))
+"""
+
 
 def cli(*arguments: str, environ: dict[str, str], timeout: float = HANG_GUARD):
     return subprocess.run(
@@ -134,6 +142,30 @@ def test_a_host_without_configuration_runs_once_and_stops_on_request(host, envir
     assert cli("host", "stop", environ=environ).returncode == 0
     assert host.wait(HANG_GUARD) == 0
     assert cli("host", "status", environ=environ).returncode == 1  # None runs now
+
+
+def test_host_restart_starts_the_host_again_as_it_was_started_in_its_own_process(host, environ):
+    """Restarted, the Host's process is replaced by the Host started as it was: the same process
+    and Host, started anew; the restart's operation, written before it closed, read back."""
+    before = json.loads(cli("host", "status", "--json", environ=environ).stdout)
+    restarted = cli("host", "restart", environ=environ)
+    assert restarted.returncode == 0, restarted.stdout + restarted.stderr
+    assert f"pid {host.pid}" in restarted.stdout
+
+    after = json.loads(cli("host", "status", "--json", environ=environ).stdout)
+    assert after["pid"] == host.pid and host.poll() is None
+    assert after["host_id"] == before["host_id"] and after["started_at"] != before["started_at"]
+    found = json.loads(cli("host", "locate", environ=environ).stdout)["running"]
+    asked = subprocess.run(
+        [sys.executable, "-B", "-c", LIST_RESTARTS, found["socket"]],
+        env=environ,
+        capture_output=True,
+        text=True,
+        timeout=HANG_GUARD,
+        check=True,
+    )
+    status, listed = json.loads(asked.stdout)
+    assert status == 200 and [one["state"] for one in listed["operations"]] == ["succeeded"]
 
 
 def test_locate_names_the_home_and_the_host_running_for_it_as_its_run_file_does(environ):

@@ -93,11 +93,12 @@ def _form_save(body: Any) -> FormSave:
     return FormSave(dict(body.revisions), changes, dict(body.profiles), tuple(body.reaches))
 
 
-def _requested(call: Call, endpoint: str) -> OperationRequest | None:
+def _requested(call: Call, endpoint: str, body: Any = None) -> OperationRequest | None:
     """The request ID the call names (``Idempotency-Key``), for what ``endpoint`` asks of what
     its path names, with the reading of the Host's record it was asked against
-    (``AlphaAvatar-Journal``)."""
-    body = call.body.model_dump(mode="json") if call.body is not None else None
+    (``AlphaAvatar-Journal``); compared by ``body`` where given, else by the call's body."""
+    if body is None:
+        body = call.body.model_dump(mode="json") if call.body is not None else None
     key, reading = call.headers["Idempotency-Key"], call.headers[JOURNAL_HEADER]
     return requested(call.principal, key, endpoint, body, reading, call.params)
 
@@ -135,6 +136,13 @@ class ManagementAPI:
     async def _stop(self, call: Call) -> Any:
         self._service.stop(call.principal)
         return {"stopping": True}
+
+    async def _restart(self, call: Call) -> Any:
+        request = _requested(call, "host.restart")
+        restarted = self._service.restart(
+            call.principal, stop_avatar=call.body.stop_avatar, request=request
+        )
+        return _operation(await restarted)
 
     """Operations"""
 
@@ -228,6 +236,10 @@ class ManagementAPI:
         saved = setup.save(call.principal, call.params["name"], given, request=request)
         return _operation(await saved)
 
+    async def _plan_form(self, call: Call) -> Any:
+        given = _form_save(call.body)
+        return await self._service.setup.plan(call.principal, call.params["name"], given)
+
     async def _install_form(self, call: Call) -> Any:
         setup, request = self._service.setup, _requested(call, "setup.install")
         given = _form_save(call.body)
@@ -239,9 +251,15 @@ class ManagementAPI:
     async def _credentials(self, call: Call) -> Any:
         return await self._service.configuration.credentials(call.principal)
 
-    async def _update_credentials(self, call: Call) -> Any:
+    async def _write_credentials(self, call: Call) -> Any:
         given, configuration = call.body, self._service.configuration
-        return await configuration.update_credentials(call.principal, given.values, given.remove)
+        # Compared, as a repeat, by the names it sets and removes: no value is hashed or kept.
+        names = {"set": sorted(given.values), "remove": sorted(given.remove)}
+        request = _requested(call, "credentials.write", names)
+        written = configuration.write_credentials(
+            call.principal, given.values, given.remove, request=request
+        )
+        return _operation(await written)
 
     """Doctor"""
 
@@ -458,6 +476,7 @@ class ManagementAPI:
             "host.challenge": self._challenge,
             "host.status": self._status,
             "host.stop": self._stop,
+            "host.restart": self._restart,
             "operations.list": self._operations,
             "operations.get": self._get_operation,
             "operations.cancel": self._cancel,
@@ -475,10 +494,11 @@ class ManagementAPI:
             "setup.upgrade": self._setup_upgrade,
             "setup.form": self._setup_form,
             "setup.review": self._review_form,
+            "setup.plan": self._plan_form,
             "setup.save": self._save_form,
             "setup.install": self._install_form,
             "credentials.get": self._credentials,
-            "credentials.update": self._update_credentials,
+            "credentials.write": self._write_credentials,
             "doctor.checks": self._checks,
             "doctor.run": self._doctor,
             "pairing.new_code": self._new_code,

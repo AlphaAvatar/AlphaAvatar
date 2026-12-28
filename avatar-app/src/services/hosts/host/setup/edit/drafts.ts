@@ -1,5 +1,6 @@
 /**
- * Setup's drafts on this device, one per saved Host and bundle, kept apart from any page: a page
+ * Setup's drafts on this device, one per saved Host and bundle, and the text of a file edited and
+ * not yet saved, one per saved Host and file, kept apart from any page: a page
  * left, the App restarted or a tab closed keeps one until it is sent and saved, or discarded by
  * the person. A draft may hold what a person typed where a credential's name goes, so it is kept
  * as a secret (`SecretStore`), as the Host's own credential is, never in plain text; one read back
@@ -13,9 +14,12 @@
 import { z } from "zod";
 
 import { StorageError, secretName, type SecretPersistence, type SecretStore } from "../../../../../platform/storage/types";
+import type { TextEdit } from "../file/original-file";
 import type { Draft } from "./draft";
 
 const PREFIX = "alphaavatar.draft."; // + the scope + "." + the bundle
+const EDIT = "alphaavatar.edit."; // + the scope + "." + the file's kind and name
+const STOPPED = "alphaavatar.stopped."; // + the scope + "." + what was written: a change whose result stayed unknown
 
 const change = z.strictObject({ path: z.array(z.string()), value: z.unknown(), remove: z.boolean(), base: z.unknown() });
 const profile = z.strictObject({ section: z.string(), name: z.string().nullable(), revision: z.string().nullable(), base: z.string() });
@@ -29,6 +33,9 @@ const draftSchema = z.strictObject({
   at: z.number(),
 });
 const storedSchema = z.strictObject({ version: z.literal(1), draft: draftSchema });
+const fileText = z.strictObject({ revision: z.string(), text: z.string() });
+const editSchema = z.strictObject({ version: z.literal(1), file: z.string(), edit: z.strictObject({ text: z.string(), base: fileText }) });
+const stoppedSchema = z.strictObject({ version: z.literal(1), names: z.array(z.string()), at: z.number() });
 
 /** The drafts of one scope (a saved Host's entry), as a page uses them. */
 export interface ScopedDrafts {
@@ -40,6 +47,33 @@ export interface ScopedDrafts {
   remove(bundle: string): Promise<void>;
   /** The bundles a draft is kept for. */
   bundles(): Promise<readonly string[]>;
+}
+
+/** `file` as a secret's name can hold it: each other character `_` and its code (`/`: `_2f`). */
+function encoded(file: string): string {
+  return file.replace(/[^A-Za-z0-9.-]/g, (character) => `_${character.charCodeAt(0).toString(16).padStart(2, "0")}`);
+}
+
+/** The texts edited and not saved of one scope (a saved Host's entry), by file (its kind and
+ * name, `profiles/alpha/...`), as a page uses them. */
+export interface ScopedEdits {
+  get(file: string): Promise<TextEdit | null>;
+  /** Kept, in place of the one before; null: none kept. */
+  put(file: string, edit: TextEdit | null): Promise<void>;
+}
+
+/** A change of one scope's whose result stayed unknown when its tracking was stopped: the names
+ * it wrote, when it was stopped. Kept until the person makes a new change of it, so the page can
+ * still say its result is unknown. */
+export interface StoppedChange {
+  readonly names: readonly string[];
+  readonly at: number;
+}
+
+/** What one scope keeps of the changes it stopped tracking, by what they wrote (`credentials`). */
+export interface ScopedStopped {
+  get(what: string): Promise<StoppedChange | null>;
+  put(what: string, stopped: StoppedChange | null): Promise<void>;
 }
 
 export class SetupDrafts {
@@ -92,6 +126,50 @@ export class SetupDrafts {
         await Promise.all([...this.#pending.values()]);
         return (await this.#secrets.names()).filter((one) => one.startsWith(prefix)).map((one) => one.slice(prefix.length));
       },
+    };
+  }
+
+  /** The changes of `scope` stopped tracking with their result unknown, kept as its drafts are. */
+  stopped(scope: string, persistence: SecretPersistence): ScopedStopped {
+    const kept = this.#secrets.persistences.includes(persistence) ? persistence : this.#secrets.persistences[0]!;
+    const name = (what: string) => secretName(`${STOPPED}${scope}.${encoded(what)}`);
+    return {
+      get: async (what) => {
+        const text = await this.#serial(name(what), () => this.#secrets.get(name(what)));
+        if (text === null) return null;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          throw new StorageError("corrupt", "A change kept on this device cannot be read");
+        }
+        const checked = stoppedSchema.safeParse(parsed);
+        if (!checked.success) throw new StorageError("corrupt", "A change kept on this device is not in a known form");
+        return { names: checked.data.names, at: checked.data.at };
+      },
+      put: (what, stopped) => this.#serial(name(what), () => (stopped === null ? this.#secrets.delete(name(what)) : this.#secrets.set(name(what), JSON.stringify({ version: 1, ...stopped }), kept))),
+    };
+  }
+
+  /** The texts edited and not saved of `scope`, kept as its drafts are. */
+  edits(scope: string, persistence: SecretPersistence): ScopedEdits {
+    const kept = this.#secrets.persistences.includes(persistence) ? persistence : this.#secrets.persistences[0]!;
+    const name = (file: string) => secretName(`${EDIT}${scope}.${encoded(file)}`);
+    return {
+      get: async (file) => {
+        const text = await this.#serial(name(file), () => this.#secrets.get(name(file)));
+        if (text === null) return null;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          throw new StorageError("corrupt", "A text edited and kept on this device cannot be read");
+        }
+        const checked = editSchema.safeParse(parsed);
+        if (!checked.success || checked.data.file !== file) throw new StorageError("corrupt", "A text edited and kept on this device is not in a known form");
+        return checked.data.edit;
+      },
+      put: (file, edit) => this.#serial(name(file), () => (edit === null ? this.#secrets.delete(name(file)) : this.#secrets.set(name(file), JSON.stringify({ version: 1, file, edit }), kept))),
     };
   }
 }

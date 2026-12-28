@@ -21,7 +21,7 @@ export default function HostSetup() {
 
 function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost> }) {
   const entry = managed.entry!;
-  const { client, localHost, drafts } = useServices();
+  const { client, localHost, drafts, connections } = useServices();
   const navigate = useNavigate();
   const now = useNow();
   const scope = useMemo(() => drafts.scope(entry.id, entry.credential.persistence ?? "remembered"), [drafts, entry.id, entry.credential.persistence]);
@@ -37,6 +37,19 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       shown = false;
     };
   }, [scope]);
+  // Whether the Host reports a restart needed to use what an installation added.
+  const [restartNeeded, setRestartNeeded] = useState<boolean | null>(null);
+  useEffect(() => {
+    const reading = new AbortController();
+    connections
+      .of(entry.id)
+      .operate((client, signal) => client.setupParts({ signal }), { signal: reading.signal })
+      .then(
+        (parts) => setRestartNeeded(parts.environment?.restart_required ?? false),
+        () => setRestartNeeded(null),
+      );
+    return () => reading.abort();
+  }, [connections, entry.id]);
   return (
     <HostSetupScreen
       entry={entry}
@@ -50,6 +63,9 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       editable={canManage({ entry })}
       onEdit={(bundle) => navigate.go(paths.hostSetupEdit(entry.id, bundle))}
       onRepair={() => navigate.go(paths.hostSetupRepair(entry.id))}
+      restartNeeded={restartNeeded}
+      onRestart={() => navigate.go(paths.hostRestart(entry.id))}
+      onNew={() => navigate.go(paths.hostSetupNew(entry.id))}
     />
   );
 }

@@ -23,7 +23,25 @@ import { journalSchema, type Journal } from "../../../../protocol";
 import type { OperationAsk } from "../connection/host-client";
 
 const KEY = "alphaavatar.operations";
-const BODY = "alphaavatar.operation."; // + the request ID: the body it sent, as a secret
+const BODY = "alphaavatar.operation."; // + the request ID: the body it sent, sealed, as a secret
+
+/** `body` as kept beside its record, with a `nonce` of its own: the digest the record holds
+ * (`bodySha256`) is of the two, so it says nothing of a body it was not read with, a credential's
+ * value among them; the record is no secret, the body is. */
+export async function sealed(body: string, nonce: string, sha256: (text: string) => Promise<string>): Promise<{ readonly kept: string; readonly digest: string }> {
+  return { kept: JSON.stringify({ nonce, body }), digest: await sha256(`${nonce}\n${body}`) };
+}
+
+/** The body `kept` holds, if it is the one `digest` was made of; else null. */
+async function opened(kept: string, digest: string, sha256: (text: string) => Promise<string>): Promise<string | null> {
+  try {
+    const found = JSON.parse(kept) as { readonly nonce?: unknown; readonly body?: unknown };
+    if (typeof found.nonce !== "string" || typeof found.body !== "string") return null;
+    return (await sha256(`${found.nonce}\n${found.body}`)) === digest ? found.body : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface HeldOperation {
   /** The Host it was asked of, by its identity. */
@@ -54,7 +72,7 @@ export interface HeldOperation {
 const heldSchema = z.strictObject({
   hostId: z.string(),
   key: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
-  endpoint: z.enum(["avatar.start", "avatar.stop", "configs.check", "configs.write", "setup.save", "setup.install", "doctor.run"]),
+  endpoint: z.enum(["avatar.start", "avatar.stop", "configs.check", "configs.write", "setup.save", "setup.install", "credentials.write", "host.restart", "doctor.run"]),
   params: z.record(z.string(), z.string()).optional(),
   bodySha256: z.string().regex(/^[0-9a-f]{64}$/),
   reading: journalSchema.nullable(),
@@ -162,9 +180,8 @@ export class HeldOperations {
           }
         }),
       body: async (held) => {
-        const body = await this.#secrets.get(`${BODY}${held.key}`);
-        if (body === null || (await this.#sha256(body)) !== held.bodySha256) return null;
-        return body;
+        const kept = await this.#secrets.get(`${BODY}${held.key}`);
+        return kept === null ? null : opened(kept, held.bodySha256, this.#sha256);
       },
       answered: (key, operationId) =>
         this.#write(scope, (list) =>

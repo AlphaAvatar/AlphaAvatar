@@ -169,10 +169,15 @@ class Host {
   /** What the next waits answer, each when it settles; none left: a read of it fails. */
   waits: (OperationView | Promise<OperationView>)[] = [];
   readonly canceled: string[] = [];
+  readonly plans: SaveForm[] = [];
 
   client(): HostClient {
     return {
       setupForm: async () => this.form,
+      setupPlan: async (_name: string, body: SaveForm) => {
+        this.plans.push(body);
+        return { holds: false, packages: 4, download_bytes: 32_000_000, local_inference_packages: 0, local_inference_up_to_bytes: 0, room_bytes: 8_600_000_000, needs_bytes: 128_000_000, machine: [], unpublished: false };
+      },
       setupParts: async () => ({ installs: true, parts: [], environment: null }),
       reviewSetup: async (_name: string, body: SaveForm) => {
         this.reviews.push(body);
@@ -344,6 +349,17 @@ describe("editing a saved bundle", () => {
     await again.editor.done(); // Stop tracking: nothing canceled, nothing decided; the form read again
     expect(again.editor.snapshot().asked).toEqual({ step: "idle" });
     expect(again.editor.snapshot().draft?.changes).toHaveLength(1); // The draft is still the person's
+  });
+
+  it("reads the installation plan before installing, for saved settings with no change too", async () => {
+    const host = new Host();
+    const { editor } = editorOf(new MemoryRecords(), host);
+    editor.open();
+    await until(() => editor.snapshot().form.state === "read");
+    await editor.plan();
+    expect(host.plans).toEqual([expect.objectContaining({ changes: [], profiles: {} })]);
+    expect(editor.snapshot().plan).toMatchObject({ state: "planned", plan: { packages: 4 }, draft: editor.snapshot().draft });
+    expect(host.asked).toEqual([]); // Nothing installed by reading it
   });
 
   it("installs what the draft needs when asked, never saving it, and asks a cancellation the Host carries out", async () => {

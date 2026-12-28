@@ -37,7 +37,7 @@ class Credentials(Answer):
     problem: str | None
 
 
-class UpdateCredentials(Body):
+class WriteCredentials(Body):
     """Store ``set`` (names to values) and remove ``remove``, in one commit."""
 
     values: dict[str, str] = Field(default_factory=dict, alias="set")

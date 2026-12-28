@@ -18,7 +18,7 @@
  * - **Saved is not running.** No save restarts the Avatar; its page says whether what runs read
  *   a file saved since.
  */
-import { HostError, type OperationView, type SaveReview, type SetupForm, type SetupParts } from "../../../../../protocol";
+import { HostError, type InstallPlan, type OperationView, type SaveReview, type SetupForm, type SetupParts } from "../../../../../protocol";
 import type { OperationAsk } from "../../connection/host-client";
 import type { HeldOperation } from "../../operations/held-operations";
 import type { HostOperations, OperationsPort } from "../../operations/host-operations";
@@ -46,6 +46,15 @@ export type ReviewState =
   | { readonly state: "checked"; readonly review: SaveReview; readonly draft: Draft }
   | { readonly state: "refused"; readonly code: string; readonly details: unknown; readonly message: string };
 
+/** What installing for the draft would do, read before it is asked: none read, being read, read
+ * (`plan`, over the draft as it then was), or refused (`code`, `message`: such as a Host that
+ * installs nothing). */
+export type PlanRead =
+  | { readonly state: "none" }
+  | { readonly state: "planning" }
+  | { readonly state: "planned"; readonly plan: InstallPlan; readonly draft: Draft }
+  | { readonly state: "refused"; readonly code: string; readonly message: string };
+
 /** What this device keeps of the draft: as written, or what failed (nothing is lost: the page
  * says so, and the draft shown is the one in memory). */
 export type DraftKept = "kept" | "unreadable" | "unwritable";
@@ -61,6 +70,7 @@ export interface SetupEditorState {
   /** What each part can select here, whether this Host's Setup installs packages, and the
    * environment it runs (null: not read). */
   readonly parts: SetupParts | null;
+  readonly plan: PlanRead;
 }
 
 const ENDPOINTS: Partial<Record<OperationAsk["endpoint"], SetupChange>> = { "setup.save": "save", "setup.install": "install" };
@@ -106,7 +116,7 @@ export class SetupEditor {
     this.#now = now;
     const changeOf = (held: HeldOperation) => (held.params?.["name"] === bundle ? (ENDPOINTS[held.endpoint] ?? null) : null);
     this.#tracker = new OperationTracker(operations, { hostId, changeOf, ended: () => this.#ended(ended) });
-    this.#state = { form: { state: "reading" }, draft: null, kept: "kept", review: { state: "none" }, asked: this.#tracker.snapshot(), parts: null };
+    this.#state = { form: { state: "reading" }, draft: null, kept: "kept", review: { state: "none" }, asked: this.#tracker.snapshot(), parts: null, plan: { state: "none" } };
     this.#tracker.subscribe(() => this.#set({ asked: this.#tracker.snapshot() }));
   }
 
@@ -303,6 +313,22 @@ export class SetupEditor {
     if (!confirmed && review.draft.profiles.some((profile) => replacing(review.draft, profile))) return Promise.resolve();
     const body = saveOf(review.draft, review.review.reaches);
     return this.#tracker.ask("save", () => ({ endpoint: "setup.save", params: { name: this.#bundle }, body }));
+  }
+
+  /** Read what installing for the draft would do (a draft with no change: for the saved settings,
+   * as a hand-edited file selected a part not installed), nothing installed: its packages and
+   * download, the room it needs and has, what refuses it. */
+  async plan(): Promise<void> {
+    const draft = this.#state.draft;
+    const signal = this.#leaving.signal;
+    if (draft === null) return;
+    this.#set({ plan: { state: "planning" } });
+    try {
+      const plan = await this.#port.operate((client, own) => client.setupPlan(this.#bundle, saveOf(draft), { signal: own }), signal);
+      if (!signal.aborted) this.#set({ plan: { state: "planned", plan, draft } });
+    } catch (error) {
+      if (!signal.aborted) this.#set({ plan: { state: "refused", code: refusalOf(error).code, message: refusalOf(error).message } });
+    }
   }
 
   /** Install what the draft needs and this Host lacks (never saving it): asked once, written

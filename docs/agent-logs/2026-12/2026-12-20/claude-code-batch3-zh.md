@@ -4174,6 +4174,54 @@ macOS native 未触发。修复后的新 SHA 的 CI 要在用户提交后按那�
 - 变异检查 10 项全部拦下，源码按哈希还原：待决选择不计入锁定（`?? null`，只由新增的草稿、控制器、页面 3 项拦下）、另选来源不顾待决选择、受阻时删去冲突、不逐行拆分等长替换、对方替换段边上的添加算重叠、紧挨着的修改算重叠、读到基线版本保留旧比较、同一版本重新合并、`given()` 删去所有 null、`given()` 保留声明字段的 null。第一次把待决选择改为返回 `undefined` 的变异过宽（几乎所有编辑器测试都失败），已改为上述精确变异重跑。
 - 静态检查：ruff、format（1025 个文件）、`git diff --check`、`uv lock --check`、check_workspace、`version.py check`、协议 `fca466de1cc27d98`（未变）、check_docs 108/0 都通过。文档站从克隆构建：站点测试 76 项通过，858 个地址，Roadmap 与 App 的 Hosts 文档中英两版都有新内容，alphaavatar-docs 无改动，克隆已删除。
 
-**剩余限制。** 只修复这 4 项 P2；Setup 单元 D、升级部分和 Doctor 部分未开始；§19.1 的过时期望仍在；桌面与真机未验证；本轮未提交，新 SHA 的 CI 待提交后记录。
+**提交与 CI（2026-12-28）。** 用户提交并推送为 `f44d5f52b870ee2634e49a611753f2e1d6dd40d1`，独立复审通过，4 项 P2 关闭。按完整 SHA，这次提交触发的 3 个工作流都在第 1 次通过：Quality（52338404820；范围 `Changed: 17 paths`，Agents、Host 与 8 个插件包，`App: yes`；Python 2048 项通过（32:49），App 79 组 1544 项通过）、Docs site（52338405782）、Linux package（52338404801）。macOS bundle、iOS App 与 macOS native 这次没有触发。证据在 `~/alphaavatar-ci-evidence/2026-12-29-unit-d/ci-f44d5f52/`。
+
+**剩余限制。** 只修复这 4 项 P2；Setup 单元 D、升级部分和 Doctor 部分在此之后开始；§19.1 的过时期望仍在；桌面与真机未验证。
 
 **证据。** `/home/ecs-user/alphaavatar-ci-evidence/2026-12-28-review-70c4181a/`（README 逐项说明）。
+
+### 19.19 Setup 单元 D：完整 Setup、凭据、安装计划与重启 Host（2026-12-28 至 2026-12-29）
+
+**来由。** 用户确认 f44d5f52 的 4 项 P2 关闭（§19.18），要求等这次提交触发的 CI 全部通过并同步记录后，直接开始单元 D，完成后停在 review。范围：完整 Setup（新建、选择能力、安装计划、安装、模型与凭据、检查、启用、必要时重启重连、启动，并覆盖后续补装与中断恢复）；LiveKit Cloud 先用真实账号验证公开标准 OAuth 的令牌能否创建项目 key，能则实现完整授权，不能则保留手动配置，不改用 lk CLI 或内部协议，不阻塞单元 D；OpenRouter、OpenAI 等登录授权留后续版本；§19.1 的过时期望在单元 D 修正并重跑。设计侧的 P2（旧凭据入口绕过恢复核对）由设计 agent 修复，页面与写入流程对齐修复后的设计，统一处理同一 Host、配置、凭据与原请求的恢复状态。
+
+**设计依据。** 设计文件 Setup 页的 04D（L、K、M、B、R、E、U 系列）、04B、01 区、C24、C25、单元 D 说明与 CLI × App 任务表，由一个只读的子 agent 整理到证据目录 `design/setup-frames.md`（按节点 ID，原文中英逐字）。实现以其中的状态与文案为准；C25 写明凭据、文件、检查与默认配置各自确认，因此凭据不随草稿保存，而是在凭据页逐项确认后立即写入（K 系列），我起初按 §19.16 的旧计划把凭据放进草稿，按 C25 改回。
+
+**Host（契约 18，协议 `661fa0099855377a`）。**
+1. 子进程使用新装的环境：`tools/setup/environment.interpreter()`，在安装包中 `current` 与运行中的 Host 同一基础包时用 `current` 的 Python；Setup 的读取（`describe`、`additional`）、`config check` 与 Doctor 的子进程都用它；`setup.parts` 也改在子进程中读取已安装的内容（原先在 Host 进程中读入口点，安装后仍是旧的）。Avatar 仍在 Host 进程中，要重启后才用新环境。
+2. 重启 Host（`POST /api/host/restart`，操作 `host.restart`，权限 manage）：先用将要启动的 Python 运行 `alphaavatar --version` 核对，失败则什么都不停（`restart_unavailable`）；Avatar 运行或启动中时须给出 `stop_avatar`，否则 `avatar_running`；与 Avatar 绑定的 Host（`start`、`dev`）拒绝；有其他操作进行中拒绝。操作写下成功后 Host 完整关闭，`host start` 用 `current` 的 Python（任何基础包）以原参数与原环境在同一进程中 `execve` 重新启动。CLI 增加 `alphaavatar host restart [--stop-avatar]`，等到新的一次启动。macOS 桌面应用管理的 Host 不在范围内。
+3. 安装计划（`POST /api/setup/bundles/{name}/plan`，与保存相同的请求正文）：在安装的子进程中按 `setup` 的规划给出当前环境是否已具备、第一阶段包数与下载量、本机推理最多增加的包数与下载量、所需与可用空间、机器缺少的条件、构建是否未发布；不安装任何内容。
+4. 凭据写入改为操作（`PATCH /api/credentials` 202，`credentials.write`）：先记录再写入；target 与重复请求的比较只按名称，从不包含或哈希值；结果是写入后的凭据情况（名称与来源）；无法保存的值在接受前拒绝（`invalid_credentials`），删除未存储的凭据操作失败。
+- 测试：`test_environment`（解释器选择）、`test_installs`（计划）、`test_host_service`（重启两项、凭据写入一项）、`tests/cli/test_host.py`（真实进程：`host restart` 后同一 PID、新的启动时间、重启操作可读回）。
+
+**App。**
+- 凭据页（`setup/credentials?bundle=`，K 系列）：控制器 `HostCredentials` 读取表单的 needs 与 `GET /api/credentials`，每次确认的修改经 `OperationTracker` 写入（先记录、按请求 ID 读回、从不重发）；结果未知且无法再查询时，只有本人要求才停止跟踪，并在这台设备上保留“结果未知”（`SetupDrafts.stopped`），直到重新读取并确认新的修改。页面：缺失、已设置（来源）、添加与确认（值隐藏）、管理（保留、替换并确认共用影响、删除并确认，安全操作在前）、已保存/已替换/已删除、拒绝、断线与待确认、结果未知与停止跟踪、只有摘要的四种结局。
+- 安装计划与补装：编辑器新增 `plan()`（无修改的草稿也可，覆盖手工编辑选择了未安装部分的情形），总览中在表单报告未安装的部分时显示“安装已保存设置所选的内容”；计划页显示包数、下载量、本机推理、所需与可用空间，空间不足、机器不满足或构建未发布时不能发起安装。
+- 新建与启用（`setup/new`，B 系列）：`BundleSetup` 控制器创建配置包（名称占用给出可用名称；答复丢失按配置列表核对），之后的功能、安装、模型、凭据在各自页面完成，再“检查并启用”：`config check` 作为操作，通过后才设为默认；设为默认失败只重试这一步，结果未知读取 Host 的默认配置核对；启用后若需要重启，提示先重启。
+- 重启（`/settings/host/<id>/restart`，R 系列）：`HostRestart` 控制器经 `OperationTracker` 请求 `host.restart`，之后跟随连接：Host 的启动时间晚于操作结束才算回来，再读取 `setup.parts` 判断是否就绪（就绪、仍需重启、无法读取）；两分钟内没有回来说明尚未恢复并继续等待；答复丢失时在 Host 回来后按请求 ID 读回。Setup 首页在需要重启时显示入口；Avatar 的启动页在需要重启时先转到重启页，确认按钮也不会发出启动。
+- 原文编辑未发送的内容保存在这台设备上（作为秘密，与草稿一样），App 重启后找回并与当时读到的文件合并；无法保存或读取时页面说明。
+- 已持有操作的请求正文改为加随机数封存：普通存储中的摘要是随机数与正文一起的哈希，不再能由正文推出（凭据写入的正文含值）。
+- §19.1 的过时期望：页面集成测试改为按 Host 现在的报告（“check the credentials”，指出 `LIVEKIT_URL`）核对。
+
+**LiveKit Cloud。** 本轮没有做真实账号的验证：公开标准 OAuth 要求客户端以自己托管在 HTTPS 地址上的元数据文档作为 client_id，并需要账号所有者在浏览器中登录同意；两者都需要用户：托管文档（例如在文档站上发布）是对外发布，需要用户同意，浏览器授权也只能由账号所有者完成；验证时还要在其项目中实际创建一个 key（之后删除）。按用户的规定不阻塞单元 D：当前只保留手动填写（凭据页逐项填写 LiveKit 的地址、key 与 secret），登录授权的页面（L 系列）待验证通过后再实现。
+
+**交付后的调整（2026-12-29）。**
+- 按用户的意见，重启页 `RestartScreen.tsx` 从 `screens/settings/hosts/host/restart/` 移到 `screens/settings/hosts/host/`，控制器 `host-restart.ts` 同样从 `services/hosts/host/restart/` 移到 `services/hosts/host/`：重启针对 Host 本身，不是它的某个功能；两个只放一个文件的目录删除。
+- 设计 agent 修复了“旧凭据入口仍漏接恢复判断”。子 agent 只读复核（证据 `design/credential-recovery-fix.md`）：画框都没有变，改动在单元 D 说明新增的三段和任务表第 07 行：各入口和保存前均核对原请求；按同一 Host、配置、凭据来源与名称、原请求与阶段匹配；停止跟踪后先读取当前状态，读取失败或 Host 不同时不写入；已有密钥不能证明上次写入，本人可保留（清除上次的写入意图）或确认新的操作；离开编辑、目标、权限、来源或修订变化后原确认作废。据此补齐：停止跟踪后立即重新读取 Host 的凭据；停止后打开相关密钥先显示“当前凭据状态”（KCurrent：保留当前密钥，或经 KConfirm 管理）或“当前没有保存密钥”（KEmpty → 填写）；`HostCredentials.keep()` 清除保留的“结果未知”；确认只对当时读到的密钥（来源、状态、是否存储）有效，重新读取后变化则作废并说明。所有凭据入口（Setup、编辑页、新建配置）都进入凭据页，因此编辑前与提交时都核对原请求（提交时有未结束的请求会先读回，不会发出新的）。凭据从不进入草稿，说明中“草稿 → 关联凭据 → 替换凭据 → 保存配置”的旧链路在 App 中不存在。
+
+**检查。**
+- App：类型检查、lint、`pnpm protocol --check` 通过；单元与页面测试 84 组 1572 项通过（新增：凭据控制器 2 项、凭据页 9 项、重启控制器 4 项、新建与启用控制器 2 项、新建与重启页面 8 项、编辑器计划 2 项、原文跨重启 1 项等）。
+- 真实 Host 集成测试：用 `pnpm test:integration:record` 重新录制契约样本（13 个文件），10 组 99 项全部通过，包括修正后的 §19.1；再以普通方式运行一次，同样 99 项全部通过，契约样本的哈希前后相同。
+- Python：Agents、Host、Provider 的测试 1705 项通过（16:56），前后 `git status --porcelain --ignored` 相同，环境之外 0 个 `.pyc`；此前 Host 管理、CLI、安装环境与凭据目录 828 项通过。
+- 变异检查 12 项全部拦下，源码按哈希还原：App 8 项（正文摘要不加随机数、未到无法查询时停止跟踪、任何启动时间都算回来、回来不读取就算就绪、空间不足仍可安装、未通过检查也设默认、丢失的创建不核对配置列表、不恢复保留的原文编辑），Host 4 项（子进程不区分基础包、Avatar 运行时不要求确认、不核对将启动的 Python、凭据写入的 target 含值）。
+- 静态检查：ruff、format（1025 个文件）、`git diff --check`、`uv lock --check`、check_workspace、`version.py check`、协议 `661fa0099855377a`、check_docs 108/0 都通过。文档站从克隆构建：站点测试 76 项通过，858 个地址，Roadmap、Host 指南与 App 的 Hosts 文档中英两版都有新内容，alphaavatar-docs 无改动，克隆已删除。
+- 真实安装包（本树构建，bwrap 沙箱）：
+  - 第一阶段：A 安装后 `config init reference`（关闭人脸识别），不运行 setup；表单报告 12 个部分未安装；空修改的 `setup.plan` 给出 217 个包、773 MB、需要 3.3 GB（可用 32 GB）；空修改的 `setup.install` 成功（792 MB，新环境）。我的探针等待有上限，提前往下走，安装进行中请求重启被拒绝（`operation_in_progress`），符合预期；首次运行时探针的请求 ID 写成 24 个字符，被 Host 拒绝，已改正重跑，原始记录保留。
+  - 第二阶段（同一沙箱）：手工在文件中打开人脸识别，表单报告缺少 `insightface`；空修改的计划与安装成功（3 个包，`restart_required`）；重启之前再读表单，已不缺任何内容（子进程使用 `current`）；`credentials.write` 成功，凭据文件权限 600，Host 的记录中没有这个值；`host.restart` 后同一进程在 1 秒内重新启动（PID 不变，启动时间更新），按请求 ID 读回为成功，Host 运行新环境，表单不缺任何内容。
+
+**剩余限制。**
+- LiveKit Cloud 登录授权未验证、未实现（见上），只能手动填写；验证需要用户托管客户端元数据文档并在浏览器中授权。
+- 设计侧 P2（旧凭据入口绕过恢复核对）由设计 agent 修复；本轮的凭据入口都经恢复核对（`OperationTracker`），修复后的原件到达后再核对页面是否一致。设计中 M 系列的“已安装后继续选择能力与模型”、B 系列的“选择功能”页和 R 系列启动后的各状态，本轮以编辑页、Avatar 页的现有页面衔接，没有逐帧实现；凭据页的“共用范围”只能说出当前配置包与“其他用途可能未知”（Host 不提供跨配置包的读取方）；新建配置包时若 Host 还没有默认配置，Host 会把它设为默认（`config init` 的既有行为），与“检查通过后才更改默认配置”的文案不完全一致。这些作为设计与工程的待核对项，交设计 agent。
+- 没有桌面与真机核验；macOS 桌面应用管理的 Host 不在重启的范围内。
+- 升级部分与 Doctor 部分未开始；本轮未提交，新 SHA 的 CI 待提交后记录。
+
+**证据。** `/home/ecs-user/alphaavatar-ci-evidence/2026-12-29-unit-d/`（README 逐项说明）。

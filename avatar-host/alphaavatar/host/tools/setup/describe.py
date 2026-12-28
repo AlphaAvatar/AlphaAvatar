@@ -26,7 +26,9 @@ with ``installed`` too, everything its settings select must be installed, and th
 counts the inference runners they plan (``runners``), as config check does. With ``form``, an
 existing bundle is read as start reads it, in the request's home: the .env file and the
 credentials stored there first, the bundle selected as start selects it, then loaded strictly;
-and answered as a form shows it (``form``): the management service's Setup answers it. A
+and answered as a form shows it (``form``): the management service's Setup answers it. With
+``parts``, what each setting that selects an implementation can select here, installed in this
+environment or not (``choices.parts``), and whether this installation installs any. A
 failure answers ``{"error": ...}`` as ``describe_error`` describes it, for an existing bundle
 with where its settings at fault are written; exit 1.
 """
@@ -788,6 +790,12 @@ def describe(request: dict[str, Any], source: ConfigSource | None = None) -> dic
     from alphaavatar.host.configs.template import bundle_settings, render_bundle
 
     home = Path(request["home"])
+    if request.get("parts"):
+        from alphaavatar.host.configs.diagnosis.capabilities import offered
+        from alphaavatar.host.tools.setup.choices import parts
+
+        catalog = offered()
+        return {"installs": catalog is not None, "parts": parts(catalog)}
     if request.get("form"):
         return _form(request)
     if "save" in request:

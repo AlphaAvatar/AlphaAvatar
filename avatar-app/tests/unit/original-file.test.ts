@@ -14,6 +14,7 @@ import type { HostClient, OperationAsk } from "../../src/services/hosts/host/con
 import { HeldOperations } from "../../src/services/hosts/host/operations/held-operations";
 import { HostOperations } from "../../src/services/hosts/host/operations/host-operations";
 import { conflictsOf, merge3, mergedText } from "../../src/services/hosts/host/setup/file/merge";
+import { SetupDrafts } from "../../src/services/hosts/host/setup/edit/drafts";
 import { OriginalFile } from "../../src/services/hosts/host/setup/file/original-file";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
@@ -102,7 +103,8 @@ function pageOf(records: MemoryRecords, secrets: MemorySecrets, host: Host): Ori
   const client = host.client();
   const operate = <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, signal: AbortSignal) => (signal.aborted ? Promise.reject(signal.reason) : work(client, signal));
   const operations = new HostOperations({ operate }, store.scope("entry-1", "remembered"), { sha256 });
-  return new OriginalFile({ port: { operate }, operations, kind: "profiles", name: "alpha/plugins/foundation/voice/main", hostId: () => HOST, ended: () => undefined, now: () => 1000 });
+  const edits = new SetupDrafts({ secrets }).edits("entry-1", "remembered");
+  return new OriginalFile({ port: { operate }, operations, kind: "profiles", name: "alpha/plugins/foundation/voice/main", edits, hostId: () => HOST, ended: () => undefined, now: () => 1000 });
 }
 
 async function until(test: () => boolean): Promise<void> {
@@ -188,6 +190,32 @@ describe("a file's text edited and saved", () => {
     page.decide(0, "mine");
     await page.read();
     expect(page.snapshot().merge?.choices).toEqual(["mine", null]);
+  });
+
+  it("kept on this device as it is edited: the App restarted finds it again, merged with the file as read then; saved, it goes", async () => {
+    const records = new MemoryRecords();
+    const secrets = new MemorySecrets();
+    const host = new Host();
+    const first = pageOf(records, secrets, host);
+    first.open();
+    await until(() => first.snapshot().read.state === "read");
+    const mine = TEXT.replace("language: zh", "language: en");
+    first.edit(mine);
+    await until(() => [...secrets.values.keys()].some((name) => name.startsWith("alphaavatar.edit.")));
+    first.leave();
+
+    // Saved meanwhile elsewhere; the App restarted: the edit read back over its own revision, merged.
+    host.file = { ...host.file, revision: R2, text: TEXT.replace("plugin: openai\n", "plugin: voiceai\n") };
+    const again = pageOf(records, secrets, host);
+    again.open();
+    await until(() => again.snapshot().merged);
+    const both = mine.replace("plugin: openai\n", "plugin: voiceai\n");
+    expect(again.snapshot().edited).toEqual({ text: both, base: { revision: R2, text: host.file.text } });
+
+    host.start = async (ask) => ({ id: "op1", kind: "config.write", target: {}, state: "succeeded", phase: "done", progress: null, cancellable: false, error: null, key: null, requested_by: null, created_at: "", started_at: null, ended_at: null, revision: 1, result: ask.body }) as unknown as OperationView;
+    await again.save();
+    await until(() => again.snapshot().edited === null);
+    await until(() => ![...secrets.values.keys()].some((name) => name.startsWith("alphaavatar.edit.")));
   });
 
   it("told saved only as the Host keeps the write without its result, lets the edit go and asks nothing again", async () => {
