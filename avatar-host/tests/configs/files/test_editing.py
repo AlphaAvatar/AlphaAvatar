@@ -145,7 +145,7 @@ REFUSED = {
     ),
     "a value that is an alias": (
         "base: &b {plugin: a}\nvoice:\n  stt: *b\n",
-        Change(("voice", "stt"), {"plugin": "c"}),
+        Change(("voice", "stt"), "c"),
         3,
     ),
     "a mapping on the path an anchor others name": (
@@ -177,3 +177,69 @@ def test_a_change_the_text_cannot_take_where_it_is_is_refused_at_its_line(case: 
     with pytest.raises(UneditableError) as refused:
         edit_text(text, [change])
     assert refused.value.line == line
+
+
+COMMENTED = """\
+voice:
+  init_config:
+    # The model, chosen by hand.
+    model: mine
+    language: en  # Mine too
+    speed: 1
+  list:
+  - a  # first
+  - b
+"""
+# A mapping and a list holding comments: what a change of each keeps, or why it is refused.
+KEPT = {
+    "the same mapping": (
+        Change(("voice", "init_config"), {"model": "mine", "language": "en", "speed": 1}),
+        COMMENTED,
+    ),
+    "the same list": (Change(("voice", "list"), ["a", "b"]), COMMENTED),
+    "one key of the mapping changed": (
+        Change(("voice", "init_config"), {"model": "theirs", "language": "en", "speed": 1}),
+        COMMENTED.replace("    model: mine\n", "    model: theirs\n"),
+    ),
+    "a plain key the mapping no longer has": (
+        Change(("voice", "init_config"), {"model": "mine", "language": "en"}),
+        COMMENTED.replace("    speed: 1\n", ""),
+    ),
+    "a commented key removed by itself": (
+        Change(("voice", "init_config", "language"), remove=True),
+        COMMENTED.replace("    language: en  # Mine too\n", ""),
+    ),
+    "a list holding a comment changed": (Change(("voice", "list"), ["a", "c"]), 7),
+    "a commented key the mapping no longer has": (
+        Change(("voice", "init_config"), {"model": "mine", "speed": 1}),
+        5,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(KEPT))
+def test_a_change_keeps_every_comment_or_is_refused(case: str) -> None:
+    """A value saved as it is writes nothing; a mapping changed into a mapping is written key by
+    key; a value written again as a whole while it holds comments, or a commented key a mapping's
+    change drops, is refused at its line rather than lose them. A key removed by itself takes its
+    lines, its comment among them."""
+    change, expected = KEPT[case]
+    if isinstance(expected, str):
+        assert edit_text(COMMENTED, [change]) == expected
+        return
+    with pytest.raises(UneditableError) as refused:
+        edit_text(COMMENTED, [change])
+    assert refused.value.line == expected
+
+
+@pytest.mark.parametrize(
+    "change", [Change(("a", "c"), 2), Change(("a", "b"), remove=True)], ids=["set", "removed"]
+)
+def test_an_alias_inside_what_its_anchor_names_is_refused_at_once(change: Change) -> None:
+    """A recursive alias is refused before any walk of the file, in a bounded time."""
+    import time
+
+    began = time.monotonic()
+    with pytest.raises(UneditableError) as refused:
+        edit_text("a: &x\n  b: *x\n  c: 1\n", [change])
+    assert refused.value.line == 1 and time.monotonic() - began < 5

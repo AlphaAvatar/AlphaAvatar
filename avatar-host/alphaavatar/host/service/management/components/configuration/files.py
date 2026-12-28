@@ -15,9 +15,10 @@
 reads and writes them: the same files, names and commits as ``config init`` and setup.
 
 A configuration file is shown as it is written, with a ``revision`` (the SHA-256 of its bytes)
-that a save must name: a file someone changed meanwhile is never overwritten. A bundle or a
-profile is read, for its revision too, only where it really is in its directory, as loading
-reads one: one a link leads elsewhere is never opened, and has no revision. Saving a file's
+that a save must name: a file someone changed meanwhile is never overwritten. A bundle is read,
+for its revision too, only where it really is in the bundles directory, and a profile only where
+it really is in its name's own directory, as loading reads one: one a link leads elsewhere is
+never opened, and has no revision. Saving a file's
 text checks only that it reads as loading reads a file and is a mapping; whether the
 configuration is valid is ``config check``'s answer, and whether it runs is the Avatar's.
 Credentials are never returned: a name, where its
@@ -44,6 +45,7 @@ from alphaavatar.host.configs.files.names import (
     bundle_path,
     check_bundle_name,
     check_inside,
+    check_profile_place,
     profile_files,
     profile_path,
 )
@@ -85,24 +87,30 @@ def _path(paths: ApplicationPaths, kind: str, name: str) -> Path:
         raise ManagementError("not_found", f"No configuration kind {kind!r}")
 
     try:
+        label = f"{kind[:-1].capitalize()} {name!r}"
         if kind == "bundles":
             path = bundle_path(paths, check_bundle_name(name))
+            check_inside(paths, path, _directory(paths, kind), label)
         elif PROFILE.fullmatch(name):
-            path = profile_path(paths, name)
+            path = check_profile_place(paths, name, label)
         else:
             raise ConfigReferenceError(f"{name!r} is not a profile name")
-        check_inside(paths, path, _directory(paths, kind), f"{kind[:-1].capitalize()} {name!r}")
     except ConfigReferenceError as error:
         raise ManagementError("invalid_name", str(error)) from None
     return path
 
 
 def _inside(paths: ApplicationPaths, path: Path, kind: str) -> bool:
-    """Whether a bundle's or profile's file really is in its kind's directory, as loading checks
-    before it reads one (``check_inside``): resolving it opens nothing."""
+    """Whether a bundle's file really is in the bundles directory, and a profile's in its name's
+    own directory (``check_profile_place``), as loading checks before it reads one: resolving it
+    opens nothing."""
     try:
-        check_inside(paths, path, _directory(paths, kind), path.name)
-    except ConfigReferenceError:
+        if kind == "profiles":
+            name = path.relative_to(paths.configs.profiles_dir).with_suffix("").as_posix()
+            check_profile_place(paths, name, path.name)
+        else:
+            check_inside(paths, path, _directory(paths, kind), path.name)
+    except (ConfigReferenceError, ValueError):
         return False
     return True
 
@@ -289,8 +297,8 @@ def snapshot(
 
 def profile_revisions(paths: ApplicationPaths) -> dict[str, str | None]:
     """The revision of every profile of the home now, by its name in it (``profiles/<name>``),
-    as ``profile_files`` lists them; None for one that cannot be read, and for one leading
-    outside the home's profiles, which is never read, as loading refuses it (``_current``)."""
+    as ``profile_files`` lists them; None for one that cannot be read, and for one leading out
+    of its own directory, which is never read, as loading refuses it (``_current``)."""
     found: dict[str, str | None] = {}
     for name, path in profile_files(paths):
         now = _current(paths, path, "profiles")

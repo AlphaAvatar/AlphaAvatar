@@ -624,9 +624,13 @@ def _external(config: ApplicationConfig) -> list[tuple[str, ServiceKind]]:
         services.append((f"vector store server ({', '.join(remote)})", ServiceKind.VECTOR_SERVER))
 
     # A plugin or provider backend this release does not ship, by the package declaring it
-    # (one not installed, by its catalog offering it): what it reaches is unknown.
+    # (one not installed, by its catalog offering it): what it reaches is unknown. A part
+    # idle reaches nothing: start creates it once it is not.
     catalog = offered() or {}
+    idle = set(avatar.implementations()) - set(avatar.plugin_factories())
     for location, (module, name) in selection.selected.items():
+        if location in idle:
+            continue
         found = selection.plugins.get(location) or selection.problems.get(location)
         distribution = getattr(found, "distribution", None)
         if distribution is None and name in catalog.get(module.value, {}):

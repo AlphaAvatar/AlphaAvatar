@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from unittest import mock
@@ -329,17 +330,17 @@ async def test_a_file_shared_through_links_names_who_a_change_and_who_a_save_by_
     paths,
 ):
     """beta's bundle file is a link to alpha's, gamma's a link to beta's; delta's voice profile
-    a link to alpha's. Every bundle reading a file is named with it, whatever name each gives
+    a link to alpha's, beside it in its directory. Every bundle reading a file is named with it,
+    whatever name each gives
     it; a name that is itself a link says what it leads to and who reads through it: a save by
     it replaces the link, so it reaches those alone, while changing the file it leads to
     reaches every reader. Reading changes nothing."""
     bundles, profiles = paths.configs.bundles_dir, paths.configs.profiles_dir
     (bundles / "beta.yaml").symlink_to("alpha.yaml")
     (bundles / "gamma.yaml").symlink_to("beta.yaml")
-    voice = "plugins/foundation/voice/main"
-    (profiles / f"delta/{voice}.yaml").parent.mkdir(parents=True)
-    (profiles / f"delta/{voice}.yaml").symlink_to(profiles / f"alpha/{voice}.yaml")
-    delta = f"avatar: {{id: delta}}\nprofiles: {{voice: delta/{voice}}}\n"
+    voice, beside = "plugins/foundation/voice/main", "alpha/plugins/foundation/voice/delta"
+    (profiles / f"{beside}.yaml").symlink_to("main.yaml")
+    delta = f"avatar: {{id: delta}}\nprofiles: {{voice: {beside}}}\n"
     (bundles / "delta.yaml").write_text(delta)
     before = _state(paths.root)
 
@@ -367,7 +368,7 @@ async def test_a_file_shared_through_links_names_who_a_change_and_who_a_save_by_
         "target": "bundles/alpha",
         "bundles": ["gamma"],
     }
-    profile = shared["delta"][f"profiles/delta/{voice}"]
+    profile = shared["delta"][f"profiles/{beside}"]
     assert profile["bundles"] == ["alpha", "beta", "delta", "gamma"]
     assert profile["link"] == {"target": f"profiles/alpha/{voice}", "bundles": ["delta"]}
     assert _state(paths.root) == before
@@ -513,6 +514,7 @@ PROBLEMS = {
     "nested": {"kind": "unreadable", "detail": "names profiles; only bundles do", "line": None},
     "locked": {"kind": "unreadable", "detail": "cannot be read (Permission denied)", "line": None},
     "away": {"kind": "outside", "detail": None, "line": None},
+    "across": {"kind": "outside", "detail": None, "line": None},
 }
 
 
@@ -521,9 +523,9 @@ async def test_a_profile_not_read_as_one_or_leading_outside_is_named_and_spoils_
 ):
     """Each profile not read as one is named with why, the others read all the same: not YAML
     (at its line), not a mapping, naming profiles itself, not readable (no revision); one
-    linked outside the home's profiles is named so, never read, where it leads not answered;
-    one linked inside is read, its link said; a selection no installed package serves fits,
-    but not installed, its own settings unread."""
+    linked out of its own directory, out of the home or into another group's, is named so,
+    never read, where it leads not answered; one linked within it is read, its link said; a
+    selection no installed package serves fits, but not installed, its own settings unread."""
     profiles = paths.configs.profiles_dir
     bad = profiles / "bad/plugins/foundation/loop"
     bad.mkdir(parents=True)
@@ -536,7 +538,9 @@ async def test_a_profile_not_read_as_one_or_leading_outside_is_named_and_spoils_
     outside = tmp_path / "outside.yaml"
     outside.write_text("log:\n  level: DEBUG\n")
     (bad / "away.yaml").symlink_to(outside)
-    (bad / "near.yaml").symlink_to(profiles / "alpha/plugins/foundation/loop/main.yaml")
+    (bad / "across.yaml").symlink_to(profiles / "alpha/plugins/foundation/loop/main.yaml")
+    shutil.copy(profiles / "alpha/plugins/foundation/loop/main.yaml", bad / "real.yaml")
+    (bad / "near.yaml").symlink_to("real.yaml")
     voice = profiles / "bad/plugins/foundation/voice/elsewhere.yaml"
     voice.parent.mkdir()
     voice.write_text("tts:\n  plugin: elsewhere\n")
@@ -552,8 +556,8 @@ async def test_a_profile_not_read_as_one_or_leading_outside_is_named_and_spoils_
     assert str(outside) not in json.dumps(form)
 
     near = choices[f"{loop}/near"]
-    assert (_fits(near), near["bundles"]) == ([("loop", "loads")], ["alpha"])
-    assert near["link"] == {"target": "profiles/alpha/plugins/foundation/loop/main", "bundles": []}
+    assert (_fits(near), near["bundles"]) == ([("loop", "loads")], [])
+    assert near["link"] == {"target": f"{loop}/real", "bundles": []}
     voice = choices["profiles/bad/plugins/foundation/voice/elsewhere"]
     assert _fits(voice) == [("voice", "not_installed")]
     (fit,) = voice["fits"]
@@ -718,38 +722,45 @@ async def test_each_profile_is_checked_as_a_new_start_reads_it_whatever_was_read
 async def test_a_profile_linked_outside_the_home_is_never_opened_nor_given_a_revision(
     paths, tmp_path
 ):
-    """A profile linked outside the home's profiles is refused before anything reads it, as
-    loading refuses it: neither the Host's scan of revisions nor the form's own read opens it,
-    by its link or where it leads; it is ``outside``, its revision null, neither where it leads
-    nor its contents' digest answered. A profile linked inside is read, its revision checked."""
+    """A profile linked out of its own directory, out of the home or into another group's, is
+    refused before anything reads it, as loading refuses it: neither the Host's scan of
+    revisions nor the form's own read opens it, by its link or where it leads; it is
+    ``outside``, its revision null, neither where it leads nor its contents' digest answered. A
+    profile linked within its directory is read, its revision checked."""
     outside = tmp_path / "outside.yaml"
     outside.write_text("log:\n  level: DEBUG\n")
     host = paths.configs.profiles_dir / "alpha/host/host/main.yaml"
     mine = paths.configs.profiles_dir / "mine/host/host"  # The Host's directory: each is read.
     mine.mkdir(parents=True)
     (mine / "away.yaml").symlink_to(outside)
-    (mine / "near.yaml").symlink_to(host)
+    (mine / "across.yaml").symlink_to(host)
+    inside = mine / "real.yaml"
+    inside.write_bytes(host.read_bytes() + b"# Mine\n")
+    (mine / "near.yaml").symlink_to("real.yaml")
 
     with recorded() as scanned:  # The Host's own reads.
         form = await _setup(paths).form(OWNER, "alpha")
     SetupForm.model_validate(form)
     choices = _choices(form)
     away, near = choices["profiles/mine/host/host/away"], choices["profiles/mine/host/host/near"]
-    assert (away["problem"]["kind"], away["revision"], away["fits"]) == ("outside", None, [])
+    across = choices["profiles/mine/host/host/across"]
+    for one in (away, across):
+        assert (one["problem"]["kind"], one["revision"], one["fits"]) == ("outside", None, [])
     assert (_fits(near), near["revision"]) == (
         [("host", "loads")],
-        files.revision(host.read_bytes()),
+        files.revision(inside.read_bytes()),
     )
     answered = json.dumps(form)
     assert str(outside) not in answered and files.revision(outside.read_bytes()) not in answered
-    assert opened(host, scanned) and not opened(outside, scanned)
+    assert opened(inside, scanned) and not opened(outside, scanned)
 
     # The form's own read, the child's, here: it opens the inside one only, too.
     with recorded() as read, mock.patch.dict(os.environ, {"ENV_FILE": str(tmp_path / "none.env")}):
         answer = describe._form({"home": str(paths.root), "bundle": "alpha"})
     problems = {c["name"]: c["problem"] for c in answer["profiles"]}
     assert problems["profiles/mine/host/host/away"]["kind"] == "outside"
-    assert opened(host, read) and not opened(outside, read)
+    assert problems["profiles/mine/host/host/across"]["kind"] == "outside"
+    assert opened(inside, read) and not opened(outside, read)
 
 
 @pytest.mark.parametrize("meanwhile", [False, True])
@@ -798,9 +809,10 @@ def test_a_check_puts_the_environment_back_as_it_found_it_whatever_happens(
 
     tools = (paths.configs.profiles_dir / "alpha/plugins/tools/tools/main.yaml").read_text()
     mcp = tools.replace("  servers: {}\n", SERVER)
-    (paths.configs.profiles_dir / "mine").mkdir()
-    (paths.configs.profiles_dir / "mine/mcp.yaml").write_text(mcp)
-    (paths.configs.profiles_dir / "mine/host.yaml").write_text("log:\n  level: nowhere\n")
+    mcp_name, host_name = "mine/plugins/tools/tools/mcp", "mine/host/host/main"
+    for name, text in ((mcp_name, mcp), (host_name, "log:\n  level: nowhere\n")):
+        (paths.configs.profiles_dir / f"{name}.yaml").parent.mkdir(parents=True)
+        (paths.configs.profiles_dir / f"{name}.yaml").write_text(text)
     (tmp_path / "host.env").write_text("TOKEN=INFO\n")
     with mock.patch.dict(os.environ, {"ENV_FILE": str(tmp_path / "host.env"), "TOKEN": ""}):
         settings = load_environment(paths=paths)
@@ -809,9 +821,9 @@ def test_a_check_puts_the_environment_back_as_it_found_it_whatever_happens(
         os.environ["HELD"] = "before"  # Not start's: no check reads it.
         before = dict(os.environ)
 
-        loads = describe._checked(source, reading, "mine/mcp", "tools", yaml.safe_load(mcp))
+        loads = describe._checked(source, reading, mcp_name, "tools", yaml.safe_load(mcp))
         assert (loads["state"], dict(os.environ)) == ("loads", before)  # TOKEN filled, then not.
-        refused = describe._checked(source, reading, "mine/host", "host", {"log": {}})
+        refused = describe._checked(source, reading, host_name, "host", {"log": {}})
         assert (refused["state"], dict(os.environ)) == ("refused", before)
 
         def failing(*arguments, **options):
@@ -820,6 +832,6 @@ def test_a_check_puts_the_environment_back_as_it_found_it_whatever_happens(
             raise RuntimeError("not the configuration's")
 
         monkeypatch.setattr("alphaavatar.host.configs.load_application", failing)
-        failed = describe._checked(source, reading, "mine/host", "host", {"log": {}})
+        failed = describe._checked(source, reading, host_name, "host", {"log": {}})
         assert (failed["state"], failed["detail"]) == ("unchecked", "RuntimeError")
         assert dict(os.environ) == before

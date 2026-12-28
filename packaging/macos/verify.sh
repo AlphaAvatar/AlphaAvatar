@@ -174,9 +174,11 @@ diagnose() {
   # What the real-Host tests ($1) are doing, written to $2: their processes and each under them
   # (each sampled for 3 s, with its open files), the Host pids they noted, and, for each home they
   # noted (ALPHAAVATAR_TEST_PROGRESS), its Host as `host locate` finds it there: the tests' own
-  # Hosts, never the installed application's home. Every command bounded.
+  # Hosts, never the installed application's home. Every command bounded, and all of them by
+  # DIAGNOSE_BUDGET seconds (120): past it, what is left is noted as skipped.
   local tests="$1" dir="$2" progress="${ALPHAAVATAR_TEST_PROGRESS:-}" pid home n=0
   local python="$app/Contents/Resources/runtime/python/bin/python3"
+  local until=$((SECONDS + ${DIAGNOSE_BUDGET:-120}))
   mkdir -p "$dir"
   [[ -s "$progress" ]] && cp "$progress" "$dir/progress.log"
   ps -axo pid,ppid,pgid,stat,etime,command > "$dir/processes.txt" 2>&1 || true
@@ -185,6 +187,10 @@ diagnose() {
   sort -u -o "$dir/tests-processes.txt" "$dir/tests-processes.txt"
   while read -r pid; do
     ps -o pid,ppid,stat,etime,command -p "$pid" >> "$dir/tests-tree.txt" 2>&1 || true
+    if ((SECONDS >= until)); then
+      echo "pid $pid: not sampled, the diagnosis's budget spent" >> "$dir/skipped.txt"
+      continue
+    fi
     bounded 10 sample "$pid" 3 -file "$dir/sample-$pid.txt" > /dev/null 2>&1
     bounded 10 lsof -nP -p "$pid" > "$dir/lsof-$pid.txt" 2>&1
   done < "$dir/tests-processes.txt"
@@ -192,9 +198,31 @@ diagnose() {
     n=$((n + 1))
     echo "$home" > "$dir/home-$n.txt"
     ls -la "$home" "$home/run" >> "$dir/home-$n.txt" 2>&1 || true
+    if ((SECONDS >= until)); then
+      echo "home $home: not located, the diagnosis's budget spent" >> "$dir/skipped.txt"
+      continue
+    fi
     bounded 15 env ALPHAAVATAR_HOME="$home" "$python" -I -m alphaavatar.host.main host locate \
       > "$dir/locate-$n.json" 2>&1
   done < <(sed -n 's/^RealHostTests: home //p' "$dir/progress.log" 2> /dev/null || true)
+}
+
+stopped() {
+  # The tests ($1) and every process under them stopped: TERM, then KILL for any still there
+  # after $2 seconds. Each is found before any is signaled, as stopping one reparents those
+  # under it.
+  local tests="$1" grace="$2" pid left
+  local -a all
+  read -r -a all <<< "$(descendants "$tests" | tr '\n' ' ')"
+  for pid in "${all[@]}"; do kill -TERM "$pid" 2> /dev/null || true; done
+  for _ in $(seq 1 "$((grace * 5))"); do
+    left=0
+    for pid in "${all[@]}"; do kill -0 "$pid" 2> /dev/null && left=1; done
+    ((left)) || break
+    sleep 0.2
+  done
+  for pid in "${all[@]}"; do kill -KILL "$pid" 2> /dev/null || true; done
+  wait "$tests" 2> /dev/null || true
 }
 
 realhost() {
@@ -204,7 +232,7 @@ realhost() {
   # one still running past REALHOST_LIMIT seconds (well inside the step's limit) has what it is
   # doing written down (`diagnose`, in RUNNER_TEMP or the run's state) before it is stopped.
   local limit="${REALHOST_LIMIT:-420}" diagnostics="${RUNNER_TEMP:-$state}/realhost-diagnostics"
-  local tests waited=0 pid
+  local tests waited=0
   ALPHAAVATAR_HOST_PYTHON="$app/Contents/Resources/runtime/python/bin/python3" \
     swift test --package-path "$here/AlphaAvatar" --filter RealHostTests &
   tests=$!
@@ -214,8 +242,7 @@ realhost() {
   done
   if kill -0 "$tests" 2> /dev/null; then
     diagnose "$tests" "$diagnostics"
-    for pid in $(descendants "$tests"); do kill -TERM "$pid" 2> /dev/null || true; done
-    wait "$tests" 2> /dev/null || true
+    stopped "$tests" 15
     die "the real-Host tests had not ended after $limit s: what they were doing is in $diagnostics"
   fi
   wait "$tests"

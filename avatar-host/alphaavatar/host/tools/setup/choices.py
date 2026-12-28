@@ -254,7 +254,7 @@ def bundle_requirements(
     for module in (AvatarModule.PROVIDER_LLM, AvatarModule.PROVIDER_EMBEDDING):
         for backend in plugins.get(module.value, {}):
             install(f"{module.value} {backend!r}", module.value, backend)
-    selected = avatar.plugin_factories()
+    selected = avatar.implementations()  # An idle one too: it is created once it is not.
     for location, (module, name) in selected.items():
         install(location, module.value, name)
         settings = getattr(avatar.section(location), "init_config", None)

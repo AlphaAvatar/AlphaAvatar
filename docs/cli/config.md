@@ -39,9 +39,11 @@ profiles:
   (`my-avatar/plugins/perception/memory/main`); a section's directory may hold several, each
   named as you like (`my-avatar/plugins/perception/memory/work`). `config check` reports in the
   same layers.
-- Setup offers a profile only for the section whose directory holds it, so a profile is never
-  offered for another section that happens to accept its settings. A bundle written by hand may
-  still name any profile for any section, and loading reads it there.
+- A section reads a profile of its own directory alone (`<group>/<layer>/<section>/<name>`),
+  whoever writes the bundle: Setup offers it for that section only, and loading refuses one of
+  another section's directory, which `config check` names at the bundle's `profiles.<section>`
+  line, to be repaired there; nothing is moved or rewritten for you. Any Avatar's bundle may
+  name another Avatar's profile by its whole path.
 - A profile's name is its whole path below `configs/profiles`, without `.yaml`
   (`my-avatar/plugins/foundation/voice/main`), in a bundle, in the configuration list and in the
   [management API](host.md#the-management-api): two Avatars' `voice` profiles never mix, and a
@@ -51,9 +53,11 @@ profiles:
 - A section comes from the bundle or from one profile, never both.
 - Names use 1-64 lowercase letters, digits, `-` or `_`; profile names add `/` between parts.
   They are never paths and resolve inside the home, whatever the working directory.
-- With symbolic links resolved, a named bundle must stay in `configs/bundles` and a profile in
-  `configs/profiles`, both inside the real home; a link out of the home is an error. A home
-  reached through an alias, and links that stay inside the home, are fine.
+- With symbolic links resolved, a named bundle must stay in `configs/bundles`, inside the real
+  home, and a profile's file in its own directory: a link to another profile beside it is fine;
+  a link of the file or of a directory on its way that leads into another directory (another
+  section's, another Avatar's) or out of the home is refused before anything is read, at the
+  reference naming it, as above. A home reached through an alias is fine.
 - YAML anchors do not cross files. `${...}` interpolation resolves after composition, as in a
   single file.
 - The home is chosen as before: `application.home` override, then `ALPHAAVATAR_HOME`, then the
@@ -152,7 +156,8 @@ neither empty nor only whitespace ([`cleanup`](cleanup.md) reads the first two s
 Create a bundle, its profiles and, if none is set, the default bundle, every setting at its
 schema's default: the values the demo configuration runs with. Voice and vision are on, memory
 with ENV memory and persona, the models from OpenAI and ENV memory's from Google, and the tools:
-DeepResearch, RAG, and MCP with no server, which connects to nothing until one is added.
+DeepResearch, RAG, and MCP with no server, which setup installs all the same and which connects
+to nothing until one is added.
 
 ```bash
 alphaavatar config init <name> --avatar-id <id>

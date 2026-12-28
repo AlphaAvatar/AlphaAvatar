@@ -47,7 +47,9 @@ doctor-nometrics）于 2026-12-23 重新录制，此时 Setup 分两段安装：
 （0.6.9-c912772fddb1-dirty.20261222192205，uv 0.14.0），
 由包自带的 install.sh 安装到一个显示为 /home/tester 的空 home 目录中，通过 --artifacts 提供该构建自己的 wheel，
 凭据均为虚构；Setup 真实地完成了安装和验证。setup-bundle、setup-cancel 和 setup-nocolor 在 setup-first 留下的环境旁规划，
-该环境已有的本机推理依赖包仍在规划之内。Doctor 的测量运行使用其测试中的离线测试替身，标为「离线测试替身」：其服务和模型文件都是替身，
+该环境已有的本机推理依赖包仍在规划之内。2026-12-28，选择了实现但处于空闲状态的部分（没有服务器的 MCP）改为与其他部分一样安装之后，
+这 11 个面板以同样的方式重新录制，所用的包由该改动的源码构建（0.6.9-a00d58d6eab3-dirty.20261227185155，uv 0.14.0）：
+check-bare、setup-first、setup-bundle、setup-cancel 和 setup-nocolor 来自这次录制，其余 6 个与上次相同。Doctor 的测量运行使用其测试中的离线测试替身，标为「离线测试替身」：其服务和模型文件都是替身，
 计时也是替身的计时，来自它们各自单独的轮次。它们于 2026-12-23 由提交为 c912772f 的源码重新录制，录制目录显示为 $WORK；只有 doctor-partial
 属于历史录制：由更早的构建录制，布局早于其他面板。本页没有任何面板含有真实服务的数据：那些数据另行记录在验收日志中。每个数值都止于 Host
 的输出；LiveKit 的传输、客户端的播放和设备另行测量。宽于面板的行是诊断信息和命令，它们会完整打印。</p>
@@ -132,7 +134,7 @@ Next
     <span style="color:rgb(34,211,238)">DeepResearch:</span> default
     <span style="color:rgb(34,211,238)">RAG:</span> default
     <span style="color:rgb(34,211,238)">MCP:</span> default
-01  Parts          Bundle first · 11 parts
+01  Parts          Bundle first · 12 parts
 <span style="color:rgb(34,211,238)">02  Install</span>
 
     <span style="color:rgb(34,211,238);font-weight:700">Configuration</span>
@@ -157,13 +159,13 @@ Next
       MCP                        default · no server yet: add one in its settings
 
     <span style="color:rgb(34,211,238);font-weight:700">Installation</span>
-      Packages                   213, then up to 13 for local inference
-      Download                   773 MB, then up to 49 MB of packages for the local inference of the
+      Packages                   217, then up to 13 for local inference
+      Download                   774 MB, then up to 49 MB of packages for the local inference of the
                                  capabilities you keep
       Model weights              Not included: each runner fetches its own as it first starts
 
     <span style="color:rgb(34,211,238)">Install, then choose the capabilities and models, and enable? [Y/n]: </span>
-02  Install        213 packages
+02  Install        217 packages
 <span style="color:rgb(34,211,238)">03  Capabilities</span>
     Each as its schema has it; switch any by its number or name, or press Enter to take them as
     listed.
@@ -224,7 +226,7 @@ Next
 
 <span style="color:#86EFAC">OK</span>    Bundle enabled
       Default       first
-      Environment   ~/.local/lib/alphaavatar/envs/c9cc75c52ab59410
+      Environment   ~/.local/lib/alphaavatar/envs/e37522b2aff964a7
       <span style="color:#A1A1AA">Start reads OPENAI_API_KEY, TAVILY_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET</span>
       <span style="color:#A1A1AA">from the environment or .env.</span>
 
@@ -289,6 +291,10 @@ Next
       tools.rag.plugin
         no installed package provides tools.rag &#x27;default&#x27;
         alpha-avatar-plugins-rag
+        `alphaavatar setup reference` installs it
+      tools.mcp.plugin
+        no installed package provides tools.mcp &#x27;default&#x27;
+        alpha-avatar-plugins-mcp
         `alphaavatar setup reference` installs it</pre></div></section>
 <section id="setup-bundle"><h2>alphaavatar setup reference --artifacts DIR — config init 创建的 bundle</h2><p class="meta"><span>100 列</span><span>退出码 0</span></p><div class="term"><pre style="width:100ch"><span style="color:rgb(96,165,250)">AlphaAvatar / Setup</span>
 
@@ -317,18 +323,18 @@ Next
       MCP                        default · no server yet: add one in its settings
 
     <span style="color:rgb(34,211,238);font-weight:700">Installation</span>
-      Packages                   219, then up to 7 for local inference
+      Packages                   223, then up to 7 for local inference
       Kept                       alpha-avatar-plugins-persona[face],
                                  alpha-avatar-plugins-persona[speaker],
                                  alpha-avatar-plugins-router[semantic],
                                  alpha-avatar-plugins-router[turn-taking] · from the current
                                  environment
-      Download                   815 MB, then up to 7 MB of packages for the local inference of the
+      Download                   816 MB, then up to 7 MB of packages for the local inference of the
                                  capabilities you keep
       Model weights              Not included: each runner fetches its own as it first starts
 
     <span style="color:rgb(34,211,238)">Install and enable? [Y/n]: </span>
-02  Install        219 packages
+02  Install        223 packages
 <span style="color:rgb(34,211,238)">03  Capabilities</span>
     on   Camera frames reach the model (vision.enabled)
     on   Memories extracted from the conversation by a model
@@ -365,7 +371,7 @@ Next
 
 <span style="color:#86EFAC">OK</span>    Bundle enabled
       Default       reference
-      Environment   ~/.local/lib/alphaavatar/envs/c9cc75c52ab59410
+      Environment   ~/.local/lib/alphaavatar/envs/e37522b2aff964a7
 
 <span style="font-weight:700">Next</span>
   <span style="color:rgb(34,211,238)">alphaavatar doctor reference</span></pre></div></section>
@@ -440,14 +446,14 @@ Next
                                  settings
 
     <span style="color:rgb(34,211,238);font-weight:700">Installation</span>
-      Packages                   219, then up to 7 for local inference
+      Packages                   223, then up to 7 for local inference
       Kept
         alpha-avatar-plugins-persona[face],
         alpha-avatar-plugins-persona[speaker],
         alpha-avatar-plugins-router[semantic],
         alpha-avatar-plugins-router[turn-taking] · from the current
         environment
-      Download                   815 MB, then up to 7 MB of packages for
+      Download                   816 MB, then up to 7 MB of packages for
                                  the local inference of the capabilities
                                  you keep
       Model weights              Not included: each runner fetches its
@@ -495,18 +501,18 @@ Next
       MCP                        default · no server yet: add one in its settings
 
     Installation
-      Packages                   219, then up to 7 for local inference
+      Packages                   223, then up to 7 for local inference
       Kept                       alpha-avatar-plugins-persona[face],
                                  alpha-avatar-plugins-persona[speaker],
                                  alpha-avatar-plugins-router[semantic],
                                  alpha-avatar-plugins-router[turn-taking] · from the current
                                  environment
-      Download                   815 MB, then up to 7 MB of packages for the local inference of the
+      Download                   816 MB, then up to 7 MB of packages for the local inference of the
                                  capabilities you keep
       Model weights              Not included: each runner fetches its own as it first starts
 
     Install and enable? [Y/n]:
-02  Install        219 packages
+02  Install        223 packages
 03  Capabilities
     on   Camera frames reach the model (vision.enabled)
     on   Memories extracted from the conversation by a model
@@ -526,7 +532,7 @@ Next
     on   People recognized by their face, on this machine (persona.init_config.face.enabled)
          runs on this machine: alphaavatar.persona.face.analysis
 03  Capabilities
-    Environment /home/tester/.local/lib/alphaavatar/envs/c9cc75c52ab59410 is already installed;
+    Environment /home/tester/.local/lib/alphaavatar/envs/e37522b2aff964a7 is already installed;
     checking it
 03  Capabilities   As the bundle&#x27;s settings choose them · local inference: no packages to add
 04  Models
@@ -546,7 +552,7 @@ Next
 
 OK    Bundle enabled
       Default       reference
-      Environment   ~/.local/lib/alphaavatar/envs/c9cc75c52ab59410
+      Environment   ~/.local/lib/alphaavatar/envs/e37522b2aff964a7
 
 Next
   alphaavatar doctor reference</pre></div></section>

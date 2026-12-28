@@ -87,14 +87,18 @@ def test_nothing_starts_unauthorized_whatever_its_runners_and_their_calls_are_na
     from alphaavatar.plugins.voice.vad import SileroVADPlugin
 
     doubles.resolvable(
-        monkeypatch, (AvatarModule.MEMORY, "custom"), (AvatarModule.PERSONA, "custom")
+        monkeypatch,
+        (AvatarModule.MEMORY, "custom"),
+        (AvatarModule.PERSONA, "custom"),
+        (AvatarModule.MCP, "custom"),
     )
     router = {"init_config": {"turn_taking": {"enabled": False}}}
-    config = load(
-        tmp_path, router=router, **{k: {"plugin": "custom"} for k in ("memory", "persona")}
-    )
+    parts = {k: {"plugin": "custom"} for k in ("memory", "persona")}
+    config = load(tmp_path, router=router, tools={"mcp": {"plugin": "custom"}}, **parts)
     found = dict(_external(config))
     assert found["custom memory 'custom'"] == "custom"
+    # A part idle, as MCP with no server, reaches nothing: start creates nothing of it.
+    assert config.avatar.tools.mcp.idle and "custom tools.mcp 'custom'" not in found
     names = list(found)
     assert session.blocked(config, names).startswith("not authorized: ")
     # Silero alone, a stand-in, or a third-party runner in the plugins' own namespace: none

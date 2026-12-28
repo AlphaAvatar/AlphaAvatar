@@ -27,12 +27,12 @@ profiles:
 
 - `profiles` 将一个部分映射到 profile 名称：`host`、`runtime`，或某个插件部分（`context`、`loop`、`voice`、`vision`、`status`、`router`、`character`、`memory`、`persona`、`tools`）。`avatar` 即 Avatar 的身份，保留在 bundle 中。
 - profile 先按 Avatar 归属，再按功能嵌套，每个部分有自己的目录：`<avatar_name>/host/host/`、`<avatar_name>/agent/runtime/`，插件则是 `<avatar_name>/plugins/<层>/<部分>/`，层取自各部分 schema 的声明（`foundation`：context、loop、voice、vision；`perception`：status、router、character、memory、persona；`tools`：tools）。`<avatar_name>` 是创建这个 Avatar 的配置时使用的名称，也是它的 bundle 的名称：每个 Avatar 一个目录，没有所有 Avatar 共用的固定目录。`config init` 把每个部分的 profile 命名为 `main`（如 `my-avatar/plugins/perception/memory/main`）；一个部分的目录中可以有多个 profile，名称自定（如 `my-avatar/plugins/perception/memory/work`）。`config check` 也按相同的层报告。
-- Setup 只把 profile 提供给它所在目录对应的部分，不会因为另一个部分恰好接受它的设置，就把它列为那个部分的选项。手写的 bundle 仍可以为任何部分指定任何 profile，加载时照样在那个部分读取。
+- 一个部分只读取它自己目录中的 profile（`<组>/<层>/<部分>/<名称>`），不论 bundle 由谁编写：Setup 只把 profile 提供给它所在目录对应的部分；加载时拒绝来自其他部分目录的 profile，`config check` 在 bundle 中 `profiles.<部分>` 那一行指出它，供在那里修复；不会替你移动文件或改写引用。任何 Avatar 的 bundle 都可以按完整路径指定另一个 Avatar 的 profile。
 - profile 的名称是它在 `configs/profiles` 下的完整路径，不带 `.yaml`（如 `my-avatar/plugins/foundation/voice/main`）；bundle、配置列表和[管理 API](host-zh.md#管理-api) 中都用这个名称：两个 Avatar 的 `voice` profile 不会混淆，一个 bundle 也可以指定另一个 Avatar 的 profile 来共用。
 - profile 文件就是该部分的正文。它不引用任何东西，因此引用永远不会形成循环；带有自己的 `profiles` 的 profile 会被拒绝。
 - 一个部分要么来自 bundle，要么来自一个 profile，不能同时来自两者。
 - 名称由 1-64 个小写字母、数字、`-` 或 `_` 组成；profile 名称还可以用 `/` 分隔各段。名称从不是路径，无论工作目录是什么，都在应用主目录内解析。
-- 解析符号链接后，按名称指定的 bundle 必须位于 `configs/bundles` 中，profile 必须位于 `configs/profiles` 中，两者都在真实的应用主目录内；指向主目录之外的链接是错误。通过别名访问的主目录，以及留在主目录内的链接，都没有问题。
+- 解析符号链接后，按名称指定的 bundle 必须位于真实应用主目录的 `configs/bundles` 中，profile 的文件必须位于它自己的目录中：指向同一目录中另一个 profile 的链接没有问题；文件本身或路径上某个目录的链接，指向另一个目录（另一个部分的、另一个 Avatar 的）或主目录之外时，在读取任何内容之前就被拒绝，在指定它的引用处指出，同上。通过别名访问的主目录没有问题。
 - YAML 锚点不能跨文件使用。`${...}` 插值在组合之后解析，与单个文件中一样。
 - 应用主目录的选择方式与以前相同：先是 `application.home` 覆盖，然后是 `ALPHAAVATAR_HOME`，最后是平台默认值。设置从不决定它，按名称指定的 bundle 也不能改变它。
 - 单个 YAML 或 JSON 文件仍按以前的方式加载，也可以使用 `profiles`。
@@ -78,7 +78,7 @@ profiles:
 
 ## `config init`
 
-创建一个 bundle 及其 profile，并在尚未设置默认 bundle 时将其设为默认；每个设置都取其 schema 的默认值，也就是 demo 配置所用的取值。语音和视觉开启，Memory（含 ENV 记忆）和 Persona 开启，模型来自 OpenAI，ENV 记忆的模型来自 Google；工具开启：DeepResearch、RAG，以及不带服务器的 MCP（添加服务器之前它不连接任何服务器）。
+创建一个 bundle 及其 profile，并在尚未设置默认 bundle 时将其设为默认；每个设置都取其 schema 的默认值，也就是 demo 配置所用的取值。语音和视觉开启，Memory（含 ENV 记忆）和 Persona 开启，模型来自 OpenAI，ENV 记忆的模型来自 Google；工具开启：DeepResearch、RAG，以及不带服务器的 MCP（setup 照样安装它，添加服务器之前它不连接任何服务器）。
 
 ```bash
 alphaavatar config init <name> --avatar-id <id>

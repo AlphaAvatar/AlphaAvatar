@@ -684,19 +684,38 @@ def test_named_references_and_init_targets_stay_inside_the_real_home(
     assert create("alpha", "alpha") == 0
     configs, outside = home / "configs", tmp_path / "outside"
     outside.mkdir()
-    # A home reached through an alias, and links that stay inside the home, are valid.
+    # A home reached through an alias is valid, and another Avatar's profile named by its own
+    # path; one reached through a group's directory linked to another's leads out of its own
+    # directory, and is refused at the reference.
     alias = tmp_path / "alias"
     alias.symlink_to(home)
     (configs / "profiles" / "shared").symlink_to(configs / "profiles" / "alpha")
     beta = {
         "avatar": {"id": "beta"},
         "loop": LOOP,
-        "profiles": {"voice": f"shared/{LAYOUT['voice']}"},
+        "profiles": {"voice": f"alpha/{LAYOUT['voice']}"},
     }
     write(configs / "bundles" / "beta.yaml", beta)
     with mock.patch.dict(os.environ, {"ALPHAAVATAR_HOME": str(alias)}):
         assert main(["config", "check", "beta"]) == 0 and create("gamma", "gamma") == 0
-    capsys.readouterr()
+        write(
+            configs / "bundles" / "beta.yaml",
+            beta | {"profiles": {"voice": f"shared/{LAYOUT['voice']}"}},
+        )
+        assert main(["config", "check", "beta"]) == 2
+    said = " ".join(capsys.readouterr().err.split())
+    assert (
+        "repair it: configs/bundles/beta.yaml line 1 profiles.voice leads out of its directory"
+        in said
+    )
+    (configs / "profiles" / "shared").unlink()
+    # Another section's profile, in place of the section's own: refused at the reference too.
+    write(
+        configs / "bundles" / "beta.yaml", beta | {"profiles": {"voice": f"alpha/{LAYOUT['loop']}"}}
+    )
+    assert main(["config", "check", "beta"]) == 2
+    said = " ".join(capsys.readouterr().err.split())
+    assert "line 1 profiles.voice is not in voice's directory" in said
 
     # init checks each target against the directory loading accepts: profiles linked into
     # the bundles directory would create a default bundle that cannot load.
@@ -724,7 +743,11 @@ def test_named_references_and_init_targets_stay_inside_the_real_home(
     shutil.move(configs / "profiles" / "alpha", outside / "profiles")
     (configs / "profiles" / "alpha").symlink_to(outside / "profiles")
     assert main(["config", "check", "alpha"]) == 2
-    assert f"Bundle 'alpha': profiles.{SECTIONS[0]}: " in capsys.readouterr().err
+    said = " ".join(capsys.readouterr().err.split())
+    assert (
+        f"configs/bundles/alpha.yaml line 28 profiles.{SECTIONS[0]} leads out of its directory"
+        in said
+    )
 
     # init refuses targets that would resolve out of the home before writing anything.
     (configs / "profiles" / "delta").symlink_to(outside / "delta")

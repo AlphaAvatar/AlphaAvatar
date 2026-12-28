@@ -192,6 +192,43 @@ describe("long operations asked of a Host", () => {
     expect(await after.operations.held()).toHaveLength(1); // Still held, its outcome not known
   });
 
+  it("keeps what a request's path names through its first copy, a lost answer, the App restarted and its copy sent again; its body a secret still", async () => {
+    const asks: OperationAsk[] = [
+      { endpoint: "configs.write", params: { kind: "profiles", name: "alpha/plugins/foundation/voice/main" }, body: { text: `api: ${SECRET}\n`, base_revision: `sha256:${"a".repeat(64)}` } },
+      { endpoint: "setup.save", params: { name: "alpha" }, body: { revisions: { "bundles/alpha": `sha256:${"b".repeat(64)}` }, changes: [], profiles: {}, reaches: ["alpha"] } },
+    ];
+    for (const ask of asks) {
+      const first = setup();
+      first.host.start = async () => {
+        throw new HostError("timeout", "no answer");
+      };
+      expect((await first.operations.ask(HOST, ask, READING, never)).kind).toBe("unknown");
+      expect(first.host.asked[0]!.ask).toEqual(ask);
+      expect(JSON.stringify([...first.records.values.entries()])).not.toContain(SECRET);
+
+      const after = setup(first.records, new FakeHost(), first.secrets); // The same device, a new runtime
+      const [held] = await after.operations.held();
+      expect([held!.endpoint, held!.params]).toEqual([ask.endpoint, "params" in ask ? ask.params : undefined]);
+      expect(await after.operations.recover(held!, never)).toEqual({ kind: "never_accepted" });
+      expect((await after.operations.resend(held!, never)).kind).toBe("accepted");
+      expect(after.host.asked.map((one) => [one.key, one.ask])).toEqual([[held!.key, ask]]); // The same request, the same target
+    }
+  });
+
+  it("reads a request written down before any endpoint named a path, and sends it again as it was", async () => {
+    const records = new MemoryRecords();
+    const secrets = new MemorySecrets();
+    const body = JSON.stringify(START.body);
+    const held = { hostId: HOST, key: "K".repeat(22), endpoint: "avatar.start", bodySha256: await sha256(body), reading: READING, operationId: null, copies: 1, askedAt: 1 };
+    await records.set("alphaavatar.operations", JSON.stringify({ version: 3, held: { "entry-1": [held] } }));
+    await secrets.set(`alphaavatar.operation.${held.key}`, body, "remembered");
+    const { host, operations } = setup(records, new FakeHost(), secrets);
+    const [found] = await operations.held();
+    expect(found).toEqual(held);
+    expect((await operations.resend(found!, never)).kind).toBe("accepted");
+    expect(host.asked[0]!.ask).toEqual(START);
+  });
+
   it("follows an operation to its end, and stopping the wait cancels nothing", async () => {
     const { host, operations } = setup();
     host.waits = [operation("op1", "running", 2), operation("op1", "succeeded", 3)];

@@ -164,7 +164,9 @@ def _provider_tasks(
 
 def resolve_plugins(config: AvatarConfig) -> PluginSelection:
     """Resolve each selected plugin, then the inference runners those plugins use: the one
-    resolution loading, config check, Doctor and start all plan with.
+    resolution loading, config check, Doctor and start all plan with. A part its settings say
+    is idle is resolved as any part (``implementations``): installed, its settings validated
+    and described; its own runners, as it plans them, and its creation, at start, are its own.
 
     Each setting a resolved plugin reads itself is validated as it declares it first, failing
     located under its section (``loop.init_config.model``, ``tools.mcp.servers.docs.url``), and
@@ -176,7 +178,7 @@ def resolve_plugins(config: AvatarConfig) -> PluginSelection:
     """
     from alphaavatar.agents.runtime.inference.bootstrap import _add_runner
 
-    selection = PluginSelection(config.plugin_factories())
+    selection = PluginSelection(config.implementations())
     runners: dict[str, type[InferenceRunner]] = {}
 
     def resolve(location: str, module: AvatarModule, name: str) -> None:

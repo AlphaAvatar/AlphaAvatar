@@ -1,6 +1,6 @@
 /**
  * Long operations this App asked a Host for (an Avatar's start or stop, a configuration check,
- * Doctor), kept apart from any page (Batch 3 log). Each is written down under the request ID made
+ * Doctor, a configuration file's text or a form saved), kept apart from any page (Batch 3 log). Each is written down under the request ID made
  * for it before it is sent, with the Host's record of operations as last read, and kept until
  * what the Host says settles it: the operation it answered with followed to its end and shown, or
  * the request read back. A page left, or the App restarted, keeps it; the page shown again finds
@@ -31,6 +31,10 @@ export interface HeldOperation {
   readonly key: string;
   /** What it asks for; its body is kept apart, as a secret. */
   readonly endpoint: OperationAsk["endpoint"];
+  /** What its path names, for an endpoint whose path names something (a configuration file's
+   * kind and name, a bundle's name): part of the request, sent with every copy of it. None
+   * otherwise; a record written before any endpoint named one has none. */
+  readonly params?: Readonly<Record<string, string>>;
   /** The SHA-256 of the body as sent (its JSON text, in lowercase hex). */
   readonly bodySha256: string;
   /** The Host's record of operations as read before it was asked (null: not read): sent with
@@ -49,7 +53,8 @@ export interface HeldOperation {
 const heldSchema = z.strictObject({
   hostId: z.string(),
   key: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
-  endpoint: z.enum(["avatar.start", "avatar.stop", "configs.check", "doctor.run"]),
+  endpoint: z.enum(["avatar.start", "avatar.stop", "configs.check", "configs.write", "setup.save", "doctor.run"]),
+  params: z.record(z.string(), z.string()).optional(),
   bodySha256: z.string().regex(/^[0-9a-f]{64}$/),
   reading: journalSchema.nullable(),
   operationId: z.string().nullable(),

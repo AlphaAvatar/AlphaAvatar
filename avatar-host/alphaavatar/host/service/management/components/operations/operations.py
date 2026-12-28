@@ -57,6 +57,7 @@ from .journal import Journal
 from .schemas import EndedOperation, JournalPosition, Operation, OperationRequest
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from ...security.schemas import Principal
@@ -93,12 +94,20 @@ Work = Callable[[Progress], Awaitable[Any]]
 
 
 def requested(
-    principal: Principal, key: str | None, endpoint: str, body: Any, reading: str | None = None
+    principal: Principal,
+    key: str | None,
+    endpoint: str,
+    body: Any,
+    reading: str | None = None,
+    params: Mapping[str, str] | None = None,
 ) -> OperationRequest | None:
     """The request ID ``key`` a caller named, with who calls, the reading of the Host's record
     it was asked against (``reading``: ``<epoch>:<sequence>``, the same on every attempt) and
-    the SHA-256 of what it asks (the endpoint, its body as parsed, defaults included, and the
-    reading): what a repeat is compared with. Only the hash is kept, whatever the body holds."""
+    the SHA-256 of what it asks (the endpoint, what its path names, ``params``, such as the file
+    a text is saved as, its body as parsed, defaults included, and the reading): what a repeat
+    is compared with, so that the same ID and body for another target is another request. An
+    endpoint whose path names nothing is hashed as before paths were. Only the hash is kept,
+    whatever the body holds."""
     if key is None:
         if reading is not None:
             raise ManagementError("invalid_request", "A reading belongs to a request ID")
@@ -115,8 +124,24 @@ def requested(
     if principal.device_id is not None:
         caller = f"device:{principal.device_id}"
     asked = {"endpoint": endpoint, "body": body, "reading": list(read) if read else None}
+    if params:
+        asked["params"] = dict(params)
     text = json.dumps(asked, sort_keys=True, separators=(",", ":"))
     return OperationRequest(caller, key, hashlib.sha256(text.encode()).hexdigest(), read)
+
+
+async def to_its_end[Result](blocking: Callable[..., Result], *arguments: Any) -> Result:
+    """``blocking`` run off the event loop to its end, whatever cancels its caller meanwhile,
+    the Host closing included: a thread is never stopped by canceling the task awaiting it, so
+    work that changes files, once begun, is waited for, and the operation ends as what that
+    work did (its result, or its failure), never as canceled while its writes go on."""
+    running = asyncio.ensure_future(asyncio.to_thread(blocking, *arguments))
+    while True:
+        try:
+            return await asyncio.shield(running)
+        except asyncio.CancelledError:
+            if running.done():
+                return running.result()
 
 
 class Operations:

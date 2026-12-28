@@ -16,7 +16,7 @@ from __future__ import annotations
 from functools import cache
 from typing import TYPE_CHECKING, Any
 
-from ..files.names import NAMING, PROFILE, check_inside, profile_path
+from ..files.names import NAMING, PROFILE, check_profile_place
 from ..files.reading import ConfigFileError, ConfigReferenceError, read_config
 
 if TYPE_CHECKING:
@@ -72,6 +72,22 @@ def profile_section(name: str) -> str | None:
     return None
 
 
+def _misplaced(origin: str, section: str, name: str, problem: str) -> ConfigReferenceError:
+    """A reference to a profile its section cannot read, located at the reference
+    (``profiles.<section>``) for it to be repaired where it is written: the files stay where
+    they are."""
+    from ..diagnosis.problems import ConfigProblems
+    from ..schemas import Problem
+
+    where = f"profiles.{section}"
+    action = f"name a profile written in <group>/{layers()[section]}/{section}/ itself"
+    line = f"{where}: {name!r} {problem}; {action}"
+    item = Problem(line, where, problem, action=action)
+    return ConfigProblems(
+        f"{origin}: a section reads a profile from its own directory alone", (item,)
+    )
+
+
 def compose_profiles(
     document: dict[str, Any],
     paths: ApplicationPaths,
@@ -90,8 +106,12 @@ def compose_profiles(
           voice: my-avatar/plugins/foundation/voice/main
 
     A profile is one section body and references nothing, so references cannot form a cycle.
-    A section comes from the configuration file or from one profile, never both. Reading is
-    pure: it creates no directory and changes no setting or environment variable."""
+    A section comes from the configuration file or from one profile, never both, and reads a
+    profile of its own directory alone (``<group>/<layer>/<section>/<name>``), its file really
+    there (``check_profile_place``): one of another section's directory, or a link leading out
+    of its own, is refused at the reference before anything reads it (``_misplaced``). Bundles of
+    any Avatar may name the same profile. Reading is pure: it creates no directory and changes no
+    setting or environment variable."""
     references = document.pop("profiles", None)
     if references is None:
         return document
@@ -114,13 +134,18 @@ def compose_profiles(
                 f"{origin}: {where} must be a profile name, <directory>/<name> with {NAMING}"
             )
 
-        path = profile_path(paths, name)
+        if profile_section(name) != section:
+            raise _misplaced(origin, section, name, f"is not in {section}'s directory")
+        try:
+            path = check_profile_place(paths, name, f"{origin}: {where}")
+        except ConfigReferenceError:
+            raise _misplaced(
+                origin, section, name, "leads out of its directory by a link"
+            ) from None
         if not path.is_file():
             raise ConfigReferenceError(
                 f"{origin}: {where} references missing profile {name!r}: {path}"
             )
-
-        check_inside(paths, path, paths.configs.profiles_dir, f"{origin}: {where}")
 
         data, body = read_config(path, reference=where, origin=origin, texts=texts)
         if files is not None:

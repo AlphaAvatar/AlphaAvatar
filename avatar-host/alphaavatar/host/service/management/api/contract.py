@@ -157,7 +157,16 @@ if TYPE_CHECKING:
 #     (``setup.save``, after ``setup.review``), each written where its key is, all else kept,
 #     through a link to the file it leads to; a save the Host stopped under tells file by file
 #     whether it was written, by its target's revisions.
-SEMANTIC_REVISION = 13
+# 14: a request ID is its request's target too: the same ID and body for another file or bundle
+#     (what the path names) is refused (``request_conflict``). A save's write, begun, runs to its
+#     end however the Host closes, its operation ending as what it did; a save is checked again,
+#     under the lock, against what decided it (the bundle, each file it writes or chooses, where
+#     each name leads, whom it reaches). A section reads a profile of its own directory alone,
+#     its file really there: one of another section's, or a link out of it, refuses the bundle.
+#     A part selected but idle (MCP with no server) is selected as any: installed, resolved, its
+#     settings and what installs it in the form, a bundle refused while it is not installed;
+#     only start creates nothing of it.
+SEMANTIC_REVISION = 14
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"
@@ -237,8 +246,9 @@ OPERATION_ERRORS = (
 )
 
 # How repeating a request that starts an operation behaves: the same request ID (22 base64url
-# characters), from the same caller for the same endpoint and body, answers the operation it
-# started, whatever its state; from another caller or for another request it is refused
+# characters), from the same caller for the same endpoint, what its path names and body, answers
+# the operation it started, whatever its state; from another caller or for another request (the
+# same body for another file or bundle among them) it is refused
 # (``request_conflict``), and a repeat of one kept only ended is refused (``operation_ended``,
 # its end in ``details``): nothing runs again. The operation is recorded before the answer, and
 # the record outlives the Host; ``operations.request`` reads back what became of a request ID.
@@ -250,6 +260,7 @@ IDEMPOTENT: dict[str, Any] = {
     "ended_kept": 64,
     "ended_kept_without_result": 1024,
     "compares_body": True,
+    "compares_path": True,
     "compares_caller": True,
     "survives_restart": True,
     "recorded_before_answer": True,

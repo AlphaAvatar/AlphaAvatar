@@ -11,8 +11,8 @@
  * - **Reading back** asks the Host what became of the request ID: its operation (followed from
  *   there), ended with its result no longer kept, or no trace. No trace proves "never accepted"
  *   only beside a reading taken before the request, of the same record, that forgot nothing since
- *   (`never_accepted`): then the same request is sent again, its body as kept, its reading with
- *   it. The Host answers one request ID with one operation, and refuses a copy found nowhere once
+ *   (`never_accepted`): then the same request is sent again, what its path names and its body as
+ *   kept, its reading with it: the Host's request is its target too. The Host answers one request ID with one operation, and refuses a copy found nowhere once
  *   its record moved past that reading (`request_expired`), so a first copy arriving late and then
  *   forgotten never runs it twice. Otherwise it is `not_known`: what it acts on (the Avatar) is to
  *   be read as it is now, and asking again is the person's choice.
@@ -150,14 +150,16 @@ export class HostOperations {
    * (`read`); without one, a lost answer cannot be proved never accepted. Only a write that
    * fails before it is sent throws (nothing was sent); once sent, it is answered. */
   async ask(hostId: string, ask: OperationAsk, reading: Journal | null, signal: AbortSignal): Promise<Asked> {
-    // One snapshot, before anything is awaited: its endpoint, body and reading, kept and sent.
+    // One snapshot, before anything is awaited: its endpoint, what its path names, its body and
+    // reading, kept and sent.
     const endpoint = ask.endpoint;
+    const named = "params" in ask ? { params: { ...ask.params } } : {};
     const body = JSON.stringify(ask.body);
-    const snapshot = { endpoint, body: JSON.parse(body) } as OperationAsk;
+    const snapshot = { endpoint, ...named, body: JSON.parse(body) } as OperationAsk;
     const read = reading === null ? null : { epoch: reading.epoch, sequence: reading.sequence, forgotten_through: reading.forgotten_through };
     const key = this.#newKey();
     const askedAt = this.#now();
-    const held: HeldOperation = { hostId, key, endpoint, bodySha256: await this.#sha256(body), reading: read, operationId: null, copies: 1, askedAt };
+    const held: HeldOperation = { hostId, key, endpoint, ...named, bodySha256: await this.#sha256(body), reading: read, operationId: null, copies: 1, askedAt };
     await this.#held.hold(held, body);
     return this.#send(held, snapshot, signal);
   }
@@ -175,7 +177,8 @@ export class HostOperations {
     return neverAccepted(held.reading, answer.journal);
   }
 
-  /** Send `held` again, the same request (its body as kept, its reading): only after `recover`
+  /** Send `held` again, the same request (what its path names and its body as kept, its
+   * reading): only after `recover`
    * said `never_accepted`. The Host answers one operation for it however many copies arrive, and
    * refuses a copy once its record moved past the reading; a refused copy sent again never lets
    * the request go (it is `unknown`, as an earlier copy may have run). */
@@ -184,7 +187,8 @@ export class HostOperations {
     if (body === null) return { kind: "unsendable" };
     const counted = await this.#held.again(held.key);
     if (counted === null) return { kind: "unsendable" }; // Let go meanwhile: nothing to send
-    return this.#send(counted, { endpoint: counted.endpoint, body: JSON.parse(body) } as OperationAsk, signal);
+    const named = counted.params === undefined ? {} : { params: counted.params };
+    return this.#send(counted, { endpoint: counted.endpoint, ...named, body: JSON.parse(body) } as OperationAsk, signal);
   }
 
   /** The operation, waited on until it ends; each change seen by `changed`. Stopping `signal`

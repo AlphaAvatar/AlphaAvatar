@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "120d6987510577ac";
-export const SEMANTIC_REVISION = 13;
+export const PROTOCOL = "fdff96d6d2cdbcfa";
+export const SEMANTIC_REVISION = 14;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -1339,6 +1339,7 @@ export const ENDPOINTS = {
     "idempotency": {
       "compares_body": true,
       "compares_caller": true,
+      "compares_path": true,
       "conflict": "request_conflict",
       "ended_kept": 64,
       "ended_kept_without_result": 1024,
@@ -1408,6 +1409,7 @@ export const ENDPOINTS = {
     "idempotency": {
       "compares_body": true,
       "compares_caller": true,
+      "compares_path": true,
       "conflict": "request_conflict",
       "ended_kept": 64,
       "ended_kept_without_result": 1024,
@@ -1552,6 +1554,7 @@ export const ENDPOINTS = {
     "idempotency": {
       "compares_body": true,
       "compares_caller": true,
+      "compares_path": true,
       "conflict": "request_conflict",
       "ended_kept": 64,
       "ended_kept_without_result": 1024,
@@ -1685,6 +1688,7 @@ export const ENDPOINTS = {
     "idempotency": {
       "compares_body": true,
       "compares_caller": true,
+      "compares_path": true,
       "conflict": "request_conflict",
       "ended_kept": 64,
       "ended_kept_without_result": 1024,
@@ -1872,6 +1876,7 @@ export const ENDPOINTS = {
     "idempotency": {
       "compares_body": true,
       "compares_caller": true,
+      "compares_path": true,
       "conflict": "request_conflict",
       "ended_kept": 64,
       "ended_kept_without_result": 1024,
@@ -2012,6 +2017,7 @@ export const ENDPOINTS = {
     "idempotency": {
       "compares_body": true,
       "compares_caller": true,
+      "compares_path": true,
       "conflict": "request_conflict",
       "ended_kept": 64,
       "ended_kept_without_result": 1024,

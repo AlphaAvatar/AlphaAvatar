@@ -65,7 +65,8 @@ class SetupService:
         """A save of the bundle ``name``'s form, planned (``saving.plan_save``) and checked: the
         configuration loaded in a child process as a new start would load it, the files read as
         the save would write them (``tools.setup.describe``); one that does not load is refused
-        (``config_refused``), its settings at fault located in those texts."""
+        (``config_refused``), its settings at fault located in those texts; a text written where
+        the modules declare a credential, or cannot say, refused (``saving.check_declared``)."""
         known = await asyncio.to_thread(files.known_secrets, self._paths, self._environ)
         plan = await asyncio.to_thread(
             saving.plan_save,
@@ -77,7 +78,8 @@ class SetupService:
             known,
         )
         texts = {str(planned.path): planned.text for planned in plan.files}
-        request = {"home": str(self._paths.root), "bundle": name, "save": texts}
+        changed = [list(keys) for keys, _ in saving.changed_texts(given.changes)]
+        request = {"home": str(self._paths.root), "bundle": name, "save": texts, "paths": changed}
         finished = await run_command(
             DESCRIBE,
             environ=self._environ,
@@ -94,6 +96,7 @@ class SetupService:
         if finished.code != 0 or not isinstance(answer, dict) or error is not None:
             result = {"error": error, "log": list(finished.log)}
             raise ManagementError("internal", "Setup could not check the save", result=result)
+        saving.check_declared(given.changes, answer["declared"])
         return dataclasses.replace(
             plan,
             unavailable=tuple(answer["unavailable"]),
@@ -101,8 +104,11 @@ class SetupService:
         )
 
     async def _written(self, plan: SavePlan, progress: Progress) -> dict[str, Any]:
+        """The write, run to its end once begun, whatever cancels it (``to_its_end``)."""
+        from ..operations import to_its_end
+
         progress.phase("writing")
-        return await asyncio.to_thread(saving.write_save, self._paths, plan)
+        return await to_its_end(saving.write_save, self._paths, plan)
 
     async def parts(self, principal: Principal) -> dict[str, Any]:
         """Each setting that selects an implementation, with what it can select here."""

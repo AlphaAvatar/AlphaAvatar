@@ -100,11 +100,11 @@ def _own(config: AvatarConfig) -> list[tuple[str, tuple[str, ...], Any, str, Any
     """Each setting a selected part's installed implementation reads itself (``settings``), as
     it reads it: the setting selecting the part, the keys leading to it, its value as validated,
     the implementation and the type it is read as. A part whose implementation reads none, or
-    is not installed, has none here."""
+    is not installed, has none here; one idle has them, as its settings make it not idle."""
     from alphaavatar.agents.runtime.plugin import resolve_plugins
 
     selection = resolve_plugins(config)
-    selected = config.plugin_factories()
+    selected = config.implementations()
     found = []
     for location, plugin in selection.plugins.items():
         if location not in selected:
@@ -127,7 +127,7 @@ def _section(config: ApplicationConfig, location: str) -> BaseModel | None:
             section = getattr(section, key)
         return section
     avatar = config.avatar
-    return avatar.section(location) if location in avatar.plugin_factories() else None
+    return avatar.section(location) if location in avatar.implementations() else None
 
 
 def _hosted(
@@ -462,12 +462,13 @@ def _profiles(
     bundle (``reading``; ``_checked``), whether it loads there, loads but for a selection no
     installed package serves, or could not be checked (``fits``), or the section refuses it
     (``refused``, ``_refusal``). One no section's directory holds is no section's choice, never
-    checked (``problem``: ``undetermined``); one not read as a profile says why: it leads outside
-    the home's profiles (``outside``), refused before anything reads it, or it is not one
+    checked (``problem``: ``undetermined``); one not read as a profile says why: it leads out of
+    its own directory by a link (``outside``: into another section's or group's, or out of the
+    home), refused before anything reads it, as loading refuses it, or it is not one
     (``unreadable``: a file loading cannot read, not a mapping, or naming profiles itself).
     Each is only read, never changed; a bundle's current one as any other, ``sections`` saying
     where it is."""
-    from alphaavatar.host.configs.files.names import check_inside, profile_files
+    from alphaavatar.host.configs.files.names import check_profile_place, profile_files
     from alphaavatar.host.configs.files.reading import (
         ConfigFileError,
         ConfigReferenceError,
@@ -486,7 +487,7 @@ def _profiles(
             choice["problem"] = {"kind": "undetermined", "detail": None, "line": None}
             continue
         try:
-            check_inside(paths, path, paths.configs.profiles_dir, name)
+            check_profile_place(paths, name, name)
             _, body = read_config(path)
         except ConfigFileError as error:
             choice["problem"] = {"kind": "unreadable", "detail": error.problem, "line": error.line}
@@ -666,14 +667,43 @@ def _form(request: dict[str, Any]) -> dict[str, Any]:
     return form(config, source, files, unserved, named, reading=(started, settings, prepared))
 
 
+def _declared(config: ApplicationConfig, unserved: Sequence[Unserved], path: Sequence[str]) -> str:
+    """What the modules declare a setting at ``path`` to be (``view.declared``), as the form
+    shows it: in a selected part's own settings, by the type its implementation reads them as
+    (``_own``, ``_hosted``); else by the Host's or the Avatar's schema; ``unknown`` in the
+    settings of a part no installed package serves, which declare nothing here."""
+    from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.host.configs.host_config import HostConfig
+    from alphaavatar.host.configs.view import declared
+
+    path = tuple(path)
+    for part in unserved:
+        *where, selector = part.location.split(".")
+        if path[: len(where)] == tuple(where) and path[len(where) : len(where) + 1] != (selector,):
+            return "unknown"
+    off = {part.location for part in unserved}
+    own = [*_hosted(config.host, off), *_own(config.avatar)]
+    found = max(
+        (item for item in own if path[: len(item[1])] == item[1]),
+        key=lambda item: len(item[1]),
+        default=None,
+    )
+    if found is not None:
+        return declared(found[4], path[len(found[1]) :])
+    if path[:1] == ("host",):
+        return declared(HostConfig, path[1:])
+    return declared(AvatarConfig, path)
+
+
 def _save(request: dict[str, Any]) -> dict[str, Any]:
     """A save's check: the bundle in the request's home loaded as a new start would load it,
     after the .env file and the stored credentials, each file the save writes read as the text
     it writes there (``save``, by the file each is wherever links lead), a selection no
     installed package serves kept rather than refused, as the form reads it; with each such
     selection, and what the selections need installed with what this environment misses of
-    it. A configuration refused is answered as the error, its settings at fault located in the
-    texts the save writes."""
+    it; and what the modules declare each setting the save changes to be (``paths``, each text
+    it writes by the keys leading to it: ``_declared``). A configuration refused is answered as
+    the error, its settings at fault located in the texts the save writes."""
     from alphaavatar.host.configs import (
         describe_error,
         load_application,
@@ -697,6 +727,7 @@ def _save(request: dict[str, Any]) -> dict[str, Any]:
 
     missing = missing_requirements(capabilities)
     return {
+        "declared": [_declared(config, unserved, path) for path in request.get("paths", [])],
         "unavailable": unserved_parts(unserved),
         "dependencies": [
             {

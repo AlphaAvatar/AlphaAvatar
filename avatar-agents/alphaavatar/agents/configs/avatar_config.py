@@ -105,21 +105,30 @@ class AvatarConfig(BaseModel):
         capability type its section's path is, in the schema's order."""
         return dict(_selections())
 
-    def plugin_factories(self) -> dict[str, tuple[AvatarModule, str]]:
-        """The capability type and implementation name each setting selects, as start creates
-        them: ``voice.stt.plugin`` selects ``(voice.stt, openai_segment)``. A part switched off
-        selects nothing, nor does one its settings say is idle (``idle``, why it creates
-        nothing yet, such as MCP with no server)."""
-        found = {}
-        for location, module in self.selections().items():
-            section: Any = self.section(location)
-            if section.plugin and getattr(section, "idle", None) is None:
-                found[location] = (module, section.plugin)
-        return found
-
     def section(self, location: str) -> BaseModel:
         """The section a setting belongs to: ``tools.mcp`` for ``tools.mcp.plugin``."""
         section: BaseModel = self
         for part in location.split(".")[:-1]:
             section = getattr(section, part)
         return section
+
+    def implementations(self) -> dict[str, tuple[AvatarModule, str]]:
+        """The capability type and implementation name each setting selects: ``voice.stt.plugin``
+        selects ``(voice.stt, openai_segment)``. What is installed, resolved and described: a
+        part its settings say is idle (``idle``) among them. A part switched off selects nothing."""
+        found = {}
+        for location, module in self.selections().items():
+            section: Any = self.section(location)
+            if section.plugin:
+                found[location] = (module, section.plugin)
+        return found
+
+    def plugin_factories(self) -> dict[str, tuple[AvatarModule, str]]:
+        """The implementations selected (``implementations``) as start creates them: not a part
+        its settings say is idle (``idle``, why it creates nothing yet, such as MCP with no
+        server), which reads no credential, opens no store and runs nothing."""
+        return {
+            location: selected
+            for location, selected in self.implementations().items()
+            if getattr(self.section(location), "idle", None) is None
+        }

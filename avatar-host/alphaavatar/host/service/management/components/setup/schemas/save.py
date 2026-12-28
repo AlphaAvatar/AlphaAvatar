@@ -38,11 +38,13 @@ class FormSave:
 @dataclass(frozen=True, slots=True)
 class PlannedFile:
     """A file a save writes: as the form names it (``name``), the file written, by its name in
-    the home (``file``: a link's target), its real path, the revision the save is made over and
-    the one it writes, its text, and the bundles reading the file, whom the save reaches."""
+    the home (``file``: a link's target), its path as named and its real path, the revision the
+    save is made over and the one it writes, its text, and the bundles reading the file, whom
+    the save reaches."""
 
     name: str
     file: str
+    named: Path
     path: Path
     base_revision: str
     revision: str
@@ -63,9 +65,9 @@ class PlannedFile:
 class SavePlan:
     """What a save of a bundle's form writes, and what that reaches: the files, every bundle
     reading one (``reaches``), the bundles whose files cannot be read, so whether it reaches
-    them is not known (``unread``); and, as the configuration would then load, each selection no
+    them is not known (``unread``); as the configuration would then load, each selection no
     installed package serves and what the selections need installed (``unavailable``,
-    ``dependencies``)."""
+    ``dependencies``); and what decided it (``watched``)."""
 
     bundle: str
     files: tuple[PlannedFile, ...]
@@ -73,6 +75,10 @@ class SavePlan:
     unread: tuple[str, ...]
     unavailable: tuple[dict[str, Any], ...] = ()
     dependencies: tuple[dict[str, Any], ...] = ()
+    # What decided it, checked again before anything is written: each file it read for that (the
+    # bundle, each it writes, each profile it chooses), by its name, its path as named, where
+    # that led and its revision then.
+    watched: tuple[tuple[str, Path, Path, str], ...] = ()
 
     def target(self) -> dict[str, Any]:
         """What a save's operation records before it writes anything: the bundle, and each file

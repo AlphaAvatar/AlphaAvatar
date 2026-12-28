@@ -1,21 +1,21 @@
 {
   "method": "PUT",
-  "path": "/api/pairing/requests/Ox3GuadoQOEFiEoS8jx7qg",
+  "path": "/api/pairing/requests/W_liO-11ZfJNTZCNAv-rYA",
   "status": 200,
   "body": {
-    "id": "Ox3GuadoQOEFiEoS8jx7qg",
+    "id": "W_liO-11ZfJNTZCNAv-rYA",
     "kind": "invitation",
-    "generation": "73fa3371ec84b436",
+    "generation": "68586b42b54cb74e",
     "device_name": "Integration test",
-    "fingerprint": "9E56-F76D-F41D-B3D1",
-    "comparison_code": "787744",
-    "credential_sha256": "eb4abaaceefaaefc760840a4c11eec8a92b3ee0b61f5f5f36d117d51e545e663",
+    "fingerprint": "56B0-41D7-ED13-B724",
+    "comparison_code": "273690",
+    "credential_sha256": "ca9c64cb5be8a53bcd1428d20959e3ffe659dbdde93361fdc79ed1169516aed8",
     "scopes": [
       "manage"
     ],
     "state": "pending",
-    "created_at": "2026-12-27T14:43:43.789662+00:00",
-    "expires_at": "2026-12-27T14:53:43.788334+00:00",
+    "created_at": "2026-12-27T17:21:34.972068+00:00",
+    "expires_at": "2026-12-27T17:31:34.970998+00:00",
     "decided_at": null,
     "device_id": null
   }

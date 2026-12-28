@@ -348,32 +348,33 @@ async def test_a_saved_file_marks_the_running_avatar_restart_required(paths):
     await operations.settled(await avatar.stop(OWNER))
 
 
-@pytest.mark.parametrize("leads", ["inside", "outside"])
+@pytest.mark.parametrize("leads", ["its directory", "another directory", "outside"])
 async def test_a_running_avatar_s_profile_linked_since_is_checked_where_it_leads_now(
     paths, tmp_path, leads
 ):
     """Review of 96aee88c: a profile the running Avatar loaded, made a link to a copy of what it
-    held then: leading inside the home's profiles, it is read through the link, unchanged;
-    leading outside them, it is never opened, and has changed, as a start would refuse it."""
+    held then: leading to one in its own directory, it is read through the link, unchanged;
+    leading to another directory of the home's or out of the home, it is never opened, and has
+    changed, as a start would refuse it."""
     from alphaavatar.host.service.management.components.configuration import files as home
 
     home.create_bundle(paths, "demo", "demo")
     voice = paths.configs.profiles_dir / "demo/plugins/foundation/voice/main.yaml"
     avatar, operations, _ = service(paths, load=_loading(paths))
     await operations.settled(await avatar.start(OWNER, "demo", []))
-    copy = (
-        paths.configs.profiles_dir / "demo/copy.yaml"
-        if leads == "inside"
-        else tmp_path / "copy.yaml"
-    )
+    copy = {
+        "its directory": voice.with_name("copy.yaml"),
+        "another directory": paths.configs.profiles_dir / "demo/copy.yaml",
+        "outside": tmp_path / "copy.yaml",
+    }[leads]
     copy.write_bytes(voice.read_bytes())
     voice.unlink()
     voice.symlink_to(copy)
 
     with recorded() as names:
         view = await avatar.describe(OWNER)
-    assert opened(copy, names) is (leads == "inside")
-    changed = [] if leads == "inside" else ["profiles/demo/plugins/foundation/voice/main"]
+    assert opened(copy, names) is (leads == "its directory")
+    changed = [] if leads == "its directory" else ["profiles/demo/plugins/foundation/voice/main"]
     assert (view["restart_required"], view["changed_files"]) == (bool(changed), changed)
     await operations.settled(await avatar.stop(OWNER))
 

@@ -51,10 +51,31 @@ def profile_path(paths: ApplicationPaths, name: str) -> Path:
     return paths.configs.profiles_dir.joinpath(*directories, f"{leaf}.yaml")
 
 
+def profile_directory(paths: ApplicationPaths, name: str) -> Path:
+    """Where a profile name's file must really be: the profiles directory, wherever the home
+    really is, then the name's own directories as written, no link among them followed."""
+    *directories, _ = name.split("/")
+    return paths.configs.profiles_dir.resolve().joinpath(*directories)
+
+
+def check_profile_place(paths: ApplicationPaths, name: str, label: str) -> Path:
+    """The file a profile name reads, really in the name's own directory (``profile_directory``:
+    for a section's profile, ``<group>/<layer>/<section>/``), checked before anything reads it:
+    a link of the file, or of a directory on its way, leading into another directory (another
+    section's, another group's) or out of the home is refused. A link within that directory is
+    one of its profiles."""
+    path = profile_path(paths, name)
+    real, boundary = path.resolve(), profile_directory(paths, name)
+    if real.parent != boundary or not boundary.is_relative_to(paths.root.resolve()):
+        place = "/".join(name.split("/")[:-1])
+        raise ConfigReferenceError(f"{label}: {name!r} leads out of its directory {place}/")
+    return path
+
+
 def profile_files(paths: ApplicationPaths) -> list[tuple[str, Path]]:
     """Every profile of the home, by its name, in order: each ``.yaml`` file under its profiles
     directory, a link to one too, whose name is a profile's (``PROFILE``); a linked directory is
-    not entered. Where a link leads is checked where the file is read (``check_inside``)."""
+    not entered. Where a link leads is checked where the file is read (``check_profile_place``)."""
     directory = paths.configs.profiles_dir
     if not directory.is_dir():
         return []

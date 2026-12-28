@@ -94,11 +94,12 @@ def _form_save(body: Any) -> FormSave:
 
 
 def _requested(call: Call, endpoint: str) -> OperationRequest | None:
-    """The request ID the call names (``Idempotency-Key``), for what ``endpoint`` asks, with
-    the reading of the Host's record it was asked against (``AlphaAvatar-Journal``)."""
+    """The request ID the call names (``Idempotency-Key``), for what ``endpoint`` asks of what
+    its path names, with the reading of the Host's record it was asked against
+    (``AlphaAvatar-Journal``)."""
     body = call.body.model_dump(mode="json") if call.body is not None else None
     key, reading = call.headers["Idempotency-Key"], call.headers[JOURNAL_HEADER]
-    return requested(call.principal, key, endpoint, body, reading)
+    return requested(call.principal, key, endpoint, body, reading, call.params)
 
 
 class ManagementAPI:

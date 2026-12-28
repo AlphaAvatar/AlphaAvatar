@@ -590,9 +590,10 @@ async def test_a_text_and_a_form_saved_under_a_request_id_are_written_once_and_r
     paths, owned_addresses, socket_root
 ):
     """Over the API: a file's text saved under a request ID answers its operation, which records
-    the revision it writes; asked again, the same operation, though the file has changed since;
-    over a revision no longer held, it is refused before anything is recorded. A form's save is
-    reviewed, then saved under a request ID, its operation read back by that ID."""
+    the revision it writes; asked again, the same operation, though the file has changed since,
+    and for another file another request, refused; over a revision no longer held, it is refused
+    before anything is recorded. A form's save is reviewed, then saved under a request ID, its
+    operation read back by that ID."""
     # Setup checks a save in a child started from this environment: no bytecode written.
     environ = {"PYTHONDONTWRITEBYTECODE": "1", "ALPHAAVATAR_MODEL_OFFLINE": "1"}
     service = HostService(
@@ -617,6 +618,10 @@ async def test_a_text_and_a_form_saved_under_a_request_id_are_written_once_and_r
             assert done["target"]["revision"] == done["result"]["revision"]
             status, again = await channels.call("local", "PUT", voice, body=saved, headers=asked)
             assert (status, again["operation"]["id"]) == (202, done["id"])
+            # The same request ID and body, for another file: another request.
+            loop = "/api/configs/profiles/alice/plugins/foundation/loop/main"
+            status, other = await channels.call("local", "PUT", loop, body=saved, headers=asked)
+            assert (status, other["error"]["code"]) == (409, "request_conflict")
             status, stale = await channels.call("local", "PUT", voice, body=saved)
             assert (status, stale["error"]["code"]) == (409, "revision_conflict")
 

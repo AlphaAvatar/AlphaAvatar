@@ -179,23 +179,51 @@ async def test_a_shared_file_is_saved_for_every_bundle_reading_it_once_they_are_
     assert "language: zh" in _file(paths, VOICE).read_text(encoding="utf-8")
 
 
-async def test_a_save_through_a_link_writes_the_file_it_leads_to_and_the_link_stays(paths):
-    """A profile name that is a link is saved in the file it leads to, by that file's name,
-    reaching every bundle reading it; the link stays a link."""
+async def test_a_save_through_a_link_in_its_directory_writes_where_it_leads_and_no_further(paths):
+    """A profile name that is a link within its directory is saved in the file it leads to, by
+    that file's name, reaching every bundle reading it; the link stays a link. One leading out of
+    its directory, into another group's, is refused before anything is read: nothing written."""
     create_bundle(paths, "beta", avatar_id="beta")
-    link = _file(paths, "profiles/beta/plugins/foundation/voice/main")
-    link.unlink()
-    link.symlink_to(_file(paths, VOICE))
+    near = _file(paths, VOICE).with_name("near.yaml")
+    near.symlink_to("main.yaml")
+    voice = "voice: beta/plugins/foundation/voice/main"
+    _edited(_file(paths, "bundles/beta"), voice, "voice: alpha/plugins/foundation/voice/near")
     setup = _setup(paths)
-    review, operation = await _saved(
-        setup, _asked(paths, Change(LANGUAGE, "zh"), bundle="beta"), "beta"
-    )
+    asked = _asked(paths, Change(LANGUAGE, "zh"), bundle="beta")
+    review, operation = await _saved(setup, asked, "beta")
     assert [(f["name"], f["file"]) for f in review["files"]] == [
-        ("profiles/beta/plugins/foundation/voice/main", VOICE)
+        ("profiles/alpha/plugins/foundation/voice/near", VOICE)
     ]
-    assert review["reaches"] == ["alpha", "beta"]
-    assert operation.state == "succeeded"
-    assert link.is_symlink() and "language: zh" in _file(paths, VOICE).read_text(encoding="utf-8")
+    assert (review["reaches"], operation.state) == (["alpha", "beta"], "succeeded")
+    assert near.is_symlink() and "language: zh" in _file(paths, VOICE).read_text(encoding="utf-8")
+
+    create_bundle(paths, "gamma", avatar_id="gamma")
+    across = _file(paths, "profiles/gamma/plugins/foundation/voice/main")
+    across.unlink()
+    across.symlink_to(_file(paths, VOICE))
+    before = _file(paths, VOICE).read_bytes()
+    with pytest.raises(ManagementError) as refused:
+        await setup.review(OWNER, "gamma", _asked(paths, Change(LANGUAGE, "en"), bundle="gamma"))
+    assert (refused.value.code, refused.value.result["file"]) == (
+        "config_uneditable",
+        "profiles/gamma/plugins/foundation/voice/main",
+    )
+    assert _file(paths, VOICE).read_bytes() == before
+
+
+async def test_two_files_of_a_save_that_are_one_file_refuse_it_whole(paths):
+    """The voice and the context profiles, the second a link to the first: one file the save
+    would write twice, by two names. Refused before either is read: nothing written."""
+    context = _file(paths, "profiles/alpha/plugins/foundation/context/main")
+    context.unlink()
+    context.symlink_to(_file(paths, VOICE))
+    before = _file(paths, VOICE).read_bytes()
+    asked = _asked(paths, Change(LANGUAGE, "zh"), Change(("context", "init_config", "x"), 1))
+    with pytest.raises(ManagementError) as refused:
+        await _setup(paths).review(OWNER, "alpha", asked)
+    assert refused.value.code == "config_uneditable"
+    assert "is the file" in refused.value.message
+    assert _file(paths, VOICE).read_bytes() == before
 
 
 async def test_a_profile_is_chosen_among_its_sections_and_written_as_the_reference(paths):
@@ -380,3 +408,238 @@ async def test_a_save_the_host_stopped_under_tells_file_by_file_what_it_wrote(
     assert (await operations.settled(operation)).state == "failed"
     await operations.aclose()
     await restarted.aclose()
+
+
+async def test_a_save_is_written_only_while_what_decided_it_holds(paths):
+    """Checked, a save is written only while what decided it holds, each checked again under the
+    configuration's lock: the bundle's reference switched since, the profile it chooses changed,
+    a link it writes through led elsewhere, a bundle come to read what it writes. Each refuses
+    it, and nothing is written: neither the old target nor the new."""
+    from alphaavatar.host.service.management.components.setup import saving
+
+    known = files.known_secrets(paths, ENVIRON)
+    quiet = "alpha/plugins/foundation/voice/quiet"
+    _file(paths, f"profiles/{quiet}").write_bytes(_file(paths, VOICE).read_bytes())
+    _file(paths, VOICE).with_name("near.yaml").symlink_to("main.yaml")
+    bundle = _file(paths, "bundles/alpha")
+    named = "voice: alpha/plugins/foundation/voice/main"
+
+    def plan(*changes, profiles=None):
+        given = files.snapshot(paths, "alpha")
+        return saving.plan_save(paths, "alpha", given, changes, profiles or {}, known)
+
+    def state():
+        names = ("bundles/alpha", VOICE, f"profiles/{quiet}")
+        return {name: _file(paths, name).read_bytes() for name in names}
+
+    # The bundle's reference switched since: the save would write the profile it no longer reads.
+    checked = plan(Change(LANGUAGE, "zh"))
+    _edited(bundle, named, f"voice: {quiet}")
+    before = state()
+    with pytest.raises(ManagementError) as refused:
+        saving.write_save(paths, checked)
+    assert (refused.value.code, state()) == ("revision_conflict", before)
+    _edited(bundle, f"voice: {quiet}", named)
+
+    # The profile it chooses changed since it was checked.
+    checked = plan(profiles={"voice": quiet})
+    _file(paths, f"profiles/{quiet}").write_text("stt:\n  plugin: openai_segment\n")
+    before = state()
+    with pytest.raises(ManagementError) as refused:
+        saving.write_save(paths, checked)
+    assert (refused.value.code, refused.value.result["conflicts"]) == (
+        "revision_conflict",
+        [f"profiles/{quiet}"],
+    )
+    assert state() == before
+    _file(paths, f"profiles/{quiet}").write_bytes(_file(paths, VOICE).read_bytes())
+
+    # A link it writes through led elsewhere, within its directory still.
+    _edited(bundle, named, "voice: alpha/plugins/foundation/voice/near")
+    checked = plan(Change(LANGUAGE, "zh"))
+    near = _file(paths, VOICE).with_name("near.yaml")
+    near.unlink()
+    near.symlink_to("quiet.yaml")
+    before = state()
+    with pytest.raises(ManagementError) as refused:
+        saving.write_save(paths, checked)
+    assert (refused.value.code, state()) == ("revision_conflict", before)
+    _edited(bundle, "voice: alpha/plugins/foundation/voice/near", named)
+
+    # A bundle come to read what it writes: it reaches one its caller never saw.
+    checked = plan(Change(LANGUAGE, "zh"))
+    create_bundle(paths, "beta", avatar_id="beta")
+    _edited(_file(paths, "bundles/beta"), "voice: beta/plugins/foundation/voice/main", named)
+    before = state()
+    with pytest.raises(ManagementError) as refused:
+        saving.write_save(paths, checked)
+    assert (refused.value.code, refused.value.result["reaches"]) == (
+        "impact_changed",
+        ["alpha", "beta"],
+    )
+    assert state() == before
+
+
+@pytest.mark.parametrize("kind", ["setup.save", "config.write"])
+async def test_a_write_the_host_closes_under_ends_as_what_it_did(
+    paths, tmp_path, monkeypatch, kind
+):
+    """The Host closing as a write is under way: its operation waits for it and ends as what it
+    did, never canceled while the file goes on changing; read again after a restart, the same."""
+    record = tmp_path / "operations"
+    operations = Operations()
+    await operations.load(record)
+    real, begun, go = atomic.write_text_atomic, threading.Event(), threading.Event()
+
+    def held(path, text, *, durable=False):
+        if path.is_relative_to(paths.configs.root):  # Not the record of operations
+            begun.set()
+            go.wait(30)
+        real(path, text, durable=durable)
+
+    monkeypatch.setattr(atomic, "write_text_atomic", held)
+    name = VOICE.removeprefix("profiles/")
+    if kind == "setup.save":
+        asked = _asked(paths, Change(LANGUAGE, "zh"), reaches=("alpha",))
+        operation = await _setup(paths, operations).save(OWNER, "alpha", asked)
+    else:
+        configuration = ConfigurationService(paths, operations, environ=ENVIRON)
+        read = files.read_config(paths, "profiles", name, [])
+        text, base = read["text"] + "# Saved\n", read["revision"]
+        operation = await configuration.write(OWNER, "profiles", name, text, base)
+    await asyncio.to_thread(begun.wait, 30)
+
+    closing = asyncio.ensure_future(operations.aclose())  # The Host stopping
+    await asyncio.sleep(0.3)
+    assert not operation.terminal  # Waiting for its write, not canceled
+    go.set()
+    await closing
+    written = files.revision(_file(paths, VOICE).read_bytes())
+    planned = (
+        operation.target["files"][0]["revision"]
+        if kind == "setup.save"
+        else operation.target["revision"]
+    )
+    assert (operation.state, written) == ("succeeded", planned)
+
+    restarted = Operations()
+    await restarted.load(record)
+    assert restarted.find(OWNER, operation.id).state == "succeeded"
+    await restarted.aclose()
+
+
+async def test_a_request_id_is_its_target_s_too_after_a_restart_as_before(paths, tmp_path):
+    """The same request ID and body for another file is another request: refused, nothing
+    written there; the same request again answers its operation. Both so after a restart."""
+    record = tmp_path / "operations"
+
+    async def service():
+        operations = Operations()
+        await operations.load(record)
+        return operations, ConfigurationService(paths, operations, environ=ENVIRON)
+
+    operations, configuration = await service()
+    name, other = VOICE.removeprefix("profiles/"), "alpha/plugins/foundation/loop/main"
+    read = files.read_config(paths, "profiles", name, [])
+    body = {"text": read["text"] + "# Mine\n", "base_revision": read["revision"]}
+
+    def asked(target):
+        params = {"kind": "profiles", "name": target}
+        return requested(OWNER, KEY, "configs.write", body, None, params)
+
+    first = await configuration.write(OWNER, "profiles", name, *body.values(), request=asked(name))
+    await operations.settled(first)
+    loop = _file(paths, f"profiles/{other}").read_bytes()
+    for _ in range(2):
+        with pytest.raises(ManagementError) as refused:
+            await configuration.write(
+                OWNER, "profiles", other, *body.values(), request=asked(other)
+            )
+        assert refused.value.code == "request_conflict"
+        again = await configuration.write(
+            OWNER, "profiles", name, *body.values(), request=asked(name)
+        )
+        assert again.id == first.id
+        assert _file(paths, f"profiles/{other}").read_bytes() == loop
+        await operations.aclose()
+        operations, configuration = await service()  # The Host restarted
+    await operations.aclose()
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        # A header of any name: MCP declares a server's headers credentials, whole.
+        (
+            Change(
+                ("tools", "mcp", "servers", "docs"),
+                {"url": "https://mcp.invalid/", "headers": {"X-Custom": "a-new-literal-key-0042"}},
+            ),
+            "credential_value",
+        ),
+        (
+            Change(
+                ("tools", "mcp", "servers", "docs"),
+                {"url": "https://mcp.invalid/", "headers": {"X-Custom": "<TOKEN>"}},
+            ),
+            None,
+        ),
+        # A mapping no model types says nothing of its texts.
+        (
+            Change(("tools", "mcp", "vdb_config", "embedding", "extra", "note"), "a text"),
+            "invalid_change",
+        ),
+    ],
+    ids=["a header's value", "a header naming its credential", "an untyped mapping's text"],
+)
+async def test_what_a_text_s_module_declares_decides_whether_it_is_written(paths, change, code):
+    files.update_credentials(paths, {"TOKEN": "a-stored-token-0042"}, [])
+    tools = "profiles/alpha/plugins/tools/tools/main"
+    before = _file(paths, tools).read_bytes()
+    setup = _setup(paths)
+    if code is None:
+        review = await setup.review(OWNER, "alpha", _asked(paths, change))
+        assert [f["name"] for f in review["files"]] == [tools]
+        return
+    with pytest.raises(ManagementError) as refused:
+        await setup.review(OWNER, "alpha", _asked(paths, change))
+    assert refused.value.code == code
+    assert "a-new-literal-key-0042" not in refused.value.message
+    assert _file(paths, tools).read_bytes() == before
+
+
+async def test_a_part_no_installed_package_serves_takes_no_text_of_its_own_settings(paths):
+    """Its implementation not installed here, a part declares nothing of its settings: a text
+    for them is refused, nothing written; its selection itself is changed as any setting."""
+    _edited(_file(paths, VOICE), "plugin: openai\n", "plugin: elsewhere\n")
+    before = _file(paths, VOICE).read_bytes()
+    with pytest.raises(ManagementError) as refused:
+        await _setup(paths).review(
+            OWNER, "alpha", _asked(paths, Change(("voice", "tts", "init_config", "voice"), "ash"))
+        )
+    assert refused.value.code == "invalid_change"
+    assert _file(paths, VOICE).read_bytes() == before
+
+
+async def test_a_value_saved_as_it_is_written_writes_nothing(paths):
+    """A change to the value already written: nothing to write, the file as it is, its quoting
+    and comments too."""
+    _edited(_file(paths, VOICE), "    language: null\n", "    language: 'en'  # Mine\n")
+    before = _file(paths, VOICE).read_bytes()
+    review, operation = await _saved(_setup(paths), _asked(paths, Change(LANGUAGE, "en")))
+    assert (review["files"], operation.state) == ([], "succeeded")
+    assert _file(paths, VOICE).read_bytes() == before
+
+
+async def test_a_file_holding_an_alias_inside_what_it_names_is_refused_at_once(paths):
+    """A recursive alias: refused before any walk of it, whether a change sets or removes a key
+    under it, in a bounded time; nothing written."""
+    voice = _file(paths, VOICE)
+    voice.write_text(voice.read_text(encoding="utf-8") + "loop_of: &self\n  again: *self\n")
+    before = voice.read_bytes()
+    setup = _setup(paths)
+    for change in (Change(LANGUAGE, "zh"), Change(("voice", "loop_of", "again"), remove=True)):
+        with pytest.raises(ManagementError) as refused:
+            await asyncio.wait_for(setup.review(OWNER, "alpha", _asked(paths, change)), 30)
+        assert (refused.value.code, refused.value.result["file"]) == ("config_uneditable", VOICE)
+    assert voice.read_bytes() == before

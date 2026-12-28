@@ -30,7 +30,8 @@ configuration runs with. In a terminal, it asks step by step:
    catalog installs, or `Off` where the setting can be off (speech, the virtual character and
    the tools; Status events, like the conversation, memory and persona, are always there).
    One the catalog does not offer, such as Character in this release, is off. MCP is on with no
-   server: it connects to nothing until a server is added to its settings.
+   server: installed as any part selected, it connects to nothing until a server is added to its
+   settings, and start creates it from then on.
 2. **Install**, the first stage: the bundle, each part's implementation and the installation,
    the parts' packages now and at most the packages for the local inference of the
    capabilities you keep later, then whether to install: the one question before anything
@@ -257,7 +258,7 @@ AlphaAvatar / Setup
     DeepResearch: default
     RAG: default
     MCP: default
-01  Parts          Bundle first · 11 parts
+01  Parts          Bundle first · 12 parts
 02  Install
 
     Configuration
@@ -282,13 +283,13 @@ AlphaAvatar / Setup
       MCP                        default · no server yet: add one in its settings
 
     Installation
-      Packages                   213, then up to 13 for local inference
-      Download                   773 MB, then up to 49 MB of packages for the local inference of the
+      Packages                   217, then up to 13 for local inference
+      Download                   774 MB, then up to 49 MB of packages for the local inference of the
                                  capabilities you keep
       Model weights              Not included: each runner fetches its own as it first starts
 
     Install, then choose the capabilities and models, and enable? [Y/n]:
-02  Install        213 packages
+02  Install        217 packages
 03  Capabilities
     Each as its schema has it; switch any by its number or name, or press Enter to take them as
     listed.
@@ -349,7 +350,7 @@ AlphaAvatar / Setup
 
 OK    Bundle enabled
       Default       first
-      Environment   ~/.local/lib/alphaavatar/envs/c9cc75c52ab59410
+      Environment   ~/.local/lib/alphaavatar/envs/e37522b2aff964a7
       Start reads OPENAI_API_KEY, TAVILY_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
       from the environment or .env.
 
@@ -362,7 +363,7 @@ and models are shown and the credentials its parts read are checked:
 
 ```text
 01  Parts          Bundle reference · as its settings choose them
-02  Install        219 packages
+02  Install        223 packages
 03  Capabilities   As the bundle's settings choose them
 04  Models         As the bundle's settings choose them
 05  Credentials    From the environment, .env or those stored

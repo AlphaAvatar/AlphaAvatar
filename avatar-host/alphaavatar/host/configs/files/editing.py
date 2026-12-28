@@ -49,6 +49,11 @@ class Change:
     remove: bool = False
 
 
+class _Implied(Change):
+    """A removal a mapping's change implies, the key missing from the mapping given: never
+    asked for itself, so it drops no comment."""
+
+
 @cache
 def _dumper(indentless: bool) -> type:
     """``yaml.SafeDumper`` writing a text of several lines as a literal block, and a sequence
@@ -135,6 +140,34 @@ def _shared(root: Any) -> set[int]:
         elif isinstance(node, yaml.SequenceNode):
             stack.extend(node.value)
     return shared
+
+
+def _recursive(root: Any) -> Any | None:
+    """A node holding itself (an alias inside what its anchor names), or None: walked once, each
+    node entered, then left, so that a node met again while it is entered is its own
+    ancestor."""
+    import yaml
+
+    entered: set[int] = set()
+    left: set[int] = set()
+    stack: list[tuple[Any, bool]] = [(root, False)]
+    while stack:
+        node, leaving = stack.pop()
+        if leaving:
+            entered.discard(id(node))
+            left.add(id(node))
+            continue
+        if id(node) in entered:
+            return node
+        if id(node) in left:
+            continue
+        entered.add(id(node))
+        stack.append((node, True))
+        if isinstance(node, yaml.MappingNode):
+            stack.extend((item, False) for pair in node.value for item in pair)
+        elif isinstance(node, yaml.SequenceNode):
+            stack.extend((item, False) for item in node.value)
+    return None
 
 
 def _reaches(node: Any, shared: set[int]) -> bool:
@@ -265,6 +298,37 @@ class _Edit:
             rest = text[end : lines.end(end)]
         return rest if rest.strip() else ""
 
+    def _commented(self, value: Any, colon: int, key: Any | None = None) -> bool:
+        """Whether a value written over several lines holds a comment past its key's line, which
+        writing it again as a whole would drop (the key's line's own comment is kept): a ``#``
+        after a space or at a line's start, outside every text it holds, up to the end of its
+        last line; with ``key``, its entry's lines, the key's own line included."""
+        import yaml
+
+        text, lines = self._lines.text, self._lines
+        start = lines.after(colon) if key is None else lines.start(key.start_mark.index)
+        stop = lines.end(
+            _end(value, text) if value.start_mark.index != value.end_mark.index else colon
+        )
+        if start >= stop:
+            return False
+        spans, stack = [], [value] if key is None else [key, value]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, yaml.ScalarNode):
+                spans.append((node.start_mark.index, node.end_mark.index))
+            elif isinstance(node, yaml.MappingNode):
+                stack.extend(item for pair in node.value for item in pair)
+            else:
+                stack.extend(node.value)
+        at = text.find("#", start, stop)
+        while at >= 0:
+            outside = not any(first <= at < last for first, last in spans)
+            if outside and (at == 0 or text[at - 1] in " \t\n\r"):
+                return True
+            at = text.find("#", at + 1, stop)
+        return False
+
     def _mapping(self, node: Any, at: Any) -> None:
         """Refuse a mapping a change cannot be written in: one written inline (flow style), and
         one anchored and aliased. One merging another (``<<``) takes keys of its own; a key it
@@ -310,6 +374,8 @@ class _Edit:
             return f"{text[:start]}{' ' if start == end else ''}{written}{text[end:]}"
 
         colon = self._colon(key)
+        if self._commented(value, colon):
+            raise self._refuse("The value holds comments a change of it as a whole would drop", key)
         first, rest = self._rendered("k", new, key.start_mark.column)
         head = text[lines.start(key.start_mark.index) : colon + 1]
         written = head + first + self._comment(key, value, colon)
@@ -350,6 +416,8 @@ class _Edit:
 
         start = lines.start(key.start_mark.index)
         colon = self._colon(key)
+        if isinstance(self._change, _Implied) and self._commented(value, colon, key):
+            raise self._refuse("The key a change drops holds comments: remove it by itself", key)
         finished = colon + 1 if value.start_mark.index == value.end_mark.index else None
         stop = lines.after(_end(value, text) if finished is None else finished)
         return text[:start] + text[stop:]
@@ -422,6 +490,35 @@ def _applied(document: Any, change: Change) -> Any:
     return document
 
 
+def _at(document: Any, path: Sequence[str]) -> tuple[bool, Any]:
+    """Whether ``document`` has a value at ``path``, and that value."""
+    node = document
+    for key in path:
+        if not isinstance(node, dict) or key not in node:
+            return False, None
+        node = node[key]
+    return True, node
+
+
+def _expanded(document: Any, change: Change) -> list[Change]:
+    """``change`` as the changes that make it, ``document`` as it is: none where the value
+    written is already that one, of the same types (its text kept as written, comments and
+    quoting); a mapping set over a mapping with keys, key by key, each kept, changed, added or
+    removed alone, so that what it keeps stays as written; else itself."""
+    if change.remove:
+        return [change]
+    found, current = _at(document, change.path)
+    if found and _same(current, change.value):
+        return []
+    if found and isinstance(current, dict) and current and isinstance(change.value, dict):
+        made = []
+        for key, value in change.value.items():
+            made += _expanded(document, Change((*change.path, key), value))
+        gone = [key for key in current if key not in change.value]
+        return made + [_Implied((*change.path, key), remove=True) for key in gone]
+    return [change]
+
+
 def _document(text: str) -> Any:
     import yaml
 
@@ -436,17 +533,32 @@ def edit_text(text: str, changes: Sequence[Change]) -> str:
     its entry written again from its key's line, the key and that line's comment as written; a
     key added goes after its mapping's last entry, at its column, the mappings missing on the
     way added with it; a key removed takes its lines with it (its mapping, left empty, stays as
-    ``{}``). Refused (``UneditableError``) where it cannot be done so: a mapping on the path
-    written inline, a key written twice, an anchor or alias the change would reach; and whenever
-    the text written does not read back as exactly
-    the old document with these changes, types and all."""
+    ``{}``). A change to the value already written writes nothing, and a mapping changed into
+    a mapping is written key by key (``_expanded``). Refused (``UneditableError``) where it
+    cannot be done so: a file holding an alias inside what its anchor names, at once, before
+    any walk of it; a mapping on the path written inline, a key written twice, an anchor or alias
+    the change would reach; a value written again as a whole that holds comments; and whenever
+    the text written does not read back as exactly the old document with these changes, types
+    and all."""
+    import yaml
+
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        raise UneditableError("The file does not read as YAML") from None
+    if root is not None and (looped := _recursive(root)) is not None:
+        raise UneditableError(
+            "An alias is inside what its anchor names", looped.start_mark.line + 1
+        )
+
     expected = copy.deepcopy(_document(text))
     written = text
     for change in changes:
         if not change.path:
             raise UneditableError("A change names no key")
-        written = _Edit(written, change).apply()  # Refuses what the document cannot take
-        expected = _applied(expected, change)
+        for made in _expanded(expected, change):
+            written = _Edit(written, made).apply()  # Refuses what the document cannot take
+            expected = _applied(expected, made)
 
     try:
         same = _same(_document(written), expected)

@@ -122,9 +122,11 @@ class ConfigurationService:
     async def _wrote(
         self, kind: str, name: str, text: str, base: str | None, progress: Progress
     ) -> dict[str, Any]:
+        """The write, run to its end once begun, whatever cancels it (``to_its_end``)."""
+        from ..operations import to_its_end
+
         progress.phase("writing")
-        write = files.write_config
-        return await asyncio.to_thread(write, self._paths, kind, name, text, base)
+        return await to_its_end(files.write_config, self._paths, kind, name, text, base)
 
     async def write(
         self,

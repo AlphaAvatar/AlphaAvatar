@@ -679,7 +679,7 @@ hash of all of it.
   A canceled Doctor keeps the report of what finished. One Avatar start or stop, and one Doctor,
   at a time.
 - **A request ID** (`Idempotency-Key`, 22 base64url characters the caller makes) names one
-  request of one caller. Sent again, the same request from the same caller (the same endpoint and
+  request of one caller. Sent again, the same request from the same caller (the same endpoint, what its path names and
   body, as parsed) answers the operation it started, whatever its state, and nothing runs again;
   from another caller, or for another request, it is refused with `request_conflict` (409, the
   operation in `details`). The operation is recorded before the Host answers and before its work
@@ -772,7 +772,7 @@ hash of all of it.
   selects there (`selects`) and what that needs installed (`dependencies`); otherwise the section
   refuses it, with the settings at fault located as `config check` locates them (`refused`). A
   profile no section's directory holds, never checked, one not read as a profile (not YAML, not a
-  mapping, naming profiles itself, not readable) and one leading outside the home's profiles by
+  mapping, naming profiles itself, not readable) and one leading out of its own directory by
   a link are listed with why (`problem`: `undetermined`, `unreadable` with its line where known,
   `outside`: never read, by the Host's check of revisions either, its revision null), and the
   others are read all the same. Reading changes no file and answers no
@@ -789,38 +789,52 @@ hash of all of it.
   for none), never with changes to that section's settings in the same save; choosing one for a
   section the bundle writes itself takes the section's removal with it. Every other character of
   each file is kept: comments, blank lines, quoting, keys the form does not show and their order.
-  A value of one line is replaced in place, its line's comment kept; one of several lines, or
-  becoming several, has its entry written again from its key's line; a key added goes after its
-  mapping's last entry at its column; a key removed takes its lines. A change a file cannot take
-  so (a mapping on the path written inline or merging another, an anchor or alias it would
-  reach, a key written twice, a file with other hard links, or a text that would not read back as
-  the file with exactly these changes) is refused, nothing written (`config_uneditable`, 422,
-  naming the file, the line and the change's path), its text to be edited instead. It is made
-  over the revision of each file as the form read it (`revisions`, by the form's `files` names;
-  the bundle's always, and each file it writes): a file changed since refuses it
-  (`revision_conflict`, 409, `details` naming the files changed and every file as it is now, a
-  revision or `missing`, `outside`), for the form to be read again and the changes made anew
-  where they overlap. A file named through a link is written in the file the link leads to, by
-  that file's name (`file`), so that what shares it goes on sharing it. `.../review` checks a
-  save without making it, as a new start would load the bundle with the files as the save would
-  write them (`config_refused`, 422, its settings at fault located in those texts): the files it
-  writes, with the revision each is written over and the one written (none where every change is
-  already written), every bundle reading one (`reaches`), the bundles that cannot be read
+  A value set as it is already written writes nothing; a mapping set over a mapping is written key
+  by key; a value of one line is replaced in place, its line's comment kept; one of several lines,
+  or becoming several, has its entry written again from its key's line, only where it holds no
+  comment; a key added goes after its mapping's last entry at its column; a key removed by itself
+  takes its lines. Refused, nothing written (`config_uneditable`, 422, naming the file, the line
+  and the change's path), its text to be edited instead: a value holding comments a change of it
+  as a whole would drop, or a commented key a mapping's change drops; a mapping on the path
+  written inline; an anchor or alias the change would reach, and a file holding an alias inside
+  what its anchor names, at once; a key written twice; a file with other hard links; two of the
+  save's files that are one file; a profile leading out of its own directory; and a text that
+  would not read back as the file with exactly these changes. It is made over the revision of
+  each file as the form read it (`revisions`, by the form's `files` names; the bundle's always,
+  and each file it writes): a file changed since refuses it (`revision_conflict`, 409, `details`
+  naming the files changed and every file as it is now, a revision or `missing`, `outside`), for
+  the form to be read again and the changes made anew where they overlap. A profile named
+  through a link within its directory is written in the file the link leads to, by that file's
+  name (`file`), so that what shares it goes on sharing it. `.../review` checks a save without
+  making it, as a new start would load the bundle with the files as the save would write them
+  (`config_refused`, 422, its settings at fault located in those texts): the files it writes,
+  with the revision each is written over and the one written (none where every change is already
+  written), every bundle reading one (`reaches`), the bundles that cannot be read
   (`unread_bundles`, whether it reaches them not known), each selection no installed package
   serves and what the selections need installed. `.../save` checks it again and refuses it where
   it reaches a bundle its caller did not show (`reaches`, as the review answered it;
   `impact_changed`, 409, with whom it reaches); then it is an operation (`setup.save`) that records,
   before it writes anything, each file with the revision it is written over and the one it writes
-  (`target.files`), and writes each only while it is still at its revision (`revision_conflict`
-  otherwise, nothing written), the bundle last; a file that cannot be written ends it
-  (`config_unwritable`, with the files written before it). A save the Host stopped under is
-  `interrupted`; its target tells file by file what it did: a file whose revision now is the one
-  it writes was written, one still at the revision it was written over was not, and one at
-  another was changed since. A value the form showed masked, sent back as shown, is refused
-  (`invalid_change`), and so is a credential's value (`credential_value`, 422): a credential is
-  stored as one (`PATCH /api/credentials`), its own commit, never joined to a file's save, and
-  named in the file. A save asks nothing of the request beyond its hash (the operations' record
-  keeps no body), and its target holds no text.
+  (`target.files`). It writes only while what decided it holds, checked again under the home's
+  configuration lock: every file it read for that (the bundle, each file it writes, each profile
+  it chooses) at its revision and where its name led (`revision_conflict`), and the bundles
+  reaching what it writes those it was checked with (`impact_changed`); nothing is written
+  otherwise. Then each file is replaced and flushed to the disk, the bundle last; a file that
+  cannot be written ends it (`config_unwritable`, with the files written before it). A write
+  begun runs to its end however the Host stops as usual, the operation ending as what it did; a
+  save the Host was killed under is `interrupted`, and its target tells file by file what it did:
+  a file whose revision now is the one it writes was written, one still at the revision it was
+  written over was not, and one at another was changed since. What a text may be is what the
+  modules declare of its setting, as the form masks it: under a setting marked as holding
+  credentials (an MCP server's headers, whatever each header is called) only a text naming a
+  credential (`${oc.env:NAME}`, `<NAME>`) is written, and any other is refused
+  (`credential_value`, 422); a text in a mapping no model types, or in the settings of a part no
+  installed package serves, which say nothing of their texts, is refused (`invalid_change`) unless
+  it names one. A value the form showed masked, sent back as shown, is refused (`invalid_change`),
+  and so is a credential this Host stores or reads, or one under a key named as a credential's
+  (`credential_value`). A credential is stored as one (`PATCH /api/credentials`), its own commit,
+  never joined to a file's save, and named in the file. A save asks nothing of the request beyond
+  its hash (the operations' record keeps no body), and its target holds no text.
 - **Credentials** are never answered: a name, where its value comes from (`environment`,
   `env_file` or `stored`, in that order, as loading reads them), and when the stored ones changed.
   A file that holds a credential's value (written in it under a key such as `api_key`, or one this

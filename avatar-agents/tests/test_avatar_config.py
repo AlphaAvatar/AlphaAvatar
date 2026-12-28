@@ -178,19 +178,28 @@ def test_a_store_setting_its_schema_refuses_is_refused_at_it(
     assert [error["loc"] for error in refused.value.errors()] == [location]
 
 
-def test_a_part_its_settings_say_is_idle_selects_nothing(ambient: dict[str, str]) -> None:
-    """MCP selected with no server creates nothing, as its own settings say (``idle``); with
-    one, it is selected as any part is."""
+def test_a_part_its_settings_say_is_idle_is_selected_and_created_only_once_it_is_not(
+    ambient: dict[str, str],
+) -> None:
+    """MCP selected with no server is selected all the same (``implementations``: installed,
+    resolved, described), and creates nothing, as its own settings say (``idle``); with one, it
+    is created as any part is. Off, it is neither."""
     from alphaavatar.agents.runtime.plugin import AvatarModule
 
+    selected = (AvatarModule.MCP, "default")
     idle = AvatarConfig.model_validate({"avatar": {"id": "alphaavatar_demo"}})
-    assert idle.tools.mcp.idle and "tools.mcp.plugin" not in idle.plugin_factories()
+    assert idle.tools.mcp.idle and idle.implementations()["tools.mcp.plugin"] == selected
+    assert "tools.mcp.plugin" not in idle.plugin_factories()
     servers = {"docs": {"url": "https://mcp.example/mcp"}}
     served = AvatarConfig.model_validate(
         {"avatar": {"id": "alphaavatar_demo"}, "tools": {"mcp": {"servers": servers}}}
     )
     assert served.tools.mcp.idle is None
-    assert served.plugin_factories()["tools.mcp.plugin"] == (AvatarModule.MCP, "default")
+    assert served.plugin_factories()["tools.mcp.plugin"] == selected
+    off = AvatarConfig.model_validate(
+        {"avatar": {"id": "alphaavatar_demo"}, "tools": {"mcp": {"plugin": None}}}
+    )
+    assert "tools.mcp.plugin" not in off.implementations()
 
 
 def test_unresolved_placeholder_is_rejected_without_side_effects(

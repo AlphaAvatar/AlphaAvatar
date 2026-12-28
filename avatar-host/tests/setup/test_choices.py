@@ -661,7 +661,8 @@ def bare(home: Path, bundle: Path, plugins: dict, env: dict[str, str] | None = N
 
 def test_a_bare_base_plans_a_bundle_without_importing_any_plugin(tmp_path: Path) -> None:
     """Before setup installs anything, no plugin is there to import: the plan comes from the
-    bundle's settings and the catalog alone, the same as with every plugin installed."""
+    bundle's settings and the catalog alone, the same as with every plugin installed; a part
+    selected but idle is planned as any other."""
     from alphaavatar.host.configs import load_application
 
     paths = ApplicationPaths.from_root(tmp_path / "home")
@@ -671,6 +672,8 @@ def test_a_bare_base_plans_a_bundle_without_importing_any_plugin(tmp_path: Path)
     config = load_application(ConfigSource(bundle, "reference", home=paths.root))
     needs, _ = bundle_requirements(config.host, config.avatar, installed_plugins())
     assert (found["needs"], found["unserved"], found["plugins"]) == (sorted(needs), {}, [])
+    # MCP as config init writes it, with no server: idle, installed all the same.
+    assert config.avatar.tools.mcp.idle and needs["alpha-avatar-plugins-mcp"] == "tools.mcp.plugin"
 
 
 def test_a_bare_base_plans_a_task_left_to_the_schemas_defaults(tmp_path: Path) -> None:

@@ -393,6 +393,7 @@
       "idempotency": {
         "compares_body": true,
         "compares_caller": true,
+        "compares_path": true,
         "conflict": "request_conflict",
         "ended_kept": 64,
         "ended_kept_without_result": 1024,
@@ -466,6 +467,7 @@
       "idempotency": {
         "compares_body": true,
         "compares_caller": true,
+        "compares_path": true,
         "conflict": "request_conflict",
         "ended_kept": 64,
         "ended_kept_without_result": 1024,
@@ -644,6 +646,7 @@
       "idempotency": {
         "compares_body": true,
         "compares_caller": true,
+        "compares_path": true,
         "conflict": "request_conflict",
         "ended_kept": 64,
         "ended_kept_without_result": 1024,
@@ -770,6 +773,7 @@
       "idempotency": {
         "compares_body": true,
         "compares_caller": true,
+        "compares_path": true,
         "conflict": "request_conflict",
         "ended_kept": 64,
         "ended_kept_without_result": 1024,
@@ -993,6 +997,7 @@
       "idempotency": {
         "compares_body": true,
         "compares_caller": true,
+        "compares_path": true,
         "conflict": "request_conflict",
         "ended_kept": 64,
         "ended_kept_without_result": 1024,
@@ -1174,6 +1179,7 @@
       "idempotency": {
         "compares_body": true,
         "compares_caller": true,
+        "compares_path": true,
         "conflict": "request_conflict",
         "ended_kept": 64,
         "ended_kept_without_result": 1024,
@@ -2273,7 +2279,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "120d6987510577ac",
+  "protocol": "fdff96d6d2cdbcfa",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -6651,7 +6657,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 13,
+  "semantic_revision": 14,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

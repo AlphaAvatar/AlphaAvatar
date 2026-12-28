@@ -109,18 +109,71 @@ def _secrets(value: Any, key: str = "") -> set[str]:
     return set()
 
 
+def names_credential(value: str) -> bool:
+    """Whether a text names a credential rather than holding one, as loading reads it: an
+    interpolation, which reads a variable, or a ``<NAME>`` placeholder, alone or after its
+    scheme (``Bearer <NAME>``)."""
+    return "${" in value or bool(_PLACEHOLDER.fullmatch(_SCHEME.sub("", value).strip()))
+
+
 def holds_credential(key: str, value: str) -> bool:
     """Whether ``value``, written under ``key``, is a credential's: under a sensitive key, as
-    ``_secrets`` finds them in a launch payload; not an interpolation, which reads a variable,
-    nor a ``*_env`` setting or a ``<NAME>`` placeholder, which name one."""
+    ``_secrets`` finds them in a launch payload; not one naming a credential
+    (``names_credential``), nor a ``*_env`` setting, which names one."""
     bare = _SCHEME.sub("", value).strip()
     return (
         bool(_SENSITIVE.search(key))
         and not key.endswith("_env")
-        and "${" not in value
-        and not _PLACEHOLDER.fullmatch(bare)
+        and not names_credential(value)
         and len(bare) >= 4
     )
+
+
+def _bare(kind: Any) -> Any:
+    """A type without what only annotates it or lets it be None: ``Annotated[X, ...]`` and
+    ``X | None`` are ``X``; any other union stays."""
+    import types
+
+    while True:
+        origin = typing.get_origin(kind)
+        if origin is typing.Annotated:
+            kind = typing.get_args(kind)[0]
+        elif origin in (typing.Union, types.UnionType):
+            members = [arg for arg in typing.get_args(kind) if arg is not type(None)]
+            if len(members) != 1:
+                return kind
+            kind = members[0]
+        else:
+            return kind
+
+
+def declared(kind: Any, path: Sequence[str]) -> str:
+    """What the type ``kind`` declares a value at ``path`` within it to be, as the form masks
+    it: ``secret`` at or under a field its schema marks as holding credentials (``SECRET``),
+    whatever its keys; ``untyped`` in a mapping whose values no model types (``_opaque``),
+    which cannot say which of its texts are credentials; ``unknown`` past what the type
+    declares; else ``plain``."""
+    from alphaavatar.agents.configs.setup_marks import SECRET, mark
+
+    for key in path:
+        kind = _bare(kind)
+        if isinstance(kind, type) and issubclass(kind, BaseModel):
+            field = kind.model_fields.get(key)
+            if field is None:
+                return "unknown"
+            if mark(field) == SECRET:
+                return "secret"
+            kind = field.annotation
+        elif typing.get_origin(kind) is dict or kind is dict:
+            value = _bare(typing.get_args(kind)[1]) if typing.get_args(kind) else Any
+            if not (isinstance(value, type) and issubclass(value, BaseModel)):
+                return "untyped"
+            kind = value
+        elif kind is Any:
+            return "untyped"
+        else:
+            return "unknown"
+    return "plain"
 
 
 def _spans(node: Any, key: str, known: Sequence[str]) -> list[tuple[int, int]]:

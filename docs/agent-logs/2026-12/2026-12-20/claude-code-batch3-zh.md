@@ -3740,3 +3740,132 @@ Roadmap CFG-01（中英）已改写：profile 候选单元已完成，写明各�
 证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-27-unit-b/`（README 逐项说明）。
 
 下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 C，不做桌面或真机核验。用户推送后，按那个提交的 SHA 核对 CI：本轮改动会触发 macOS bundle 和 macOS native（Swift 测试的改动由它们编译），以及 Linux package、iOS App（App 的协议文件）。
+
+### 19.11 a00d58d6 复审：profile 的目录、写入的条件、关闭时的写入、请求的对象、凭据的声明、无损保存、递归别名，以及 App 的操作恢复（2026-12-28）
+
+**来由。** a00d58d6（单元 B 与 macOS 诊断）的复审提出 7 项 P2，另有 App 操作恢复的接入缺口。本轮按复审逐项修复，不开始单元 C，不做桌面或真机核验。开始前核对：HEAD 与远端都是 `a00d58d6eab346ac29973370b8931c18d40b1f3f`，工作区干净。
+
+**a00d58d6 的 CI（按这个提交的 SHA）。**
+- Quality 52133697102：第 1 次通过。范围 `Changed: 59 paths / Tests: avatar-host/tests / App: yes`，选中 avatar-host 的测试 1464 项（17 分 16 秒），App 测试 1486 项。
+- Linux package 52133697089、Docs site 52133697373、macOS native 52133697144：第 1 次通过。
+- macOS bundle 52133697145：第 1 次通过；真实 Host 那一步 40 秒，新增的进度一直显示到 “tear down: done”。
+- iOS App 52133697082：第 1 次没有分到 runner，15 分钟后被取消，不算通过；重新运行后第 2 次通过（simulator，2026-12-27 16:46–17:15 UTC）。
+
+**修复。**
+1. **profile 只能在它自己的目录中**（公共加载层，`configs/files/names.py` 的 `check_profile_place`）：解析链接之后，profile 的实际文件必须恰好位于名称所在的 `<组>/<层>/<部分>/` 目录，这个目录又须在真实主目录内。
+   - 加载（`compose_profiles`）先查部分（其他部分目录中的 profile：“is not in voice's directory”），再查位置（文件或路径上某个目录的链接指向别处：“leads out of its directory by a link”），都在读取内容之前，作为 `profiles.<部分>` 处的配置问题报告，`config check` 照修复流程给出 bundle 的文件和行号。
+   - 同一套规则用于所有读取方：start、`config check`、Doctor（都经加载），共用情况与影响范围（`origins._read_by`：加载会拒绝的引用不算读取者），配置列表与原文读写（`files._path`、`_inside`），表单的 profile 候选（`describe._profiles`），保存的读取（`saving._selections`、`plan_save`）。
+   - 不限制引用所在的组：任何 Avatar 的 bundle 都可以按完整路径引用另一个 Avatar 的 profile；同一目录中的链接照旧支持。显式给出的 bundle 文件路径照旧，它的 `profiles` 引用服从同一规则。
+   - 同一次保存中不同的 profile 名称解析到同一个实际文件时，整个保存被拒绝（`config_uneditable`），什么都不写；没有引入跨插件的配置合并。
+   - 兼容性变更：此前加载不强制目录布局，手写的 bundle 可以为任何部分指定任何 profile，也可以经链接指向主目录内任何位置。现在这些引用会被拒绝，`config check` 指出位置和原因，由用户或 agent 手动修复；不会自动移动文件或改写引用。
+2. **写入的条件**（`saving.plan_save`/`write_save`）：计划记下决定这次保存的每个文件（bundle、它写入的每个 profile、它选择的每个 profile），包括名称、名称所在的路径、解析后的实际路径和版本号（`SavePlan.watched`）。写入时持有配置锁，再核对一次：名称仍指向原来的文件、版本号未变（否则 `revision_conflict`），重新计算影响范围，须与计划相同（否则 `impact_changed`）。引用被改指、所选 profile 被修改、链接被改指，或新增读取它的 bundle，都会拒绝这次保存，旧目标和新目标都不写。
+3. **关闭时的写入**（`operations.to_its_end`，用于 `setup.save` 和 `config.write`）：写入在线程中运行，等待被取消时不再放弃它，而是继续等到写入结束，操作按实际结果结束。Host 正常停止时不会再出现“记录为 `canceled`、文件仍在被写入”；被强制结束时照旧为 `interrupted`，按 target 逐个文件判断。
+4. **请求 ID 包含对象**（`operations.requested`）：请求的哈希加入路径参数（`configs.write` 的 `kind`/`name`、`setup.save` 的 bundle 名称），与接口、请求体、调用者、读取位置一起；没有路径参数的接口哈希不变。同一 ID、同一请求体换了对象时 `request_conflict`，完全相同的重复请求答复原来的操作；记录中只有哈希，重启后读回的语义相同。契约中 IDEMPOTENT 标明 `compares_path`。
+5. **凭据由模块的声明判断**（`view.declared`、`describe._declared`、`saving.check_declared`）：子进程按所属模块和所选实现的设置类型，为每个修改的文字给出声明：`secret`（标记为 `SECRET` 的设置，如 MCP 服务器的 `headers` 整体）、`untyped`（没有模型类型的映射）、`unknown`（没有已安装的包提供的部分）、`plain`。`secret` 下只接受引用凭据的文字（`${...}`、`<NAME>`），其他为 `credential_value`；`untyped`、`unknown` 下的文字除非是引用，否则为 `invalid_change`，原文件不变。没有新增请求头名单、MCP 特例或服务商特例；已有的关键字规则和已知凭据值的检查仍在，只作辅助。
+6. **无损保存**（`editing.edit_text`）：值与已写着的相同（类型也相同）时什么都不写；映射设为映射时展开为逐个键的修改，新映射中没有的键作为隐含删除；整体重写含注释的值（列表、映射、多行文字）时拒绝（`config_uneditable`，附行号，改为编辑原文）；隐含删除带注释的键时拒绝；单独删除一个键照旧连同它的各行（包括注释）一起删除。
+7. **递归别名**（`editing._recursive`）：编辑之前先用进入/离开的深度优先遍历检查，别名位于它的锚点所指内容之中时立即拒绝（`config_uneditable`），修改和删除都是如此，不再在遍历中无限循环，也不会留下仍在运行的检查线程。
+
+**App 的操作恢复。**
+- `HostOperations.ask()` 把 `params` 完整保存到快照和持久记录中，`resend()` 原样发送。
+- 持久记录的格式支持 `configs.write` 和 `setup.save`，带可选的 `params`；记录版本仍为 3，没有 `params` 的旧记录照常读取。
+- 请求体仍只在 SecretStore 中，不进普通记录；请求体不在时不盲目重发（已有逻辑，未改）。
+
+**契约。** `SEMANTIC_REVISION` 14（请求的对象、写入进行到底、保存在锁内再核对、profile 目录规则）；协议 `fdff96d6d2cdbcfa`；App 的 `generated.ts` 重新生成；契约答复从真实 Host 重新录制（只有录制的 ID、配对码、时间和协议变化）。
+
+**macOS 真实 Host 测试的看门狗。** `verify.sh` 的诊断有总时限（`DIAGNOSE_BUDGET`，120 秒），没来得及收集的写进 `skipped.txt`；停止测试改为先 TERM，等待最多 15 秒，仍在运行的再 KILL（`stopped`）。卡住的原因仍未找到；后来的通过不代表已修复。
+
+**测试。**（数量、变异、修复前证据、真实安装包，见下）
+- 新增的回归：
+  - profile 的目录（`test_saves.py`、`test_bundles.py`）：同一目录中的链接写进它指向的文件，影响两个 bundle，链接仍是链接；链接到另一个组的目录时检查被拒绝（`config_uneditable`），什么都不写；`config check` 对经链接的组目录、其他部分目录中的 profile，都在 bundle 的 `profiles.voice` 那一行给出修复位置。
+  - 重复的实际目标：context profile 是 voice profile 的链接，同时修改两者，整个保存被拒绝，什么都不写。
+  - 写入的条件（`test_a_save_is_written_only_while_what_decided_it_holds`）：检查之后，bundle 的引用被改指、所选 profile 被修改、写入经过的链接被改指（仍在同一目录中）、新增读取它的 bundle，分别得到 `revision_conflict`、`revision_conflict`（列出那个 profile）、`revision_conflict`、`impact_changed`（列出两个 bundle），每次都核对三个文件的字节未变。
+  - 关闭时的写入（`setup.save`、`config.write` 两种）：让写入停在配置目录中的文件上，同时关闭 Operations，0.3 秒后操作仍未结束；放行之后为 `succeeded`，文件的版本号等于 target 中将写入的版本号；用同一记录目录重建，读回仍为 `succeeded`。
+  - 请求的对象：同一请求 ID、同一请求体换一个文件，`request_conflict`，那个文件不变；完全相同的请求答复原来的操作；重建 Operations（重启）后两者相同（`test_saves.py`）；经 HTTP 也是 409 `request_conflict`（`test_host_service.py`）。
+  - 凭据的声明：MCP 服务器的请求头 `X-Custom` 中的新值为 `credential_value`，答复中没有这个值；引用凭据的 `<TOKEN>` 可以写入；没有模型类型的映射中的文字为 `invalid_change`；所选实现没有包提供时，它的设置中的文字为 `invalid_change`；文件都不变。
+  - 无损保存：值与已写着的相同时没有要写入的文件，文件（含行尾注释）不变（`test_saves.py`）；编辑器按情形核对写出的原文或拒绝的行号：相同的映射、相同的列表、映射中改一个键、映射中去掉一个无注释的键、单独删除带注释的键、改动带注释的列表（拒绝，第 7 行）、映射中去掉带注释的键（拒绝，第 5 行）（`test_editing.py`）。
+  - 递归别名：修改和删除都在 5 秒内拒绝于第 1 行（`test_editing.py`）；经保存的检查也是 `config_uneditable`，文件不变（`test_saves.py`）。
+  - App（`host-operations.test.ts`，经 `HostOperations` 和持久记录，不只是 `HostClient.startOperation()`）：`configs.write` 和 `setup.save` 第一次发送、应答丢失、App 重启后读回、再次发送，路径参数都相同，请求体仍只在 SecretStore；没有 `params` 的旧记录照常读取并原样再次发送。
+- 因新规则而改写的已有测试：此前用跨组链接或其他部分目录的 profile 作为“合法”的用例（`test_bundles`、`test_origins`、`test_home`、`test_avatar_service`、`test_forms`、`test_describe`、`test_saves` 的链接保存），都改为同一目录中的链接，跨组的情形改为断言被拒绝；`test_editing` 中“值是别名”的用例改为修改别名所在的键。
+
+**验证。**
+- 修复前（a00d58d6 的源码，在 worktree 中运行，每份输出都给出所用源码的路径；证据 `prefix/`）：
+  - 递归别名：修改和删除都在 5 秒后仍在运行（`_indentless`）。
+  - 注释：相同的映射、相同的列表、映射中改一个键、改动列表，都整体重写，注释丢失。
+  - 经链接指向另一个组的 profile 照常加载；检查之后改指 bundle 的引用，保存写进 bundle 已不再读取的 profile；关闭时写入中的保存记录为 `canceled`，文件随后仍被写入，重启后读回仍为 `canceled`；同一请求 ID、同一请求体换一个文件，答复第一个文件的操作；名为 `X-Custom` 的请求头中的新值会被写入；同一次保存中同一文件的两个名称被计划为两个文件。
+  - App：新测试失败（“An operation for a Host is not in a form it can be kept in”），其余 20 项通过。
+- 变异：26 项（加载与读取 5 项、保存 6 项、关闭时的写入 2 项、请求的对象 1 项、凭据的声明 4 项、编辑器 5 项、App 3 项），全部被对应的测试拦下，源文件按哈希核对已复原（`mutations/`）。
+  - 第一次运行中，第 02 项替换成的 `profile_path` 在那个模块中已不再导入，是因 `NameError` 失败的，不算拦下；改为用已导入的名称直接拼出路径，重新运行后由三项测试拦下。
+  - 第 19 项（相同的值也写入）第一次只被编辑器的测试拦下：保存层的测试用的是 `null`，原地重写后原文相同。已改为带引号的值，重新运行后两处都拦下。
+  - 第 23 项（不检查递归别名）使测试挂起，在时限处被截断，这正是这项测试要证明的情形。第一次运行时，时限只结束了 `uv`，它启动的两个 pytest 进程留了下来（是我启动的，已按 PID 结束）；脚本已改为结束整个进程组，重新运行（时限 120 秒）后没有遗留进程。
+- 真实安装包（bwrap 沙箱：空 HOME，安装包只读挂载，只有 CI 的占位凭据；证据 `real/`）：
+  - 构建：`0.6.9-a00d58d6eab3-dirty.20261227180836`，由本轮修复后的工作区构建（`--max-glibc 2.32`），App 的 Web 导出在 checkout 之外生成。构建前后 checkout 的列表只多了一个 `scripts/quality/__pycache__/`：那是构建期间我用 `python3 -I` 计算测试范围时写的（`-I` 不理会字节码的设置），不是构建写的；删除后与构建前相同。
+  - 安装、`config init reference` 和 `other`、`setup reference`；在 stt 的 `init_config` 中手工写入一条注释和列表之外的模型。
+  - 经真实 Host 的 socket：检查只写 voice profile，只影响 `reference`；带请求 ID 保存，按 ID 读回，`succeeded`，同一请求再次发送答复同一操作；同一请求 ID 和请求体换成 bundle `other`，`request_conflict`；表单再读，`language: zh`，手改的模型保留；同样的值再保存一次，检查没有要写入的文件；名为 `X-Custom` 的请求头中的新值被拒绝（见下）；外部修改之后，基于旧版本号的保存 `revision_conflict`；原文以 `config.write` 保存，同一请求再次发送答复同一操作，同一 ID 和请求体换成 loop profile，`request_conflict`。
+  - Host 重启后：按请求 ID 读回保存，`succeeded`；同一 ID 换成 `other` 和 loop profile 仍是 `request_conflict`；完全相同的请求仍答复原来的操作。loop、tools profile 和 bundle `other` 在重启前后不变；loop profile 的修改时间与 `config init` 写的 context profile 相同，被拒绝的请求也没有写它。
+  - 把 `other` 的 voice profile 改为指向 `reference` 的链接：`config check other` 退出 2，“repair it: configs/bundles/other.yaml line 32 profiles.voice leads out of its directory by a link”；之后恢复。
+  - 文件中这次保存只新增了 `language: zh` 一行，此外只有外部追加的注释和原文写入追加的那行。
+  - 答复和命令输出中没有 CI 的占位凭据值，也没有那个新值（只在为它写的请求体中）。沙箱、安装包和 App 的 Web 导出用完已删除。
+  - 请求头那一项在安装包中是按“没有已安装的包提供的部分”拒绝的（`invalid_change`，“unknown setting”），不是按 MCP 的 `SECRET` 声明：这个环境中 setup 没有安装 `alpha-avatar-plugins-mcp`。按声明拒绝（`credential_value`）由离线测试覆盖（MCP 已安装）。
+  - 需要控制时机的情形（Host 关闭时的写入、检查与写入之间引用的变化）没有在安装包中验证，由离线测试中让写入停住来覆盖。
+- 本地：`avatar-host/tests`（本轮改动按 Quality 的范围规则选中的测试：`avatar-host/tests` 和 App）1485 项通过（15 分 31 秒），前后 `git status --porcelain --ignored` 相同，环境之外的 `.pyc` 前后都是 0 个；App 的 lint、类型检查、`pnpm protocol --check`、测试 1488 项通过；集成测试（从真实 Host 重新录制契约答复）88 项中 87 项通过，失败的仍是 §19.1 已报告的过时期望（“construct Host”与“check the credentials”）；静态检查（ruff、format 1021 个文件、`git diff --check`、`uv lock --check`、check_workspace、`version.py check`、协议导出 `fdff96d6d2cdbcfa`、check_docs 108 个文档 0 个问题、`verify.sh` 的 `bash -n`）都通过；文档站从克隆构建：站点测试 76 项通过，858 个地址，config、Host、App 的 Host 文档和 Roadmap 的中英两版都有新内容，alphaavatar-docs 的受跟踪文件没有改动，克隆已删除。
+
+**本轮之外、只报告未处理的发现。** 在这个安装包中，`setup reference` 安装了 context、deepresearch、loop、memory、persona、provider、rag、router、status、voice 的插件包，但没有安装 `alpha-avatar-plugins-mcp`，尽管 bundle 选择了 `tools.mcp.plugin: default`，安装包中也有它的 wheel；表单把这个部分列为 `installed: false`，`dependencies` 中没有它，`unavailable` 为空。这是否是有意的（例如 MCP 没有配置服务器时不需要安装），没有查明。
+
+**剩余限制。**
+- 冲突时 Host 不做合并（单元 C 的 App 负责重新读取并请用户决定）。
+- 按字段写入仍拒绝路径上的内联映射；含注释的列表、映射或多行值只能整体修改时被拒绝，改为编辑原文，没有做列表内部的逐项修改。
+- 检查位置与读取之间链接被改指的竞态，与加载本身相同；写入时持锁再核对缩小了它，但锁只约束经 Host 的写入，不约束外部编辑。
+- 声明为 `untyped`、`unknown` 的文字一律拒绝（除非是引用）：没有类型的映射（如嵌入模型的 `extra`）中写普通文字也只能编辑原文。
+- 关闭时进行到底的是已开始的写入；Host 被强制结束时仍为 `interrupted`，需要按 target 判断。
+- App 页面集成测试那一项过时的期望（§19.1）仍未处理。
+- macOS 真实 Host 测试的偶发卡住：只加了诊断的总时限和 TERM 之后的有限等待与 KILL，原因未找到；之后的通过不代表已修复。
+
+证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-28-review-a00d58d6/`（README 逐项说明）。
+
+下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布，也不开始单元 C，不做桌面或真机核验。用户推送后，按那个提交的 SHA 核对 CI：按各工作流的路径规则，本轮改动会触发 Quality（`avatar-host/tests` 和 App）、Linux package（Host 的源码）、iOS App（App 的协议文件）、macOS bundle（`verify.sh` 和协议文件）和 Docs site（Roadmap 与文档）；macOS native 不会触发（没有改 Swift 源码）。
+
+### 19.12 选择了实现的空闲部分照样安装（2026-12-28）
+
+**来由。** §19.11 的真实安装包探测中，`setup reference` 没有安装 `alpha-avatar-plugins-mcp`，尽管 bundle 选择了 `tools.mcp.plugin: default`。用户要求查明原因；查明后，按用户的决定修改：只要 MCP 选择了实现（例如 `default`），就要安装。
+
+**原因。** `config init` 为 MCP 写的是 `plugin: default`、`servers: {}`；`MCPConfig.idle` 在没有服务器时给出原因；`AvatarConfig.plugin_factories()` 跳过 `idle` 不为空的部分（§18.14 的 E 引入，本意是启动时不创建）。setup 的规划（`choices.bundle_requirements`）、解析（`resolve_plugins`）和表单都从 `plugin_factories()` 取部分，所以空闲的 MCP 既不被安装，也不算依赖或不可用，表单也拿不到它的设置类型。后果：手工添加服务器后，`config check`/start 报它不可用，要重新运行 setup；在表单中添加第一个服务器做不到（没有 MCP 的设置类型，§19.11 第 5 项的规则把其中的文字当作 `unknown` 拒绝）。
+
+**修改。** 把“已选择”与“启动时创建”分开，通用规则，没有 MCP 特例：
+- `AvatarConfig.implementations()`（新增）：每个选择了实现的部分，空闲的也在内；`plugin_factories()` 改为在它的基础上去掉空闲的部分，即启动时创建的部分。`section()` 移到这两个方法之前（被调用者在调用者之前，用户指出）。
+- 按 `implementations()`：`resolve_plugins`（解析、按实现声明校验设置、规划 runner，并检查已安装）、setup 的安装规划、表单描述各部分自己的设置（`_own`）和未安装部分的设置条目（`_section`）、setup 第 1 步的部分计数。
+- 仍按 `plugin_factories()`：创建（`ToolsConfig.get_tools`，原本就检查 `idle`）、凭据需求（`credential_needs`）、向量空间检查、bootstrap 的 runner 输入、Doctor 的服务和向量库、表单的模型选择。空闲的 MCP 自己规划的 runner 为空（`configure_inference_runners`）。
+- Doctor 列出“去向未知的插件”时遍历全部解析结果，现在会含空闲的部分：跳过它们（空闲的部分启动时不创建，不连接任何服务）。
+- 行为变化：空闲的 MCP 现在也要求已安装。此前由 setup 建立、没有装 MCP 的环境，`config check`/start 会报 `tools.mcp.plugin` 不可用，并给出 `alphaavatar setup <bundle>` 的修复命令；升级按目标版本的 `setup --plan` 规划，会一并安装。
+- 文档：setup、config 指南（中英）说明 setup 照样安装没有服务器的 MCP；插件边界说明（`avatar-plugins/README`，中英）说明空闲部分仍算已选择：安装、解析、表单描述，启动时不创建、不读凭据、不打开存储、不启动 runner。
+- 契约：结构不变，协议仍为 `fdff96d6d2cdbcfa`；这条行为变化（表单给出空闲部分的设置和依赖；没有安装时拒绝 bundle）并入本轮尚未推送的 `SEMANTIC_REVISION` 14 的说明，没有另升版本。
+- 录制面板：CLI 输出页的 11 个安装包面板按 2026-12-23 的方式重新录制（见下）；页面导语（中英）注明这次录制；setup 指南中的面板块由 `cli_preview.py blocks` 重新生成，现有 bundle 的示意块包数改为 223。Roadmap CFG-01（中英）加了一句。
+
+**测试。**
+- `test_avatar_config.py`：空闲的 MCP 在 `implementations()` 中、不在 `plugin_factories()` 中；有服务器时两者都在；`plugin: null` 时都不在（改写原有的“空闲部分不选择任何实现”）。
+- `test_choices.py`（裸 base 的规划）：config init 的 bundle 中 MCP 空闲，规划照样包含 `alpha-avatar-plugins-mcp`，并归于 `tools.mcp.plugin`。
+- `test_describe.py`：config init 的 bundle 读成表单时，空闲 MCP 的 `servers` 按 MCP 自己的类型描述（含 `headers`），依赖中有它的包；选择了未安装实现的表单中，空闲的 MCP 也列为不可用，它的 `init_config` 以无类型条目给出。
+- `test_capabilities.py`：已安装的包中，空闲的 MCP 选择了未安装的实现时，`config check` 拒绝并给出 `alphaavatar setup alpha` 和它的包；`bundle_requirements` 规划它。
+- `test_isolation.py`（Doctor）：空闲的第三方 MCP 不列为去向未知的服务。
+- 按新规则改写的已有测试：`test_entrypoint.py` 中裸 base 上 `config check` 列出的未安装部分加上 MCP；`test_discovery.py` 中表示“关闭”的 `tools.mcp.plugin=absent` 改为 `null`（原来靠空闲规则通过）。
+
+**验证。**
+- 修复前（本轮改动之前的工作区，证据 `prefix/before.txt`）：config init 的 bundle，setup 不规划 MCP 的包，表单的依赖中没有它，表单不描述它自己的设置；隐藏 MCP 的入口点（模拟未安装）时 `config check` 照常通过。改后（`work/after.txt`）四项都按新规则变化；空闲时 MCP 不读取凭据、不规划 runner，有服务器时读取 OPENAI_API_KEY（它的嵌入）并规划 `alphaavatar.mcp.vdb.lancedb`，与以前相同。
+- 变异：7 项（`implementations` 跳过空闲部分、`plugin_factories` 不去掉空闲部分、解析、setup 规划、表单的 `_own` 和 `_section`、Doctor 的跳过），全部被对应的测试拦下，源文件按哈希核对已复原，没有遗留进程（`mutations/`）。setup 第 1 步的部分计数只影响显示，没有测试，由重录的面板（12 parts）核对。
+- 本地：按 Quality 的范围规则，本轮相对 a00d58d6 的改动选中 avatar-agents、avatar-host 和 8 个插件包的测试以及 App。第一次运行 2015 项通过、2 项失败，即上面按旧规则写的两项（`work/suite-first.txt`；那次前后 checkout 的差异是我在测试期间重录面板改的 3 个文件）；改写后重新运行 2017 项全部通过（16 分 39 秒），前后 `git status --porcelain --ignored` 相同，环境之外的 `.pyc` 都是 0 个。App 这次没有改动（协议文件 `--check` 为最新），没有重跑 App 测试。静态检查（ruff、format 1021 个文件、`git diff --check`、`uv lock --check`、check_workspace、`version.py check`、协议导出、check_docs 108 个文档 0 个问题）都通过。文档站从克隆构建两次（第二次在 Roadmap 改动之后）：站点测试 76 项通过，858 个地址，setup、config、插件边界说明、CLI 输出页和 Roadmap 的中英两版都有新内容，alphaavatar-docs 的受跟踪文件没有改动，克隆已删除。
+- 真实安装包（`0.6.9-a00d58d6eab3-dirty.20261227185155`，由本次改动后的工作区构建，构建前后 checkout 相同；构建自带的规划检查：默认 bundle 由 213 个包、773 MB 变为 217 个、774 MB，关闭 RAG 时由 86 个变为 95 个；证据 `real/`）：
+  - bwrap 沙箱中安装、`config init reference`、`setup reference`：环境中有 `alpha_avatar_plugins_mcp`；`config check` 通过，MCP 为 `no server yet`，7 个 runner。
+  - 经真实 Host 的 socket：表单中 MCP 为 `installed: true`，依赖中有它的包，`unavailable` 为空，`servers` 按 MCP 自己的类型描述；存入凭据 `DOCS_TOKEN`；添加第一个服务器，请求头 `X-Custom` 中的新值被拒绝（`credential_value`，按 MCP 的 SECRET 声明，§19.11 的安装包中这里还只能按“未知设置”拒绝）；改为引用 `<DOCS_TOKEN>` 后检查通过，带请求 ID 保存，`succeeded`；文件中只新增了这台服务器的几行；表单再读，请求头显示为 `[redacted]`。之后 `config check` 通过，MCP 为 `vdb: lancedb`，8 个 runner。
+  - 第一次 Host 运行中我的脚本把请求 ID 写成了 24 个字符，保存在开始之前就被拒绝（`invalid_request`），文件未变；改正后在同一沙箱中重跑 Host 部分（`first-run/` 保留了第一次的答复）。
+  - 答复和输出中没有占位凭据值、存入的凭据值或那个新值（只在为它们写的请求体中）。
+  - 录制：11 个安装包面板在沙箱中重新录制（第一次尝试时脚本还按 2026-12-27 之前的 profile 布局找文件，在它自己的编辑处停下；改正路径后从头重录）。退出码都与原面板一致，作答规则全部用上；6 个与原面板相同，5 个只因这次改动而不同，已写回：check-bare（未安装的部分中多了 MCP 及其 setup 命令）、setup-first（12 parts、217 个包、774 MB）、setup-bundle、setup-cancel、setup-nocolor（223 个包、816 MB），以及新环境的 ID。
+  - 沙箱、录制沙箱、安装包和 App 的 Web 导出用完已删除。
+
+**本轮之外、只报告未处理的发现。** 单独运行 `tests/configs/loading/test_discovery.py` 时，teardown 报“Test changed process environment variables: ['LD_LIBRARY_PATH']”：persona 插件的 OpenCV 在测试中途才被导入（O-2）；在全量运行中由其他模块在收集时先导入，所以不出现。在 a00d58d6 的源码上单独运行同样出现，与本次改动无关。
+
+**剩余限制。**
+- 空闲的部分现在也要求已安装：此前由 setup 建立、没有装 MCP 的环境，在重新运行 `alphaavatar setup <bundle>` 之前，`config check` 和 start 会拒绝（修复命令随错误给出）。
+- 没有在真实安装包中经 Host 启动 Avatar（需要真实的 LiveKit），只核对了 `config check`。
+
+证据：`/home/ecs-user/alphaavatar-ci-evidence/2026-12-28-mcp-idle-install/`（README 逐项说明）。
+
+下一步：停在 review，不暂存、不提交、不推送、不打标签、不发布。

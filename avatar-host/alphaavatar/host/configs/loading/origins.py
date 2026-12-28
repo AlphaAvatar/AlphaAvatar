@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from alphaavatar.host.workspace import platform_application_root, resolve_application_paths
 
-from ..files.names import NAME, PROFILE, check_inside, profile_path
+from ..files.names import NAME, PROFILE, check_inside, check_profile_place, profile_path
 from ..files.reading import ConfigFileError, ConfigReferenceError, read_config, read_overrides
 from ..schemas.origin import Origin
 
@@ -122,10 +122,25 @@ def _bundles(paths: ApplicationPaths) -> Iterator[tuple[str, Path]]:
         yield path.stem, path
 
 
+def _read_by(paths: ApplicationPaths, section: str, name: Any) -> Path | None:
+    """The profile a bundle's ``profiles.<section>`` reads, as named, as loading reads it; None
+    where loading refuses it before reading (``compose_profiles``): not a profile's name, one of
+    another section's directory, or one leading out of its own."""
+    from .composing import profile_section
+
+    if not isinstance(name, str) or not PROFILE.fullmatch(name) or profile_section(name) != section:
+        return None
+    try:
+        return check_profile_place(paths, name, f"profiles.{section}")
+    except ConfigReferenceError:
+        return None
+
+
 def references(paths: ApplicationPaths, unread: list[str] | None = None) -> list[tuple[str, Path]]:
     """Each file each bundle of the home reads, as it names it: its own, then each profile its
-    ``profiles`` names; a bundle that does not read as a mapping names none. One loading cannot
-    read is added to ``unread`` when given: which profiles it names is not known."""
+    ``profiles`` names that loading reads (``_read_by``); a bundle that does not read as a
+    mapping names none. One loading cannot read is added to ``unread`` when given: which profiles
+    it names is not known."""
     found = []
     for bundle, path in _bundles(paths):
         found.append((bundle, path))
@@ -136,9 +151,9 @@ def references(paths: ApplicationPaths, unread: list[str] | None = None) -> list
                 unread.append(bundle)
             continue
         named = document.get("profiles") if isinstance(document, dict) else None
-        for name in named.values() if isinstance(named, dict) else ():
-            if isinstance(name, str) and PROFILE.fullmatch(name):
-                found.append((bundle, profile_path(paths, name)))
+        for section, name in named.items() if isinstance(named, dict) else ():
+            if (read := _read_by(paths, str(section), name)) is not None:
+                found.append((bundle, read))
     return found
 
 
@@ -222,10 +237,10 @@ def _from_files(
     as that profile holds it, or empty where it does not read as a mapping."""
     composed = {key: value for key, value in document.items() if key != "profiles"}
     for section, name in references.items():
-        if isinstance(name, str) and PROFILE.fullmatch(name):
+        if (path := _read_by(paths, section, name)) is not None:
             body = None
             with suppress(ConfigFileError):
-                body = read_config(profile_path(paths, name), texts=texts)[1]
+                body = read_config(path, texts=texts)[1]
             composed[section] = body if isinstance(body, dict) else {}
     return composed
 

@@ -19,7 +19,7 @@ alphaavatar setup my-avatar --plan   # print the install plan, change nothing
 
 `alphaavatar setup` 以 `config init` 的方式生成新 bundle，同时询问需要人选择的内容；按 Enter 即保留每个默认值。每个默认值都是 schema 自身的默认值，也就是 demo 配置所用的取值。在终端中，它逐步询问：
 
-1. **部分**：bundle 名称（已有 bundle 使用该名称时会再次询问）和 Avatar ID；然后按 schema 的顺序，逐个询问 schema 标记为「选择实现」的部分，问题使用 schema 给出的部分名称（`voice.stt.plugin` 为 `Speech recognition`，`tools.rag.plugin` 为 `RAG` 等）：从此版本 catalog 能安装的、该能力类型的实现中选择一个，或在该设置允许关闭时选择 `Off`（语音、虚拟形象和工具；Status events 与对话、Memory、Persona 一样始终存在）。catalog 未提供的实现（例如此版本的 Character）为关闭。MCP 默认开启但不带服务器：在其设置中添加服务器之前，它不连接任何服务器。
+1. **部分**：bundle 名称（已有 bundle 使用该名称时会再次询问）和 Avatar ID；然后按 schema 的顺序，逐个询问 schema 标记为「选择实现」的部分，问题使用 schema 给出的部分名称（`voice.stt.plugin` 为 `Speech recognition`，`tools.rag.plugin` 为 `RAG` 等）：从此版本 catalog 能安装的、该能力类型的实现中选择一个，或在该设置允许关闭时选择 `Off`（语音、虚拟形象和工具；Status events 与对话、Memory、Persona 一样始终存在）。catalog 未提供的实现（例如此版本的 Character）为关闭。MCP 默认开启但不带服务器：它与其他选中的部分一样会被安装，在其设置中添加服务器之前不连接任何服务器，此后 start 才创建它。
 2. **安装**，第一段：显示 bundle、每个部分的实现和安装内容（现在下载的各部分的包，以及之后最多为你保留的能力下载的本机推理依赖包），然后询问是否安装，这是下载任何内容之前唯一的一次询问。这一段安装每个部分的实现、供应商后端、向量存储和会话传输，不含任何能力的本机推理依赖包。两段都不包含模型权重：`Model weights` 一行说明，每个 runner 在首次启动时把自己的权重获取到[模型缓存](../layouts/models-cache-zh.md)中。
 3. **能力**，按已安装的包的 schema 列出：各部分 schema 标记为需要用户选择开关的每个能力（视觉；从对话、工具使用和会话音视频中提取的记忆；Persona 的画像、说话人和人脸识别），显示开或关、schema 对它的说明、它的设置，以及开启时用到的东西：模型及其供应商、它们读取的 key（缺少也能工作的标为 `if set`）、在本机运行的模型。按 Enter 即按所列接受；输入编号或名称（如 `4` 或 `environment`）会切换该项并再次列出，直到按 Enter。关闭的能力不再询问它自己的模型和凭据。然后，在这一步的同一行进行第二段安装（`local inference`）：按已安装的部分所说，安装保留下来的能力的 runner 所需的本机推理依赖包，即轮次判断、寻址、人脸和说话人模型运行所用的库，不含它们的权重；关闭的能力不下载它自己的任何内容。保留的能力如果其依赖包无法在本机运行（语义寻址的依赖包需要 x86-64-v3 CPU），会在这里被拒绝并指出，不启用任何内容。
 4. **模型**，按已安装的包询问：bundle 的设置为开启的能力所选择的每个模型（对话模型、Memory 和 Persona 的每个任务、每个存储的 embedding、语音的模型和音色）。任务的供应商从其后端支持的供应商中选择，并标出当前的供应商：ENV 记忆读取音频和视频，只能用 Google。已为同类任务选择的模型会排在最前面（`As for memory.conversation_delta: …`）；当某个供应商的 API 可由自有服务器代替时，还会提供自有服务器选项，并询问其 URL。然后询问模型：从后端为该供应商、该类任务列出的模型中选择；供应商不变时当前模型排在最前面，最后一项为 `Another: type it`（自行输入）。不列出模型的供应商（OpenRouter）和自有服务器则直接输入。语音的模型和音色从所选实现列出的选项中选择，默认值在其中时被标出，也可以自行输入；实现不列出任何音色时（Voice.ai 的，即你自己的 voice ID），直接输入或按 Enter 留空。语音输入和输出各自询问是否由提供其实现 API 的自有服务器提供服务：除非服务器在本机上，否则需要 `https://`；后端会拒绝的 URL 会被再次询问。服务器读取它自己的 key 变量（见[凭据](#凭据)）。
@@ -138,7 +138,7 @@ AlphaAvatar / Setup
     DeepResearch: default
     RAG: default
     MCP: default
-01  Parts          Bundle first · 11 parts
+01  Parts          Bundle first · 12 parts
 02  Install
 
     Configuration
@@ -163,13 +163,13 @@ AlphaAvatar / Setup
       MCP                        default · no server yet: add one in its settings
 
     Installation
-      Packages                   213, then up to 13 for local inference
-      Download                   773 MB, then up to 49 MB of packages for the local inference of the
+      Packages                   217, then up to 13 for local inference
+      Download                   774 MB, then up to 49 MB of packages for the local inference of the
                                  capabilities you keep
       Model weights              Not included: each runner fetches its own as it first starts
 
     Install, then choose the capabilities and models, and enable? [Y/n]:
-02  Install        213 packages
+02  Install        217 packages
 03  Capabilities
     Each as its schema has it; switch any by its number or name, or press Enter to take them as
     listed.
@@ -230,7 +230,7 @@ AlphaAvatar / Setup
 
 OK    Bundle enabled
       Default       first
-      Environment   ~/.local/lib/alphaavatar/envs/c9cc75c52ab59410
+      Environment   ~/.local/lib/alphaavatar/envs/e37522b2aff964a7
       Start reads OPENAI_API_KEY, TAVILY_API_KEY, LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
       from the environment or .env.
 
@@ -242,7 +242,7 @@ Next
 
 ```text
 01  Parts          Bundle reference · as its settings choose them
-02  Install        219 packages
+02  Install        223 packages
 03  Capabilities   As the bundle's settings choose them
 04  Models         As the bundle's settings choose them
 05  Credentials    From the environment, .env or those stored

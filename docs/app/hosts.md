@@ -309,15 +309,17 @@ When an invitation names no route another device can use (the Host reached on it
 
 ## Long operations
 
-Starting or stopping an Avatar, a configuration check and Doctor run on the Host as long
-operations (see the [management API](../cli/host.md#the-management-api)); the App asks for them
+Starting or stopping an Avatar, a configuration check, Doctor, a file's text saved and a form's
+save run on the Host as long operations (see the
+[management API](../cli/host.md#the-management-api)); the App asks for them
 and finds what became of them (`services/operations/`). The Avatar page uses them (below); the
 other pages come with theirs.
 
 - **Written down first.** A request is kept per saved Host (`held-operations.ts`) under a request
   ID made for it, with the Host's record of operations as last read, before it is sent; it is
-  sent once. What is kept and what is sent are one snapshot (what it asks for, its body and reading),
-  taken when it is asked. Answered, the operation is followed to its end; refused, nothing ran
+  sent once. What is kept and what is sent are one snapshot (what it asks for, what its path names,
+  such as the file or bundle, its body and reading), taken when it is asked; a request kept before
+  any path was named reads as it was. Answered, the operation is followed to its end; refused, nothing ran
   and it is let go; unanswered, it is kept, its outcome not known.
 - **A copy says what became of itself.** Each copy sent is counted first. A refused copy (or one
   that never left) lets the request go only while it is its one copy and no answer named its
@@ -333,7 +335,7 @@ other pages come with theirs.
   from there), ended without its result, or no trace. No trace means "never accepted" only when
   the reading taken before the request proves it (the same record, nothing forgotten since); only
   then, and only while its body is still kept here, is it recovered: the same request sent
-  again, with its request ID, body and reading, which the Host answers with one operation however
+  again, with its request ID, what its path names, its body and reading, which the Host answers with one operation however
   many copies arrive. Never another request in its place. Every copy carries the reading it was asked against, and the Host refuses a copy
   found nowhere once its record moved past that reading: a copy sent again then stays not known. Otherwise it is not known: what it acts on is read as it is now, and asking
   again is the person's choice. A Host that was stopped under it says `interrupted`, never that it

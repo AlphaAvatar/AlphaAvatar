@@ -648,7 +648,7 @@ def _setup(args: argparse.Namespace) -> int:
             parts = {section: value for section, value in given.items() if section != "host"}
             avatar = AvatarConfig.model_validate({"avatar": {"id": avatar_id}, **parts})
             host = HostConfig.model_validate(given.get("host", {}))
-            out.step(1, "Parts", f"Bundle {name} · {len(avatar.plugin_factories())} parts")
+            out.step(1, "Parts", f"Bundle {name} · {len(avatar.implementations())} parts")
         else:
             name = check_bundle_name(existing)
             # Planned from the bundle's own settings, with no plugin installed yet.

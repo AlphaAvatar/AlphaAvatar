@@ -21,7 +21,7 @@ from alphaavatar.host.configs.files.names import (
     PROFILE,
     bundle_path,
     check_bundle_name,
-    check_inside,
+    check_profile_place,
     profile_path,
 )
 from alphaavatar.host.configs.files.reading import (
@@ -108,14 +108,16 @@ def _document(name: str, path: Path, data: bytes) -> dict[str, Any]:
 
 
 def _selections(
-    document: dict[str, Any], profiles: Mapping[str, str | None], paths: ApplicationPaths
-) -> list[Change]:
+    profiles: Mapping[str, str | None], paths: ApplicationPaths
+) -> tuple[list[Change], list[tuple[str, Path]]]:
     """The bundle's changes a choice of profiles makes: ``profiles.<section>`` set to each
-    chosen, or removed for none. A section's profile is chosen among those its directory holds
-    (``<group>/<layer>/<section>/<name>``), as Setup offers them, and must be there."""
+    chosen, or removed for none; and each profile chosen, by its name and file as named, whose
+    revision the save is checked against. A section's profile is chosen among those its
+    directory holds (``<group>/<layer>/<section>/<name>``), as Setup offers them, its file really
+    there (``check_profile_place``), as loading reads one."""
     from alphaavatar.host.configs.loading.composing import profile_section, profile_sections
 
-    changes = []
+    changes, chosen = [], []
     for section, name in profiles.items():
         if section not in profile_sections():
             raise ManagementError("invalid_change", f"{section}: no profile fills it")
@@ -128,15 +130,15 @@ def _selections(
                 f"profiles.{section}: {name!r} is not in {section}'s directory "
                 f"(<group>/<layer>/{section}/<name>)",
             )
-        path = profile_path(paths, name)
         try:
-            check_inside(paths, path, paths.configs.profiles_dir, f"profiles.{section}")
+            path = check_profile_place(paths, name, f"profiles.{section}")
         except ConfigReferenceError as error:
             raise ManagementError("invalid_change", str(error)) from None
         if not path.is_file():
             raise ManagementError("invalid_change", f"profiles.{section}: no profile {name!r}")
         changes.append(Change(("profiles", section), name))
-    return changes
+        chosen.append((f"profiles/{name}", path))
+    return changes, chosen
 
 
 def _grouped(
@@ -198,6 +200,33 @@ def _grouped(
     return grouped
 
 
+def _impact(
+    paths: ApplicationPaths, named: Sequence[tuple[str, Path]]
+) -> tuple[dict[str, tuple[str, tuple[str, ...]]], tuple[str, ...], tuple[str, ...]]:
+    """Whom writing these files (each by the form's name and its path as named) reaches, as the
+    bundles of the home read their files now: each file as written (a link's target, by its
+    name in the home) with the bundles reading it; every one of those bundles; and the bundles
+    whose files cannot be read, so whether they read one is not known."""
+    from alphaavatar.host.configs.loading.origins import references, sharing
+
+    unread: list[str] = []
+    found = references(paths, unread)
+    files, reaches = {}, {}
+    for name, path in named:
+        shared = sharing(paths, path, found)
+        file = name if shared["link"] is None else shared["link"]["target"]
+        files[name] = (file, tuple(shared["bundles"]))
+        reaches.update(dict.fromkeys(shared["bundles"]))
+    return files, tuple(sorted(reaches)), tuple(unread)
+
+
+def _revision_of(path: Path) -> str | None:
+    try:
+        return revision(path.read_bytes())
+    except OSError:
+        return None
+
+
 def plan_save(
     paths: ApplicationPaths,
     bundle: str,
@@ -207,18 +236,21 @@ def plan_save(
     known: Sequence[str],
 ) -> SavePlan:
     """What saving a bundle's form writes: each change in the file holding its section, as the
-    bundle composes it (``_grouped``), and the choice of profiles in the bundle, each file only
-    over the revision the form read it at (``revisions``, by the form's names), written where
-    it is, through a link, so that what shares it goes on sharing it; with every bundle reading
-    a file it writes (``reaches``), as the bundles of the home name their files, and those
-    whose files cannot be read (``unread``). Only the changes are made (``edit_text``); a file
-    unchanged by them is not written. Refused: a file changed since it was read
-    (``revision_conflict``, with every file as it is now), a change the form cannot make
-    (``invalid_change``), a credential's value (``credential_value``), and a change a file
-    cannot take as written (``config_uneditable``, its text to be edited instead). Reads files;
-    call it off the event loop."""
-    from alphaavatar.host.configs.loading.origins import references, sharing
+    bundle composes it (``_grouped``), and the choice of profiles in the bundle (``_selections``),
+    each file over the revision the form read it at (``revisions``, by the form's names), written
+    where it is, through a link within its directory, so that what shares it goes on sharing it;
+    with whom it reaches (``_impact``). Only the changes are made (``edit_text``); a file they
+    leave as it is is not written. What decides the save, the bundle, each file it writes and
+    each profile it chooses, by its revision and where its name leads, is kept for the write to
+    check again (``watched``).
 
+    Refused, nothing read past the refusal: two of its files that are one file
+    (``config_uneditable``); a profile leading out of its own directory; a file changed since it
+    was read (``revision_conflict``, with every file as it is now); a change the form cannot make
+    (``invalid_change``); a credential's value, as the keys it is written under say
+    (``credential_value``; what the modules declare is checked once the configuration is loaded,
+    ``check_declared``); and a change a file cannot take as written (``config_uneditable``, its
+    text to be edited instead). Reads files; call it off the event loop."""
     from ..configuration.files import config_bytes
 
     own = f"bundles/{bundle}"
@@ -232,32 +264,37 @@ def plan_save(
     document = _document(own, named, held)
 
     grouped = _grouped(document, changes, profiles, known)
-    selected = _selections(document, profiles, paths)
+    selected, chosen = _selections(profiles, paths)
     if selected:
         grouped.setdefault("bundle", []).extend(selected)
 
-    planned, conflicts = [], []
-    for key in sorted(grouped, key=lambda key: key == "bundle"):  # The bundle last
-        name = own if key == "bundle" else key
-        if key == "bundle":
-            path, kind = named, paths.configs.bundles_dir
-        else:
-            path, kind = (
-                profile_path(paths, key.removeprefix("profiles/")),
-                paths.configs.profiles_dir,
-            )
-        try:
-            check_inside(paths, path, kind, name)
-        except ConfigReferenceError:
-            raise _refused(name, "it leads outside the home's configuration, so it is not saved")
+    # Each file as named, and where it really is: two of them one file refuse the save first.
+    places = {
+        own if key == "bundle" else key: named
+        if key == "bundle"
+        else profile_path(paths, key.removeprefix("profiles/"))
+        for key in grouped
+    }
+    seen: dict[Path, str] = {}
+    for name, path in places.items():
+        if (other := seen.setdefault(path.resolve(), name)) != name:
+            raise _refused(name, f"it is the file {other} is, which one save writes once")
 
+    planned, conflicts, watched = [], [], [(own, named, named.resolve(), revision(held))]
+    for name in sorted(places, key=lambda name: name == own):  # The bundle last
+        key, path = "bundle" if name == own else name, places[name]
+        if name != own:
+            try:
+                check_profile_place(paths, name.removeprefix("profiles/"), name)
+            except ConfigReferenceError:
+                raise _refused(name, "it leads out of its directory by a link, so it is not saved")
         if (base := revisions.get(name)) is None:
             raise ManagementError(
                 "invalid_change", f"{name}: the revision it was read at is not given"
             )
         real = path.resolve()
         try:
-            data = held if key == "bundle" else real.read_bytes()
+            data = held if name == own else real.read_bytes()
             links = os.stat(real).st_nlink
         except OSError:
             raise ManagementError("unreadable", f"{name} cannot be read") from None
@@ -267,8 +304,9 @@ def plan_save(
         if links > 1:
             raise _refused(name, "it has other hard links, which a save would part from it")
 
-        if key != "bundle":
+        if name != own:
             _document(name, real, data)  # Refused as loading would refuse reading it
+            watched.append((name, path, real, base))
         text = data.decode("utf-8")
         try:
             written = edit_text(text, grouped[key])
@@ -280,41 +318,93 @@ def plan_save(
     if conflicts:
         raise _conflict(paths, revisions, conflicts)
 
-    unread: list[str] = []
-    found = references(paths, unread)
-    files, reaches = [], {}
-    for name, path, real, base, written in planned:
-        shared = sharing(paths, path, found)
-        file = name if shared["link"] is None else shared["link"]["target"]
-        bundles = tuple(shared["bundles"])
-        reaches.update(dict.fromkeys(bundles))
-        revised = revision(written.encode("utf-8"))
-        files.append(PlannedFile(name, file, real, base, revised, written, bundles))
-    return SavePlan(bundle, tuple(files), tuple(sorted(reaches)), tuple(unread))
+    for name, path in chosen:  # Read as the check reads it: a change of it changes the check
+        if (now := _revision_of(path.resolve())) is None:
+            raise ManagementError("invalid_change", f"{name} cannot be read")
+        watched.append((name, path, path.resolve(), now))
+
+    impact, reaches, unread = _impact(paths, [(name, path) for name, path, *_ in planned])
+    files = tuple(
+        PlannedFile(
+            name,
+            impact[name][0],
+            path,
+            real,
+            base,
+            revision(written.encode("utf-8")),
+            written,
+            impact[name][1],
+        )
+        for name, path, real, base, written in planned
+    )
+    return SavePlan(bundle, files, reaches, unread, watched=tuple(watched))
 
 
-def _now(path: Path) -> str | None:
-    try:
-        return revision(path.read_bytes())
-    except OSError:
-        return None
+def changed_texts(changes: Sequence[Change]) -> list[tuple[tuple[str, ...], str]]:
+    """Each text a save writes, by the keys leading to it in the configuration."""
+    return [
+        found
+        for change in changes
+        if not change.remove
+        for found in _leaves(change.value, tuple(change.path))
+    ]
+
+
+def check_declared(changes: Sequence[Change], declared: Sequence[str]) -> None:
+    """Refuse a text the modules declare to be a credential's, or cannot say is not one, once
+    the configuration is loaded: ``declared``, what each changed text's setting is
+    (``tools.setup.describe``), in the order ``changed_texts`` gives them. Under a setting marked
+    as holding credentials (``secret``), only a text naming one (``names_credential``) is written:
+    the credential itself is stored as one. In an untyped mapping (``untyped``) or a part no
+    installed package serves (``unknown``), which say nothing of their texts, a text is refused
+    (``invalid_change``) unless it names a credential: its file is to be edited as text."""
+    from alphaavatar.host.configs.view import names_credential
+
+    for (keys, text), kind in zip(changed_texts(changes), declared, strict=True):
+        where = ".".join(keys)
+        if names_credential(text) or kind == "plain":
+            continue
+        if kind == "secret":
+            raise ManagementError(
+                "credential_value",
+                f"{where}: its module declares it a credential's; store the credential and "
+                "name it here",
+                result={"path": list(keys)},
+            )
+        raise ManagementError(
+            "invalid_change",
+            f"{where}: whether this text is a credential cannot be told here ({kind} setting); "
+            "edit the file's text instead",
+            result={"path": list(keys)},
+        )
 
 
 def write_save(paths: ApplicationPaths, plan: SavePlan) -> dict[str, Any]:
-    """Write a save's files, under the home's configuration lock, only while every one is still
-    at the revision the save was planned over (``revision_conflict``, nothing written,
-    otherwise); each replaced whole and flushed to the disk, the bundle last. A file that cannot
-    be written ends it (``config_unwritable``), with the files written before it. Blocks: call
-    it off the event loop."""
+    """Write a save's files, under the home's configuration lock, only while what decided it
+    holds (nothing written otherwise): every file it watched still where its name led
+    (``revision_conflict``) and at its revision (``revision_conflict``), and the bundles reaching
+    what it writes still those it was checked with (``impact_changed``); each file replaced whole
+    and flushed to the disk, the bundle last. A file that cannot be written ends it
+    (``config_unwritable``), with the files written before it. Blocks: call it off the event
+    loop."""
     from alphaavatar.agents.utils.files.atomic import locked_directory, write_text_atomic
 
     with locked_directory(paths.configs.root):
-        changed = [f.file for f in plan.files if _now(f.path) != f.base_revision]
-        if changed:
+        moved = [name for name, path, real, _ in plan.watched if path.resolve() != real]
+        changed = [name for name, _, real, was in plan.watched if _revision_of(real) != was]
+        if moved or changed:
+            names = [*dict.fromkeys([*moved, *changed])]
             raise ManagementError(
                 "revision_conflict",
-                f"Changed since the save was checked: {', '.join(changed)}",
-                result={"conflicts": changed},
+                f"Changed since the save was checked: {', '.join(names)}",
+                result={"conflicts": names},
+            )
+        _, reaches, unread = _impact(paths, [(f.name, f.named) for f in plan.files])
+        if (reaches, unread) != (plan.reaches, plan.unread):
+            raise ManagementError(
+                "impact_changed",
+                "The bundles the save reaches changed since it was checked: review it again",
+                result={"reaches": list(reaches), "unread_bundles": list(unread)},
             )
         written = []
         for planned in plan.files:

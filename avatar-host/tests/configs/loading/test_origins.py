@@ -393,13 +393,14 @@ def test_an_override_choosing_another_profile_locates_in_that_profile(
 ) -> None:
     """``profiles.voice=<name>`` places that profile under the section: a setting at fault is
     there, the reference its override's, no bundle naming it."""
-    other = bundles / "configs/profiles/other/voice.yaml"
+    name = "other/plugins/foundation/voice/main"
+    other = bundles / f"configs/profiles/{name}.yaml"
     other.parent.mkdir(parents=True)
     other.write_text((bundles / profile("voice")).read_text())
-    line = inserted(bundles, "configs/profiles/other/voice.yaml", "stt:", "  model: retired")
-    assert main(["config", "check", "alpha", "profiles.voice=other/voice", "--json"]) == 2
+    line = inserted(bundles, f"configs/profiles/{name}.yaml", "stt:", "  model: retired")
+    assert main(["config", "check", "alpha", f"profiles.voice={name}", "--json"]) == 2
     (found,) = json.loads(capsys.readouterr().out)["error"]["origins"]
-    assert (found["file"], found["line"]) == ("configs/profiles/other/voice.yaml", line)
+    assert (found["file"], found["line"]) == (f"configs/profiles/{name}.yaml", line)
     assert (found["reference"], found["bundles"]) == ("profiles.voice", [])
 
 
@@ -443,15 +444,23 @@ def test_a_file_given_that_is_not_there_is_named(
 
 
 @pytest.mark.parametrize("fault", ["setting", "file"])
-def test_a_profile_reached_through_a_linked_directory_names_every_bundle_reading_it(
+def test_a_profile_reached_through_a_link_in_its_directory_names_every_bundle_reading_it(
     bundles: Path, capsys: pytest.CaptureFixture, fault: str
 ) -> None:
-    """beta names alpha's voice profile through a directory linked to alpha's: the same file,
-    so what is at fault in it is named with both bundles, whichever is checked."""
+    """beta names a link beside alpha's voice profile, in the same directory: the same file, so
+    what is at fault in it is named with both bundles, whichever is checked. gamma reaches it
+    through a group directory linked to alpha's: out of its own directory, refused at its
+    reference, and no reader of the file."""
     profiles = bundles / "configs/profiles"
+    near = (bundles / profile("voice")).with_name("near.yaml")
+    near.symlink_to("main.yaml")
     (profiles / "linked").symlink_to(profiles / "alpha", target_is_directory=True)
-    beta = bundles / "configs/bundles/beta.yaml"
-    beta.write_text(f"avatar:\n  id: beta\nprofiles:\n  voice: linked/{LAYOUT['voice']}\n")
+    for name, voice in (
+        ("beta", f"alpha/{LAYOUT['voice'][:-4]}near"),
+        ("gamma", f"linked/{LAYOUT['voice']}"),
+    ):
+        text = f"avatar:\n  id: {name}\nprofiles:\n  voice: {voice}\n"
+        (bundles / f"configs/bundles/{name}.yaml").write_text(text)
     if fault == "setting":
         inserted(bundles, profile("voice"), "stt:", "  model_size: large")
     else:
@@ -461,6 +470,9 @@ def test_a_profile_reached_through_a_linked_directory_names_every_bundle_reading
         assert main(["config", "check", target, "--json"]) == 2
         (found,) = json.loads(capsys.readouterr().out)["error"]["origins"]
         assert found["bundles"] == ["alpha", "beta"], target
+    assert main(["config", "check", "gamma", "--json"]) == 2
+    (found,) = json.loads(capsys.readouterr().out)["error"]["origins"]
+    assert (found["location"], found["file"]) == ("profiles.voice", "configs/bundles/gamma.yaml")
 
 
 def test_a_server_its_implementation_refuses_is_refused_where_it_is_written(

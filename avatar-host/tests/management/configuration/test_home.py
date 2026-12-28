@@ -173,19 +173,20 @@ def test_the_files_a_load_read_are_what_it_records_overrides_included(paths):
     from alphaavatar.host.configs import ConfigSource, load_application
 
     home.create_bundle(paths, "demo", "demo")
-    other = paths.configs.profiles_dir / "other" / "voice.yaml"
+    other = paths.configs.profiles_dir / "other/plugins/foundation/voice/main.yaml"
     other.parent.mkdir(parents=True)
     other.write_bytes(
         (paths.configs.profiles_dir / "demo/plugins/foundation/voice/main.yaml").read_bytes()
     )
-    overrides = ["profiles.voice=other/voice"]
+    overrides = ["profiles.voice=other/plugins/foundation/voice/main"]
     files = {}
     source = ConfigSource(paths.configs.bundles_dir / "demo.yaml", "demo", home=paths.root)
     load_application(source, overrides, files=files)
 
     read = home.files_read(paths, source, files)
     assert (
-        "profiles/other/voice" in read and "profiles/demo/plugins/foundation/voice/main" not in read
+        "profiles/other/plugins/foundation/voice/main" in read
+        and "profiles/demo/plugins/foundation/voice/main" not in read
     )
     assert read["bundles/demo"] == home.revision(
         (paths.configs.bundles_dir / "demo.yaml").read_bytes()
@@ -347,15 +348,15 @@ def test_a_quoted_profile_override_is_in_the_snapshot_as_loading_reads_it(paths)
     from alphaavatar.host.configs import ConfigSource, load_application
 
     home.create_bundle(paths, "demo", "demo")
-    other = paths.configs.profiles_dir / "demo" / "other.yaml"
+    other = paths.configs.profiles_dir / "demo/host/host/other.yaml"
     other.write_bytes((paths.configs.profiles_dir / "demo/host/host/main.yaml").read_bytes())
-    overrides = ['profiles.host="demo/other"']
+    overrides = ['profiles.host="demo/host/host/other"']
     files = {}
     source = ConfigSource(paths.configs.bundles_dir / "demo.yaml", "demo", home=paths.root)
     load_application(source, overrides, files=files)
 
     read = home.files_read(paths, source, files)
-    assert "profiles/demo/other" in read and "profiles/demo/host/host/main" not in read
+    assert "profiles/demo/host/host/other" in read and "profiles/demo/host/host/main" not in read
     assert home.snapshot(paths, "demo", overrides) == read
 
 
@@ -418,26 +419,27 @@ def test_a_bundle_or_profile_linked_outside_the_home_is_never_opened_for_a_revis
 def test_a_link_inside_the_home_a_saved_file_and_a_file_given_by_path_are_read_as_before(
     paths, tmp_path
 ):
-    """Only where a named file leads is checked: a profile linked to another of the home is read
-    through its link, a file given by its path is read where it is, a link out of the home too,
-    as start reads one, and each saved since has its new revision."""
+    """Only where a named file leads is checked: a profile linked to another in its own
+    directory is read through its link, a file given by its path is read where it is, a link out
+    of the home too, as start reads one, and each saved since has its new revision."""
     home.create_bundle(paths, "demo", "demo")
     voice = paths.configs.profiles_dir / f"{VOICE}.yaml"
-    (paths.configs.profiles_dir / "demo/near.yaml").symlink_to(voice)
+    near = VOICE.rsplit("/", 1)[0] + "/near"
+    voice.with_name("near.yaml").symlink_to("main.yaml")
     file, given = tmp_path / "avatar.yaml", tmp_path / "given.yaml"
-    file.write_text("avatar:\n  id: demo\nprofiles:\n  voice: demo/near\n")
+    file.write_text(f"avatar:\n  id: demo\nprofiles:\n  voice: {near}\n")
     given.symlink_to(file)
 
     def revisions() -> dict[str, str]:
         return {
             str(given): home.revision(file.read_bytes()),
-            "profiles/demo/near": home.revision(voice.read_bytes()),
+            f"profiles/{near}": home.revision(voice.read_bytes()),
         }
 
     with recorded() as names:
         snapshot = home.snapshot(paths, str(given))
     assert snapshot == revisions() and opened(file, names) and opened(voice, names)
-    assert "demo/near" in [found["name"] for found in home.list_configs(paths)["profiles"]]
+    assert near in [found["name"] for found in home.list_configs(paths)["profiles"]]
 
     file.write_text(file.read_text() + "# saved\n")
     voice.write_text(voice.read_text() + "# saved\n")

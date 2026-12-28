@@ -278,6 +278,11 @@ def test_a_bundle_edited_by_hand_reads_back_as_written_and_where_each_setting_is
     assert "activation_threshold" in vad["schema"]["properties"]
     needs = {(found["location"], found["requirement"]): found for found in form["dependencies"]}
     assert needs[("voice.vad.plugin", "alpha-avatar-plugins-voice[silero]")]["missing"] == []
+    # MCP with no server, idle: its own settings, its servers' headers among them, and what
+    # installs it, as any part's.
+    servers = own[("tools", "mcp", "servers")]
+    assert servers["location"] == "tools.mcp.plugin" and "headers" in str(servers["schema"])
+    assert needs[("tools.mcp.plugin", "alpha-avatar-plugins-mcp")]["missing"] == []
 
 
 def test_a_form_masks_credentials_and_marks_what_loading_resolves(tmp_path: Path) -> None:
@@ -361,18 +366,20 @@ def test_a_form_refuses_a_bundle_whose_file_is_outside_the_homes_bundles(tmp_pat
         describe({"home": str(paths.root), "bundle": "linked", "form": True})
 
 
-# beta's voice profile: alpha's by its own name, alpha's through a directory linked to alpha's,
-# or a copy of its own; and the bundles alpha's form, then beta's, list as reading their file,
-# each form naming it as its bundle does. A bundle linked out of the home, which start refuses
-# to select, reads none.
+# beta's voice profile: alpha's by its own name, a link beside alpha's in its directory, or a
+# copy of its own; the bundles alpha's form, then beta's, list as reading their file, each form
+# naming it as its bundle does; and, where beta's name is itself a link, what it leads to and who
+# reads through it. A bundle linked out of the home, which start refuses to select, reads none.
+BESIDE = {"target": "profiles/alpha/plugins/foundation/voice/main", "bundles": ["beta"]}
 SHARING = {
-    "shared": ("alpha/plugins/foundation/voice/main", ["alpha", "beta"], ["alpha", "beta"]),
-    "through-a-link": (
-        "linked/plugins/foundation/voice/main",
+    "shared": ("alpha/plugins/foundation/voice/main", ["alpha", "beta"], ["alpha", "beta"], None),
+    "beside-a-link": (
+        "alpha/plugins/foundation/voice/near",
         ["alpha", "beta"],
         ["alpha", "beta"],
+        BESIDE,
     ),
-    "not-shared": ("other/plugins/foundation/voice/main", ["alpha"], ["beta"]),
+    "not-shared": ("other/plugins/foundation/voice/main", ["alpha"], ["beta"], None),
 }
 
 
@@ -383,12 +390,12 @@ def test_a_profile_lists_every_bundle_reading_its_file_by_the_name_each_gives_it
     from alphaavatar.host.configs.template import create_bundle
     from alphaavatar.host.tools.setup.describe import describe
 
-    reference, *sharing = SHARING[case]
+    reference, *sharing, link = SHARING[case]
     paths = ApplicationPaths.from_root(tmp_path / "home")
     create_bundle(paths, "alpha", avatar_id="alpha")
     profiles = paths.configs.profiles_dir
-    (profiles / "linked").symlink_to(profiles / "alpha", target_is_directory=True)
     voice = profiles / "alpha/plugins/foundation/voice/main.yaml"
+    voice.with_name("near.yaml").symlink_to("main.yaml")
     (profiles / "other/plugins/foundation/voice").mkdir(parents=True)
     (profiles / "other/plugins/foundation/voice/main.yaml").write_bytes(voice.read_bytes())
     (paths.configs.bundles_dir / "beta.yaml").write_text(
@@ -403,17 +410,17 @@ def test_a_profile_lists_every_bundle_reading_its_file_by_the_name_each_gives_it
         form = describe({"home": str(paths.root), "bundle": bundle, "form": True})
         files = {file["name"]: file for file in form["files"]}
         assert files[f"profiles/{name}"]["bundles"] == expected, bundle
-        # A linked directory is no link of the file: a save by any name reaches every reader.
-        assert files[f"profiles/{name}"]["link"] is None, bundle
+        assert files[f"profiles/{name}"]["link"] == (link if bundle == "beta" else None), bundle
 
 
 def test_a_form_reads_a_bundle_selecting_implementations_not_installed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Edited by hand to select implementations no installed package serves: one this Host's
-    setup installs, one nothing here offers. Read rather than refused: each named with what
-    serves it, its settings' schema unavailable and its settings shown untyped, the rest read
-    as ever; a start still refuses it, and every file is as it was."""
+    setup installs, one nothing here offers, one idle (MCP with no server). Read rather than
+    refused: each named with what serves it, its settings' schema unavailable and its settings
+    shown untyped, the rest read as ever; a start still refuses it, and every file is as it
+    was."""
     import json
 
     from alphaavatar.host.configs import load_application, select_bundle
@@ -434,6 +441,8 @@ def test_a_form_reads_a_bundle_selecting_implementations_not_installed(
         "  init_config: {depth: 3, region: eu-west-zz9}\n",
     )
     _edited(profiles / "foundation/voice/main.yaml", "  plugin: silero\n", "  plugin: nowhere\n")
+    mcp = "mcp:\n  # MCP tool plugin name. Set to null to disable MCP tool creation.\n  plugin: "
+    _edited(profiles / "tools/tools/main.yaml", f"{mcp}default\n", f"{mcp}nowhere\n")
     package = "alpha-avatar-plugins-elsewhere"
     catalog = {"tools.deepresearch": {"elsewhere": package}}
     monkeypatch.setattr(capabilities, "offered", lambda: catalog)
@@ -452,10 +461,16 @@ def test_a_form_reads_a_bundle_selecting_implementations_not_installed(
         "package": package,
         "installs": True,
     }
-    vad = unavailable["voice.vad.plugin"]
-    assert (vad["implementation"], vad["package"], vad["installs"]) == ("nowhere", None, False)
+    for location in ("voice.vad.plugin", "tools.mcp.plugin"):
+        found = unavailable[location]
+        assert (found["implementation"], found["package"], found["installs"]) == (
+            "nowhere",
+            None,
+            False,
+        )
     own = {tuple(found["path"]): found for found in form["settings"]}
-    for keys in (("tools", "deepresearch", "init_config"), ("voice", "vad", "init_config")):
+    untyped = ("tools", "deepresearch"), ("voice", "vad"), ("tools", "mcp")
+    for keys in ((*where, "init_config") for where in untyped):
         assert (own[keys]["available"], own[keys]["schema"]) == (False, None)
     stt = own[("voice", "stt", "init_config")]
     assert stt["available"] is True and "model" in stt["schema"]["properties"]

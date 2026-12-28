@@ -73,6 +73,8 @@ def test_an_installed_package_says_which_missing_plugins_setup_installs(
         "loop": {"nowhere": "alpha-avatar-plugins-loop"},  # Offered by a setup choice.
         # No choice of an asked setup selects it; `setup <bundle>` installs it all the same.
         "tools.deepresearch": {"elsewhere": "alpha-avatar-plugins-deepresearch"},
+        # Idle, with no server: selected all the same, so needed installed as any part.
+        "tools.mcp": {"elsewhere": "alpha-avatar-plugins-mcp"},
     }
     (base / "share/alphaavatar/catalog.json").write_text(json.dumps({"plugins": plugins}))
     assert main(["config", "init", "alpha", "--avatar-id", "alpha"]) == 0
@@ -81,7 +83,12 @@ def test_an_installed_package_says_which_missing_plugins_setup_installs(
     file = tmp_path / "avatar.json"
     home = {"home": str(tmp_path / "home")}
     file.write_text(json.dumps({"application": home, "avatar": {"id": "file"}}))
-    selections = ("loop.plugin=nowhere", "tools.deepresearch.plugin=elsewhere", "router.plugin=x")
+    selections = (
+        "loop.plugin=nowhere",
+        "tools.deepresearch.plugin=elsewhere",
+        "tools.mcp.plugin=elsewhere",
+        "router.plugin=x",
+    )
     installed = Installation(base.parent.parent, base)
     with mock.patch.object(Installation, "running", return_value=installed):
         code, output = check(capsys, *selections)  # The default bundle, alpha
@@ -93,6 +100,7 @@ def test_an_installed_package_says_which_missing_plugins_setup_installs(
     for location, name, package in (
         ("loop", "nowhere", "alpha-avatar-plugins-loop"),
         ("tools.deepresearch", "elsewhere", "alpha-avatar-plugins-deepresearch"),
+        ("tools.mcp", "elsewhere", "alpha-avatar-plugins-mcp"),
     ):
         missing = f"{location}.plugin: no installed package provides {location} {name!r}"
         # For a bundle, the command that installs it; a file gets no command setup cannot run.
@@ -106,7 +114,12 @@ def test_an_installed_package_says_which_missing_plugins_setup_installs(
     assert "`alphaavatar setup " not in from_file
     # JSON: each problem with its parts, and the next step for the bundle checked.
     assert failure["type"] == "MissingCapabilities"
-    assert failure["fields"] == ["loop.plugin", "router.plugin", "tools.deepresearch.plugin"]
+    assert failure["fields"] == [
+        "loop.plugin",
+        "router.plugin",
+        "tools.deepresearch.plugin",
+        "tools.mcp.plugin",
+    ]
     assert failure["problems"][0] | {"line": None} == {
         "line": None,
         "location": "loop.plugin",
@@ -120,11 +133,12 @@ def test_an_installed_package_says_which_missing_plugins_setup_installs(
     from alphaavatar.host.configs import load_selections, select_configuration
     from alphaavatar.host.tools.setup.choices import bundle_requirements
 
-    selected = ["tools.deepresearch.plugin=elsewhere"]
+    selected = ["tools.deepresearch.plugin=elsewhere", "tools.mcp.plugin=elsewhere"]
     host, avatar = load_selections(select_configuration("alpha", selected), selected)
     found, unserved = bundle_requirements(host, avatar, plugins)
+    assert avatar.tools.mcp.idle and found["alpha-avatar-plugins-mcp"] == "tools.mcp.plugin"
     assert found["alpha-avatar-plugins-deepresearch"] == "tools.deepresearch.plugin"
-    assert not [item for item in unserved if item.startswith("tools.deepresearch")]
+    assert not {"tools.deepresearch.plugin", "tools.mcp.plugin"} & set(unserved)
 
 
 def test_the_next_step_naming_the_bundle_passes_the_output_boundary(

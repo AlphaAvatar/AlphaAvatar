@@ -198,6 +198,8 @@ def test_init_needs_no_plugin_and_check_names_each_missing_one_where_it_is_selec
         "persona.plugin: no installed package provides persona 'default'",
         "tools.deepresearch.plugin: no installed package provides tools.deepresearch 'default'",
         "tools.rag.plugin: no installed package provides tools.rag 'default'",
+        # Idle with no server, selected all the same.
+        "tools.mcp.plugin: no installed package provides tools.mcp 'default'",
     ]
     # One package left out: only what selects it is named; switched off, it is not needed.
     router = "alphaavatar.plugins.router"
