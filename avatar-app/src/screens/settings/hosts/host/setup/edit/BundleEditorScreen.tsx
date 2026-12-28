@@ -16,7 +16,7 @@ import { useText, type Messages } from "../../../../../../i18n";
 import type { OperationView, SaveReview, SetupForm } from "../../../../../../protocol";
 import type { Draft } from "../../../../../../services/hosts/host/setup/edit/draft";
 import type { FormNode, Path } from "../../../../../../services/hosts/host/setup/edit/form-model";
-import { changeAt, changedIn, empty, endedAs, fieldAtLocation, keyOf, locationOf, replacing, sectionNodes, shownValue, switching, writtenAt } from "../../../../../../services/react";
+import { changeAt, changedIn, empty, endedAs, fieldAtLocation, keyOf, locationOf, replacing, sectionNodes, shownValue, switching, undecided, writtenAt } from "../../../../../../services/react";
 import type { SetupEditorState } from "../../../../../../services/hosts/host/setup/edit/setup-editor";
 import { colors, space, type } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
@@ -258,6 +258,15 @@ function Overview({ form, draft, props, setView }: { readonly form: SetupForm; r
       </SettingsGroup>
     </View>
   );
+}
+
+/** Why `section`'s settings are not edited now: the profile chosen for it is saved first, or, a
+ * newer reading having left the choice to decide, decided and saved first. */
+function SwitchNotice({ draft, section, t }: { readonly draft: Draft; readonly section: string; readonly t: Words }) {
+  const chosen = switching(draft, section);
+  if (chosen === null) return null;
+  const target = chosen.name === null ? t.writtenInBundle : `profiles/${chosen.name}`;
+  return <Notice>{undecided(draft, section) !== null ? t.switchUndecided(target) : t.switchPending(target)}</Notice>;
 }
 
 /** What choosing a profile for `section` does once saved: where the bundle writes the section
@@ -503,7 +512,7 @@ export function BundleEditorScreen(props: BundleEditorProps) {
       const waiting = model === undefined ? null : switching(draft, model.path[0]!);
       body =
         model === undefined ? null : waiting !== null ? (
-          <Notice>{t.switchPending(waiting.name === null ? t.writtenInBundle : `profiles/${waiting.name}`)}</Notice>
+          <SwitchNotice draft={draft} section={model.path[0]!} t={t} />
         ) : model.kind === "setting" ? (
           <AskedEditor setting={model} value={shownValue(draft, form, model.path)} onSet={(value) => props.onSet(model.path, value)} />
         ) : model.kind === "server" ? (
@@ -521,7 +530,7 @@ export function BundleEditorScreen(props: BundleEditorProps) {
       const waiting = switching(draft, path[0]!);
       title = part.title;
       if (waiting !== null) {
-        body = <Notice>{t.switchPending(waiting.name === null ? t.writtenInBundle : `profiles/${waiting.name}`)}</Notice>;
+        body = <SwitchNotice draft={draft} section={path[0]!} t={t} />;
         actions = [done];
         break;
       }
@@ -544,12 +553,13 @@ export function BundleEditorScreen(props: BundleEditorProps) {
       const section = form.sections.find((one) => one.section === view.section)!;
       const shared = form.files.find((file) => file.name === section.file)?.bundles.filter((name) => name !== bundle) ?? [];
       const chosen = draft.profiles.find((one) => one.section === view.section);
-      const blocked = changedIn(draft, view.section);
+      const left = undecided(draft, view.section) !== null;
+      const blocked = left || changedIn(draft, view.section);
       title = t.profileOf(sectionTitle(form, view.section));
       body = (
         <View style={styles.stack}>
           {shared.length > 0 ? <Notice>{t.sharedImpact([bundle, ...shared].join(", "))}</Notice> : null}
-          {blocked ? <Notice>{t.switchBlocked}</Notice> : null}
+          {left ? <SwitchNotice draft={draft} section={view.section} t={t} /> : blocked ? <Notice>{t.switchBlocked}</Notice> : null}
           {chosen !== undefined ? <SwitchImpact form={form} draft={draft} section={view.section} t={t} /> : null}
           <ProfilesEditor section={view.section} current={section.file} chosen={chosen === undefined ? undefined : chosen.name} profiles={form.profiles} onChoose={(name) => (blocked ? undefined : props.onChoose(view.section, name))} />
         </View>
@@ -563,7 +573,7 @@ export function BundleEditorScreen(props: BundleEditorProps) {
       title = sectionTitle(form, view.section);
       body =
         waiting !== null ? (
-          <Notice>{t.switchPending(waiting.name === null ? t.writtenInBundle : `profiles/${waiting.name}`)}</Notice>
+          <SwitchNotice draft={draft} section={view.section} t={t} />
         ) : found === undefined ? null : (
           <NodeEditor node={found.node} form={form} draft={draft} props={props} focus={focus} />
         );
@@ -593,8 +603,9 @@ export function BundleEditorScreen(props: BundleEditorProps) {
                 <InfoRow label={t.yourDraft} value={conflict.mine.name === null ? t.writtenInBundle : `profiles/${conflict.mine.name}`} />
                 <InfoRow label={t.latest(entry.name)} value={conflict.theirs} />
               </RowGroup>
+              {changedIn(draft, conflict.section) ? <Notice>{t.switchBlocked}</Notice> : null}
               <ButtonRow>
-                <Button label={t.keepMine} onPress={() => props.onDecideProfile(conflict.section, "mine")} />
+                <Button label={t.keepMine} disabled={changedIn(draft, conflict.section)} onPress={() => props.onDecideProfile(conflict.section, "mine")} />
                 <Button label={t.useSaved} onPress={() => props.onDecideProfile(conflict.section, "theirs")} />
               </ButtonRow>
             </SettingsGroup>

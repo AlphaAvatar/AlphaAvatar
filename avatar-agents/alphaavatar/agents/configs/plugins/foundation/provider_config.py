@@ -40,8 +40,10 @@ class ProviderTaskExtra(BaseModel):
     )
 
     def given(self) -> dict[str, Any]:
-        """Every setting as written, those unset or null left out: what the client takes."""
-        return self.model_dump(exclude_none=True)
+        """What the client takes: every backend setting as written, null too; of those declared
+        here, only the ones set (null: the provider's own)."""
+        unset = {name for name in type(self).model_fields if getattr(self, name) is None}
+        return self.model_dump(exclude=unset)
 
 
 class ProviderTaskConfig(BaseModel):

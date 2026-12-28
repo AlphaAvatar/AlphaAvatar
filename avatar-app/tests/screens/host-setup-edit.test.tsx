@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 
 import { TextProvider } from "../../src/i18n";
 import type { LastUpgrade, OperationView, SaveReview, SetupForm } from "../../src/protocol";
@@ -21,7 +21,7 @@ import { RepairScreen, type RepairProps } from "../../src/screens/settings/hosts
 import type { ConnectionState } from "../../src/services/hosts/host/connection/connection-view";
 import { current } from "../../src/services/hosts/host/connection/connection-view";
 import type { HostEntry } from "../../src/services/hosts/host-registry";
-import { chooseProfile, newDraft, setValue, type Draft } from "../../src/services/hosts/host/setup/edit/draft";
+import { chooseProfile, decideProfile, newDraft, rebase, setValue, type Draft } from "../../src/services/hosts/host/setup/edit/draft";
 import type { SetupEditorState } from "../../src/services/hosts/host/setup/edit/setup-editor";
 import type { RepairState } from "../../src/services/hosts/host/setup/repair/repair";
 import { MOBILE, NOW, avatarView, connected, runOf, savedHost } from "../support/screens";
@@ -162,6 +162,35 @@ describe("a saved bundle's editor", () => {
     await fireEvent.press(screen.getByRole("switch", { name: "Remove these settings from the bundle" }));
     await fireEvent.press(screen.getByRole("button", { name: "Save changes" }));
     expect(shown.props.onSave).toHaveBeenCalledWith({ replacing: true });
+  });
+
+  it("a profile choice saved elsewhere and left for later: its section stays locked, and keeping it chooses it again", async () => {
+    const entry = savedHost();
+    const name = "alpha/plugins/foundation/voice/main";
+    const inline: SetupForm = { ...FORM, sections: FORM.sections.map((one) => (one.section === "voice" ? { ...one, file: "bundles/alpha" } : one)) };
+    const latest: SetupForm = { ...inline, profiles: inline.profiles.map((one) => (one.name === `profiles/${name}` ? { ...one, revision: `sha256:${"7".repeat(64)}` } : one)) };
+    const left = rebase(chooseProfile(newDraft(inline, NOW), inline, "voice", name, NOW), latest, NOW);
+    const seen = { draft: left };
+    // The page over the draft as the editor changes it.
+    function Live() {
+      const [draft, setDraft] = useState(left);
+      const apply = (next: (was: Draft) => Draft) => setDraft((was) => (seen.draft = next(was)));
+      const { props } = editor(entry, state({ form: { state: "read", form: latest, at: NOW } }, draft));
+      return <BundleEditorScreen {...props} onSet={(path, value) => apply((was) => setValue(was, latest, path, value, NOW))} onDecideProfile={(section, keep) => apply((was) => decideProfile(was, latest, section, keep, NOW))} />;
+    }
+    await render(<Live />);
+    await fireEvent.press(screen.getByLabelText(/^Configuration changed/));
+    await fireEvent.press(screen.getByRole("button", { name: "Decide later" }));
+
+    // Opened again before deciding: locked, and why; none of its settings can be set.
+    await fireEvent.press(screen.getByLabelText(/^voice, bundles\/alpha/));
+    expect(screen.getByText(/^Switching to profiles\/alpha\/plugins\/foundation\/voice\/main waits for your decision/)).toBeTruthy();
+    expect(screen.queryByLabelText("Language")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+
+    await fireEvent.press(screen.getByLabelText(/^Configuration changed/));
+    await fireEvent.press(screen.getByRole("button", { name: "Keep mine" }));
+    expect(seen.draft).toMatchObject({ changes: [], profileConflicts: [], profiles: [expect.objectContaining({ section: "voice", name, revision: `sha256:${"7".repeat(64)}` })] });
   });
 
   it("refused by the check: each setting at fault located, a form field shown, any other its file's text", async () => {

@@ -404,9 +404,12 @@ holding `manage` edits; this computer's Host is managed in the application's own
   others read says which bundles it affects before the check. A section's source is switched on
   its own: a section with unsaved changes is not switched, and a section switched is not edited
   until the switch is saved and the form read again, its settings then written in the file now
-  chosen. Where the bundle writes the section itself, choosing a profile removes those settings
-  from the bundle, their lines and comments with them: the check lists them by line, and the
-  save waits until the person confirms it. Choosing none, the bundle writes the section, its
+  chosen. A choice a newer reading leaves to decide keeps the section locked, nor is another
+  chosen for it, until the person decides it; it is let go only as they decide it. Where the
+  bundle writes the section itself, choosing a profile removes those settings from the bundle,
+  their lines and comments with them: the check shows the lines they span, the names of the
+  section's settings and that the comments among them go too, and the save waits until the
+  person confirms it. Choosing none, the bundle writes the section, its
   defaults read where it writes nothing; a profile's file is never changed by a switch.
 - **Credentials, never merged by name.** What the parts read is listed once for each source and
   state the Host reports, a variable read two ways shown twice; no value is shown. A setting that
@@ -449,9 +452,12 @@ holding `manage` edits; this computer's Host is managed in the application's own
   shown apart; saved over its revision (`config.write`) only where the Host answers `editable`.
   The text edited keeps the file it was made over and is saved over that revision alone. Saved
   meanwhile elsewhere, the save is refused, and the file read again is merged with the edit line
-  by line over the text both began from: lines only one side changed are taken and shown to check
-  before saving; lines both changed otherwise are each the person's to decide, nothing saved until
-  every one is. A write's end is said as the Host says it, whole or kept without its result:
+  by line over the text both began from: what only one side changed is taken, beside whatever the
+  other changed next to it, and shown to check before saving; only the lines both changed
+  otherwise (lines added at the same place, or inside lines the other side replaced, among them)
+  are each the person's to decide, nothing saved until every one is. Every reading sets what the
+  edit is compared with: the same revision keeps what was decided, the edit's own revision back
+  again leaves nothing to compare, the edit kept. A write's end is said as the Host says it, whole or kept without its result:
   saved lets the edit go, any other end keeps it. A
   text holding a credential's value, an `api_key: ${a.b}` among them (an interpolation reading
   no variable is masked as a value there), is answered not editable: the page says why and offers

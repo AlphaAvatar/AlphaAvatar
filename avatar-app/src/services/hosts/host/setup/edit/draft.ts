@@ -17,9 +17,11 @@
  *   setting that default is a change: the file holds the refused value until it is written.
  * - **A section's source changes alone.** Choosing a profile for a section is saved before its
  *   settings are edited again (the Host refuses both in one save): the section's settings are
- *   not edited while the choice waits, and a section with changes of its own is not switched.
- *   Where the bundle writes the section itself, the choice removes what it writes there, its
- *   lines and their comments, which the person confirms before the save (`replacing`).
+ *   not edited while the choice waits, saved or decided after a newer reading, and a section
+ *   with changes of its own is not switched. A choice left to decide is the person's: never let
+ *   go but as they decide it. Where the bundle writes the section itself, the choice removes what
+ *   it writes there, its lines and their comments, which the person confirms before the save
+ *   (`replacing`).
  */
 import type { SaveForm, SetupForm } from "../../../../../protocol";
 import { keyOf, locationOf, masked, same, valueAt, type Path } from "./form-model";
@@ -124,9 +126,15 @@ function refusedAt(form: Pick<SetupForm, "refused">, path: Path): boolean {
   return form.refused.some((problem) => problem.location === at || at.startsWith(`${problem.location}.`) || problem.location.startsWith(`${at}.`));
 }
 
-/** The profile chosen in `draft` for `section`, waiting to be saved (null: none). */
+/** The profile chosen in `draft` for `section`, waiting to be saved or, after a newer reading,
+ * decided (null: none). */
 export function switching(draft: Draft, section: string): DraftProfile | null {
-  return draft.profiles.find((profile) => profile.section === section) ?? null;
+  return draft.profiles.find((profile) => profile.section === section) ?? undecided(draft, section);
+}
+
+/** The profile chosen in `draft` for `section` a newer reading left to decide (null: none). */
+export function undecided(draft: Draft, section: string): DraftProfile | null {
+  return draft.profileConflicts.find((conflict) => conflict.section === section)?.mine ?? null;
 }
 
 /** Whether `draft` changes a setting of `section`. */
@@ -163,9 +171,10 @@ export function revert(draft: Draft, path: Path, at: number): Draft {
 
 /** `draft` with the profile `name` (null: none) chosen for `section`, at the revision `form`
  * offered it; the section's current file chosen again, nothing is chosen. A section with changes
- * of its own in the draft is not switched: they are saved or undone first. */
+ * of its own in the draft is not switched: they are saved or undone first; nor is one whose
+ * choice is left to decide: that is decided first. */
 export function chooseProfile(draft: Draft, form: SetupForm, section: string, name: string | null, at: number): Draft {
-  if (changedIn(draft, section)) return draft;
+  if (changedIn(draft, section) || undecided(draft, section) !== null) return draft;
   const others = draft.profiles.filter((profile) => profile.section !== section);
   const base = form.sections.find((one) => one.section === section)?.file ?? "";
   if (name !== null && base === `profiles/${name}`) return { ...draft, profiles: others, at };
@@ -249,12 +258,13 @@ export function decide(draft: Draft, form: SetupForm, path: Path, keep: "mine" |
 }
 
 /** `draft` with the profile conflict of `section` decided: the draft's choice kept, over the
- * section as the latest form writes it (`mine`), or the file's (`theirs`). */
+ * section as the latest form writes it (`mine`), or the file's (`theirs`). Kept only where it
+ * can be chosen again (no change of the section's in the way): else left to decide, unchanged. */
 export function decideProfile(draft: Draft, form: SetupForm, section: string, keep: "mine" | "theirs", at: number): Draft {
   const conflict = draft.profileConflicts.find((one) => one.section === section);
   if (conflict === undefined) return draft;
   const profileConflicts = draft.profileConflicts.filter((one) => one !== conflict);
   if (keep === "theirs") return { ...draft, profileConflicts, at };
-  const kept = chooseProfile({ ...draft, profileConflicts }, form, section, conflict.mine.name, at);
-  return kept;
+  if (changedIn(draft, section)) return draft;
+  return chooseProfile({ ...draft, profileConflicts }, form, section, conflict.mine.name, at);
 }

@@ -206,6 +206,7 @@ export const editing = {
   // Choosing a section's profile.
   switchPending: (target: string) => `Switching to ${target}: save this switch first. Once it is saved and read again, this part can be edited.`,
   switchBlocked: "This part has unsaved changes. Save or undo them before choosing another source for it.",
+  switchUndecided: (target: string) => `Switching to ${target} waits for your decision under Configuration changed: decide it and save it first. Once it is saved and read again, this part can be edited.`,
   switchToBundle: "Source after saving",
   switchToBundleLine: "The bundle writes this part itself; where it writes nothing, the defaults are read. The profile file is not changed.",
   replacingTitle: "Settings removed from the bundle",

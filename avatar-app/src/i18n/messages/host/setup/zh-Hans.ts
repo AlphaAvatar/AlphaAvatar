@@ -193,6 +193,7 @@ export const editing: Messages["editing"] = {
   // 选择一部分的配置档。
   switchPending: (target) => `正在改用 ${target}：请先保存这次切换。保存并重新读取后，才能编辑这一部分。`,
   switchBlocked: "这一部分还有未保存的修改。请先保存或撤销，再为它选择其他来源。",
+  switchUndecided: (target) => `改用 ${target} 还在“配置已被修改”中等你决定：请先决定并保存。保存并重新读取后，才能编辑这一部分。`,
   switchToBundle: "保存后的来源",
   switchToBundleLine: "由配置包自己写这一部分；配置包中没有写的，读取默认值。配置档文件不会改变。",
   replacingTitle: "将从配置包中删除的设置",

@@ -17,7 +17,7 @@ import { HostError, type EndedOperationView, type Journal, type OperationRequest
 import type { HostClient, OperationAsk } from "../../src/services/hosts/host/connection/host-client";
 import { HeldOperations } from "../../src/services/hosts/host/operations/held-operations";
 import { HostOperations } from "../../src/services/hosts/host/operations/host-operations";
-import { chooseProfile, decide, decideProfile, formValue, newDraft, rebase, replacing, saveOf, setValue, shownValue, stale } from "../../src/services/hosts/host/setup/edit/draft";
+import { chooseProfile, decide, decideProfile, formValue, newDraft, rebase, replacing, saveOf, setValue, shownValue, stale, switching } from "../../src/services/hosts/host/setup/edit/draft";
 import { SetupDrafts } from "../../src/services/hosts/host/setup/edit/drafts";
 import { fieldAt, sectionNodes } from "../../src/services/hosts/host/setup/edit/form-model";
 import { SetupEditor } from "../../src/services/hosts/host/setup/edit/setup-editor";
@@ -112,6 +112,20 @@ describe("a draft of the person's changes alone", () => {
     const again = decideProfile(merged, latest, "voice", "mine", 4);
     expect(again.profiles).toEqual([expect.objectContaining({ name, revision: `sha256:${"7".repeat(64)}` })]);
     expect(saveOf(again).revisions[voice.name]).toBe(`sha256:${"7".repeat(64)}`);
+  });
+
+  it("keeps a profile choice left to decide: its section neither edited nor switched meanwhile, the choice never dropped", () => {
+    const voice = FORM.profiles.find((one) => one.name === VOICE)!;
+    const name = voice.name.replace(/^profiles\//, "");
+    const written = { ...FORM, sections: FORM.sections.map((one) => (one.section === "voice" ? { ...one, file: "bundles/alpha" } : one)) };
+    const latest = { ...written, profiles: written.profiles.map((one) => (one.name === voice.name ? { ...one, revision: `sha256:${"7".repeat(64)}` } : one)) };
+    const merged = rebase(chooseProfile(newDraft(written, 1), written, "voice", name, 2), latest, 3);
+    expect(switching(merged, "voice")).toEqual(merged.profileConflicts[0]!.mine);
+    expect(setValue(merged, latest, LANGUAGE, "en", 4)).toBe(merged);
+    expect(chooseProfile(merged, latest, "voice", null, 4)).toBe(merged);
+    // Where a change of the section would keep it from being chosen again, the choice stays to decide.
+    const blocked = { ...merged, changes: [{ path: LANGUAGE, value: "en", remove: false, base: null }] };
+    expect(decideProfile(blocked, latest, "voice", "mine", 5)).toBe(blocked);
   });
 
   it("leaves to the person a change where either side is masked: whether it changed cannot be told", () => {
@@ -420,6 +434,29 @@ describe("a draft checked again and saved as the files hold it", () => {
     expect(host.asked).toHaveLength(0);
     await editor.save({ replacing: true });
     expect(host.asked.map((one) => one.ask.body)).toEqual([expect.objectContaining({ changes: [{ path: ["voice"], remove: true }], profiles: { voice: name } })]);
+  });
+
+  it("a profile chosen, saved elsewhere meanwhile and left for later: the section stays locked, and keeping the choice chooses it again", async () => {
+    const voice = FORM.profiles.find((one) => one.name === VOICE)!;
+    const name = VOICE.replace(/^profiles\//, "");
+    const inline = { ...FORM, sections: FORM.sections.map((one) => (one.section === "voice" ? { ...one, file: "bundles/alpha" } : one)) };
+    const host = new Host();
+    host.form = inline;
+    const { editor } = editorOf(new MemoryRecords(), host);
+    editor.open();
+    await until(() => editor.snapshot().form.state === "read");
+    editor.choose("voice", name);
+    await until(() => editor.snapshot().draft?.profiles.length === 1);
+
+    const revision = `sha256:${"7".repeat(64)}`;
+    host.form = { ...inline, profiles: inline.profiles.map((one) => (one.name === voice.name ? { ...one, revision } : one)) };
+    await editor.read();
+    await until(() => editor.snapshot().draft?.profileConflicts.length === 1);
+    // Left to decide later; meanwhile the section is not edited.
+    editor.set(LANGUAGE, "en");
+    expect(editor.snapshot().draft?.changes).toEqual([]);
+    editor.decideProfile("voice", "mine");
+    expect(editor.snapshot().draft).toMatchObject({ changes: [], conflicts: [], profileConflicts: [], profiles: [expect.objectContaining({ section: "voice", name, revision })] });
   });
 });
 

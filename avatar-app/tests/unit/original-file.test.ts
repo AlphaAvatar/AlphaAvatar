@@ -43,6 +43,31 @@ describe("merging a text edited with the text saved meanwhile", () => {
     const added = (line: string) => TEXT.replace("tts:\n", `${line}\ntts:\n`);
     expect(conflictsOf(merge3(TEXT, added("# a"), added("# b")))).toHaveLength(1);
   });
+
+  it("keeps each side's changes to lines next to each other, and leaves only the lines both changed to decide", () => {
+    const base = "a\nb\nc\nd";
+    const adjacent = merge3(base, "A\nb\nc\nd", "a\nB\nc\nd");
+    expect(conflictsOf(adjacent)).toEqual([]);
+    expect(mergedText(adjacent, [])).toBe("A\nB\nc\nd");
+
+    // Only b changed on both sides: a, changed here alone, and c, saved meanwhile alone, stay whatever is decided for b.
+    const around = merge3(base, "A\nB1\nc\nd", "a\nB2\nC\nd");
+    expect(conflictsOf(around)).toEqual([{ kind: "conflict", base: ["b"], mine: ["B1"], theirs: ["B2"] }]);
+    expect(mergedText(around, ["mine"])).toBe("A\nB1\nC\nd");
+    expect(mergedText(around, ["theirs"])).toBe("A\nB2\nC\nd");
+  });
+
+  it("places lines added beside lines the other side changed; lines added at one place, or inside what the other replaced, are to decide", () => {
+    const base = "a\nb\nc";
+    expect(mergedText(merge3(base, "a\nX\nb\nc", "a\nB\nc"), [])).toBe("a\nX\nB\nc");
+    expect(mergedText(merge3(base, "a\nb\nX\nc", "a\nB\nc"), [])).toBe("a\nB\nX\nc");
+    expect(mergedText(merge3(base, "X\na\nb\nc", "A\nb\nc"), [])).toBe("X\nA\nb\nc");
+    expect(mergedText(merge3(base, "a\nb\nc\nX", "a\nb\nC"), [])).toBe("a\nb\nC\nX");
+    expect(mergedText(merge3(base, "a\nX\nb\nc", "a\nX\nb\nc"), [])).toBe("a\nX\nb\nc");
+    expect(conflictsOf(merge3(base, "a\nX\nb\nc", "a\nY\nb\nc"))).toEqual([{ kind: "conflict", base: [], mine: ["X"], theirs: ["Y"] }]);
+    // Two lines replaced by one elsewhere; a line added between them here.
+    expect(conflictsOf(merge3("a\nb\nc\nd", "a\nb\nY\nc\nd", "a\nZ\nd"))).toEqual([{ kind: "conflict", base: ["b", "c"], mine: ["b", "Y", "c"], theirs: ["Z"] }]);
+  });
 });
 
 /** The Host as the page sees it: the file as it is now, and what it answers a write. */
@@ -125,6 +150,44 @@ describe("a file's text edited and saved", () => {
     host.file = { ...host.file, revision: R3, text: TEXT.replace("language: zh", "language: de").replace("# Voice, by hand", "# Voice") };
     await page.read();
     expect(page.snapshot().edited).toEqual({ text: TEXT.replace("language: zh", "language: en").replace("# Voice, by hand", "# Voice"), base: { revision: R3, text: host.file.text } });
+  });
+
+  it("read again after a failed write and again once its end is shown: compared with the file as it is now, never as read before", async () => {
+    const host = new Host();
+    const page = pageOf(new MemoryRecords(), new MemorySecrets(), host);
+    page.open();
+    await until(() => page.snapshot().read.state === "read");
+    const mine = TEXT.replace("language: zh", "language: en");
+    page.edit(mine);
+    // Saved elsewhere meanwhile: the write accepted, then refused over the newer revision; the file read again at once.
+    host.file = { ...host.file, revision: R2, text: TEXT.replace("language: zh", "language: de") };
+    const failed = { id: "op1", kind: "config.write", target: {}, state: "failed", phase: "failed", progress: null, cancellable: false, error: { code: "revision_conflict", message: "saved since" }, key: null, requested_by: null, created_at: "", started_at: null, ended_at: null, revision: 1, result: null };
+    host.start = async () => failed as unknown as OperationView;
+    await page.save();
+    await until(() => page.snapshot().merge !== null);
+    expect(page.snapshot().merge?.theirs.revision).toBe(R2);
+
+    // Put back elsewhere as the edit began; its end shown, read again: nothing older is compared, the edit stays.
+    host.file = { ...host.file, revision: R1, text: TEXT };
+    await page.done();
+    expect(page.snapshot()).toMatchObject({ read: { state: "read", file: { revision: R1 } }, merge: null, merged: false, edited: { text: mine, base: { revision: R1, text: TEXT } } });
+    host.start = async (ask) => ({ ...failed, state: "succeeded", phase: "done", error: null, result: ask.body }) as unknown as OperationView;
+    await page.save();
+    expect(host.asked.at(-1)?.body).toEqual({ text: mine, base_revision: R1 });
+  });
+
+  it("read again at the same revision, keeps the overlaps decided so far", async () => {
+    const host = new Host();
+    const page = pageOf(new MemoryRecords(), new MemorySecrets(), host);
+    page.open();
+    await until(() => page.snapshot().read.state === "read");
+    page.edit(TEXT.replace("language: zh", "language: en").replace("plugin: openai\n", "plugin: mine\n"));
+    host.file = { ...host.file, revision: R2, text: TEXT.replace("language: zh", "language: de").replace("plugin: openai\n", "plugin: theirs\n") };
+    await page.read();
+    expect(page.snapshot().merge?.choices).toEqual([null, null]);
+    page.decide(0, "mine");
+    await page.read();
+    expect(page.snapshot().merge?.choices).toEqual(["mine", null]);
   });
 
   it("told saved only as the Host keeps the write without its result, lets the edit go and asks nothing again", async () => {

@@ -15,6 +15,10 @@
  *   lines only one side changed are taken, then shown for the person to check before saving
  *   (`merged`); lines both changed otherwise are each the person's to decide (`merge`), and
  *   nothing is saved until every one is.
+ * - **Compared with each reading.** Every reading of the file sets what the edit is compared
+ *   with: the same revision again keeps what was decided so far; another is merged anew; the
+ *   edit's own revision back again, or a text no longer shown as it is, leaves nothing compared,
+ *   the edit kept as it is.
  * - **Ended as the Host says.** Whether the Host tells the write's end whole or as it keeps it
  *   without its result, a text saved is let go here; any other end keeps it, to be saved again.
  */
@@ -169,11 +173,16 @@ export class OriginalFile {
   }
 
   /** The file as read now (`file`) under the edit: an edit over an older revision merged with
-   * what was saved since; a file no longer editable (its text masked) merged with nothing, the
-   * edit kept and not saved. */
+   * what was saved since, the overlaps decided so far kept while it is the same revision; the
+   * file at the edit's own revision, or no longer editable (its text masked), merged with
+   * nothing: an overlap read before let go, the edit kept (not saved while masked). */
   #over(file: ConfigText): void {
     const edited = this.#state.edited;
-    if (edited === null || edited.base.revision === file.revision || !file.editable) return;
+    if (edited === null || edited.base.revision === file.revision || !file.editable) {
+      if (this.#state.merge !== null) this.#set({ merge: null });
+      return;
+    }
+    if (this.#state.merge?.theirs.revision === file.revision) return;
     const theirs = { revision: file.revision, text: file.text };
     const chunks = merge3(edited.base.text, edited.text, file.text);
     const overlaps = conflictsOf(chunks).length;
