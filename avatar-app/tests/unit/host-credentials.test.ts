@@ -2,7 +2,9 @@
  * A Host's credentials in Setup (Batch 3 Setup unit D): each change the person confirmed written
  * on that Host as an operation, asked once, written down first, its value never in this App's
  * records; once ended, the credentials read again; a write no reading can tell any longer stopped
- * only as the person asks, its result kept as unknown until a new change.
+ * only as the person asks, its result kept as unknown until a new change; what the person was
+ * confirming set aside for good once the key is read again changed, a change is stopped, the key
+ * kept or a write asked, never shown again.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -16,7 +18,7 @@ import type { HostClient, OperationAsk } from "../../src/services/hosts/host/con
 import { HeldOperations } from "../../src/services/hosts/host/operations/held-operations";
 import { HostOperations } from "../../src/services/hosts/host/operations/host-operations";
 import { SetupDrafts } from "../../src/services/hosts/host/setup/edit/drafts";
-import { HostCredentials, writtenOf } from "../../src/services/hosts/host/setup/credentials/host-credentials";
+import { basisOf, HostCredentials, writtenOf } from "../../src/services/hosts/host/setup/credentials/host-credentials";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 const FORM = (JSON.parse(readFileSync(join(__dirname, "../contract/fixtures/setup-form.json"), "utf8")) as { readonly body: SetupForm }).body;
@@ -31,6 +33,7 @@ function write(state: OperationView["state"], more: Partial<OperationView> = {})
 }
 
 class Host {
+  form: SetupForm = FORM;
   credentials: Credentials = { credentials: [], stored_changed_at: null, problem: null };
   reads = 0;
   readonly asked: OperationAsk[] = [];
@@ -39,7 +42,7 @@ class Host {
 
   client(): HostClient {
     return {
-      setupForm: async () => FORM,
+      setupForm: async () => this.form,
       credentials: async () => {
         this.reads += 1;
         return this.credentials;
@@ -139,5 +142,56 @@ describe("a Host's credentials in Setup", () => {
     expect(keys.snapshot().stopped).toBeNull();
     expect(await new SetupDrafts({ secrets }).stopped("entry-1", "remembered").get("credentials")).toBeNull();
     expect(host.asked).toEqual([]);
+  });
+
+  it("sets aside for good what was being confirmed: once written, once stopped, once the key read changed and back, once kept, and once a write is let go", async () => {
+    const records = new MemoryRecords();
+    const secrets = new MemorySecrets();
+    const host = new Host();
+    const need = FORM.needs[0]!;
+    host.form = { ...FORM, needs: [{ ...need, state: "set", stored: true, source: "stored" }, ...FORM.needs.slice(1)] };
+    const keys = credentialsOf(records, secrets, host);
+    keys.open();
+    await until(() => keys.snapshot().read.state === "read");
+    const read = keys.snapshot().read;
+    const basis = basisOf(read.state === "read" ? read.needs[0] : undefined);
+
+    // A replacement confirmed and sent, its result then unknown and stopped: read again stored and
+    // set as before, the confirmation and what was typed never come back.
+    host.start = async () => {
+      throw new HostError("timeout", "no answer");
+    };
+    keys.edit({ kind: "replace", name: NAME, value: VALUE, basis });
+    await keys.write({ [NAME]: VALUE }, []);
+    expect(keys.snapshot()).toMatchObject({ edit: null, wrote: "replace" });
+    host.request = async (key) => ({ key, found: "none", operation: null, ended: null, journal: { epoch: "e2", sequence: 1, forgotten_through: 0 } });
+    await keys.check();
+    keys.edit({ kind: "replace", name: NAME, value: VALUE, basis }); // However it was left: a stop sets it aside
+    await keys.stop();
+    await until(() => keys.snapshot().read.state === "read");
+    expect(keys.snapshot()).toMatchObject({ edit: null, setAside: false, stopped: { names: [] } });
+
+    // A removal being confirmed, the key read again from the system: set aside, said so; read
+    // again as before, it does not come back.
+    keys.edit({ kind: "delete", name: NAME, basis });
+    host.form = { ...FORM, needs: [{ ...need, state: "set", stored: true, source: "environment" }, ...FORM.needs.slice(1)] };
+    await keys.read();
+    expect(keys.snapshot()).toMatchObject({ edit: null, setAside: true });
+    host.form = { ...FORM, needs: [{ ...need, state: "set", stored: true, source: "stored" }, ...FORM.needs.slice(1)] };
+    await keys.read();
+    expect(keys.snapshot().edit).toBeNull();
+
+    // The key as it now is kept after the stopped change: what was being looked at goes.
+    keys.edit({ kind: "current", name: NAME, basis });
+    await keys.keep();
+    expect(keys.snapshot()).toMatchObject({ edit: null, stopped: null });
+
+    // A write that ended, shown and let go: back to the list, nothing of it kept.
+    host.start = async () => write("succeeded", { result: { credentials: [] } });
+    keys.edit({ kind: "replace", name: NAME, value: "another-synthetic-0043", basis });
+    await keys.write({ [NAME]: "another-synthetic-0043" }, []);
+    await until(() => keys.snapshot().asked.step === "ended");
+    await keys.done();
+    expect(keys.snapshot()).toMatchObject({ asked: { step: "idle" }, edit: null, wrote: null });
   });
 });

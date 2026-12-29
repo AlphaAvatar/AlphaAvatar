@@ -47,6 +47,11 @@ export const avatar: Messages["avatar"] = {
   allowedLine: "这台设备拥有这台 Host 的管理权限",
   quota: "将用这个配置包的这一修订启动 Avatar，调用服务可能消耗额度。Host 加载之前配置包如被再次保存，启动会失败，不会运行任何内容：请重新确认。",
   keepStopped: "保持停止",
+  // 启动之前：Host 是否需要重启才能使用新安装的内容，尚未确认。
+  environment: "已安装的功能",
+  environmentReading: "正在确认 Host 是否需要先重启。确认后才能启动。",
+  environmentUnread: "无法读取 Host 是否需要先重启，暂时不能启动 Avatar。",
+  readAgain: "重新读取",
   startAvatar: "启动 Avatar",
   sending: "正在发送…",
   sendingTitle: (change) => (change === "start" ? "正在发送启动请求" : "正在发送停止请求"),

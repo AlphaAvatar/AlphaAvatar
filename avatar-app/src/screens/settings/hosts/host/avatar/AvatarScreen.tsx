@@ -240,6 +240,9 @@ export interface AvatarReviewProps extends HostPageProps {
   readonly control: AvatarControlState;
   readonly onConfirm: () => void;
   readonly onKeep: () => void;
+  /** A start held back until the Host's installation is confirmed not to need a restart: being
+   * read, or not read (`onRead` reads it again); null: nothing holds it. */
+  readonly held?: { readonly state: "reading" } | { readonly state: "failed"; readonly onRead: () => void } | null;
   /** A refusal shown: back to the Avatar page. */
   readonly onDone: () => void;
 }
@@ -255,7 +258,8 @@ export function AvatarReviewScreen(props: AvatarReviewProps) {
   const { compact } = useLayout();
   const input = startInput(connection);
   const run = connection.avatar.freshness === "unknown" ? null : connection.avatar.value.run;
-  const ready = canManage(props) && (change === "start" ? input.kind === "ready" : run !== null) && (control.step === "idle" || control.step === "sending");
+  const held = props.held ?? null;
+  const ready = canManage(props) && held === null && (change === "start" ? input.kind === "ready" : run !== null) && (control.step === "idle" || control.step === "sending");
   const read = connection.configs.freshness === "unknown" ? "" : ago(connection.configs.at, now, text.host.facts);
   return (
     <HostShell entry={entry} page="avatar" inner={change === "start" ? t.startTitle(entry.name) : t.stopTitle(entry.name)} problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess}>
@@ -289,7 +293,13 @@ export function AvatarReviewScreen(props: AvatarReviewProps) {
           </RowGroup>
           <RowGroup>
             <InfoRow label={t.permission} value={canManage(props) ? t.allowed(change) : t.unavailableTitle} lines={[canManage(props) ? t.allowedLine : t.unavailableLine]} />
+            {held === null ? null : <InfoRow label={t.environment} value={held.state === "reading" ? t.environmentReading : t.environmentUnread} />}
           </RowGroup>
+          {held !== null && held.state === "failed" ? (
+            <ButtonRow>
+              <Button label={t.readAgain} wide={compact} onPress={held.onRead} />
+            </ButtonRow>
+          ) : null}
           <FactCard fact={{ caption: t.permission, title: change === "start" ? t.quota : t.stopNote }} />
           <ButtonRow>
             <Button label={control.step === "sending" ? t.backToAvatar : change === "start" ? t.keepStopped : t.keepRunning} wide={compact} onPress={onKeep} />

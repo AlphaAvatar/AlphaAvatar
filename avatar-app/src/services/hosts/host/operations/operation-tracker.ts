@@ -240,8 +240,9 @@ export class OperationTracker<Change extends string> {
 
   /** Ask the Host for `ask`, the change `change`: written down first, then sent once, against the
    * Host's record as read now. Anything of the page's still held is read back instead: nothing new
-   * is asked over it. `ask` is made only then, from what the page holds at that moment. */
-  ask(change: Change, ask: () => OperationAsk): Promise<void> {
+   * is asked over it. `ask` is made only then, from what the page holds at that moment; `purpose`
+   * is written down with it, whose task it is (`HeldOperation.purpose`). */
+  ask(change: Change, ask: () => OperationAsk, purpose?: string): Promise<void> {
     return this.#run(async (signal) => {
       const hostId = this.#hostId();
       if (hostId === null || this.#state.step !== "idle") return;
@@ -256,7 +257,7 @@ export class OperationTracker<Change extends string> {
       }
       let asked: Asked;
       try {
-        asked = await this.#operations.ask(hostId, ask(), reading, signal);
+        asked = await this.#operations.ask(hostId, ask(), reading, signal, purpose);
       } catch (error) {
         if (signal.aborted) throw error;
         this.#set({ step: "refused", change, code: "unsaved", details: null }); // Not written down: nothing sent

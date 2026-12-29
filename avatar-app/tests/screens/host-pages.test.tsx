@@ -317,6 +317,18 @@ describe("a Host's pages", () => {
 });
 
 describe("a Host's Setup (F00)", () => {
+  it("review of fb986d87, item 3: lists each Setup under way kept on this device, each taken up where it stands", async () => {
+    const entry = savedHost();
+    const onContinue = jest.fn();
+    const flows = [{ bundle: "studio", stage: "credentials" }, { bundle: "lab", stage: "restart" }];
+    await render(<HostSetupScreen {...setupProps(entry, connected(entry), { editable: true, flows, onContinue })} />);
+    expect(screen.getByText("Setups in progress")).toBeTruthy();
+    expect(screen.getByText("Next: Credentials")).toBeTruthy();
+    expect(screen.getByText("Next: Restart the Host")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText(/^Continue setting up lab/));
+    expect(onContinue).toHaveBeenCalledWith("lab");
+  });
+
   it("shows the saved bundles and the saved default apart, each with its source and read time; the default marked once", async () => {
     const entry = savedHost();
     const state = connected(entry, {

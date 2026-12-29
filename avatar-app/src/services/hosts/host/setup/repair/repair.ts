@@ -63,7 +63,8 @@ export class Repair {
   constructor({ port, operations, hostId, now = Date.now }: { readonly port: OperationsPort; readonly operations: HostOperations; readonly hostId: () => string | null; readonly now?: () => number }) {
     this.#port = port;
     this.#now = now;
-    const changeOf = (held: HeldOperation) => (held.endpoint === "configs.check" ? "check" : null);
+    // A Setup's own check (`purpose`) is that Setup's to take up, never Repair's.
+    const changeOf = (held: HeldOperation) => (held.endpoint === "configs.check" && held.purpose === undefined ? "check" : null);
     this.#tracker = new OperationTracker<"check">(operations, { hostId, changeOf, ended: () => this.#checked() });
     this.#state = { upgrade: { state: "reading" }, checks: {}, asked: this.#tracker.snapshot() };
     this.#tracker.subscribe(() => this.#set({ asked: this.#tracker.snapshot() }));

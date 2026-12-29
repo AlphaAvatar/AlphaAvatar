@@ -59,16 +59,21 @@ class SaveConfig(Body):
 
 
 class CreateBundle(Body):
+    """A new bundle, as ``config init`` makes it: the default where none is set, unless
+    ``create_only`` (never the default: enabling it is asked apart, once it is checked)."""
+
     name: str = Field(min_length=1)
     avatar_id: str = Field(min_length=1)
+    create_only: bool = False
 
 
 class CreatedBundle(Answer):
-    """The bundle and its profiles, and the default bundle after: this one, or the one kept."""
+    """The bundle and its profiles, and the default bundle after: this one, the one kept, or
+    none (created only, where none was set)."""
 
     bundle: str
     profiles: list[str]
-    default_bundle: str
+    default_bundle: str | None
 
 
 class ChooseDefault(Body):

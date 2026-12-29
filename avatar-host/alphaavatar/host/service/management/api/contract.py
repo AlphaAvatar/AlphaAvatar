@@ -195,7 +195,11 @@ if TYPE_CHECKING:
 #     current holds where it runs over the same base, ``setup.parts`` read so too. What
 #     installing for a form would do is read before it is asked (``setup.plan``): the packages
 #     and download of each stage, the room needed and free, what refuses it.
-SEMANTIC_REVISION = 18
+# 19: a restart, once accepted, refuses new work (``host_stopping``) until it ends, its Avatar
+#     check made as it is accepted; an Avatar is not started while the Host must restart to run
+#     what an installation switched current to (``restart_required``); a bundle can be created
+#     only (``create_only``: never made the default, ``default_bundle`` null where none is set).
+SEMANTIC_REVISION = 19
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"
@@ -222,6 +226,7 @@ ERRORS: dict[str, int] = {
     "already_approved": 409,
     "already_paired": 409,
     "avatar_running": 409,
+    "restart_required": 409,
     "avatar_changed": 409,
     "avatar_not_running": 409,
     "operation_in_progress": 409,
@@ -420,6 +425,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         headers=(_KEY, _READING),
         errors=(
             "avatar_running",
+            "restart_required",
             "operation_in_progress",
             "request_conflict",
             "request_expired",

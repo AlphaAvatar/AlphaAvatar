@@ -202,7 +202,10 @@ class ManagementAPI:
 
     async def _create_bundle(self, call: Call) -> Any:
         given, configuration = call.body, self._service.configuration
-        return await configuration.create_bundle(call.principal, given.name, given.avatar_id)
+        created = configuration.create_bundle(
+            call.principal, given.name, given.avatar_id, create_only=given.create_only
+        )
+        return await created
 
     async def _default(self, call: Call) -> Any:
         return await self._service.configuration.set_default(call.principal, call.body.bundle)

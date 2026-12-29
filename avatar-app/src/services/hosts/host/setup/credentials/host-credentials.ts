@@ -17,6 +17,10 @@
  *   Host's current credentials were read again, or the person keeps the key as it now is (a key
  *   there proves nothing of the earlier write). Stopped, the Host's credentials are read again
  *   before anything new; while they cannot be read, nothing is written.
+ * - **A confirmation holds for the key as it was read.** What the person is adding, replacing or
+ *   removing (`edit`) is kept here, over the key's source and state as read (`basis`): read again
+ *   with either changed, it is set aside for good (`setAside`), as it is once a change is stopped,
+ *   the key kept, or a write asked; nothing typed or confirmed before comes back.
  */
 import { HostError, type Credentials, type SetupForm } from "../../../../../protocol";
 import type { AppServices } from "../../../../runtime";
@@ -27,6 +31,21 @@ import { endedAs, OperationTracker, type TrackedState } from "../../operations/o
 import type { ScopedStopped, StoppedChange } from "../edit/drafts";
 
 export type CredentialNeed = SetupForm["needs"][number];
+
+/** A need's source and state as read: what a confirmation over it holds for ("gone": no longer
+ * read). */
+export function basisOf(need: CredentialNeed | undefined): string {
+  return need === undefined ? "gone" : `${need.source ?? ""}|${need.state}|${need.stored}`;
+}
+
+/** What the person is doing before anything is sent, over the key `name` as read (`basis`):
+ * typing a key to add (`add`) and confirming it (`typed`), managing a saved one (`manage`, a new
+ * value typed) and confirming its replacement (`replace`) or removal (`delete`), keeping it
+ * (`kept`), and after a change stopped unknown, the key as the Host holds it now (`current`,
+ * `empty`) and the confirmation to change it anew (`confirm`). */
+export type CredentialEdit =
+  | { readonly kind: "add" | "typed" | "manage" | "replace"; readonly name: string; readonly value: string; readonly basis: string }
+  | { readonly kind: "kept" | "delete" | "confirm" | "current" | "empty"; readonly name: string; readonly basis: string };
 
 /** What was read: the bundle's needs and the Host's credentials, or why not. */
 export type CredentialsRead =
@@ -42,6 +61,12 @@ export interface HostCredentialsState {
    * change is confirmed; `kept` false where this device could not keep or read it. */
   readonly stopped: StoppedChange | null;
   readonly kept: boolean;
+  /** What the person is doing, before anything is sent (null: the list). */
+  readonly edit: CredentialEdit | null;
+  /** An edit set aside as the key was read again changed: said once, until the next edit. */
+  readonly setAside: boolean;
+  /** What the write asked from here did, for its end to say (null: none, or taken up). */
+  readonly wrote: "add" | "replace" | "remove" | null;
 }
 
 /** What `asked` wrote, as the Host's operation names it (null: not known from it). */
@@ -94,7 +119,7 @@ export class HostCredentials {
         if (endedAs(this.#tracker.snapshot()) === "succeeded") void this.read();
       },
     });
-    this.#state = { read: { state: "reading" }, asked: this.#tracker.snapshot(), stopped: null, kept: true };
+    this.#state = { read: { state: "reading" }, asked: this.#tracker.snapshot(), stopped: null, kept: true, edit: null, setAside: false, wrote: null };
     this.#tracker.subscribe(() => this.#set({ asked: this.#tracker.snapshot() }));
   }
 
@@ -141,7 +166,11 @@ export class HostCredentials {
         this.#port.operate((client, own) => client.setupForm(this.#bundle, { signal: own }), signal),
         this.#port.operate((client, own) => client.credentials({ signal: own }), signal),
       ]);
-      if (!signal.aborted) this.#set({ read: { state: "read", needs: form.needs, credentials, at: this.#now() } });
+      if (signal.aborted) return;
+      // An edit over a key now read with another source or state is set aside, never shown again.
+      const edit = this.#state.edit;
+      const moved = edit !== null && basisOf(form.needs.find((one) => one.name === edit.name)) !== edit.basis;
+      this.#set({ read: { state: "read", needs: form.needs, credentials, at: this.#now() }, ...(moved ? { edit: null, setAside: true } : {}) });
     } catch (error) {
       if (signal.aborted) return;
       const known = error instanceof HostError;
@@ -149,10 +178,18 @@ export class HostCredentials {
     }
   }
 
+  /** The person moves on to `edit` (null: back to the list), over the key as read now. */
+  edit(edit: CredentialEdit | null): void {
+    this.#set({ edit, setAside: false });
+  }
+
   /** Store `set` (names to values) and remove `remove` on the Host, as the person confirmed:
-   * written down first, then sent once. A change kept as stopped goes: this is a new one. */
+   * written down first, then sent once; what was typed is let go as it is asked. A change kept as
+   * stopped goes: this is a new one. */
   async write(set: Readonly<Record<string, string>>, remove: readonly string[]): Promise<void> {
     if (Object.keys(set).length === 0 && remove.length === 0) return;
+    const wrote = Object.keys(set).length === 0 ? "remove" : this.#state.edit?.kind === "replace" ? "replace" : "add";
+    this.#set({ edit: null, setAside: false, wrote });
     if (this.#state.stopped !== null) {
       await this.#stopped.put("credentials", null).catch(() => undefined);
       this.#set({ stopped: null });
@@ -165,8 +202,9 @@ export class HostCredentials {
     return this.#tracker.check();
   }
 
-  /** Its end was shown: let it go, the credentials read again. */
+  /** Its end was shown: let it go, back to the list, the credentials read again. */
   async done(): Promise<void> {
+    this.#set({ edit: null, wrote: null });
     await this.#tracker.done();
     if (this.#tracker.snapshot().step === "idle") await this.read();
   }
@@ -178,6 +216,8 @@ export class HostCredentials {
     if (asked.step !== "unknown" || !asked.final) return;
     const names = writtenOf(asked) ?? { set: [], remove: [] };
     const stopped = { names: [...names.set, ...names.remove], at: this.#now() };
+    // Nothing typed or confirmed before the stop comes back: the Host is read, then a new change.
+    this.#set({ edit: null, setAside: false, wrote: null });
     try {
       await this.#stopped.put("credentials", stopped);
       this.#set({ stopped, kept: true });
@@ -191,6 +231,7 @@ export class HostCredentials {
   /** The key as the Host holds it now kept, as the person chose after a change stopped unknown:
    * the earlier change is let go, nothing written. */
   async keep(): Promise<void> {
+    this.#set({ edit: null, setAside: false });
     if (this.#state.stopped === null) return;
     try {
       await this.#stopped.put("credentials", null);

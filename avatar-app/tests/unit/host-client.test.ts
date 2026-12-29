@@ -180,6 +180,13 @@ describe("addresses with names (Batch 3, Setup)", () => {
     expect(JSON.parse(sent[1]!.body!)).toEqual({ text: "voice: {}\n", base_revision: TEXT.revision });
   });
 
+  it("review of fb986d87, item 7: creates a bundle only, never asking the Host to make it the default", async () => {
+    const { transport, sent } = scripted(() => ({ status: 201, body: { bundle: "studio", profiles: [], default_bundle: null } }));
+    expect(await client(transport, CREDENTIAL).createBundle("studio", "studio")).toEqual({ bundle: "studio", profiles: [], default_bundle: null });
+    expect([sent[0]!.method, sent[0]!.url.replace("http://127.0.0.1:8091", "")]).toEqual(["POST", "/api/configs/bundles"]);
+    expect(JSON.parse(sent[0]!.body!)).toEqual({ name: "studio", avatar_id: "studio", create_only: true });
+  });
+
   it("keeps a one-segment value one segment: its slash encoded", async () => {
     const { transport, sent } = scripted(() => ({ status: 404, body: { error: { code: "not_found", message: "No such operation" } } }));
     await failure(client(transport, CREDENTIAL).operation("a/b", null));

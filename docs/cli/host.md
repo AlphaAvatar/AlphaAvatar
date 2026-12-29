@@ -144,8 +144,10 @@ on.
   first checks that those packages start, stopping nothing otherwise; then it stops the Avatar, its
   sessions ending, closes the Host whole and starts it again in the same process, its arguments
   and environment as before. A running or starting Avatar is stopped only with `--stop-avatar`;
-  without it the command says so and stops nothing. It waits until the Host answers again, a new
-  start. A Host that `start` or `dev` began, bound to its Avatar, ends with it and is not
+  without it the command says so and stops nothing. Once a restart is accepted, the Host takes no
+  new work from anyone (an Avatar start, an installation, a credential write: `host_stopping`,
+  503) until it ends; one that fails takes new work again. It waits until the Host answers again,
+  a new start. A Host that `start` or `dev` began, bound to its Avatar, ends with it and is not
   restarted. An App asks the same (`POST /api/host/restart`).
 
 These exit 1 when no Host runs for the home. They exit 1 too when the running Host is of another
@@ -651,10 +653,10 @@ hash of all of it.
 | `GET /api/host/status` | manage | The Host, its protocol revision and build, its Avatar and the operations running |
 | `POST /api/host/restart` | manage | Restart the Host as an operation (`host.restart`): `stop_avatar` for a running Avatar (`host restart`, above) |
 | `GET /api/avatar` | manage | The Avatar's state, its run (what it loaded, the revision of each file read, its failure), the runtime's status while it runs, and `restart_required` when a file it read has been saved since |
-| `POST /api/avatar/start`, `/api/avatar/stop` | manage | Start (`target`, `overrides`) or stop the Avatar, as an operation; a start's operation names its `run`, and a stop given `run` stops that run only. A start given `reviewed` (each file's revision as its caller reviewed it, by the name it is chosen by, such as `{"bundles/home": "sha256:…"}`; a bundle reached through a link inside the home keeps its own name) checks the bytes it loads against them: one saved since, even after the start was accepted, fails it (`configuration_changed`) before anything runs |
+| `POST /api/avatar/start`, `/api/avatar/stop` | manage | Start (`target`, `overrides`) or stop the Avatar, as an operation; a start's operation names its `run`, and a stop given `run` stops that run only. A start given `reviewed` (each file's revision as its caller reviewed it, by the name it is chosen by, such as `{"bundles/home": "sha256:…"}`; a bundle reached through a link inside the home keeps its own name) checks the bytes it loads against them: one saved since, even after the start was accepted, fails it (`configuration_changed`) before anything runs. While an installation has switched `current` since the Host began, a start is refused (`restart_required`, 409, with what it runs and what `current` holds) until the Host restarts |
 | `GET /api/configs` | manage | Bundles and profiles with their revisions (one a link leads outside its directory is not one), and the default bundle |
 | `GET`, `PUT /api/configs/{bundles\|profiles}/{name}` | manage | A file as written, or its text saved over the `base_revision` it was read at, as an operation; a profile's `{name}` is its whole path, such as `my-avatar/plugins/foundation/voice/main` |
-| `POST /api/configs/bundles` | manage | Create a bundle and its profiles, as `config init` does |
+| `POST /api/configs/bundles` | manage | Create a bundle and its profiles, as `config init` does: the default where none is set; with `create_only`, never the default (`default_bundle` null where none is set), enabling it asked apart |
 | `PUT /api/configs/default` | manage | Choose the default bundle |
 | `POST /api/configs/check` | manage | `config check` of a configuration, as an operation |
 | `GET /api/setup/parts` | manage | Each setting that selects an implementation, with what it can select here: each implementation, whether it is installed and the package that installs it; and the environment the Host runs, with a restart pending to use another |

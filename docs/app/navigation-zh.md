@@ -29,12 +29,12 @@ Host 的功能是总览、访问、Avatar、Setup 和 Doctor；App 目前只有�
 | 它的远程访问 | `/settings/host/<id>/remote` | Host 的访问权限 | 这台 Host：访问权限 |
 | 这台设备对它的中继使用 | `/settings/host/<id>/relay`（`?from=connection` 或 `?from=remote`：返回进入它的页面；默认返回远程访问） | 它的远程访问、它的连接详情 | 这台 Host：访问权限；从连接详情进入时为总览 |
 | 它的 Setup | `/settings/host/<id>/setup` | Host 的总览 | 这台 Host：Setup |
-| 已保存配置包的编辑页 | `/settings/host/<id>/setup/edit?bundle=<名称>`（`&focus=<位置>`：修复时打开的设置） | Host 的 Setup | 这台 Host：Setup |
+| 已保存配置包的编辑页 | `/settings/host/<id>/setup/edit?bundle=<名称>`（`&focus=<位置>`：修复时打开的设置；`&setup=1`：从进行中的设置打开，返回和继续都回到那里） | Host 的 Setup，或进行中的设置 | 这台 Host：Setup |
 | 配置文件原文 | `/settings/host/<id>/setup/file?file=<名称>`（`&line=<行号>`；`&bundle=<名称>`：返回时回到那个编辑页） | 编辑页，或 Host 的 Setup | 这台 Host：Setup |
 | 升级后的修复 | `/settings/host/<id>/setup/repair` | Host 的 Setup | 这台 Host：Setup |
-| 新建配置，或检查并启用已创建的配置 | `/settings/host/<id>/setup/new`（`?bundle=<名称>`：已创建的配置） | Host 的 Setup | 这台 Host：Setup |
-| 配置包的凭据 | `/settings/host/<id>/setup/credentials?bundle=<名称>` | Host 的 Setup | 这台 Host：Setup |
-| 重启 Host | `/settings/host/<id>/restart` | Host 的 Setup | 这台 Host：Setup |
+| 新建配置，或进行中的设置 | `/settings/host/<id>/setup/new`（`?bundle=<名称>`：它的设置，从当前进度继续；`&begin=check`：尚未保存的设置从哪一步开始） | Host 的 Setup | 这台 Host：Setup |
+| 配置包的凭据 | `/settings/host/<id>/setup/credentials?bundle=<名称>`（`&setup=1`：从进行中的设置打开，返回和继续都回到那里） | Host 的 Setup，或进行中的设置 | 这台 Host：Setup |
+| 重启 Host | `/settings/host/<id>/restart`（`?bundle=<名称>`：从那次设置发起，结束后回到那里） | Host 的 Setup，或进行中的设置 | 这台 Host：Setup |
 
 - 连接详情是总览下的页面（总览中的"连接详情"一行）：在连接详情页上，列表中选中的仍是总览，路径返回上级到总览。不论本设备有什么访问权限，都能从总览进入它，因此未配对、不可达或身份异常的 Host 都可以在这里查看和修复（它的路线、身份、在本机忘记它）。它从不套用访问页面的权限门槛。
 - 远程 Host 只有在本设备与它配对并确认之后，才列出访问；对这台电脑的 Host，访问会打开桌面应用的 Host 窗口。

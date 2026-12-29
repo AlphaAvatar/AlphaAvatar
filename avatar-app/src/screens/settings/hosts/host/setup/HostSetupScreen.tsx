@@ -107,9 +107,13 @@ export interface HostSetupProps extends HostPageProps {
   readonly onRestart: () => void;
   /** Set up a new configuration (Setup · first use). */
   readonly onNew: () => void;
+  /** The Setups under way on this device for this Host, newest first: each taken up where it
+   * stands (`onContinue`), after a page left or the App restarted. */
+  readonly flows?: readonly { readonly bundle: string; readonly stage: string }[];
+  readonly onContinue?: (bundle: string) => void;
 }
 
-export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDevicesAndAccess, drafts, editable, onEdit, onRepair, restartNeeded, onRestart, onNew }: HostSetupProps) {
+export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDevicesAndAccess, drafts, editable, onEdit, onRepair, restartNeeded, onRestart, onNew, flows = [], onContinue }: HostSetupProps) {
   const text = useText();
   const t = text.host;
   const e = text.editing;
@@ -127,6 +131,17 @@ export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDe
           <FactCard outlined fact={saved} />
         </GridCell>
       </Grid>
+      {editable && flows.length > 0 && onContinue !== undefined ? (
+        <View style={styles.cards}>
+          <SettingsGroup title={text.first.underWay}>
+            <RowGroup>
+              {flows.map((flow) => (
+                <SettingRow key={flow.bundle} label={text.first.underWayRow(flow.bundle)} detail={`${text.first.stepNow}: ${text.first.stepNames[flow.stage] ?? flow.stage}`} onPress={() => onContinue(flow.bundle)} />
+              ))}
+            </RowGroup>
+          </SettingsGroup>
+        </View>
+      ) : null}
       {editable && restartNeeded ? (
         <View style={styles.cards}>
           <RowGroup>

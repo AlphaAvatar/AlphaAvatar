@@ -26,6 +26,21 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
   const now = useNow();
   const scope = useMemo(() => drafts.scope(entry.id, entry.credential.persistence ?? "remembered"), [drafts, entry.id, entry.credential.persistence]);
   const [kept, setKept] = useState<readonly string[]>([]);
+  // The Setups under way kept on this device for this Host: each goes on where it stands.
+  const [flows, setFlows] = useState<readonly { readonly bundle: string; readonly stage: string }[]>([]);
+  useEffect(() => {
+    let shown = true;
+    drafts
+      .flows(entry.id, entry.credential.persistence ?? "remembered")
+      .list()
+      .then(
+        (found) => shown && setFlows(found.map((one) => ({ bundle: one.bundle, stage: one.stage }))),
+        () => undefined,
+      );
+    return () => {
+      shown = false;
+    };
+  }, [drafts, entry.id, entry.credential.persistence]);
   // The drafts kept on this device, read as the page is shown: one unreadable is the editor's to say.
   useEffect(() => {
     let shown = true;
@@ -66,6 +81,8 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       restartNeeded={restartNeeded}
       onRestart={() => navigate.go(paths.hostRestart(entry.id))}
       onNew={() => navigate.go(paths.hostSetupNew(entry.id))}
+      flows={flows}
+      onContinue={(bundle) => navigate.go(paths.hostSetupNew(entry.id, bundle))}
     />
   );
 }

@@ -177,9 +177,11 @@ class Operations:
         self._writing = asyncio.Lock()
         self._writes: set[asyncio.Task[None]] = set()
 
-        # Lifecycle: what waiters block on, and whether the Host is closing.
+        # Lifecycle: what waiters block on, whether the Host is closing, and why no new work is
+        # accepted meanwhile (a restart's, from its acceptance until it ends; None: accepted).
         self._changed = asyncio.Condition()
         self._closing = False
+        self._draining: str | None = None
 
     @property
     def journal(self) -> JournalPosition:
@@ -492,6 +494,8 @@ class Operations:
                 self._provable(request.reading)
             if self._closing:
                 raise ManagementError("host_stopping", "The Host is stopping")
+            if self._draining is not None:
+                raise ManagementError("host_stopping", self._draining)
             if check is not None:
                 check()
 
@@ -550,6 +554,16 @@ class Operations:
         begun, however its caller is canceled. Refused when it cannot be recorded."""
         operation = Operation(secrets.token_hex(8), kind, target or {}, cancellable, request)
         return await asyncio.shield(self._spawn(self._accepted(operation, work, check, started)))
+
+    def drain(self, reason: str) -> None:
+        """Accept no new operation (``host_stopping``, ``reason``) until ``admit``: what the Host
+        does next would end it unfinished. Called as that work is accepted (``started``), under the
+        same acceptance: nothing is accepted between them."""
+        self._draining = reason
+
+    def admit(self) -> None:
+        """Accept new operations again, the work that drained them ended without its effect."""
+        self._draining = None
 
     def repeated(self, request: OperationRequest | None) -> Operation | None:
         """The operation ``request`` started, when it repeats one, else None; refused as a

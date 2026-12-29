@@ -65,6 +65,10 @@ export interface BundleEditorProps extends HostPageProps {
   /** Add, replace or remove what the selected parts read, on this Host (Setup · Credentials). */
   readonly onCredentials: () => void;
   readonly onAvatar: () => void;
+  /** Opened from a Setup under way: a save goes on with it. */
+  readonly inSetup?: boolean;
+  /** Go on with the Setup once a save (from one) or an installation succeeded: its next step. */
+  readonly onContinue?: (after: "save" | "install") => void;
 }
 
 // A revision as `sha256:<hex>`, by its digest's first and last four characters.
@@ -491,11 +495,15 @@ export function BundleEditorScreen(props: BundleEditorProps) {
     const unknown = asked.step === "unknown";
     const ended = asked.step === "ended" || asked.step === "refused";
     const saved = asked.change === "save" && endedAs(asked) === "succeeded";
+    const installed = asked.change === "install" && endedAs(asked) === "succeeded";
+    // A save from a Setup, or any installation, goes on with the Setup: its next step, not a check.
+    const onward = props.onContinue !== undefined && ((saved && props.inSetup === true) || installed) ? props.onContinue : null;
     actions = [
+      ...(onward !== null ? [{ label: t.continueFlow, primary: true, onPress: () => onward(saved ? "save" : "install") }] : []),
       ...(asked.step === "accepted" && asked.change === "install" && asked.operation.cancellable ? [{ label: t.cancelInstall, danger: "quiet" as const, onPress: props.onCancel }] : []),
       ...(unknown || asked.step === "storage" || (asked.step === "accepted" && asked.stale) ? [{ label: t.checkStatus, primary: true, onPress: props.onCheckAsked }] : []),
       ...(unknown && asked.final ? [{ label: t.stopTracking, onPress: props.onDone }] : []),
-      ...(saved ? [{ label: t.editAgain, primary: true, onPress: props.onDone }] : ended ? [{ label: t.backToEditing, primary: true, onPress: props.onDone }] : []),
+      ...(saved ? [{ label: t.editAgain, primary: onward === null, onPress: props.onDone }] : ended ? [{ label: t.backToEditing, primary: onward === null, onPress: props.onDone }] : []),
       { label: t.backToSetup, onPress: props.onBack },
     ];
     return shell(bundle, <Asked state={asked} props={props} t={t} />, actions);

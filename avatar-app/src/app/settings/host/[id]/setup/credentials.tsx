@@ -14,12 +14,12 @@ import { useServices, useSnapshot } from "../../../../../services/react";
 import { hostCredentials } from "../../../../../services/hosts/host/setup/credentials/host-credentials";
 
 export default function HostSetupCredentials() {
-  const { id, bundle } = useLocalSearchParams<{ id: string; bundle: string }>();
+  const { id, bundle, setup } = useLocalSearchParams<{ id: string; bundle: string; setup?: string }>();
   const managed = useManagedHost(id);
-  return managed.entry === null || managed.connection === null || !bundle ? <HostMissing list={managed.list} /> : <Shown managed={managed} bundle={bundle} />;
+  return managed.entry === null || managed.connection === null || !bundle ? <HostMissing list={managed.list} /> : <Shown managed={managed} bundle={bundle} inSetup={setup === "1"} />;
 }
 
-function Shown({ managed, bundle }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string }) {
+function Shown({ managed, bundle, inSetup }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string; readonly inSetup: boolean }) {
   const entry = managed.entry!;
   const services = useServices();
   const navigate = useNavigate();
@@ -42,14 +42,21 @@ function Shown({ managed, bundle }: { readonly managed: ReturnType<typeof useMan
       onDevicesAndAccess={() => void services.localHost.devicesAndAccess()}
       bundle={bundle}
       state={state}
+      inSetup={inSetup}
       onRead={() => void credentials.read()}
+      onEdit={(edit) => credentials.edit(edit)}
       onWrite={(set, remove) => void credentials.write(set, remove)}
       onCheck={() => void credentials.check()}
       onDone={() => void credentials.done()}
       onStop={() => void credentials.stop()}
       onKeep={() => void credentials.keep()}
-      onCheckSettings={() => navigate.go(paths.hostSetupEdit(entry.id, bundle))}
-      onBack={() => navigate.replace(paths.hostSetup(entry.id))}
+      onCheckSettings={() => {
+        // From a Setup: on to its check; else this bundle's check, a Setup of it begun there.
+        const flows = services.drafts.flows(entry.id, entry.credential.persistence ?? "remembered");
+        const moved = inSetup ? flows.advance(bundle, "check", Date.now()).catch(() => undefined) : Promise.resolve();
+        void moved.then(() => navigate.replace(paths.hostSetupNew(entry.id, bundle, "check")));
+      }}
+      onBack={() => navigate.replace(inSetup ? paths.hostSetupNew(entry.id, bundle) : paths.hostSetup(entry.id))}
     />
   );
 }

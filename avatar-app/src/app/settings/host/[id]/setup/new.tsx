@@ -1,10 +1,11 @@
 /**
- * A configuration set up on a saved Host from the App: created (no `bundle`), or one created
- * checked and enabled (`bundle`); its features, installation, models and credentials on their
- * own pages in between.
+ * A configuration set up on a saved Host from the App, step by step: created (no `bundle`), or
+ * a Setup under way of `bundle` taken up where it stands (one begun for it where none is kept).
+ * Its features and models, credentials and the Host's restart are their own pages, each opened in
+ * this one's place and returning to it; its start is reviewed on the Avatar page.
  */
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 
 import { paths, useNavigate } from "../../../../../components/shell/navigation";
 import { BundleSetupScreen } from "../../../../../screens/settings/hosts/host/setup/first/BundleSetupScreen";
@@ -15,12 +16,13 @@ import { useServices, useSnapshot } from "../../../../../services/react";
 import { bundleSetup } from "../../../../../services/hosts/host/setup/first/bundle-setup";
 
 export default function HostSetupNew() {
-  const { id, bundle } = useLocalSearchParams<{ id: string; bundle?: string }>();
+  const { id, bundle, begin } = useLocalSearchParams<{ id: string; bundle?: string; begin?: string }>();
   const managed = useManagedHost(id);
-  return managed.entry === null || managed.connection === null ? <HostMissing list={managed.list} /> : <Shown managed={managed} bundle={bundle || null} />;
+  const at = begin === "check" || begin === "credentials" ? begin : "settings";
+  return managed.entry === null || managed.connection === null ? <HostMissing list={managed.list} /> : <Shown managed={managed} bundle={bundle || null} begin={at} />;
 }
 
-function Shown({ managed, bundle }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string | null }) {
+function Shown({ managed, bundle, begin }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string | null; readonly begin: "settings" | "credentials" | "check" }) {
   const entry = managed.entry!;
   const services = useServices();
   const navigate = useNavigate();
@@ -28,25 +30,12 @@ function Shown({ managed, bundle }: { readonly managed: ReturnType<typeof useMan
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the credential's generation stands for the entry
   const setup = useMemo(() => bundleSetup(entry, bundle, services), [entry.id, entry.credential.generation, bundle, services]);
   const state = useSnapshot(setup);
-  const [restartNeeded, setRestartNeeded] = useState<boolean | null>(null);
-  const enabled = state.enabling.state === "enabled";
+  // A Setup kept goes on where it stands; `begin` only says where one not kept begins.
   useEffect(() => {
-    setup.open();
+    setup.open(begin);
     return () => setup.leave();
-  }, [setup]);
-  // Once enabled, whether the Host must restart before the Avatar uses what was installed.
-  useEffect(() => {
-    if (!enabled) return;
-    const reading = new AbortController();
-    services.connections
-      .of(entry.id)
-      .operate((client, signal) => client.setupParts({ signal }), { signal: reading.signal })
-      .then(
-        (parts) => setRestartNeeded(parts.environment?.restart_required ?? false),
-        () => setRestartNeeded(null),
-      );
-    return () => reading.abort();
-  }, [enabled, services, entry.id]);
+  }, [setup, begin]);
+  const name = state.flow?.bundle ?? (state.creation.state === "created" ? state.creation.name : null);
   return (
     <BundleSetupScreen
       entry={entry}
@@ -57,16 +46,22 @@ function Shown({ managed, bundle }: { readonly managed: ReturnType<typeof useMan
       onRetry={managed.retry}
       onDevicesAndAccess={() => void services.localHost.devicesAndAccess()}
       state={state}
-      restartNeeded={restartNeeded}
-      onCreate={(name, avatarId) => void setup.create(name, avatarId)}
+      onCreate={(created, avatarId) => void setup.create(created, avatarId)}
       onRecheck={() => void setup.recheck()}
-      onEdit={(name) => navigate.go(paths.hostSetupEdit(entry.id, name))}
-      onCredentials={(name) => navigate.go(paths.hostSetupCredentials(entry.id, name))}
+      onEdit={(saved) => navigate.go(paths.hostSetupEdit(entry.id, saved))}
+      onFeatures={() => name !== null && navigate.replace(paths.hostSetupEdit(entry.id, name, undefined, true))}
+      onCredentials={() => name !== null && navigate.replace(paths.hostSetupCredentials(entry.id, name, true))}
+      onAdvance={(stage) => void setup.advance(stage)}
       onCheck={() => void setup.check()}
       onCheckAsked={() => void setup.checkAsked()}
+      onStopCheck={() => void setup.stopCheck()}
+      onNewCheck={() => void setup.newCheck()}
       onEnable={() => void setup.enable()}
-      onRestart={() => navigate.go(paths.hostRestart(entry.id))}
-      onAvatar={() => navigate.replace(paths.hostAvatar(entry.id))}
+      onReadDefault={() => void setup.readDefault()}
+      onReadRestart={() => void setup.readRestart()}
+      onRestart={() => name !== null && navigate.replace(paths.hostRestart(entry.id, name))}
+      onStart={() => void setup.finish().then(() => navigate.replace(paths.hostAvatarStart(entry.id)))}
+      onDrop={() => void setup.finish().then(() => navigate.replace(paths.hostSetup(entry.id)))}
       onBack={() => navigate.replace(paths.hostSetup(entry.id))}
     />
   );

@@ -42,6 +42,7 @@ from alphaavatar.host.service.management.api.contract import (
 from alphaavatar.host.service.management.client import ENDED, RUN_FILE, running_host
 from alphaavatar.host.service.management.components.avatar import AvatarLoadError
 from alphaavatar.host.service.management.config import ManagementConfig
+from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER
 from alphaavatar.host.service.management.service import HostRunning, HostService
 from alphaavatar.host.version import __version__
@@ -1359,6 +1360,161 @@ async def test_a_restart_is_refused_bound_to_an_avatar_and_while_other_work_runs
         finally:
             release.set()
             await reached.close()
+
+
+def held_python(tmp_path, *, fails: bool = False):
+    """A Python the restart's check waits on until ``go`` is called; then it answers as this
+    test's Python (or fails, as one that does not start the Host)."""
+    marker, script = tmp_path / "go", tmp_path / "python"
+    ended = "exit 1" if fails else f'exec "{sys.executable}" "$@"'
+    script.write_text(f'#!/bin/sh\nwhile [ ! -e "{marker}" ]; do sleep 0.02; done\n{ended}\n')
+    script.chmod(0o755)
+    return str(script), marker.touch
+
+
+async def checking(reached: Channels, operation: dict) -> None:
+    """Until the restart's work is in its check: accepted, its Python not yet answered."""
+    path = f"/api/operations/{operation['id']}"
+    while (read := (await reached.call("local", "GET", path))[1]["operation"])[
+        "phase"
+    ] != "checking":
+        assert read["state"] not in ENDED, read
+        await asyncio.sleep(0.02)
+
+
+async def test_a_restart_accepted_takes_no_new_work_from_another_client_until_it_ends(
+    paths, owned_addresses, socket_root, tmp_path, monkeypatch
+):
+    """Two clients: while one's restart checks its Python, the other's Avatar start, credential
+    write and an installation are refused (``host_stopping``), never accepted to be stopped or
+    canceled by the restart; a restart that fails takes new work again."""
+    from alphaavatar.host.tools.setup import environment
+
+    service = host(paths)
+    async with serving(service, owned_addresses) as running:
+        reached, other = Channels(service), Channels(service)  # Two clients, each its connection
+        try:
+            python, go = held_python(tmp_path, fails=True)
+            monkeypatch.setattr(environment, "interpreter", lambda any_base=False: python)
+            status, asked = await reached.call("local", "POST", "/api/host/restart")
+            assert status == 202
+            await checking(reached, asked["operation"])
+
+            status, refused = await other.call(
+                "local", "POST", "/api/avatar/start", body={"target": "demo"}
+            )
+            assert status == 503 and refused["error"]["code"] == "host_stopping"
+            body = {"set": {"MY_SERVICE_KEY": "synthetic-value-0042"}}
+            status, refused = await other.call("local", "PATCH", "/api/credentials", body=body)
+            assert status == 503 and refused["error"]["code"] == "host_stopping"
+
+            async def installing(progress):
+                return {}
+
+            with pytest.raises(ManagementError) as installing_refused:
+                await service.operations.start("setup.install", installing)
+            assert installing_refused.value.code == "host_stopping"
+            assert service.avatar.run is None
+
+            go()
+            failed = await reached.settle(asked["operation"])
+            assert failed["state"] == "failed" and failed["error"]["code"] == "restart_unavailable"
+            status, started = await other.call(
+                "local", "POST", "/api/avatar/start", body={"target": "demo"}
+            )
+            assert status == 202
+            assert (await reached.settle(started["operation"]))["state"] == "succeeded"
+            assert not running.done() and service.restart_with is None
+        finally:
+            await reached.close()
+            await other.close()
+
+
+async def test_a_restart_not_told_to_stop_the_avatar_never_stops_one_started_meanwhile(
+    paths, owned_addresses, socket_root, tmp_path, monkeypatch
+):
+    """One client restarts with no Avatar running and no word to stop one; another starts an
+    Avatar while the restart checks its Python: refused, so the restart never stops an Avatar
+    its caller did not say to stop. Asked over one already running, the restart is refused."""
+    from alphaavatar.host.tools.setup import environment
+
+    service = host(paths)
+    async with serving(service, owned_addresses) as running:
+        reached, other = Channels(service), Channels(service)  # Two clients, each its connection
+        try:
+            python, go = held_python(tmp_path)
+            monkeypatch.setattr(environment, "interpreter", lambda any_base=False: python)
+            status, asked = await reached.call(
+                "local", "POST", "/api/host/restart", body={"stop_avatar": False}
+            )
+            assert status == 202
+            await checking(reached, asked["operation"])
+            status, refused = await other.call(
+                "local", "POST", "/api/avatar/start", body={"target": "demo"}
+            )
+            assert status == 503 and refused["error"]["code"] == "host_stopping"
+
+            go()
+            ended = await reached.settle(asked["operation"])
+            assert ended["state"] == "succeeded" and service.avatar.run is None
+            assert await asyncio.wait_for(running, 60) == 0
+        finally:
+            await reached.close()
+            await other.close()
+
+
+async def test_an_avatar_is_not_started_while_the_host_must_restart_for_what_was_installed(
+    channels, monkeypatch
+):
+    """An installation switched current since this Host began: an Avatar start, from any
+    client, is refused (``restart_required``, what runs and what current holds) before anything
+    loads; outside an installed package, or once nothing differs, it starts."""
+    from alphaavatar.host.tools.setup import environment
+
+    switched = {"runs": "envs/aaa", "current": "envs/bbb", "restart_required": True}
+    monkeypatch.setattr(environment, "running_state", lambda: switched)
+    other = Channels(channels.service)
+    try:
+        for client in (channels, other):
+            status, refused = await client.call(
+                "local", "POST", "/api/avatar/start", body={"target": "demo"}
+            )
+            assert status == 409 and refused["error"]["code"] == "restart_required"
+            assert refused["error"]["details"] == switched
+    finally:
+        await other.close()
+    assert channels.service.avatar.run is None
+
+    monkeypatch.setattr(
+        environment, "running_state", lambda: {**switched, "restart_required": False}
+    )
+    status, started = await channels.call(
+        "local", "POST", "/api/avatar/start", body={"target": "demo"}
+    )
+    assert status == 202
+    assert (await channels.settle(started["operation"]))["state"] == "succeeded"
+
+
+async def test_a_bundle_created_only_is_never_made_the_default_where_none_is_set(channels):
+    """``create_only``: the bundle and its profiles, no default made even where none is set,
+    so enabling it is the caller's next step; without it the first bundle still becomes the
+    default, as ``config init`` makes it."""
+    from alphaavatar.host.configs.settings import read_settings
+
+    paths = channels.service.paths
+    assert read_settings(paths).get("default_bundle") is None
+    body = {"name": "alice", "avatar_id": "alice", "create_only": True}
+    status, created = await channels.call("local", "POST", "/api/configs/bundles", body=body)
+    assert status == 201 and created["default_bundle"] is None
+    assert read_settings(paths).get("default_bundle") is None
+    assert (await channels.call("local", "GET", "/api/configs"))[1]["default_bundle"] is None
+
+    body = {"name": "bob", "avatar_id": "bob"}
+    status, created = await channels.call("local", "POST", "/api/configs/bundles", body=body)
+    assert status == 201 and created["default_bundle"] == "bob"
+    body = {"name": "carol", "avatar_id": "carol", "create_only": True}
+    status, created = await channels.call("local", "POST", "/api/configs/bundles", body=body)
+    assert created["default_bundle"] == "bob" and read_settings(paths)["default_bundle"] == "bob"
 
 
 async def test_credentials_are_written_as_an_operation_read_back_by_names_never_values(

@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "661fa0099855377a";
-export const SEMANTIC_REVISION = 18;
+export const PROTOCOL = "e44401acb6f7f2b3";
+export const SEMANTIC_REVISION = 19;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -220,13 +220,14 @@ export type Configuration = z.infer<typeof configurationSchema>;
 
 export const createBundleSchema = z.strictObject({
   avatar_id: z.string().min(1),
+  create_only: z.boolean().optional(),
   name: z.string().min(1),
 });
 export type CreateBundle = z.infer<typeof createBundleSchema>;
 
 export const createdBundleSchema = z.strictObject({
   bundle: z.string(),
-  default_bundle: z.string(),
+  default_bundle: z.string().nullable(),
   profiles: z.array(z.string()),
 });
 export type CreatedBundle = z.infer<typeof createdBundleSchema>;
@@ -1459,6 +1460,7 @@ export const ENDPOINTS = {
       "operation_in_progress",
       "request_conflict",
       "request_expired",
+      "restart_required",
       "too_large",
       "invalid_media_type",
       "misdirected",
@@ -3237,6 +3239,7 @@ export const ERRORS = {
   rate_limited: 429,
   request_conflict: 409,
   request_expired: 409,
+  restart_required: 409,
   restart_unavailable: 409,
   revision_conflict: 409,
   too_large: 413,

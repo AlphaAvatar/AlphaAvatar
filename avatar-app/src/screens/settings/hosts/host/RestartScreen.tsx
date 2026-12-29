@@ -4,7 +4,8 @@
  * it stops (the running Avatar and its sessions), the safe action first; asked once, then the
  * same Host followed as it closes and comes back, ready only once it runs what was installed.
  * A restart not known is checked by its original request, never asked again; starting the
- * Avatar is its own step after.
+ * Avatar is its own step after. Opened from a Setup under way (`setup`), it returns to that Setup
+ * at its step, not to the Avatar's start.
  */
 import { StyleSheet, View } from "react-native";
 
@@ -29,6 +30,8 @@ export interface RestartProps extends HostPageProps {
   readonly onDone: () => void;
   readonly onStart: () => void;
   readonly onBack: () => void;
+  /** The bundle of the Setup under way it was opened from (null: none): ready, it goes on there. */
+  readonly setup?: string | null;
 }
 
 export function RestartScreen(props: RestartProps) {
@@ -52,7 +55,10 @@ export function RestartScreen(props: RestartProps) {
   if (returned !== null) {
     if (returned.state === "waiting") return shell(t.connectTitle, fact(t.connectTitle, [t.connectLine]), [{ label: t.checkConnection, primary: true, onPress: props.onCheck }, later]);
     if (returned.state === "late") return shell(t.failTitle, fact(t.failTitle, [t.failLine(host)]), [{ label: t.reconnect, primary: true, onPress: props.onCheck }, { label: t.checkLater, onPress: props.onBack }]);
-    if (returned.ready === "ready") return shell(t.okTitle, fact(t.okTitle, [t.okLine]), [{ label: t.reviewStart, primary: true, onPress: props.onStart }, { label: t.backToSetup, onPress: props.onDone }]);
+    if (returned.ready === "ready") {
+      const onward = props.setup === undefined || props.setup === null ? t.reviewStart : t.continueSetup;
+      return shell(t.okTitle, fact(t.okTitle, [t.okLine]), [{ label: onward, primary: true, onPress: props.onStart }, { label: t.backToSetup, onPress: props.onDone }]);
+    }
     if (returned.ready === "stale" || returned.ready === "unread") {
       return shell(t.staleTitle, fact(t.staleTitle, [returned.ready === "stale" ? t.staleLine(host) : t.unreadLine]), [{ label: t.checkAgain, primary: true, onPress: props.onRecheck }, { label: t.checkLater, onPress: props.onBack }]);
     }

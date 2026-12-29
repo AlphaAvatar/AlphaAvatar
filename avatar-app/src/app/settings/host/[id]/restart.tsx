@@ -1,6 +1,7 @@
 /**
  * Restarting a saved Host from the App: what it stops said and confirmed first, asked once, then
  * the same Host followed until it runs what was installed; starting the Avatar is its own step.
+ * Opened from a Setup under way (`bundle`), it returns to that Setup where it stands.
  */
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
@@ -14,12 +15,12 @@ import { useServices, useSnapshot } from "../../../../services/react";
 import { hostRestart } from "../../../../services/hosts/host/host-restart";
 
 export default function HostRestart() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, bundle } = useLocalSearchParams<{ id: string; bundle?: string }>();
   const managed = useManagedHost(id);
-  return managed.entry === null || managed.connection === null ? <HostMissing list={managed.list} /> : <Shown managed={managed} />;
+  return managed.entry === null || managed.connection === null ? <HostMissing list={managed.list} /> : <Shown managed={managed} setup={bundle || null} />;
 }
 
-function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost> }) {
+function Shown({ managed, setup }: { readonly managed: ReturnType<typeof useManagedHost>; readonly setup: string | null }) {
   const entry = managed.entry!;
   const connection = managed.connection!;
   const services = useServices();
@@ -64,15 +65,17 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
         void restart.check();
       }}
       onRecheck={() => restart.recheck()}
+      setup={setup}
       onDone={() => {
         void restart.done();
-        navigate.replace(paths.hostSetup(entry.id));
+        navigate.replace(setup === null ? paths.hostSetup(entry.id) : paths.hostSetupNew(entry.id, setup));
       }}
       onStart={() => {
+        // Back from a Setup's restart: on with that Setup at its step (it reads the Host again).
         void restart.done();
-        navigate.replace(paths.hostAvatarStart(entry.id));
+        navigate.replace(setup === null ? paths.hostAvatarStart(entry.id) : paths.hostSetupNew(entry.id, setup));
       }}
-      onBack={() => navigate.replace(paths.hostSetup(entry.id))}
+      onBack={() => navigate.replace(setup === null ? paths.hostSetup(entry.id) : paths.hostSetupNew(entry.id, setup))}
     />
   );
 }

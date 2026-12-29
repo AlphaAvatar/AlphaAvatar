@@ -149,7 +149,7 @@ export class HostOperations {
    * changing `ask` afterwards changes neither. `reading` is the Host's record as last read
    * (`read`); without one, a lost answer cannot be proved never accepted. Only a write that
    * fails before it is sent throws (nothing was sent); once sent, it is answered. */
-  async ask(hostId: string, ask: OperationAsk, reading: Journal | null, signal: AbortSignal): Promise<Asked> {
+  async ask(hostId: string, ask: OperationAsk, reading: Journal | null, signal: AbortSignal, purpose?: string): Promise<Asked> {
     // One snapshot, before anything is awaited: its endpoint, what its path names, its body and
     // reading, kept and sent.
     const endpoint = ask.endpoint;
@@ -160,7 +160,8 @@ export class HostOperations {
     const key = this.#newKey();
     const askedAt = this.#now();
     const { kept, digest } = await sealed(body, randomKey(16), this.#sha256);
-    const held: HeldOperation = { hostId, key, endpoint, ...named, bodySha256: digest, reading: read, operationId: null, copies: 1, askedAt };
+    const owned = purpose === undefined ? {} : { purpose };
+    const held: HeldOperation = { hostId, key, endpoint, ...named, bodySha256: digest, reading: read, operationId: null, copies: 1, askedAt, ...owned };
     await this.#held.hold(held, kept);
     return this.#send(held, snapshot, signal);
   }

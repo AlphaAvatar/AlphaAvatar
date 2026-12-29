@@ -254,6 +254,26 @@ describe("reviewing a start or a stop", () => {
     expect(englishShown()).toEqual([]);
   });
 
+  it("review of fb986d87, item 6: no start while whether the Host must restart first is being read or could not be read", async () => {
+    const entry = savedHost();
+    const reading = review(entry, connected(entry, withDefault), "start");
+    const view = await render(<AvatarReviewScreen {...reading.props} held={{ state: "reading" }} />);
+    expect(screen.getByText("Checking whether the Host must restart first. Start waits for this.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Start Avatar" }).props.accessibilityState?.disabled).toBe(true);
+
+    const onRead = jest.fn();
+    await view.rerender(<AvatarReviewScreen {...reading.props} held={{ state: "failed", onRead }} />);
+    expect(screen.getByText(/Couldn’t read whether the Host must restart first/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Start Avatar" }));
+    expect(reading.props.onConfirm).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Read again" }));
+    expect(onRead).toHaveBeenCalled();
+
+    await view.rerender(<AvatarReviewScreen {...reading.props} held={null} />);
+    await fireEvent.press(screen.getByRole("button", { name: "Start Avatar" }));
+    expect(reading.props.onConfirm).toHaveBeenCalledTimes(1);
+  });
+
   it("a refusal said where it was asked: nothing ran, then Done", async () => {
     const entry = savedHost();
     const shown = review(entry, connected(entry, withDefault), "start", { step: "refused", change: "start", code: "avatar_running", details: null });

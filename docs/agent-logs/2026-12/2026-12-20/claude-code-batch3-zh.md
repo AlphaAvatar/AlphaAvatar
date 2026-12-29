@@ -4225,3 +4225,47 @@ macOS native 未触发。修复后的新 SHA 的 CI 要在用户提交后按那�
 - 升级部分与 Doctor 部分未开始；本轮未提交，新 SHA 的 CI 待提交后记录。
 
 **证据。** `/home/ecs-user/alphaavatar-ci-evidence/2026-12-29-unit-d/`（README 逐项说明）。
+
+### 19.20 fb986d87 复审：单元 D 的 7 项 P2 修复与 LiveKit 验证准备（2026-12-29）
+
+**来由。** 用户基于 fb986d87（单元 D 的提交）独立复审，单元 D 暂不收尾：修复 7 项 P2，设计侧的分工按修复后的原件对齐，LiveKit 验证方案调整为本机回调接收程序，补修复前失败、修复后通过的证据，完成后停在 review，不提交、不推送、不打标签、不发布，也不开始升级或 Doctor 单元。
+
+**fb986d87 的 CI（按完整 SHA）。** 触发 5 个工作流：Quality 52365799204 第 1 次通过（Python 只选到 `avatar-host/tests`，1520 项；App 84 组 1574 项），Docs site 52365800455 与 Linux package 52365799235 通过；iOS App 52365799266 与 macOS bundle 52365799464 没有分到 runner（作业 0 个步骤，约 15 分钟后取消），等于没有执行，没有重跑；macOS native 未触发。这些通过的是 fb986d87 本身，不代表本轮的修复。
+
+**修复（Host，契约 19，协议 `e44401acb6f7f2b3`）。**
+1. 重启期间不接收新任务（第 5 项）：`Operations` 增加 `drain(reason)` 与 `admit()`；`host.restart` 在受理的同一把锁内（`started`）开始拒收，之后任何操作的受理都以 `host_stopping`（503）拒绝，直到重启结束；重启失败（预检失败等）时 `_restart_after` 恢复受理。“Avatar 在运行而调用方没有说停止”的判断移进受理检查（`_restart_check(stop_avatar)`），与其他操作的检查在同一把锁内进行，不再有先判断、后受理之间的空隙。
+2. 环境未就绪时不启动 Avatar（第 6 项，Host 兜底）：`avatar.start` 的受理检查读取 `running_state()`，安装切换了 `current` 而 Host 尚未重启时拒绝（`restart_required`，409，details 为正在运行与 `current` 的环境）；不在安装包中运行（`running_state()` 为 None，macOS 桌面应用的 Host 属于这种）时不拦截，保持受管 Host 的既定边界。
+3. 仅创建（第 7 项）：`create_bundle(..., create_only=True)` 从不设默认（`CreatedBundle.default_bundle` 可为 None）；`POST /api/configs/bundles` 增加 `create_only`（默认 false），CLI `config init` 的首建语义不变（还没有默认配置时设为默认）。
+- 契约说明 19，`contract.json` 与 App 的 `generated.ts` 重新生成；13 个契约样本对真实 Host 重新录制。
+
+**修复（App）。**
+1. 检查归属（第 1 项）：本机记录的请求增加 `purpose`（`HeldOperation.purpose`，`HostOperations.ask`、`OperationTracker.ask` 透传）。每次设置有自己的 ID（`SetupFlow.id`），它的检查以 `setup.<ID>` 记录，`BundleSetup` 只接管这样的检查；Repair 只接管没有 `purpose` 的检查。检查通过时，把这次请求的 ID 与检查读取时每个文件的修订（结果的 `files`）一起保存到设置记录（`checked`）；启用前重新读取配置列表，任何一个文件的修订不同（`changedSince`）就不启用，显示“检查后已有修改”，要求重新检查；检查读取期间文件被改（`files` 为 null）同样不启用。
+2. 终态释放与重新检查（第 2 项）：失败、只有摘要、立即拒绝的检查，“重新检查”先 `done()` 释放已显示的结束，再以新请求检查；结果未知且还能查询时只读回（`checkAsked`）；无法再查询时由本人停止跟踪（`stopCheck`），设置记录保留 `stopped`（结果未知），之后只有本人确认“开始新的检查”（`newCheck`）才发出新请求；存储无法读取时只读回。
+3. 续接（第 3 项）：`SetupDrafts.flows(scope)` 按 Host 与配置包保存设置记录（ID、来源 new/existing、阶段 settings/credentials/check/restart/start、`checked`、`stopped`，作为秘密保存），`advance` 只向前；流程页 `setup/new?bundle=` 按记录续接（没有记录时为已有配置包新建一次设置，`begin` 只决定新建时从哪一步开始），Setup 首页列出“进行中的设置”。编辑页与凭据页带 `setup=1` 从流程打开：编辑页保存成功后“继续设置”进入凭据，任何安装成功后“继续设置”回到这次设置；凭据页“继续设置”进入检查；重启页带 `bundle` 从流程发起，就绪后“继续设置”回到流程，不再统一跳到 Setup 列表或通用的启动页。MCheck 是流程页的 `config check`（保存之后），不是编辑器的保存前校验或 `setup.save`。启用后读取是否需要重启（`RestartNeedReader`），需要则进入重启，不需要才提供“查看启动”，交给现有的 Avatar 页面（启动、未知、失败、运行都由它处理），设置随之结束。
+4. 凭据的旧确认（第 4 项）：编辑与确认状态从页面移到 `HostCredentials`（`edit`、`setAside`、`wrote`）：发出写入时清除（输入的值随之丢弃），停止跟踪、保留现有密钥、写入结束释放时清除，重新读取时来源或状态变化则清除并说明（`setAside`）；之后读取恢复原样也不会再出现。页面只显示控制器的状态。共用范围：只说当前配置的引用和“其他用途可能未知”；有效来源是 environment 或 env_file 时，管理、替换、删除和确认都说明“这个配置从……读取，没有使用已保存的副本”，不再断言它在用存储副本。
+5. 启动前环境未确认（第 6 项，App）：`RestartNeedReader` 区分读取中、读取失败、需要、不需要；Avatar 的启动确认在读取中或失败时禁用（失败时提供“重新读取”），需要时转到重启页；只有读到不需要才发出启动。
+6. 仅创建（第 7 项，App）：`createBundle` 总是带 `create_only: true`；启用失败时按读取到的原默认配置说明，原来没有默认配置时说“目前还没有默认配置”。
+
+**修复前失败的证据。**
+- Host：4 项新回归（两个客户端在重启预检期间交错、重启未要求停止时不会停掉期间新启动的 Avatar、需要重启时拒绝启动、仅创建）放到 fb986d87 的源码上全部失败（前三项被受理为 202，最后一项 `create_only` 被拒为 400），修复后通过。
+- App：按 fb986d87 的接口写的 3 个探针在原源码上失败，正好复现问题：第 1 项，Repair 对 home 的已通过检查让新建的 studio 成了默认；第 2 项，失败后“重新检查”没有发出新请求；第 4 项，替换确认后停止跟踪、重读未变时“替换共享密钥？”又出现。本轮的新测试在原源码上也全部失败（7 组 102 项中 23 项失败，其余为原有用例）。探针不进仓库，保存在证据目录。
+
+**检查。**
+- App：类型检查、lint、`pnpm protocol --check` 通过；单元与页面测试 84 组 1590 项通过（新增与改写：设置控制器 10 项、凭据控制器 1 项、流程页 3 项与重启返回、凭据页 3 项、Avatar 启动 1 项、`createBundle` 1 项、Setup 首页“进行中的设置” 1 项）。
+- 真实 Host 集成：新增 `first-setup.integration`（仅创建且 CLI 首建仍设默认；本机为其他配置包发起的 Repair 检查不被接管、不启用；自己的检查通过后才启用；重新检查是新的请求）；页面集成测试在按下启动前等待环境读取。`pnpm test:integration:record` 11 组 101 项通过，重新录制 13 个样本；普通运行 11 组 101 项通过，样本哈希不变。
+- Python：Agents、Host、Provider 的测试 1709 项通过（16:53）；运行前后 `git status --porcelain --ignored` 的差别只有运行期间我编辑的文档与一个 App 测试文件，环境之外 0 个 `.pyc`。
+- 静态检查：ruff、format（1025 个文件）、`git diff --check`、`uv lock --check`、check_workspace、`version.py check`、协议 `e44401acb6f7f2b3`、check_docs 108/0 都通过。文档站从克隆构建：站点测试 76 项通过，858 个地址，Host 指南、App 的 Hosts 与导航文档、Roadmap 中英两版都有新内容，alphaavatar-docs 无改动，克隆已删除。
+- 变异检查 16 项全部拦下：App 12 项（接管任何检查、Repair 接管设置的检查、启用不核对修订、重新检查不释放旧结束、停止跟踪不保留未知、不保存设置记录、启用后不读重启需要、读取变化后保留编辑、停止跟踪后保留编辑、环境未确认仍可启动、创建不带 create_only、重启后回到通用启动），Host 4 项（重启不拒收、失败后不恢复、需要重启仍受理启动、仅创建仍设默认）。B9 第一次未拦下：发出写入时已清除编辑，停止跟踪时的清除没有单独的用例；在控制器测试中补上“停止跟踪会清除任何编辑”，重跑后拦下。
+
+**LiveKit Cloud（未验证）。**
+- 公开元数据重新读取：`https://api.livekit.cloud/.well-known/oauth-authorization-server` 支持以元数据文档为 client_id（`client_id_metadata_document_supported`）、PKCE S256、`token_endpoint_auth_method none`、吊销接口；公开的受保护资源文档只有 `/mcp`（`/v0` 的文档要求认证）。Cloud API 文档：`GET /v0/projects` 给出项目与服务器地址（`url`），`POST/GET/DELETE /v0/projects/{id}/keys` 生成、列出、删除 key（需要项目 Admin），secret 只在生成时返回一次。
+- 元数据文件只在官网仓库工作区准备（`~/alphaavatar-web/public/oauth/livekit-client.json`，未提交、未发布），回调只有 `http://127.0.0.1:8765/callback`；从克隆本地构建并运行，该地址直接返回 200、`application/json`，内容与文件一致；本地服务与克隆已删除。
+- 验证程序（证据目录 `livekit/livekit_oauth_probe.py`，只用标准库，在用户浏览器所在的电脑上运行）：先核对服务器元数据和元数据文档（不经跳转、client_id 与回调一致）；在本机 8765 端口自己接收回调，核对 state 与 iss，用户无需粘贴任何地址；换取令牌后列出项目，由用户在终端选择测试项目；创建 key 之前先说明清理步骤，之后无论成败都删除 key、核对已不在列表中、吊销刷新令牌与访问令牌并记录实际结果。成功标准是 key 出现在所选项目的列表中，并且用它的 key 与 secret 签出的访问令牌被该项目自己的服务器地址接受（RoomService ListRooms）；只拿到令牌或 key ID 不算。授权码、令牌、secret、服务器地址和项目 ID 只在内存中，从不打印、记录或写入结果文件。
+- 用本机替身（不是 LiveKit）跑通 4 种情况：可用；API 拒绝令牌；服务器拒绝 key；回调的 state 不是本次请求的。都按预期判定，没有留下 key，令牌都已吊销，输出与结果文件中没有任何秘密。
+- 官网发布、真实账号授权与创建测试 key 待用户另行确认；未验证之前只保留手动填写。
+
+**与设计的分工和差异。** 旧凭据入口的恢复判断与 KReadFail → KStopHome 已由设计 agent 在原件中修复，不再沿用“只改了说明”的旧结论。凭据继续按 C25/K：单独确认、单独写入，不进入普通配置草稿。实现与原件之间仍待设计对齐的部分，记录在证据目录 `design/differences.md`：流程页（步骤列表与“进行中的设置”）、重启后返回未完成的设置、原来没有默认配置时的启用失败、检查的几种结局（只有摘要、立即拒绝、停止跟踪后开始新检查、检查后已有修改）、启动前环境未确认的提示、凭据共用范围在系统来源时的说法，以及同一 Host 上未结束的凭据修改会挡住其他密钥（比设计更严）。
+
+**剩余边界。** 没有桌面与真机核验；LiveKit 未验证；升级与 Doctor 单元未开始；本轮未提交，提交后的 CI 按新 SHA 记录。
+
+**证据。** `/home/ecs-user/alphaavatar-ci-evidence/2026-12-29-review-fb986d87/`（README 逐项说明）。

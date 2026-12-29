@@ -25,4 +25,4 @@ class CreatedBundle:
     name: str
     bundle: Path
     profiles: tuple[Path, ...]
-    default_bundle: str  # The default after creation: this bundle, or the one kept.
+    default_bundle: str | None  # The default after creation: this bundle, the one kept, or none.

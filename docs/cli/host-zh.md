@@ -78,7 +78,7 @@ management:
 - `host status` 显示正在运行的 Host：版本、协议修订、构建、主目录、网络 URL、身份指纹、Avatar 的状态；失败之后还显示失败的阶段和原因。`--json` 输出 API 的 `/api/host/status` 返回的内容。
 - `stop` 停止 Avatar，并等到它这次运行拥有的资源都已释放。没有 Avatar 在运行时，它会说明这一点并以 1 退出。
 - `host stop` 停止 Host，并等到它释放应用主目录。
-- `host restart` 按正在运行的 Host 启动时的方式重新启动它，使用 `current` 中的依赖包：即 Setup 在它启动之后安装的内容，它的 Avatar 要在重新启动之后才会使用。它先核对这些依赖包能够启动，否则什么都不停止；然后停止 Avatar（它的会话随之结束），完整关闭 Host，再在同一个进程中重新启动，参数和环境变量与原来相同。正在运行或正在启动的 Avatar 只在给出 `--stop-avatar` 时停止；没有给出时，命令说明这一点，什么都不停止。它会等到 Host 再次应答，即新的一次启动。由 `start` 或 `dev` 启动、与 Avatar 绑定的 Host 随 Avatar 结束，不能重新启动。App 请求的是同一件事（`POST /api/host/restart`）。
+- `host restart` 按正在运行的 Host 启动时的方式重新启动它，使用 `current` 中的依赖包：即 Setup 在它启动之后安装的内容，它的 Avatar 要在重新启动之后才会使用。它先核对这些依赖包能够启动，否则什么都不停止；然后停止 Avatar（它的会话随之结束），完整关闭 Host，再在同一个进程中重新启动，参数和环境变量与原来相同。正在运行或正在启动的 Avatar 只在给出 `--stop-avatar` 时停止；没有给出时，命令说明这一点，什么都不停止。重启一经接受，在它结束之前 Host 不再接受任何人的新任务（启动 Avatar、安装、写入凭据：`host_stopping`，503）；重启失败后重新接受新任务。它会等到 Host 再次应答，即新的一次启动。由 `start` 或 `dev` 启动、与 Avatar 绑定的 Host 随 Avatar 结束，不能重新启动。App 请求的是同一件事（`POST /api/host/restart`）。
 
 没有 Host 在运行时，这些命令以 1 退出。正在运行的 Host 与 CLI 的发布版本或协议修订不同时（例如升级之后仍在运行的旧 Host），这些命令同样以 1 退出：CLI 会说明哪一方较旧，并提示停止 Host、再用当前版本启动（Host 较新时，则提示使用它那个版本的 CLI）。`host stop` 仍能停止这样的 Host：它的 API 拒绝这个 CLI，CLI 便向它的进程发送 SIGTERM，任何版本的 Host 都会因此停止。无论启动方留下了怎样的信号屏蔽（应用的线程启动它时，这些信号可能处于屏蔽状态），Host 都会接收 SIGINT 和 SIGTERM。
 
@@ -238,10 +238,10 @@ limits:
 | `GET /api/host/status` | manage | Host、它的协议修订和构建、它的 Avatar，以及正在运行的操作 |
 | `POST /api/host/restart` | manage | 以操作的形式重新启动 Host（`host.restart`）；Avatar 正在运行时给出 `stop_avatar`（见上文 `host restart`） |
 | `GET /api/avatar` | manage | Avatar 的状态；它这次运行的信息（加载了什么、读取的每个文件的版本号、失败原因）；运行时的状态；它读取的文件保存过新版本时的 `restart_required` |
-| `POST /api/avatar/start`、`/api/avatar/stop` | manage | 启动（`target`、`overrides`）或停止 Avatar，作为一个操作；启动的操作会给出它的 `run`，停止时给出 `run` 则只停止那一次运行。启动时给出 `reviewed`（调用方确认时每个文件的修订，按选择它的名称给出，例如 `{"bundles/home": "sha256:…"}`；经由 home 内符号链接访问的配置包仍用它自己的名称），Host 会用实际加载的字节逐一核对：确认之后再次保存过的文件，即使启动已被接受，也会使启动失败（`configuration_changed`），不会运行任何内容 |
+| `POST /api/avatar/start`、`/api/avatar/stop` | manage | 启动（`target`、`overrides`）或停止 Avatar，作为一个操作；启动的操作会给出它的 `run`，停止时给出 `run` 则只停止那一次运行。启动时给出 `reviewed`（调用方确认时每个文件的修订，按选择它的名称给出，例如 `{"bundles/home": "sha256:…"}`；经由 home 内符号链接访问的配置包仍用它自己的名称），Host 会用实际加载的字节逐一核对：确认之后再次保存过的文件，即使启动已被接受，也会使启动失败（`configuration_changed`），不会运行任何内容。Host 启动之后有安装切换了 `current` 时，在 Host 重新启动之前拒绝启动（`restart_required`，409，并说明正在运行的内容和 `current` 指向的内容） |
 | `GET /api/configs` | manage | bundle 和 profile 及其版本号（经链接指向所属目录之外的不算在内），以及默认 bundle |
 | `GET`、`PUT /api/configs/{bundles\|profiles}/{name}` | manage | 读取文件原文，或以操作的形式在读取时的 `base_revision` 之上保存原文；profile 的 `{name}` 是它的完整路径，如 `my-avatar/plugins/foundation/voice/main` |
-| `POST /api/configs/bundles` | manage | 像 `config init` 那样创建 bundle 及其 profile |
+| `POST /api/configs/bundles` | manage | 像 `config init` 那样创建 bundle 及其 profile：还没有默认配置时设为默认；给出 `create_only` 时从不设为默认（还没有默认配置时 `default_bundle` 为 null），启用另行请求 |
 | `PUT /api/configs/default` | manage | 选择默认 bundle |
 | `POST /api/configs/check` | manage | 对一个配置执行 `config check`，作为一个操作 |
 | `GET /api/setup/parts` | manage | 每个选择实现的设置，以及它在这台 Host 上可选的实现：是否已安装、由哪个包安装；以及 Host 运行的环境，是否需要重启才会使用另一个环境 |

@@ -483,13 +483,26 @@ holding `manage` edits; this computer's Host is managed in the application's own
 Setup's other pages complete what `alphaavatar setup` does on the Host, each step confirmed on its
 own:
 
-- **A new configuration** (`setup/new`) is created with its name and Avatar ID, as `config init`
-  makes it, installing and starting nothing. A name taken says so and offers a free one; a creation
-  whose answer was lost is read from the Host's configurations, never asked again. Its features,
-  models and installation are its editor's; its credentials their own page; then it is checked as
-  saved (`config check`, an operation) and made the default only once the check passed. A default
-  that could not change is retried alone, nothing saved again; one not known is read from the
-  Host's default.
+- **A new configuration** (`setup/new`) is created with its name and Avatar ID, created only:
+  installing, enabling and starting nothing, never made the default even where none is set. A
+  name taken says so and offers a free one; a creation whose answer was lost is read from the
+  Host's configurations, never asked again.
+- **A Setup under way** goes step by step: features and models (the editor), credentials, the
+  check that enables it, the Host's restart where what was installed needs one, then the Avatar's
+  start, reviewed on the Avatar page. Where it stands is kept on this device for each Host and
+  configuration: leaving a page, the App or the Host restarting, it goes on at the same step, and
+  Setup lists each one under way. The editor and the credentials page opened from it, and a
+  restart asked from it, return to it. An installation from the editor goes on to its Setup.
+- **Enabled only by its own check.** Its check (`config check`, an operation) is written down as
+  that Setup's: no other check, another configuration's, Repair's or an earlier Setup's, is taken
+  up or enables it. Passed, it is kept with each file's revision as the check read them, and the
+  configuration is made the default only while they are still those (one saved since is checked
+  again). A check that failed, ended with its summary alone or was refused is checked again only
+  as a new request; one no reading can tell is stopped only as the person asks, kept as unknown,
+  and a new check is started only as they confirm. A default that could not change is retried
+  alone, nothing saved again, said so where none was set; one not known is read from the Host's
+  default. Enabled, whether the Host must restart first is read; until it reads not needed, the
+  start is not offered.
 - **Installing, planned first.** Before installing, the editor reads what it would do
   (`setup.plan`): the packages and download of each stage and the room needed and free; it is not
   asked while the room, the machine or a build published nowhere refuses it. A part selected in
@@ -505,16 +518,22 @@ own:
   and a new change confirmed, or the key kept as it now is (a key there proves nothing of the
   earlier write); while they cannot be read, nothing is written. Every way into a key, from Setup,
   the editor or a new configuration, leads to this page, so the earlier change is checked before
-  any edit and again as one is sent. A confirmation holds only for the key as it was read: read
-  again with another source or state, it is set aside. A saved key says nothing of whether its
-  service works.
+  any edit and again as one is sent. What the person is adding, replacing or removing is kept with
+  the Host's credentials, over the key as it was read: read again with another source or state,
+  it is set aside for good, as it is once a change is stopped, the key kept or a write asked;
+  nothing typed or confirmed before comes back. The shared use is said only as far as it is known:
+  the configuration's own reference, other uses possibly unknown; a key the configuration reads
+  from the Host's environment or a file is said not to be the saved copy's use. A saved key says
+  nothing of whether its service works.
 - **Restarting the Host** (`/settings/host/<id>/restart`) is offered once the Host reports a
   restart needed to use what was installed, from Setup, an enabled configuration and the Avatar's
-  start, which goes there first while one is needed. It says what stops (a running Avatar and its
-  sessions), the safe action first, then asks `host.restart`; the Host is back once its connection
-  reads it started after that operation ended, and ready only once it runs what `current` holds.
-  Not back within two minutes, it is said not recovered and still watched; nothing is asked again
-  while its result is not known.
+  start, which goes there first while one is needed and waits while that is being read or could
+  not be (the Host refuses a start then too, `restart_required`). It says what stops (a running
+  Avatar and its sessions), the safe action first, then asks `host.restart`; the Host takes no new
+  work from any client until it ends. The Host is back once its connection reads it started after
+  that operation ended, and ready only once it runs what `current` holds; asked from a Setup, it
+  returns to that Setup. Not back within two minutes, it is said not recovered and still watched;
+  nothing is asked again while its result is not known.
 - **A file's text edited and not saved** is kept on this device (as a secret, as a draft is) and
   found again after the App restarts, merged with the file as read then.
 

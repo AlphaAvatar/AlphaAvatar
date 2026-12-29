@@ -154,10 +154,12 @@ class ConfigurationService:
         )
 
     async def create_bundle(
-        self, principal: Principal, name: str, avatar_id: str
+        self, principal: Principal, name: str, avatar_id: str, *, create_only: bool = False
     ) -> dict[str, Any]:
+        """A new bundle and its profiles, as ``config init`` creates them (the default where none
+        is set); ``create_only``, never the default: enabling it is asked apart."""
         permit(principal, Action.CONFIGS_WRITE)
-        create = files.create_bundle
+        create = partial(files.create_bundle, create_only=create_only)
         return await asyncio.to_thread(create, self._paths, name, avatar_id)
 
     async def set_default(self, principal: Principal, name: str) -> dict[str, str]:

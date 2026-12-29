@@ -331,17 +331,28 @@ class AvatarService:
         request: OperationRequest | None = None,
     ) -> Operation:
         """Start an Avatar, as an operation that succeeds once it is ready; refused while one
-        runs or a start or stop is under way. Given ``reviewed`` (each file's revision as its
+        runs or a start or stop is under way, and while the Host must restart to run what an
+        installation switched current to (``restart_required``). Given ``reviewed`` (each file's revision as its
         caller reviewed it), a file loaded at another revision fails it before anything runs.
         The same request again answers its operation."""
         permit(principal, Action.AVATAR_START)
         run = AvatarRun(secrets.token_hex(8), target, tuple(overrides), dict(reviewed or {}))
 
         def check() -> None:
+            from alphaavatar.host.tools.setup.environment import running_state
+
             self._check_idle()
             if self._run is not None and self._run.state.active:
                 raise ManagementError(
                     "avatar_running", f"An Avatar is {self._run.state.value}: stop it first"
+                )
+            # An installation switched what current holds since this Host began: its Avatar would
+            # run what it began with. Outside an installed package there is nothing to switch.
+            if (environment := running_state()) is not None and environment["restart_required"]:
+                raise ManagementError(
+                    "restart_required",
+                    "The Host must restart to use what was installed before an Avatar starts",
+                    result=environment,
                 )
 
         def started(operation: Operation) -> None:

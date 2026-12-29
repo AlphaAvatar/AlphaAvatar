@@ -531,9 +531,10 @@ export class HostClient {
   }
 
   /** `POST /api/configs/bundles` (scope `manage`): a new bundle `name` for the Avatar
-   * `avatarId`, with its profiles; the default bundle after it (this one where none was). */
+   * `avatarId`, with its profiles, created only: never made the default, even where none is set
+   * (enabling it is asked apart, once it is checked); the default after it as it was. */
   createBundle(name: string, avatarId: string, options: CallOptions = {}): Promise<CreatedBundle> {
-    return this.#call("configs.create_bundle", this.#timeouts.read, { ...options, auth: true, body: { name, avatar_id: avatarId } });
+    return this.#call("configs.create_bundle", this.#timeouts.read, { ...options, auth: true, body: { name, avatar_id: avatarId, create_only: true } });
   }
 
   /** `PUT /api/configs/default` (scope `manage`): `bundle` made the one an Avatar starts. */

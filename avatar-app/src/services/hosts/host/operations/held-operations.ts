@@ -67,6 +67,9 @@ export interface HeldOperation {
   readonly copies: number;
   /** When it was asked, by this device's clock: for display only. */
   readonly askedAt: number;
+  /** Whose it is, where a page asks it for one task of several of the same kind (a Setup's
+   * check, `setup.<its ID>`): only that task takes it up. None: the page's of its kind. */
+  readonly purpose?: string;
 }
 
 const heldSchema = z.strictObject({
@@ -79,6 +82,7 @@ const heldSchema = z.strictObject({
   operationId: z.string().nullable(),
   copies: z.number().int().min(1),
   askedAt: z.number(),
+  purpose: z.string().optional(),
 });
 const storedSchema = z.strictObject({ version: z.literal(3), held: z.record(z.string(), z.array(heldSchema)) });
 type Stored = z.infer<typeof storedSchema>;

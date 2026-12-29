@@ -508,6 +508,9 @@ describe("the App's pages against real Hosts", () => {
     // Reviewed: the saved default as read, then sent once; once answered, followed on the Avatar page.
     await open(<HostAvatarStart />, { id: a.id });
     await find(/^lab · Revision /);
+    // Review of fb986d87, item 6: held until the Host is read not to need a restart (this one runs
+    // from no installed package: nothing to restart for).
+    await waitFor(() => expect(screen.getByLabelText("Start Avatar").props.accessibilityState.disabled).toBe(false), { timeout: 30_000 });
     const before = asked();
     await fireEvent.press(screen.getByLabelText("Start Avatar"));
     await waitFor(() => expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${a.id}/avatar`), { timeout: 30_000 });
@@ -538,6 +541,7 @@ describe("the App's pages against real Hosts", () => {
     // loads it: the start is bound to what was reviewed, so it fails before anything runs.
     await open(<HostAvatarStart />, { id: a.id });
     await find(/^lab · Revision /);
+    await waitFor(() => expect(screen.getByLabelText("Start Avatar").props.accessibilityState.disabled).toBe(false), { timeout: 30_000 });
     mockRouter.replace.mockClear();
     await appendFile(join(first.home, "configs", "bundles", "lab.yaml"), "\n# Saved again after the review\n");
     await fireEvent.press(screen.getByLabelText("Start Avatar"));

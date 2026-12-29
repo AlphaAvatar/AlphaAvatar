@@ -20,10 +20,11 @@ import type { AppRuntime, AppServices } from "./runtime";
 export { changeAt, changedIn, empty, replacing, shownValue, switching, undecided } from "./hosts/host/setup/edit/draft";
 export { fieldAtLocation, keyOf, locationOf, masked, sectionNodes, writtenAt } from "./hosts/host/setup/edit/form-model";
 export { endedAs } from "./hosts/host/operations/operation-tracker";
-export { writtenOf } from "./hosts/host/setup/credentials/host-credentials";
-export type { CredentialNeed, HostCredentialsState } from "./hosts/host/setup/credentials/host-credentials";
-export type { HostRestartState } from "./hosts/host/host-restart";
+export { basisOf, writtenOf } from "./hosts/host/setup/credentials/host-credentials";
+export type { CredentialEdit, CredentialNeed, HostCredentialsState } from "./hosts/host/setup/credentials/host-credentials";
+export type { HostRestartState, RestartNeed } from "./hosts/host/host-restart";
 export type { BundleSetupState } from "./hosts/host/setup/first/bundle-setup";
+export type { FlowStage, SetupFlow } from "./hosts/host/setup/edit/drafts";
 
 const ServicesContext = createContext<AppServices | null>(null);
 

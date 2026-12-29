@@ -47,6 +47,11 @@ export const avatar = {
   allowedLine: "This device holds manage access to this Host",
   quota: "This starts the Avatar with this bundle at this revision. Provider usage may consume quota. If the bundle is saved again before the Host loads it, the start fails and nothing runs: review it again.",
   keepStopped: "Keep stopped",
+  // Before a start: whether the Host must restart to use what was installed, not yet confirmed.
+  environment: "Installed features",
+  environmentReading: "Checking whether the Host must restart first. Start waits for this.",
+  environmentUnread: "Couldn’t read whether the Host must restart first, so Avatar won’t start yet.",
+  readAgain: "Read again",
   startAvatar: "Start Avatar",
   sending: "Sending…",
   // Once sent: leaving stops only the waiting.

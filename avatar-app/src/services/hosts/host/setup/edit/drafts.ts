@@ -20,6 +20,7 @@ import type { Draft } from "./draft";
 const PREFIX = "alphaavatar.draft."; // + the scope + "." + the bundle
 const EDIT = "alphaavatar.edit."; // + the scope + "." + the file's kind and name
 const STOPPED = "alphaavatar.stopped."; // + the scope + "." + what was written: a change whose result stayed unknown
+const FLOW = "alphaavatar.flow."; // + the scope + "." + the bundle: a Setup under way
 
 const change = z.strictObject({ path: z.array(z.string()), value: z.unknown(), remove: z.boolean(), base: z.unknown() });
 const profile = z.strictObject({ section: z.string(), name: z.string().nullable(), revision: z.string().nullable(), base: z.string() });
@@ -36,6 +37,16 @@ const storedSchema = z.strictObject({ version: z.literal(1), draft: draftSchema 
 const fileText = z.strictObject({ revision: z.string(), text: z.string() });
 const editSchema = z.strictObject({ version: z.literal(1), file: z.string(), edit: z.strictObject({ text: z.string(), base: fileText }) });
 const stoppedSchema = z.strictObject({ version: z.literal(1), names: z.array(z.string()), at: z.number() });
+const flowSchema = z.strictObject({
+  id: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
+  bundle: z.string(),
+  origin: z.enum(["new", "existing"]),
+  stage: z.enum(["settings", "credentials", "check", "restart", "start"]),
+  checked: z.strictObject({ key: z.string(), files: z.record(z.string(), z.string()) }).nullable(),
+  stopped: z.strictObject({ at: z.number() }).nullable(),
+  at: z.number(),
+});
+const flowStored = z.strictObject({ version: z.literal(1), flow: flowSchema });
 
 /** The drafts of one scope (a saved Host's entry), as a page uses them. */
 export interface ScopedDrafts {
@@ -74,6 +85,41 @@ export interface StoppedChange {
 export interface ScopedStopped {
   get(what: string): Promise<StoppedChange | null>;
   put(what: string, stopped: StoppedChange | null): Promise<void>;
+}
+
+/** Where a Setup under way stands: its next step (`settings`: features and models, then
+ * `credentials`, the `check` that enables it, the Host's `restart` its installation needs, then
+ * the Avatar's `start`). */
+export type FlowStage = "settings" | "credentials" | "check" | "restart" | "start";
+
+const STAGES: readonly FlowStage[] = ["settings", "credentials", "check", "restart", "start"];
+
+/** A Setup under way on this device, one per saved Host and bundle, kept until it is finished
+ * or the person drops it: a page left, the App restarted or the Host restarted, it goes on where
+ * it stood. Its check is the one asked under its `id` (`HeldOperation.purpose`), and only a check
+ * of its own that passed (`checked`: that request, and each file's revision as the check read
+ * it) can enable it; `stopped`, a check of its own stopped tracking with its result unknown. */
+export interface SetupFlow {
+  readonly id: string;
+  readonly bundle: string;
+  /** Created by this Setup, or an existing bundle set up further (features added). */
+  readonly origin: "new" | "existing";
+  readonly stage: FlowStage;
+  readonly checked: { readonly key: string; readonly files: Readonly<Record<string, string>> } | null;
+  readonly stopped: { readonly at: number } | null;
+  readonly at: number;
+}
+
+/** The Setups under way of one scope (a saved Host's entry), by bundle. */
+export interface ScopedFlows {
+  get(bundle: string): Promise<SetupFlow | null>;
+  /** Kept, in place of the one before; null: finished or dropped. */
+  put(bundle: string, flow: SetupFlow | null): Promise<void>;
+  /** Every one kept, newest first; one in no known form is left out (it is read alone). */
+  list(): Promise<readonly SetupFlow[]>;
+  /** The Setup of `bundle` moved on to `stage`, as the person went on from a page of it: only
+   * forward, and only where one is kept (outside a Setup, nothing). */
+  advance(bundle: string, stage: FlowStage, at: number): Promise<void>;
 }
 
 export class SetupDrafts {
@@ -148,6 +194,52 @@ export class SetupDrafts {
         return { names: checked.data.names, at: checked.data.at };
       },
       put: (what, stopped) => this.#serial(name(what), () => (stopped === null ? this.#secrets.delete(name(what)) : this.#secrets.set(name(what), JSON.stringify({ version: 1, ...stopped }), kept))),
+    };
+  }
+
+  /** The Setups under way of `scope`, kept as its drafts are. */
+  flows(scope: string, persistence: SecretPersistence): ScopedFlows {
+    const kept = this.#secrets.persistences.includes(persistence) ? persistence : this.#secrets.persistences[0]!;
+    const prefix = `${FLOW}${scope}.`;
+    const name = (bundle: string) => secretName(`${prefix}${encoded(bundle)}`);
+    const parse = (text: string, bundle: string | null): SetupFlow => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new StorageError("corrupt", "A Setup kept on this device cannot be read");
+      }
+      const checked = flowStored.safeParse(parsed);
+      if (!checked.success || (bundle !== null && checked.data.flow.bundle !== bundle)) throw new StorageError("corrupt", "A Setup kept on this device is not in a known form");
+      return checked.data.flow;
+    };
+    const get = async (bundle: string) => {
+      const text = await this.#serial(name(bundle), () => this.#secrets.get(name(bundle)));
+      return text === null ? null : parse(text, bundle);
+    };
+    const put = (bundle: string, flow: SetupFlow | null) => this.#serial(name(bundle), () => (flow === null ? this.#secrets.delete(name(bundle)) : this.#secrets.set(name(bundle), JSON.stringify({ version: 1, flow }), kept)));
+    return {
+      get,
+      put,
+      advance: async (bundle, stage, at) => {
+        const flow = await get(bundle);
+        if (flow !== null && STAGES.indexOf(stage) > STAGES.indexOf(flow.stage)) await put(bundle, { ...flow, stage, at });
+      },
+      list: async () => {
+        await Promise.all([...this.#pending.values()]);
+        const names = (await this.#secrets.names()).filter((one) => one.startsWith(prefix));
+        const found: SetupFlow[] = [];
+        for (const one of names) {
+          const text = await this.#secrets.get(one).catch(() => null);
+          if (text === null) continue;
+          try {
+            found.push(parse(text, null));
+          } catch {
+            continue;
+          }
+        }
+        return found.sort((a, b) => b.at - a.at);
+      },
     };
   }
 

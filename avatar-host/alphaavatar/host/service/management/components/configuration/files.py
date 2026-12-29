@@ -438,12 +438,15 @@ def write_config(
     return {"kind": kind, "name": name, "revision": revision(text.encode("utf-8"))}
 
 
-def create_bundle(paths: ApplicationPaths, name: str, avatar_id: str) -> dict[str, Any]:
-    """A new bundle and its profiles, as ``config init`` creates them."""
+def create_bundle(
+    paths: ApplicationPaths, name: str, avatar_id: str, *, create_only: bool = False
+) -> dict[str, Any]:
+    """A new bundle and its profiles, as ``config init`` creates them; ``create_only``, never
+    made the default, even where none is set."""
     from alphaavatar.host.configs import create_bundle as create
 
     try:
-        created = create(paths, name, avatar_id=avatar_id)
+        created = create(paths, name, avatar_id=avatar_id, create_only=create_only)
     except FileExistsError as error:
         raise ManagementError("exists", f"Refusing to overwrite {error.filename}") from None
     except (ConfigReferenceError, ValueError) as error:

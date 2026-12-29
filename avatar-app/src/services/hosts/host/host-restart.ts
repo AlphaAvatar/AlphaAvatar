@@ -195,6 +195,59 @@ export class HostRestart {
   }
 }
 
+/** Whether a Host must restart before its Avatar uses what was installed, as `setup.parts`' `environment`
+ * says it: being read, not read (`failed`: nothing starts until it is), or read (`needed`). A Host
+ * that runs from no installed package has nothing to restart for: not needed. */
+export type RestartNeed = { readonly state: "reading" } | { readonly state: "failed"; readonly message: string } | { readonly state: "read"; readonly needed: boolean };
+
+/** `RestartNeed` read over a Host's connection, again as asked; until it reads not needed, a start
+ * is held back (the Host refuses one too, `restart_required`). */
+export class RestartNeedReader {
+  readonly #supervisor: () => Pick<Supervisor, "operate">;
+  readonly #listeners = new Set<() => void>();
+  #state: RestartNeed = { state: "reading" };
+  #reading = new AbortController();
+
+  constructor(supervisor: () => Pick<Supervisor, "operate">) {
+    this.#supervisor = supervisor;
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  readonly snapshot = (): RestartNeed => this.#state;
+
+  #set(state: RestartNeed): void {
+    this.#state = state;
+    for (const listener of this.#listeners) listener();
+  }
+
+  /** Read it (again): reading until the Host answers. */
+  async read(): Promise<void> {
+    this.#reading.abort();
+    const reading = (this.#reading = new AbortController());
+    this.#set({ state: "reading" });
+    try {
+      const parts = await this.#supervisor().operate((client, signal) => client.setupParts({ signal }), { signal: reading.signal });
+      if (!reading.signal.aborted) this.#set({ state: "read", needed: parts.environment?.restart_required ?? false });
+    } catch (error) {
+      if (!reading.signal.aborted) this.#set({ state: "failed", message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  /** The page left: the reading stops. */
+  leave(): void {
+    this.#reading.abort();
+  }
+}
+
+/** Whether a saved Host must restart first, read over its own connection. */
+export function restartNeed(entry: HostEntry, { connections }: Pick<AppServices, "connections">): RestartNeedReader {
+  return new RestartNeedReader(() => connections.of(entry.id));
+}
+
 /** The restart of a saved Host: over its own connection, what it asks kept under its entry. */
 export function hostRestart(entry: HostEntry, { connections, hostOperations }: Pick<AppServices, "connections" | "hostOperations">): HostRestart {
   const supervisor = () => connections.of(entry.id);

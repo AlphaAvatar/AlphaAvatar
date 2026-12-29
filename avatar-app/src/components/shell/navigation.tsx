@@ -44,15 +44,15 @@ export const paths = {
   hostConnection: (id: string) => `/settings/host/${encodeURIComponent(id)}/connection`,
   hostSetup: (id: string) => `/settings/host/${encodeURIComponent(id)}/setup`,
   /** A saved bundle's editor; `focus`, a setting to show first (a repair's location). */
-  hostSetupEdit: (id: string, bundle: string, focus?: string) => `/settings/host/${encodeURIComponent(id)}/setup/edit?bundle=${encodeURIComponent(bundle)}${focus === undefined ? "" : `&focus=${encodeURIComponent(focus)}`}`,
+  hostSetupEdit: (id: string, bundle: string, focus?: string, inSetup = false) => `/settings/host/${encodeURIComponent(id)}/setup/edit?bundle=${encodeURIComponent(bundle)}${focus === undefined ? "" : `&focus=${encodeURIComponent(focus)}`}${inSetup ? "&setup=1" : ""}`,
   /** A configuration file's text (`profiles/…`, `bundles/…`); `line`, one a check located; `bundle`,
    * the form it was opened from. */
   hostSetupFile: (id: string, file: string, { line, bundle }: { readonly line?: number | null; readonly bundle?: string } = {}) =>
     `/settings/host/${encodeURIComponent(id)}/setup/file?file=${encodeURIComponent(file)}${line === undefined || line === null ? "" : `&line=${line}`}${bundle === undefined ? "" : `&bundle=${encodeURIComponent(bundle)}`}`,
   hostSetupRepair: (id: string) => `/settings/host/${encodeURIComponent(id)}/setup/repair`,
-  hostSetupCredentials: (id: string, bundle: string) => `/settings/host/${encodeURIComponent(id)}/setup/credentials?bundle=${encodeURIComponent(bundle)}`,
-  hostRestart: (id: string) => `/settings/host/${encodeURIComponent(id)}/restart`,
-  hostSetupNew: (id: string, bundle?: string) => `/settings/host/${encodeURIComponent(id)}/setup/new${bundle === undefined ? "" : `?bundle=${encodeURIComponent(bundle)}`}`,
+  hostSetupCredentials: (id: string, bundle: string, inSetup = false) => `/settings/host/${encodeURIComponent(id)}/setup/credentials?bundle=${encodeURIComponent(bundle)}${inSetup ? "&setup=1" : ""}`,
+  hostRestart: (id: string, bundle?: string) => `/settings/host/${encodeURIComponent(id)}/restart${bundle === undefined ? "" : `?bundle=${encodeURIComponent(bundle)}`}`,
+  hostSetupNew: (id: string, bundle?: string, begin?: string) => `/settings/host/${encodeURIComponent(id)}/setup/new${bundle === undefined ? "" : `?bundle=${encodeURIComponent(bundle)}${begin === undefined ? "" : `&begin=${encodeURIComponent(begin)}`}`}`,
   /** A Host's Avatar, and the pages that review starting or stopping it before anything is sent. */
   hostAvatar: (id: string) => `/settings/host/${encodeURIComponent(id)}/avatar`,
   hostAvatarStart: (id: string) => `/settings/host/${encodeURIComponent(id)}/avatar/start`,

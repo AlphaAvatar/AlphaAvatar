@@ -443,6 +443,7 @@
         "operation_in_progress",
         "request_conflict",
         "request_expired",
+        "restart_required",
         "too_large",
         "invalid_media_type",
         "misdirected",
@@ -2519,6 +2520,10 @@
       "details": null,
       "status": 409
     },
+    "restart_required": {
+      "details": null,
+      "status": 409
+    },
     "restart_unavailable": {
       "details": null,
       "status": 409
@@ -2578,7 +2583,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "661fa0099855377a",
+  "protocol": "e44401acb6f7f2b3",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -3297,6 +3302,10 @@
           "minLength": 1,
           "type": "string"
         },
+        "create_only": {
+          "default": false,
+          "type": "boolean"
+        },
         "name": {
           "minLength": 1,
           "type": "string"
@@ -3315,7 +3324,14 @@
           "type": "string"
         },
         "default_bundle": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "profiles": {
           "items": {
@@ -7306,7 +7322,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 18,
+  "semantic_revision": 19,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

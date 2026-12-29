@@ -15,12 +15,12 @@ import { useServices, useSnapshot } from "../../../../../services/react";
 import { setupEditor } from "../../../../../services/hosts/host/setup/edit/setup-editor";
 
 export default function HostSetupEdit() {
-  const { id, bundle, focus } = useLocalSearchParams<{ id: string; bundle: string; focus?: string }>();
+  const { id, bundle, focus, setup } = useLocalSearchParams<{ id: string; bundle: string; focus?: string; setup?: string }>();
   const managed = useManagedHost(id);
-  return managed.entry === null || managed.connection === null ? <HostMissing list={managed.list} /> : <Shown managed={managed} bundle={bundle} focus={focus ?? null} />;
+  return managed.entry === null || managed.connection === null ? <HostMissing list={managed.list} /> : <Shown managed={managed} bundle={bundle} focus={focus ?? null} inSetup={setup === "1"} />;
 }
 
-function Shown({ managed, bundle, focus }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string; readonly focus: string | null }) {
+function Shown({ managed, bundle, focus, inSetup }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string; readonly focus: string | null; readonly inSetup: boolean }) {
   const entry = managed.entry!;
   const services = useServices();
   const navigate = useNavigate();
@@ -42,7 +42,18 @@ function Shown({ managed, bundle, focus }: { readonly managed: ReturnType<typeof
     if (reached !== null && waiting) void editor.checkAsked();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per time the connection reaches it
   }, [reached, editor]);
-  const back = () => navigate.replace(paths.hostSetup(entry.id));
+  // Opened from a Setup under way: back to it, where it stands; else to Setup's page.
+  const back = () => navigate.replace(inSetup ? paths.hostSetupNew(entry.id, bundle) : paths.hostSetup(entry.id));
+  // Saved from the Setup: on to its credentials; installed: the Setup of this bundle taken up (or
+  // begun) where it stands. What was asked is let go first: its end was shown.
+  const onward = (after: "save" | "install") => {
+    const flows = services.drafts.flows(entry.id, entry.credential.persistence ?? "remembered");
+    void editor
+      .done()
+      .then(() => (after === "save" ? flows.advance(bundle, "credentials", Date.now()) : undefined))
+      .catch(() => undefined)
+      .then(() => navigate.replace(paths.hostSetupNew(entry.id, bundle)));
+  };
   return (
     <BundleEditorScreen
       entry={entry}
@@ -71,7 +82,9 @@ function Shown({ managed, bundle, focus }: { readonly managed: ReturnType<typeof
       onDone={() => void editor.done()}
       onBack={back}
       onPlan={() => void editor.plan()}
-      onCredentials={() => navigate.go(paths.hostSetupCredentials(entry.id, bundle))}
+      onCredentials={() => (inSetup ? navigate.replace(paths.hostSetupCredentials(entry.id, bundle, true)) : navigate.go(paths.hostSetupCredentials(entry.id, bundle)))}
+      inSetup={inSetup}
+      onContinue={onward}
       onOpenFile={(file, line) => navigate.go(paths.hostSetupFile(entry.id, file, { line, bundle }))}
       onAvatar={() => navigate.replace(paths.hostAvatar(entry.id))}
     />

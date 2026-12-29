@@ -324,6 +324,7 @@ def create_bundle(
     given: Mapping[str, Mapping[str, Any]] | None = None,
     texts: Mapping[str, str] | None = None,
     make_default: bool = False,
+    create_only: bool = False,
     credentials: Mapping[str, str] | None = None,
 ) -> CreatedBundle:
     """Create the bundle and its profiles as ``render_bundle`` writes them (``given`` in place of
@@ -341,6 +342,8 @@ def create_bundle(
     """
     if credentials and not make_default:
         raise ValueError("Credentials are stored with the default they belong to")
+    if create_only and make_default:
+        raise ValueError("A bundle created only is never made the default")
 
     texts = dict(texts) if texts is not None else render_bundle(name, avatar_id, given)
     read_settings(paths)  # Unreadable settings refuse before any file exists.
@@ -366,9 +369,12 @@ def create_bundle(
             with target.open("x", encoding="utf-8", newline="\n") as stream:
                 created.append(target)
                 stream.write(text)
-        default = commit_default(
-            paths, name, created, staged, replace=make_default, credentials=credentials
-        )
+        if create_only:  # The default as it is, none made: enabling it is another step.
+            default = read_settings(paths).get("default_bundle")
+        else:
+            default = commit_default(
+                paths, name, created, staged, replace=make_default, credentials=credentials
+            )
     except BaseException:
         if not staged or staged[0].exists():
             for path in reversed([*created, *staged]):

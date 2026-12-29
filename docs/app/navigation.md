@@ -29,12 +29,12 @@ A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has t
 | Its Remote access | `/settings/host/<id>/remote` | the Host's Access | This Host: Access |
 | This device's relay use for it | `/settings/host/<id>/relay` (`?from=connection` or `?from=remote`: Back returns there; Remote access by default) | its Remote access, its Connection details | This Host: Access, or Overview from Connection details |
 | Its Setup | `/settings/host/<id>/setup` | the Host's Overview | This Host: Setup |
-| A saved bundle's editor | `/settings/host/<id>/setup/edit?bundle=<name>` (`&focus=<location>`: the setting a repair opens) | the Host's Setup | This Host: Setup |
+| A saved bundle's editor | `/settings/host/<id>/setup/edit?bundle=<name>` (`&focus=<location>`: the setting a repair opens; `&setup=1`: opened from its Setup under way, Back and Continue return there) | the Host's Setup, or its Setup under way | This Host: Setup |
 | A configuration file's text | `/settings/host/<id>/setup/file?file=<name>` (`&line=<n>`, `&bundle=<name>`: Back returns to that editor) | the editor, or the Host's Setup | This Host: Setup |
 | The repair after an upgrade | `/settings/host/<id>/setup/repair` | the Host's Setup | This Host: Setup |
-| A new configuration, or one checked and enabled | `/settings/host/<id>/setup/new` (`?bundle=<name>`: one created) | the Host's Setup | This Host: Setup |
-| A bundle's credentials | `/settings/host/<id>/setup/credentials?bundle=<name>` | the Host's Setup | This Host: Setup |
-| Restarting the Host | `/settings/host/<id>/restart` | the Host's Setup | This Host: Setup |
+| A new configuration, or a Setup under way | `/settings/host/<id>/setup/new` (`?bundle=<name>`: its Setup, taken up where it stands; `&begin=check`: where one not kept begins) | the Host's Setup | This Host: Setup |
+| A bundle's credentials | `/settings/host/<id>/setup/credentials?bundle=<name>` (`&setup=1`: opened from its Setup under way, Back and Continue return there) | the Host's Setup, or its Setup under way | This Host: Setup |
+| Restarting the Host | `/settings/host/<id>/restart` (`?bundle=<name>`: asked from that Setup, which it returns to) | the Host's Setup, or its Setup under way | This Host: Setup |
 
 - Connection details is a page of Overview's (the Overview's Connection details row): the list keeps Overview chosen there, and the path goes up to Overview. It is reached from Overview whatever this device's access, so a Host not paired, unreachable or of another identity is seen and repaired there (its routes, its identity, forgetting it on this device). It never takes Access's gate.
 - Access is listed for a remote Host once this device is paired and confirmed with it; for this computer's Host, Access opens the desktop application's Host window.

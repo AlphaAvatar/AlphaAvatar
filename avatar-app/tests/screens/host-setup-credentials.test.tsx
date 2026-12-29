@@ -2,20 +2,21 @@
  * Setup's credentials page (Batch 3 Setup unit D; Setup · Credentials, K-series): each variable a
  * bundle's parts read, never a value; a key added, replaced or removed on the chosen Host only once
  * confirmed, the safe action first where it is dangerous; a change not known checked by its
- * request, and stopped only once no reading can tell. At each of the four sizes, 320 points wide
- * with text at 200%, and in Chinese with no English left.
+ * request, and stopped only once no reading can tell; the shared use said only as far as it is
+ * known (a key read from the system or a file is not the saved copy's use). At each of the four
+ * sizes, 320 points wide with text at 200%, and in Chinese with no English left.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 
 import { TextProvider } from "../../src/i18n";
 import type { Credentials, OperationView, SetupForm } from "../../src/protocol";
 import { CredentialsScreen, type CredentialsProps } from "../../src/screens/settings/hosts/host/setup/credentials/CredentialsScreen";
-import type { HostCredentialsState } from "../../src/services/hosts/host/setup/credentials/host-credentials";
+import type { CredentialEdit, HostCredentialsState } from "../../src/services/hosts/host/setup/credentials/host-credentials";
 import { MOBILE, NOW, connected, savedHost } from "../support/screens";
 import { englishShown } from "../support/no-english";
 
@@ -48,10 +49,26 @@ const SIZES = [
 ] as const;
 
 function read(change: Partial<HostCredentialsState> = {}): HostCredentialsState {
-  return { read: { state: "read", needs: NEEDS, credentials: CREDENTIALS, at: NOW }, asked: { step: "idle" }, stopped: null, kept: true, ...change };
+  return { read: { state: "read", needs: NEEDS, credentials: CREDENTIALS, at: NOW }, asked: { step: "idle" }, stopped: null, kept: true, edit: null, setAside: false, wrote: null, ...change };
 }
 
-function page(entry: ReturnType<typeof savedHost>, state: HostCredentialsState) {
+/** The page over its edit as the Host's credentials keep it: each step the person takes kept, as
+ * `HostCredentials.edit` keeps it. */
+function Driven({ props }: { readonly props: CredentialsProps }) {
+  const [edit, setEdit] = useState<CredentialEdit | null>(props.state.edit);
+  return (
+    <CredentialsScreen
+      {...props}
+      state={{ ...props.state, edit }}
+      onEdit={(next) => {
+        props.onEdit(next);
+        setEdit(next);
+      }}
+    />
+  );
+}
+
+function page(entry: ReturnType<typeof savedHost>, state: HostCredentialsState, more: Partial<CredentialsProps> = {}) {
   const props: CredentialsProps = {
     entry,
     connection: connected(entry),
@@ -62,6 +79,7 @@ function page(entry: ReturnType<typeof savedHost>, state: HostCredentialsState) 
     bundle: "alpha",
     state,
     onRead: jest.fn(),
+    onEdit: jest.fn(),
     onWrite: jest.fn(),
     onCheck: jest.fn(),
     onDone: jest.fn(),
@@ -69,8 +87,9 @@ function page(entry: ReturnType<typeof savedHost>, state: HostCredentialsState) 
     onKeep: jest.fn(),
     onCheckSettings: jest.fn(),
     onBack: jest.fn(),
+    ...more,
   };
-  return { props, element: <CredentialsScreen {...props} /> };
+  return { props, element: <Driven props={props} /> };
 }
 
 function write(state: OperationView["state"], target: Record<string, unknown>): OperationView {
@@ -172,21 +191,39 @@ describe("Setup's credentials", () => {
     expect(stopped.props.onWrite).not.toHaveBeenCalled();
   });
 
-  it("a confirmation holds for the key as read: read again with another source or state, it is set aside", async () => {
+  it("a confirmation is the Host's credentials' to keep: each step handed to them, and one they set aside never shown again", async () => {
     const entry = savedHost();
     const shown = page(entry, read());
     const view = await render(shown.element);
     await fireEvent.press(screen.getByRole("button", { name: "Manage saved key" }));
     await fireEvent.changeText(screen.getByLabelText("New key"), VALUE);
     await fireEvent.press(screen.getByRole("button", { name: "Enter new key" }));
-    expect(screen.getByRole("header", { name: "Replace the shared key?" })).toBeTruthy();
-    // Removed elsewhere meanwhile, the page read again: nothing to replace as confirmed.
+    expect(shown.props.onEdit).toHaveBeenLastCalledWith({ kind: "replace", name: STORED.name, value: VALUE, basis: "stored|set|true" });
+    // Set aside (read again changed): the page shows the list and says so, from their state alone.
     const { state: _was, ...handlers } = shown.props;
-    const gone = { ...STORED, state: "unset" as const, source: null, stored: false };
-    await view.rerender(<CredentialsScreen {...handlers} state={read({ read: { state: "read", needs: [MISSING, gone], credentials: CREDENTIALS, at: NOW + 1 } })} />);
+    await view.rerender(<CredentialsScreen {...handlers} state={read({ edit: null, setAside: true })} />);
     expect(screen.queryByRole("header", { name: "Replace the shared key?" })).toBeNull();
     expect(screen.getByText(/what you were confirming was set aside/)).toBeTruthy();
     expect(shown.props.onWrite).not.toHaveBeenCalled();
+  });
+
+  it("says the shared use only as far as it is known: a key read from the system is not the saved copy's use", async () => {
+    const fromSystem = { ...STORED, source: "environment" as const };
+    const shown = page(savedHost(), read({ read: { state: "read", needs: [MISSING, fromSystem], credentials: CREDENTIALS, at: NOW } }));
+    await render(shown.element);
+    await fireEvent.press(screen.getByRole("button", { name: "Manage saved key" }));
+    expect(screen.getByText(/alpha reads this key from the Host’s environment, not the saved copy/)).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText(/^Remove saved key/));
+    expect(screen.getByText(/alpha reads this key from the Host’s environment, not the saved copy/)).toBeTruthy();
+    expect(screen.queryByText(/alpha may lose access/)).toBeNull();
+  });
+
+  it("in a Setup under way, going on returns to it once nothing required is missing", async () => {
+    const complete = { ...MISSING, state: "set" as const, source: "stored" as const, stored: true };
+    const shown = page(savedHost(), read({ read: { state: "read", needs: [complete, STORED], credentials: CREDENTIALS, at: NOW } }), { inSetup: true });
+    await render(shown.element);
+    await fireEvent.press(screen.getByRole("button", { name: "Continue setup" }));
+    expect(shown.props.onCheckSettings).toHaveBeenCalled();
   });
 
   it("in Chinese, with no English left", async () => {

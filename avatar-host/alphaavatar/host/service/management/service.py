@@ -407,9 +407,16 @@ class HostService:
         permit(principal, Action.HOST_STOP)
         self.request_stop()
 
-    def _restart_check(self) -> None:
+    def _restart_check(self, stop_avatar: bool) -> None:
         """Refuse a restart while other work of this Host's runs, a restart among it: stopping
-        would end it unfinished. The Avatar's own start or stop is the restart's to end."""
+        would end it unfinished; and over an Avatar running or starting the caller did not say to
+        stop. Checked as the restart is accepted, with nothing accepted between: the Avatar's own
+        start or stop is the restart's to end only where the caller said so."""
+        run = self.avatar.run
+        if run is not None and run.state.active and not stop_avatar:
+            raise ManagementError(
+                "avatar_running", "The Avatar runs: restarting the Host stops it and its sessions"
+            )
         for operation in self.operations.recent():
             if not operation.terminal and not operation.kind.startswith("avatar."):
                 message = f"{operation.kind} is under way (operation {operation.id})"
@@ -453,10 +460,13 @@ class HostService:
         return {"interpreter": interpreter, "started_at": stamp(self.started_at)}
 
     async def _restart_after(self, operation: Operation, interpreter: str) -> None:
-        """Once the restart's operation is written as succeeded, stop to start again."""
+        """Once the restart's operation is written as succeeded, stop to start again; ended
+        otherwise, new work is accepted again."""
         if (await self.operations.settled(operation)).state == OperationState.SUCCEEDED:
             self.restart_with = interpreter
             self.request_stop()
+        else:
+            self.operations.admit()
 
     async def restart(
         self, principal: Principal, *, stop_avatar: bool, request: OperationRequest | None = None
@@ -467,7 +477,8 @@ class HostService:
         whole and starts again as it was started, its arguments and environment, with current's
         Python (``serve``). Refused for a Host bound to its Avatar (``restart_unavailable``), for
         a running or starting Avatar the caller did not say to stop (``avatar_running``), and
-        while other work runs. The same request again answers its operation."""
+        while other work runs; accepted, no new work is (``host_stopping``) until it ends. The same
+        request again answers its operation."""
         from alphaavatar.host.tools.setup.environment import interpreter
 
         permit(principal, Action.HOST_RESTART)
@@ -478,19 +489,14 @@ class HostService:
                 "restart_unavailable",
                 "This Host runs bound to its Avatar (alphaavatar start or dev): it ends with it",
             )
-        run = self.avatar.run
-        if run is not None and run.state.active and not stop_avatar:
-            raise ManagementError(
-                "avatar_running", "The Avatar runs: restarting the Host stops it and its sessions"
-            )
-
         python = interpreter(any_base=True)
         operation = await self.operations.start(
             "host.restart",
             partial(self._restart, python),
             request=request,
             cancellable=False,
-            check=self._restart_check,
+            check=partial(self._restart_check, stop_avatar),
+            started=lambda _: self.operations.drain("The Host is restarting"),
         )
         self._restarting = asyncio.create_task(self._restart_after(operation, python))
         return operation
