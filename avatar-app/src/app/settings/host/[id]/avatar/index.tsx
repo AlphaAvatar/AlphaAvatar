@@ -49,6 +49,7 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       control={state}
       onCheck={() => void control.check()}
       onDone={() => void control.done()}
+      onReconnect={() => services.connections.of(entry.id).refresh()}
       onReviewStart={() => {
         // After a failure shown: let it go first; one this device could not let go stays shown.
         void control.done().then(() => (control.snapshot().step === "idle" ? navigate.replace(paths.hostAvatarStart(entry.id)) : undefined));

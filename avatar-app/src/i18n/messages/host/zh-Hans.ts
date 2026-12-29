@@ -653,3 +653,20 @@ export const saveMode: Messages["saveMode"] = {
     done: "完成",
   },
 };
+
+/** 正在停止或重启的 Host 拒绝的请求（`host_stopping`），在发起它的页面上：它没有开始执行；在本人要求重新连接之后结束的
+ * 一次核验确认是同一台 Host，才回到它的页面重新核对，从不重发。 */
+export const stopping: Messages["stopping"] = {
+  title: "请求未受理",
+  lines: (request, kept) => [`${request}：正在停止或重启`, "这次请求：Host 没有开始执行", kept, "请重新连接同一台 Host，再核对并确认操作。不会自动重发请求。"],
+  reconnect: "重新连接",
+  waitingTitle: (host) => `正在重新连接${host}`,
+  waitingLines: (request) => [`${request}：未受理`, "连接状态：正在等待新的连接结果", "Host 身份：尚未确认", "请等待新的连接和身份核验结果。之前的连接或等待时间都不能证明已连回原来的 Host。"],
+  back: "返回",
+  returnedTitle: (host) => `已连接${host}`,
+  returnedLines: (host, request, next) => [`${request}：未受理，没有重复执行`, `${host}：新连接已确认是原来的 Host`, `下一步：${next}`, "请回到原来的操作页核对设置，再重新确认。新密钥需要重新填写。本页不会发送请求。"],
+  failedTitle: "无法确认连接",
+  failedLines: (host, request) => [`${request}：未受理`, `${host}：未收到原来 Host 的新回应`, "下一步：重新连接同一台 Host", "请核对 Host 后重试。之前的连接记录无法确认当前状态。不会重复请求。"],
+  later: "稍后查看",
+  reviewRequest: "查看请求",
+};

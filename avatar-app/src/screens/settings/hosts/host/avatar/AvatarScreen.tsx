@@ -18,9 +18,11 @@ import { useText, type Messages } from "../../../../../i18n";
 import type { OperationView } from "../../../../../protocol";
 import type { AvatarChange, AvatarControlState } from "../../../../../services/hosts/host/avatar/avatar-control";
 import type { ConnectionState } from "../../../../../services/hosts/host/connection/connection-view";
+import { useReconnect } from "../../../../../services/react";
 import { space } from "../../../../../theme";
 import { HostShell } from "../../../shells";
 import type { HostPageProps } from "../page";
+import { StoppedCard, stoppedPage } from "../stopped";
 
 type Text = Messages["avatar"];
 
@@ -76,8 +78,9 @@ function InputRow({ input, label, read, t }: { readonly input: StartInput; reado
 }
 
 /** What was asked, as the Host answers it (A09 under way, A10 not known, A11 failed, its end). */
-function Asked({ state, host, t, onCheck, onDone, onReviewStart }: { readonly state: Exclude<AvatarControlState, { step: "idle" }>; readonly host: string; readonly t: Text; readonly onCheck: () => void; readonly onDone: () => void; readonly onReviewStart: () => void }) {
+function Asked({ state, host, t, onCheck, onDone, onReviewStart, stopped }: { readonly state: Exclude<AvatarControlState, { step: "idle" }>; readonly host: string; readonly t: Text; readonly onCheck: () => void; readonly onDone: () => void; readonly onReviewStart: () => void; readonly stopped: React.ReactNode }) {
   const { compact } = useLayout();
+  if (state.step === "refused" && state.code === "host_stopping") return stopped;
   if (state.step === "storage") {
     // What this device keeps could not be read or written: kept, nothing new asked until read.
     return (
@@ -163,6 +166,8 @@ export interface AvatarScreenProps extends HostPageProps {
   readonly onReviewStart: () => void;
   readonly onReviewStop: () => void;
   readonly onSetup: () => void;
+  /** The Host's connection checked again (a request refused as it stopped or restarted). */
+  readonly onReconnect: () => void;
 }
 
 export function AvatarScreen(props: AvatarScreenProps) {
@@ -174,9 +179,31 @@ export function AvatarScreen(props: AvatarScreenProps) {
   const fact: FactModel = avatarFact(connection, now, text.host.facts);
   const avatar = connection.avatar.freshness === "unknown" ? null : connection.avatar.value;
   const input = startInput(connection);
+  // A start or stop refused as the Host stopped or restarted: reconnecting to the same Host, then
+  // reviewed again on its own page, where it is confirmed anew.
+  const stopping = control.step === "refused" && control.code === "host_stopping";
+  const reconnect = useReconnect(connection, props.onReconnect, stopping ? control.change : null);
+  const stoppedCard = stopping ? (
+    <StoppedCard
+      caption={t.request(control.change)}
+      shown={stoppedPage(reconnect.step, {
+        host: entry.name,
+        request: t.requestOf(control.change),
+        kept: t.keptAvatar,
+        next: t.nextOf(control.change),
+        onReconnect: reconnect.reconnect, onBack: reconnect.back,
+        onReview: () => {
+          onDone();
+          (control.change === "start" ? onReviewStart : onReviewStop)();
+        },
+        onLater: onDone,
+        t: text.stopping,
+      })}
+    />
+  ) : null;
 
   const body = (() => {
-    if (control.step !== "idle") return <Asked state={control} host={entry.name} t={t} onCheck={onCheck} onDone={onDone} onReviewStart={onReviewStart} />;
+    if (control.step !== "idle") return <Asked state={control} host={entry.name} t={t} onCheck={onCheck} onDone={onDone} onReviewStart={onReviewStart} stopped={stoppedCard} />;
     if (!allowed) return <FactCard outlined fact={{ caption: t.permission, title: t.unavailableTitle, lines: [entry.local ? t.windowLine : t.unavailableLine] }} />;
     if (avatar === null || connection.avatar.freshness !== "current") {
       return <FactCard outlined fact={{ caption: t.unknownTitle, title: t.unknownCard, lines: [t.unknownLine] }} />;
@@ -245,6 +272,10 @@ export interface AvatarReviewProps extends HostPageProps {
   readonly held?: { readonly state: "reading" } | { readonly state: "failed"; readonly onRead: () => void } | null;
   /** A refusal shown: back to the Avatar page. */
   readonly onDone: () => void;
+  /** A refusal as the Host stopped or restarted, once reconnected: let go, reviewed here again. */
+  readonly onReview: () => void;
+  /** The Host's connection checked again (a request refused as it stopped or restarted). */
+  readonly onReconnect: () => void;
 }
 
 /** Reviewing a start (Figma A08) or a stop before anything is sent: what it acts on, its target,
@@ -261,6 +292,8 @@ export function AvatarReviewScreen(props: AvatarReviewProps) {
   const held = props.held ?? null;
   const ready = canManage(props) && held === null && (change === "start" ? input.kind === "ready" : run !== null) && (control.step === "idle" || control.step === "sending");
   const read = connection.configs.freshness === "unknown" ? "" : ago(connection.configs.at, now, text.host.facts);
+  const stopping = control.step === "refused" && control.code === "host_stopping";
+  const reconnect = useReconnect(connection, props.onReconnect, stopping ? change : null);
   return (
     <HostShell entry={entry} page="avatar" inner={change === "start" ? t.startTitle(entry.name) : t.stopTitle(entry.name)} problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess}>
       {control.step === "sending" ? (
@@ -270,7 +303,13 @@ export function AvatarReviewScreen(props: AvatarReviewProps) {
       ) : (
         <PageHeading title={change === "start" ? t.startTitle(entry.name) : t.stopTitle(entry.name)} lead={change === "start" ? t.startLead : t.stopLead} />
       )}
-      {control.step === "refused" ? (
+      {stopping ? (
+        // Refused as the Host stopped or restarted: nothing ran; reviewed here once reconnected.
+        <StoppedCard
+          caption={t.request(change)}
+          shown={stoppedPage(reconnect.step, { host: entry.name, request: t.requestOf(change), kept: t.keptAvatar, next: t.nextOf(change), onReconnect: reconnect.reconnect, onBack: reconnect.back, onReview: props.onReview, onLater: onDone, t: text.stopping })}
+        />
+      ) : control.step === "refused" ? (
         // Refused, nothing ran: said here, where it was asked; anything else asked goes on on the Avatar page.
         <View style={styles.stack}>
           <FactCard outlined fact={{ caption: t.request(control.change), title: t.endedTitle.failed, lines: [t.refused(control.code)] }} />

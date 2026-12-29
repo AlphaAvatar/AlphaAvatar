@@ -44,7 +44,7 @@ const flowSchema = z.strictObject({
   stage: z.enum(["settings", "credentials", "check", "restart", "start"]),
   checked: z.strictObject({ key: z.string(), files: z.record(z.string(), z.string()) }).nullable(),
   stopped: z.strictObject({ at: z.number() }).nullable(),
-  enabling: z.enum(["asked", "unknown"]).nullable().default(null),
+  enabling: z.enum(["asked", "unknown", "stopped"]).nullable().default(null),
   at: z.number(),
 });
 const flowStored = z.strictObject({ version: z.literal(1), flow: flowSchema });
@@ -98,9 +98,10 @@ export type FlowStage = "settings" | "credentials" | "check" | "restart" | "star
  * it stood. Its check is the one asked under its `id` (`HeldOperation.purpose`), and only a check
  * of its own that passed (`checked`: that request, and each file's revision as the check read
  * it) can enable it; `stopped`, a check of its own stopped tracking with its result unknown;
- * `enabling`, a request to make it the default written down before it is sent (`asked`), or one
- * whose answer was lost (`unknown`): kept until the Host's default is read again and the person
- * decides. */
+ * `enabling`, a request to make it the default written down before it is sent (`asked`), one
+ * whose answer was lost (`unknown`), kept until the Host's default is read as this bundle or the
+ * person stops tracking it, and then one whose result stays unknown, no longer tracked (`stopped`,
+ * kept until the Host's default is read as this bundle, or the Setup ends). */
 export interface SetupFlow {
   readonly id: string;
   readonly bundle: string;
@@ -109,7 +110,7 @@ export interface SetupFlow {
   readonly stage: FlowStage;
   readonly checked: { readonly key: string; readonly files: Readonly<Record<string, string>> } | null;
   readonly stopped: { readonly at: number } | null;
-  readonly enabling: "asked" | "unknown" | null;
+  readonly enabling: "asked" | "unknown" | "stopped" | null;
   readonly at: number;
 }
 

@@ -24,7 +24,7 @@ import type { HostEntry } from "../../src/services/hosts/host-registry";
 import { chooseProfile, decideProfile, newDraft, rebase, setValue, type Draft } from "../../src/services/hosts/host/setup/edit/draft";
 import type { SetupEditorState } from "../../src/services/hosts/host/setup/edit/setup-editor";
 import type { RepairState } from "../../src/services/hosts/host/setup/repair/repair";
-import { MOBILE, NOW, avatarView, connected, runOf, savedHost } from "../support/screens";
+import { MOBILE, NOW, avatarView, checkedAt, connected, runOf, savedHost } from "../support/screens";
 import { englishShown } from "../support/no-english";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
@@ -90,6 +90,7 @@ function editor(entry: HostEntry, editorState: SetupEditorState, connection: Con
     onCancel: jest.fn(),
     onCheckAsked: jest.fn(),
     onDone: jest.fn(),
+    onReconnect: jest.fn(),
     onBack: jest.fn(),
     onOpenFile: jest.fn(),
     onCredentials: jest.fn(),
@@ -294,6 +295,21 @@ describe("a saved bundle's editor", () => {
     expect(screen.queryByRole("button", { name: /restart/i })).toBeNull();
   });
 
+  it("review of 1bae6f9d: a save refused as the Host stops keeps the draft and is reviewed in the editor once a new check verified the same Host", async () => {
+    const entry = savedHost();
+    const refused = state({ asked: { step: "refused", change: "save", code: "host_stopping", details: null } });
+    const shown = editor(entry, refused);
+    const page = await render(shown.element);
+    expect(screen.getByText("Save alpha: Stopping or restarting")).toBeTruthy();
+    expect(screen.getByText("Your changes: Kept on this device")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
+    expect(screen.getByText(`Reconnecting to ${entry.name}`)).toBeTruthy();
+    await page.rerender(editor(entry, refused, checkedAt(entry, NOW + 1_000), { onDone: shown.props.onDone }).element);
+    await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
+    expect(shown.props.onDone).toHaveBeenCalled();
+    expect(shown.props.onSave).not.toHaveBeenCalled();
+  });
+
   it("in Chinese, with no English left: the overview, the check, an installation and a save not known", async () => {
     const entry = savedHost();
     const draft = setValue(newDraft(FORM, NOW), FORM, LANGUAGE, "en", NOW);
@@ -325,6 +341,7 @@ function fileProps(entry: HostEntry, change: Partial<OriginalFileProps> = {}): O
     onRead: jest.fn(),
     onCheckAsked: jest.fn(),
     onDone: jest.fn(),
+    onReconnect: jest.fn(),
     onBack: jest.fn(),
     onForm: jest.fn(),
     ...change,
@@ -353,6 +370,22 @@ describe("a file's text", () => {
     await page.rerender(<OriginalFileScreen {...props} state={{ read: { state: "read", file, at: NOW }, edited: { text: "plugin: default\n# mine\n", base: { revision: file.revision, text: file.text } }, kept: "kept", merge: null, merged: false, asked: { step: "idle" } }} />);
     await fireEvent.press(screen.getByRole("button", { name: "Save text" }));
     expect(props.onSave).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a file's text refused as the Host stops", () => {
+  it("review of 1bae6f9d: its save is reviewed here once a new check verified the same Host, the text kept, never resent", async () => {
+    const entry = savedHost();
+    const file = { kind: "profiles" as const, name: "alpha/plugins/foundation/context/main", revision: `sha256:${"3".repeat(64)}`, text: "plugin: default\n", editable: true, problem: null };
+    const asked = { step: "refused" as const, change: "write" as const, code: "host_stopping", details: null };
+    const refused = fileProps(entry, { state: { read: { state: "read", file, at: NOW }, edited: { text: "plugin: other\n", base: { revision: file.revision, text: file.text } }, kept: "kept", merge: null, merged: false, asked } });
+    const page = await render(<OriginalFileScreen {...refused} />);
+    expect(screen.getByText("Your text: Kept on this device")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
+    await page.rerender(<OriginalFileScreen {...refused} connection={checkedAt(entry, NOW + 1_000)} />);
+    await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
+    expect(refused.onDone).toHaveBeenCalled();
+    expect(refused.onSave).not.toHaveBeenCalled();
   });
 });
 
@@ -391,6 +424,7 @@ function repairProps(entry: HostEntry, upgrade: LastUpgrade | null, change: Part
     onCheck: jest.fn(),
     onCheckAsked: jest.fn(),
     onDone: jest.fn(),
+    onReconnect: jest.fn(),
     onForm: jest.fn(),
     onFile: jest.fn(),
     onAvatar: jest.fn(),
@@ -433,6 +467,18 @@ describe("the repair after an update", () => {
     expect(screen.getByText("Configuration passed")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Go to Avatar"));
     expect(passed.onAvatar).toHaveBeenCalledTimes(1);
+  });
+
+  it("review of 1bae6f9d: a check refused as the Host stops is let go and checked again here once a new check verified the same Host", async () => {
+    const entry = savedHost();
+    const refused = repairProps(entry, UPGRADE, { asked: { step: "refused", change: "check", code: "host_stopping", details: null } });
+    const page = await render(<RepairScreen {...refused} />);
+    expect(screen.getByText("Check configuration: Stopping or restarting")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
+    await page.rerender(<RepairScreen {...refused} connection={checkedAt(entry, NOW + 1_000)} />);
+    await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
+    expect(refused.onDone).toHaveBeenCalled();
+    expect(refused.onCheck).not.toHaveBeenCalled();
   });
 
   it("in Chinese, with no English left", async () => {

@@ -15,9 +15,11 @@ import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../
 import { useText } from "../../../../../../i18n";
 import type { UpgradeBundle, UpgradeProblem } from "../../../../../../protocol";
 import type { BundleCheck, RepairState } from "../../../../../../services/hosts/host/setup/repair/repair";
+import { useReconnect } from "../../../../../../services/react";
 import { colors, space, type } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import type { HostPageProps } from "../../page";
+import { stoppedPage } from "../../stopped";
 
 export interface RepairProps extends HostPageProps {
   readonly state: RepairState;
@@ -25,6 +27,8 @@ export interface RepairProps extends HostPageProps {
   readonly onCheck: (bundle: string) => void;
   readonly onCheckAsked: () => void;
   readonly onDone: () => void;
+  /** The Host's connection checked again (a check refused as it stopped or restarted). */
+  readonly onReconnect: () => void;
   readonly onForm: (bundle: string, location: string) => void;
   readonly onFile: (bundle: string, file: string, line: number | null) => void;
   readonly onAvatar: () => void;
@@ -79,8 +83,12 @@ function Bundle({ entry, check, props }: { readonly entry: UpgradeBundle; readon
 }
 
 export function RepairScreen(props: RepairProps) {
-  const t = useText().editing;
+  const words = useText();
+  const t = words.editing;
   const { state } = props;
+  // A check refused as the Host stopped or restarted: reconnecting to the same Host, then reviewed.
+  const stopped = state.asked.step === "refused" && state.asked.code === "host_stopping";
+  const reconnect = useReconnect(props.connection, props.onReconnect, stopped ? "check" : null);
   const read = state.upgrade;
   const shell = (content: React.ReactNode, actions: readonly ButtonProps[]) => (
     <HostShell entry={props.entry} page="setup" inner={t.repairTitle} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
@@ -99,6 +107,11 @@ export function RepairScreen(props: RepairProps) {
         : [];
   const back: ButtonProps = { label: t.backToSetup, onPress: props.onBack };
 
+  if (stopped) {
+    // Nothing of it started: back to the configurations to check once the same Host is verified.
+    const shown = stoppedPage(reconnect.step, { host: props.entry.name, request: t.requestRepairCheck, kept: t.keptRepair, next: t.nextRepair, onReconnect: reconnect.reconnect, onBack: reconnect.back, onReview: props.onDone, onLater: props.onBack, t: words.stopping });
+    return shell(<FactCard outlined fact={{ caption: t.repairTitle, title: shown.title, lines: [...shown.lines] }} />, shown.actions);
+  }
   if (read.state !== "read") {
     const failed = read.state === "failed" ? read : null;
     return shell(<FactCard outlined fact={{ caption: t.repairTitle, title: failed === null ? t.reading : failed.code, lines: failed === null ? [] : [failed.message] }} />, failed === null ? [back] : [{ label: t.checkAgain, primary: true, onPress: props.onRead }, back]);

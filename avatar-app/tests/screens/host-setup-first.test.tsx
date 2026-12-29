@@ -18,7 +18,7 @@ import { RestartScreen, type RestartProps } from "../../src/screens/settings/hos
 import type { SetupFlow } from "../../src/services/hosts/host/setup/edit/drafts";
 import type { BundleSetupState } from "../../src/services/hosts/host/setup/first/bundle-setup";
 import type { HostRestartState } from "../../src/services/hosts/host/host-restart";
-import { MOBILE, NOW, connected, savedHost } from "../support/screens";
+import { MOBILE, NOW, checkedAt, connected, savedHost } from "../support/screens";
 import { englishShown } from "../support/no-english";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
@@ -77,11 +77,20 @@ function setup(entry: ReturnType<typeof savedHost>, state: Partial<BundleSetupSt
     onEnable: jest.fn(),
     onKeepDefault: jest.fn(),
     onReadDefault: jest.fn(),
+    onStopEnable: jest.fn(),
+    onContinueEnabled: jest.fn(),
+    onSaveEnabled: jest.fn(),
+    onRecover: jest.fn(),
+    onKeepMoved: jest.fn(),
+    onReviewCheck: jest.fn(),
+    onReviewEnable: jest.fn(),
+    onReviewCreate: jest.fn(),
+    canDrop: true,
     onReopen: jest.fn(),
     onReadRestart: jest.fn(),
     onRestart: jest.fn(),
     onStart: jest.fn(),
-    onDrop: jest.fn(),
+    onDrop: jest.fn(async () => true),
     onBack: jest.fn(),
     ...more,
   };
@@ -103,6 +112,8 @@ function restart(entry: ReturnType<typeof savedHost>, state: HostRestartState, m
     onCheck: jest.fn(),
     onRecheck: jest.fn(),
     onDone: jest.fn(),
+    onReview: jest.fn(),
+    onReconnect: jest.fn(),
     onStart: jest.fn(),
     onBack: jest.fn(),
     ...more,
@@ -152,10 +163,13 @@ describe("a configuration set up from the App", () => {
     await page.rerender(checking.element);
     expect(screen.getAllByText("Done")).toHaveLength(2);
     expect(screen.getByText("After the check, choose whether to enable studio. Restart the Host only if needed, then confirm startup.")).toBeTruthy();
-    expect(buttons().indexOf("Check settings")).toBeLessThan(buttons().indexOf("Choose features"));
+    expect(buttons().indexOf("Check settings")).toBeLessThan(buttons().indexOf("Stop this setup"));
+    expect(screen.queryByRole("button", { name: "Choose features" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Check settings" }));
     expect(checking.props.onCheck).toHaveBeenCalled();
     await fireEvent.press(screen.getByRole("button", { name: "Stop this setup" }));
+    expect(checking.props.onDrop).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getAllByRole("button", { name: "Stop this setup" })[0]!);
     expect(checking.props.onDrop).toHaveBeenCalled();
   });
 
@@ -275,7 +289,7 @@ describe("a configuration set up from the App", () => {
     const other = setup(entry, { ...flow({ stage: "check", checked: { key: "a".repeat(22), files: {} }, enabling: "unknown" }), enabling: { state: "unconfirmed", current: "home" } });
     await page.rerender(other.element);
     expect(screen.getByRole("header", { name: "Activation still unknown" })).toBeTruthy();
-    expect(screen.getByText(/the default is now home/)).toBeTruthy();
+    expect(screen.getByText("Current default: home")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Enable studio" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Keep default unchanged" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
@@ -333,48 +347,252 @@ describe("a configuration set up from the App", () => {
     expect(unkept.props.onReopen).toHaveBeenCalled();
   });
 
-  it("review of 950460a5: a check refused as the Host stops or restarts (HStopping): reconnected, then reviewed and confirmed again (HReturn), never resent", async () => {
+  it("review of 1bae6f9d: a check refused as the Host stops or restarts waits for a new check of the same Host, then goes back to its steps, never resent", async () => {
     const entry = savedHost();
-    const refused = setup(entry, { ...flow({ stage: "check" }), asked: { step: "refused", change: "check", code: "host_stopping", details: null } });
-    await render(refused.element);
+    const state = { ...flow({ stage: "check" }), asked: { step: "refused" as const, change: "check" as const, code: "host_stopping", details: null } };
+    const refused = (connection = connected(entry)) => setup(entry, state, { connection, onReconnect: shown.props.onReconnect, onReviewCheck: shown.props.onReviewCheck, onCheck: shown.props.onCheck });
+    const shown = setup(entry, state);
+    const page = await render(shown.element);
     expect(screen.getByRole("header", { name: "Request not accepted" })).toBeTruthy();
     expect(screen.getByText(/We won’t resend it automatically/)).toBeTruthy();
-    expect(refused.props.onCheck).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
-    expect(refused.props.onReconnect).toHaveBeenCalled();
+    expect(shown.props.onReconnect).toHaveBeenCalledTimes(1);
+    // The Host was reachable before: that earlier result is not this reconnection's.
+    expect(screen.getByRole("header", { name: `Reconnecting to ${entry.name}` })).toBeTruthy();
+    expect(screen.queryByText(`${entry.name}: New connection · Same Host confirmed`)).toBeNull();
+    await page.rerender(refused().element);
+    expect(screen.getByRole("header", { name: `Reconnecting to ${entry.name}` })).toBeTruthy();
+    expect(screen.getByText("Host identity: Not confirmed yet")).toBeTruthy();
+    // Back from waiting: the refusal again.
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("header", { name: "Request not accepted" })).toBeTruthy();
+    // Asked while a check was under way: its result (begun before) passed over.
+    await page.rerender(refused(checkedAt(entry, NOW + 500, true, true)).element);
+    await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
+    await page.rerender(refused(checkedAt(entry, NOW + 1_000)).element);
+    expect(screen.getByRole("header", { name: `Reconnecting to ${entry.name}` })).toBeTruthy();
+    // A new check that did not reach the Host: said, reconnected again as asked.
+    await page.rerender(refused(checkedAt(entry, NOW + 2_000, false)).element);
+    expect(screen.getByRole("header", { name: "Can’t confirm the connection" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
+    expect(shown.props.onReconnect).toHaveBeenCalledTimes(3);
+    // Reached, but another identity answering: not the same Host.
+    const reached = checkedAt(entry, NOW + 2_500);
+    const other = { ...reached, identity: reached.identity.freshness === "unknown" ? reached.identity : { ...reached.identity, value: { ...reached.identity.value, state: "changed" as const } } };
+    await page.rerender(refused(other).element);
+    expect(screen.getByRole("header", { name: "Can’t confirm the connection" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
+    await page.rerender(refused(checkedAt(entry, NOW + 3_000)).element);
     expect(screen.getByRole("header", { name: `Connected to ${entry.name}` })).toBeTruthy();
+    expect(screen.getByText(`${entry.name}: New connection · Same Host confirmed`)).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
-    expect(refused.props.onCheck).toHaveBeenCalledTimes(1);
+    expect(shown.props.onReviewCheck).toHaveBeenCalledTimes(1);
+    expect(shown.props.onCheck).not.toHaveBeenCalled();
   });
 
-  it("a Host restarted: confirmed with what it stops, the safe action first; then followed until it runs what was installed", async () => {
+  it("review of 1bae6f9d: an enable or a creation refused as the Host stops is reviewed where it is confirmed, once the same Host is verified again", async () => {
     const entry = savedHost();
-    const asking = restart(entry, { asked: { step: "idle" }, back: null });
-    const page = await render(asking.element);
-    expect(screen.getByText("The current call and active sessions will end.")).toBeTruthy();
-    expect(buttons().indexOf("Not now")).toBeLessThan(buttons().indexOf("Restart Host"));
-    await fireEvent.press(screen.getByRole("button", { name: "Restart Host" }));
-    expect(asking.props.onRestart).toHaveBeenCalled();
+    const enabling = setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" } } }), enabling: { state: "stopping" } });
+    const page = await render(enabling.element);
+    expect(screen.getByText("Enable studio: Stopping or restarting")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Enable studio" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
+    await page.rerender(setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" } } }), enabling: { state: "stopping" } }, { connection: checkedAt(entry, NOW + 1_000), onReviewEnable: enabling.props.onReviewEnable }).element);
+    await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
+    expect(enabling.props.onReviewEnable).toHaveBeenCalled();
+    expect(enabling.props.onEnable).not.toHaveBeenCalled();
 
-    const ended = "2026-12-28T10:05:00+00:00";
-    await page.rerender(restart(entry, { asked: { step: "idle" }, back: { endedAt: ended, state: "waiting", ready: null } }).element);
-    expect(screen.getByRole("header", { name: "Reconnecting automatically" })).toBeTruthy();
-    await page.rerender(restart(entry, { asked: { step: "idle" }, back: { endedAt: ended, state: "late", ready: null } }).element);
-    expect(screen.getByText(/Don’t request another restart while the result is unknown/)).toBeTruthy();
-    await page.rerender(restart(entry, { asked: { step: "idle" }, back: { endedAt: ended, state: "back", ready: "stale" } }).element);
-    expect(screen.getByRole("header", { name: "Connected · Not ready" })).toBeTruthy();
-    const ready = restart(entry, { asked: { step: "idle" }, back: { endedAt: ended, state: "back", ready: "ready" } });
-    await page.rerender(ready.element);
-    await fireEvent.press(screen.getByRole("button", { name: "Review start" }));
-    expect(ready.props.onStart).toHaveBeenCalled();
-    // Opened from a Setup under way: back to it, not to a start of its own.
-    const fromSetup = restart(entry, { asked: { step: "idle" }, back: { endedAt: ended, state: "back", ready: "ready" } }, { setup: "studio" });
-    await page.rerender(fromSetup.element);
-    expect(screen.queryByRole("button", { name: "Review start" })).toBeNull();
+    const creating = setup(entry, { creation: { state: "refused", name: "studio", code: "host_stopping", message: "" } });
+    await page.rerender(creating.element);
+    expect(screen.getByText("Create studio: Stopping or restarting")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
+    await page.rerender(setup(entry, { creation: { state: "refused", name: "studio", code: "host_stopping", message: "" } }, { connection: checkedAt(entry, NOW + 1_000), onReviewCreate: creating.props.onReviewCreate }).element);
+    await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
+    expect(creating.props.onReviewCreate).toHaveBeenCalled();
+    expect(creating.props.onCreate).not.toHaveBeenCalled();
+  });
+
+  it("review of 1bae6f9d: an enable never confirmed (BEnablePending, BEnableReadFail, AUnavailable) can stop being tracked as confirmed (AEnd, AStopFail), then the Host read first (AStopped, ARead, AReadFail) before any choice (AActive, ACurrent, AConfirm)", async () => {
+    const entry = savedHost();
+    const checked = { key: "k", files: { "bundles/studio": "r1" } };
+    const at = (enabling: BundleSetupState["enabling"], kept: SetupFlow["enabling"] = "unknown") => setup(entry, { ...flow({ stage: "check", checked, enabling: kept }), enabling });
+
+    // Being read: nothing but reading it and leaving.
+    const pending = at({ state: "unknown" }, "asked");
+    const page = await render(pending.element);
+    expect(screen.getByRole("header", { name: "Is studio enabled?" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop tracking" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Check status" }));
+    expect(pending.props.onReadDefault).toHaveBeenCalled();
+
+    // Another default read: no proof it failed; stopping is confirmed first.
+    const unconfirmed = at({ state: "unconfirmed", current: "home" });
+    await page.rerender(unconfirmed.element);
+    expect(screen.getByText(/A different default or no default doesn’t prove the request failed/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Enable studio" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Stop tracking" }));
+    expect(screen.getByRole("header", { name: "Stop tracking activation?" })).toBeTruthy();
+    expect(screen.getByText(/This won’t cancel or repeat the request/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Keep tracking" }));
+    expect(unconfirmed.props.onStopEnable).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Stop tracking" }));
+    await fireEvent.press(screen.getAllByRole("button", { name: "Stop tracking" })[0]!);
+    expect(unconfirmed.props.onStopEnable).toHaveBeenCalledTimes(1);
+    // Not read: the same way out.
+    const unavailable = at({ state: "unavailable" });
+    await page.rerender(unavailable.element);
+    expect(screen.getByRole("header", { name: "Can’t verify activation" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Read again" }));
+    expect(unavailable.props.onReadDefault).toHaveBeenCalled();
+    // Its stop not kept: tracked still, saved again as asked.
+    const unkept = at({ state: "stopUnsaved" });
+    await page.rerender(unkept.element);
+    expect(screen.getByRole("header", { name: "Tracking hasn’t stopped" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Retry saving" }));
+    expect(unkept.props.onStopEnable).toHaveBeenCalled();
+
+    // Stopped: the Host read first, nothing else offered.
+    const stopped = (current: string | null | undefined, reading = false, failed = false) => at({ state: "stopped", current, reading, failed }, "stopped");
+    const first = stopped(undefined);
+    await page.rerender(first.element);
+    expect(screen.getByRole("header", { name: "Tracking stopped" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Enable studio" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Keep default unchanged" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Read current default" }));
+    expect(first.props.onReadDefault).toHaveBeenCalled();
+    await page.rerender(stopped(undefined, true).element);
+    expect(screen.getByText(/Nothing will be enabled/)).toBeTruthy();
+    await page.rerender(stopped(undefined, false, true).element);
+    expect(screen.getByRole("header", { name: "Can’t confirm the current default" })).toBeTruthy();
+    // This bundle the default: said, no need to enable it again; on as chosen.
+    const active = stopped("studio");
+    await page.rerender(active.element);
+    expect(screen.getByRole("header", { name: "studio is the current default" })).toBeTruthy();
+    expect(screen.getByText(/It doesn’t tell us how the previous request ended/)).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Continue setup" }));
-    expect(fromSetup.props.onStart).toHaveBeenCalled();
-    await page.rerender(restart(entry, { asked: { step: "refused", change: "restart", code: "restart_unavailable", details: null }, back: null }).element);
-    expect(screen.getByRole("header", { name: "Restart unavailable" })).toBeTruthy();
+    expect(active.props.onContinueEnabled).toHaveBeenCalled();
+    // Another: keep it, or a new enable reviewed and confirmed.
+    const other = stopped("home");
+    await page.rerender(other.element);
+    expect(screen.getByRole("header", { name: "Choose what to do next" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Keep default unchanged" }));
+    expect(other.props.onKeepDefault).toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Review activation" }));
+    expect(screen.getByRole("header", { name: "Enable studio now?" })).toBeTruthy();
+    expect(screen.getByText(/This is a new request. The last outcome stays on record/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.getByRole("header", { name: "Choose what to do next" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Review activation" }));
+    expect(other.props.onEnable).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Enable studio" }));
+    expect(other.props.onEnable).toHaveBeenCalledTimes(1);
+  });
+
+  it("review of 1bae6f9d: enabled, its progress not kept (ASaveFail), saved again or read again only (ARecover, ARecoverFail, AChanged), never enabled again", async () => {
+    const entry = savedHost();
+    const checked = { key: "k", files: { "bundles/studio": "r1" } };
+    const at = (enabling: BundleSetupState["enabling"]) => setup(entry, { ...flow({ stage: "check", checked, enabling: "asked" }), unsaved: true, enabling });
+    const unsaved = at({ state: "enabled", kept: false });
+    const page = await render(unsaved.element);
+    expect(screen.getByRole("header", { name: "Enabled · Progress not saved" })).toBeTruthy();
+    expect(screen.getByText(`${entry.name}: studio confirmed as the default`)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Enable studio" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Retry saving" }));
+    expect(unsaved.props.onSaveEnabled).toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Check status" }));
+    expect(unsaved.props.onRecover).toHaveBeenCalled();
+    for (const [enabling, header] of [
+      [{ state: "recovering" }, "Checking saved settings"],
+      [{ state: "recoverFailed" }, "Can’t recover progress yet"],
+      [{ state: "enabled", kept: true }, "Enabled · Progress not saved"],
+    ] as const) {
+      await page.rerender(at(enabling).element);
+      expect(screen.getByRole("header", { name: header })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Enable studio" })).toBeNull();
+    }
+    // The default another since: said, never set back; kept as it is, or read again.
+    const moved = at({ state: "moved", current: "home" });
+    await page.rerender(moved.element);
+    expect(screen.getByRole("header", { name: "The default has changed" })).toBeTruthy();
+    expect(screen.getByText("Earlier result: studio was enabled")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Keep current default" }));
+    expect(moved.props.onKeepMoved).toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Read again" }));
+    expect(moved.props.onRecover).toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Enable studio" })).toBeNull();
+  });
+
+  it("review of 1bae6f9d: stopping this setup is confirmed first (BDrop), ends only its guidance on this device, and one that could not be kept is said (BDropFail)", async () => {
+    const entry = savedHost();
+    const onDrop = jest.fn(async () => false);
+    const steps = setup(entry, flow({ stage: "credentials" }), { onDrop });
+    const page = await render(steps.element);
+    await fireEvent.press(screen.getByRole("button", { name: "Stop this setup" }));
+    expect(onDrop).not.toHaveBeenCalled();
+    expect(screen.getByRole("header", { name: "Stop this setup?" })).toBeTruthy();
+    expect(screen.getByText(`${entry.name}: Saved settings and keys will stay`)).toBeTruthy();
+    expect(screen.getByText(/It won’t undo changes or cancel requests/)).toBeTruthy();
+    expect(buttons().indexOf("Keep setting up")).toBeLessThan(buttons().indexOf("Stop this setup"));
+    await fireEvent.press(screen.getByRole("button", { name: "Keep setting up" }));
+    expect(screen.getByRole("header", { name: "Continue setting up studio" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Stop this setup" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Stop this setup" }));
+    expect(onDrop).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("header", { name: "Setup is still in progress" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Try stopping again" }));
+    expect(onDrop).toHaveBeenCalledTimes(2);
+    await fireEvent.press(await screen.findByRole("button", { name: "Continue setup" }));
+    expect(screen.getByRole("header", { name: "Continue setting up studio" })).toBeTruthy();
+    // Not offered while something of its own is held or tracked.
+    await page.rerender(setup(entry, flow({ stage: "credentials" }), { canDrop: false }).element);
+    expect(screen.queryByRole("button", { name: "Stop this setup" })).toBeNull();
+  });
+
+  it("review of 1bae6f9d: a restart refused as the Host was already stopping is reviewed here once a new check verified the same Host, never asked again on its own", async () => {
+    const entry = savedHost();
+    const state: HostRestartState = { asked: { step: "refused", change: "restart", code: "host_stopping", details: null }, back: null };
+    const shown = restart(entry, state);
+    const page = await render(shown.element);
+    expect(screen.getByText(`Restart ${entry.name}: Stopping or restarting`)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
+    expect(shown.props.onReconnect).toHaveBeenCalled();
+    await page.rerender(restart(entry, state, { connection: checkedAt(entry, NOW + 1_000), onReview: shown.props.onReview }).element);
+    await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
+    expect(shown.props.onReview).toHaveBeenCalled();
+    expect(shown.props.onRestart).not.toHaveBeenCalled();
+  });
+
+  it("in Chinese, the pages of a request refused as the Host stops, with no English left", async () => {
+    const entry = savedHost();
+    const state = { ...flow({ stage: "check" }), asked: { step: "refused" as const, change: "check" as const, code: "host_stopping", details: null } };
+    const page = await render(zh(setup(entry, state).element));
+    expect(englishShown([entry.name, "studio"])).toEqual([]);
+    await fireEvent.press(screen.getByRole("button", { name: "重新连接" }));
+    expect(englishShown([entry.name, "studio"])).toEqual([]);
+    await page.rerender(zh(setup(entry, state, { connection: checkedAt(entry, NOW + 1_000, false) }).element));
+    expect(englishShown([entry.name, "studio"])).toEqual([]);
+    await fireEvent.press(screen.getByRole("button", { name: "重新连接" }));
+    await page.rerender(zh(setup(entry, state, { connection: checkedAt(entry, NOW + 2_000) }).element));
+    expect(screen.getByText(`${entry.name}：新连接已确认是原来的 Host`)).toBeTruthy();
+    expect(englishShown([entry.name, "studio"])).toEqual([]);
+    // The enable no longer tracked, its confirmation and stopping this setup, in Chinese too.
+    const stopped = { ...flow({ stage: "check", checked: { key: "k", files: {} }, enabling: "stopped" as const }), enabling: { state: "stopped" as const, current: "home", reading: false, failed: false } };
+    await page.rerender(zh(setup(entry, stopped).element));
+    await fireEvent.press(screen.getByRole("button", { name: "查看启用设置" }));
+    expect(englishShown([entry.name, "studio", "home"])).toEqual([]);
+    for (const enabling of [{ state: "unavailable" as const }, { state: "stopUnsaved" as const }, { state: "recovering" as const }, { state: "recoverFailed" as const }, { state: "moved" as const, current: "home" }, { state: "stopped" as const, current: "studio", reading: false, failed: false }, { state: "stopped" as const, current: undefined, reading: true, failed: false }]) {
+      await page.rerender(zh(setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: {} }, enabling: "stopped" }), enabling }).element));
+      expect(englishShown([entry.name, "studio", "home"])).toEqual([]);
+    }
+    await page.rerender(zh(setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: {} }, enabling: "unknown" }), enabling: { state: "unconfirmed", current: "home" } }).element));
+    await fireEvent.press(screen.getByRole("button", { name: "停止跟踪" }));
+    expect(englishShown([entry.name, "studio", "home"])).toEqual([]);
+    await page.rerender(zh(setup(entry, flow({ stage: "credentials" }), { onDrop: jest.fn(async () => false) }).element));
+    await fireEvent.press(screen.getByRole("button", { name: "停止这次设置" }));
+    expect(englishShown([entry.name, "studio"])).toEqual([]);
+    await fireEvent.press(screen.getByRole("button", { name: "停止这次设置" }));
+    expect(await screen.findByRole("header", { name: "这次设置仍在进行" })).toBeTruthy();
+    expect(englishShown([entry.name, "studio"])).toEqual([]);
   });
 
   it("in Chinese, with no English left", async () => {
@@ -393,6 +611,10 @@ describe("a configuration set up from the App", () => {
       { ...flow({ stage: "check" }), asked: { step: "refused" as const, change: "check" as const, code: "host_stopping", details: null } },
       { ...flow({ stage: "start" }), restart: { state: "read" as const, needed: false } },
       { ...flow({ stage: "check" }), check: { state: "passed" as const }, enabling: { state: "failed" as const, code: "forbidden", before: null } },
+      { ...flow({ stage: "check", enabling: "stopped" }), enabling: { state: "stopped" as const, current: "home", reading: false, failed: true } },
+      { ...flow({ stage: "check", enabling: "asked" }), enabling: { state: "enabled" as const, kept: false } },
+      { ...flow({ stage: "check" }), enabling: { state: "stopping" as const } },
+      { creation: { state: "refused" as const, name: "studio", code: "host_stopping", message: "" } },
     ]) {
       await page.rerender(zh(setup(entry, state).element));
       expect(englishShown([entry.name, "studio", "home", "forbidden", "host_stopping"])).toEqual([]);

@@ -242,7 +242,7 @@ limits:
 | `GET /api/configs` | manage | bundle 和 profile 及其版本号（经链接指向所属目录之外的不算在内），以及默认 bundle |
 | `GET`、`PUT /api/configs/{bundles\|profiles}/{name}` | manage | 读取文件原文，或以操作的形式在读取时的 `base_revision` 之上保存原文；profile 的 `{name}` 是它的完整路径，如 `my-avatar/plugins/foundation/voice/main` |
 | `POST /api/configs/bundles` | manage | 像 `config init` 那样创建 bundle 及其 profile：还没有默认配置时设为默认；给出 `create_only` 时从不设为默认（还没有默认配置时 `default_bundle` 为 null），启用另行请求 |
-| `PUT /api/configs/default` | manage | 选择默认 bundle。给出 `reviewed`（检查读取时每个文件的修订，即检查结果中的 `files`）时，只有这个 bundle 现在读取的文件仍是这些修订才设为默认：核对在所有写入共用的配置锁内进行，中间不会插入其他写入；之后有文件被修改或新增时拒绝（`configuration_changed`，409，`details.files`），默认配置保持原样。不给出时，与 `config` 选择默认配置相同 |
+| `PUT /api/configs/default` | manage | 选择默认 bundle。给出 `reviewed`（检查读取时每个文件的修订，即检查结果中的 `files`）时，只有这个 bundle 现在读取的文件仍是这些修订才设为默认：核对在所有写入共用的配置锁内进行，中间不会插入其他写入；不合规则的名称先被拒绝（`invalid_name`，400）；之后有文件被修改或新增时拒绝（`configuration_changed`，409，`details.files`），默认配置保持原样。不给出时，与 `config` 选择默认配置相同 |
 | `POST /api/configs/check` | manage | 对一个配置执行 `config check`，作为一个操作 |
 | `GET /api/setup/parts` | manage | 每个选择实现的设置，以及它在这台 Host 上可选的实现：是否已安装、由哪个包安装；以及 Host 运行的环境，是否需要重启才会使用另一个环境 |
 | `GET /api/setup/upgrade` | manage | Host 所在安装的上次升级以什么结果结束（见下文“升级后的修复”） |

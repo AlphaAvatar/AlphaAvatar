@@ -701,3 +701,21 @@ export const saveMode = {
     done: "Finish",
   },
 };
+
+/** A request the Host refused as it stopped or restarted (`host_stopping`), on the page it was
+ * asked from: nothing of it started; once a check of the Host that ended after the person asked
+ * to reconnect verified the same Host, the request is reviewed again on its page, never resent. */
+export const stopping = {
+  title: "Request not accepted",
+  lines: (request: string, kept: string) => [`${request}: Stopping or restarting`, "Your request: Not started on this Host", kept, "Reconnect to the same Host. Review the request again before sending. We won’t resend it automatically."],
+  reconnect: "Reconnect",
+  waitingTitle: (host: string) => `Reconnecting to ${host}`,
+  waitingLines: (request: string) => [`${request}: Not accepted`, "Connection: Waiting for a new response", "Host identity: Not confirmed yet", "Wait for a new connection and an identity check. An earlier connection or elapsed time can’t confirm this Host."],
+  back: "Back",
+  returnedTitle: (host: string) => `Connected to ${host}`,
+  returnedLines: (host: string, request: string, next: string) => [`${request}: Not accepted · Nothing was repeated`, `${host}: New connection · Same Host confirmed`, `Next step: ${next}`, "Review your original settings before confirming. Enter any new key again. Nothing will be sent from this page."],
+  failedTitle: "Can’t confirm the connection",
+  failedLines: (host: string, request: string) => [`${request}: Not accepted`, `${host}: No new response from the original Host`, "Next step: Reconnect to the same Host", "Check the Host and try again. A previous connection can’t confirm that it is ready now. Your request won’t be repeated."],
+  later: "Leave for now",
+  reviewRequest: "Review request",
+};

@@ -1597,6 +1597,22 @@ async def test_the_default_is_chosen_over_the_files_a_check_read_and_a_save_sinc
             await channels.close()
 
 
+@pytest.mark.parametrize(
+    "name", ["../x", "a b", "-x", "x" * 300], ids=["path", "space", "dash", "long"]
+)
+async def test_a_default_named_as_no_bundle_may_be_is_refused_as_the_client_s_error(
+    channels, paths, name
+):
+    """Review of 1bae6f9d: a name no bundle may have is the client's error (``invalid_name``,
+    400), with a check's files or without, never the Host's (500); the default is unchanged."""
+    from alphaavatar.host.configs.settings import read_settings
+
+    for body in ({"bundle": name}, {"bundle": name, "reviewed": {"bundles/x": "sha256:0"}}):
+        status, refused = await channels.call("local", "PUT", "/api/configs/default", body=body)
+        assert status == 400 and refused["error"]["code"] == "invalid_name"
+    assert read_settings(paths).get("default_bundle") is None
+
+
 def test_a_write_waiting_for_the_configuration_lock_lands_after_the_default_it_was_checked_against(
     paths,
 ):

@@ -76,6 +76,7 @@ function Shown({ managed, bundle, focus, inSetup }: { readonly managed: ReturnTy
       onCancel={() => void editor.cancel()}
       onCheckAsked={() => void editor.checkAsked()}
       onDone={() => void editor.done()}
+      onReconnect={() => services.connections.of(entry.id).refresh()}
       onBack={back}
       onPlan={() => void editor.plan()}
       onCredentials={() => (inSetup ? navigate.replace(paths.hostSetupCredentials(entry.id, bundle, true)) : navigate.go(paths.hostSetupCredentials(entry.id, bundle)))}

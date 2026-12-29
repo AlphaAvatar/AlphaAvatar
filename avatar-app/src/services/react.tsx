@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import type { AccessState, HostAccess } from "./hosts/host/access/host-access";
 import type { AccessSwitch, SwitchState } from "./hosts/host/access/remote/access-switch";
@@ -6,6 +6,7 @@ import type { HostRemoteAccess, RemoteAccessState } from "./hosts/host/access/re
 import type { BorrowedConnections } from "./hosts/host/connection/connection-pool";
 import type { BorrowedSupervisor } from "./hosts/host/connection/connection-supervisor";
 import { connectionState, type ConnectionState, type ConnectionView } from "./hosts/host/connection/connection-view";
+import { markReconnect, reconnectStep, type ReconnectMark, type Reconnected } from "./hosts/host/connection/reconnect";
 import type { BorrowedLocalHost, LocalHostStep } from "./hosts/add/this-computer/local-host";
 import type { BorrowedRegistry, RegistrySnapshot } from "./hosts/host-registry";
 import type { BorrowedNearby, NearbyState } from "./hosts/add/nearby/nearby";
@@ -25,6 +26,7 @@ export type { CredentialEdit, CredentialNeed, HostCredentialsState } from "./hos
 export type { HostRestartState, RestartNeed } from "./hosts/host/host-restart";
 export type { BundleSetupState } from "./hosts/host/setup/first/bundle-setup";
 export type { FlowStage, SetupFlow } from "./hosts/host/setup/edit/drafts";
+export type { Reconnected } from "./hosts/host/connection/reconnect";
 
 const ServicesContext = createContext<AppServices | null>(null);
 
@@ -122,6 +124,27 @@ export function useAccess(access: HostAccess): AccessState {
  * the waiting stopped (nothing canceled) when the page goes. */
 /** What a page's own controller holds now (a Setup editor, a file, a repair), redrawn as it
  * changes. */
+/** Reconnecting after a request the Host refused as it stopped or restarted, while the page shows
+ * it (`refused`: which request, null when none; another, or none, starts anew): not asked yet
+ * (`idle`), then as the first check of the Host to end after the person asked says
+ * (`reconnect.ts`). `reconnect` asks again (a check that ended without the Host waits anew);
+ * `back` stops waiting, back to the refusal. */
+export function useReconnect(connection: ConnectionView, onReconnect: () => void, refused: string | null): { readonly step: "idle" | Reconnected; readonly reconnect: () => void; readonly back: () => void } {
+  const [kept, setKept] = useState<{ readonly refused: string; readonly mark: ReconnectMark } | null>(null);
+  const mark = kept !== null && refused !== null && kept.refused === refused ? kept.mark : null;
+  const at = mark === null ? null : reconnectStep(mark, connection);
+  // Adjusted as it renders, from what it shows now: another request (or none) forgets the mark; a
+  // check under way when asked that ended moves it on.
+  if (kept !== null && mark === null) setKept(null);
+  else if (kept !== null && at !== null && at.mark !== mark) setKept({ refused: kept.refused, mark: at.mark });
+  const reconnect = useCallback(() => {
+    if (refused !== null) setKept({ refused, mark: markReconnect(connection) });
+    onReconnect();
+  }, [connection, onReconnect, refused]);
+  const back = useCallback(() => setKept(null), []);
+  return { step: at === null ? "idle" : at.step, reconnect, back };
+}
+
 export function useSnapshot<T>(store: { readonly subscribe: (listener: () => void) => () => void; readonly snapshot: () => T }): T {
   return useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
 }

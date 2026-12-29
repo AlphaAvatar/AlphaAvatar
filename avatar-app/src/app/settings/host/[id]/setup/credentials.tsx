@@ -48,6 +48,7 @@ function Shown({ managed, bundle, inSetup }: { readonly managed: ReturnType<type
       onWrite={(set, remove) => void credentials.write(set, remove)}
       onCheck={() => void credentials.check()}
       onDone={() => void credentials.done()}
+      onReconnect={() => services.connections.of(entry.id).refresh()}
       onStop={() => void credentials.stop()}
       onKeep={() => void credentials.keep()}
       // Its credentials gone through: the Setup of this bundle, moved on to its check (begun there

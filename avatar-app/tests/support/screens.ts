@@ -131,6 +131,18 @@ export function lost(state: ConnectionState, reason: "network" | "timeout" | "of
   });
 }
 
+/** The Host as a check of it that ended at `at` found it: reached and its identity verified then,
+ * or not reached; `checking`, another check under way. */
+export function checkedAt(entry: HostEntry, at: number, reached = true, checking = false): ConnectionState {
+  const seen = connected(entry);
+  if (!reached) {
+    const gone = lost(seen);
+    return { ...gone, checking, link: { ...gone.link, checkedAt: at } };
+  }
+  return { ...seen, checking, link: { ...seen.link, checkedAt: at, lastReachableAt: at }, identity: seen.identity.freshness === "unknown" ? seen.identity : { ...seen.identity, at } };
+}
+
+
 /** This computer's Host as the services lend it where there is none (not the desktop application). */
 const UNSUPPORTED = { step: "unsupported" as const };
 

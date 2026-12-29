@@ -76,6 +76,8 @@ class Host {
     throw new HostError("unreachable", "no route");
   };
   configsFail = false;
+  /** Stopping or restarting: the connection refuses every call before sending it. */
+  stopping = false;
 
   client(): HostClient {
     return {
@@ -142,7 +144,8 @@ class Device {
   /** The Setup page of `bundle` (null: a new one), as shown now. */
   setupOf(host: Host, bundle: string | null = null): BundleSetup {
     const client = host.client();
-    const operate = <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, signal: AbortSignal) => (signal.aborted ? Promise.reject(signal.reason) : work(client, signal));
+    const operate = <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, signal: AbortSignal) =>
+      signal.aborted ? Promise.reject(signal.reason) : host.stopping ? Promise.reject(new HostError("host_stopping", "stopping", { status: 503, code: "host_stopping" })) : work(client, signal);
     const operations = new HostOperations({ operate }, this.held.scope("entry-1", "remembered"), { sha256 });
     const restart = new RestartNeedReader(() => ({ operate: (work, options) => operate(work, options?.signal ?? new AbortController().signal) }));
     const newId = () => `flow-${(this.ids += 1)}`.padEnd(22, "x");
@@ -487,7 +490,7 @@ describe("a configuration set up from the App", () => {
       throw new TypeError("network");
     };
     await setup.enable();
-    expect(setup.snapshot().enabling).toEqual({ state: "unknown" });
+    expect(setup.snapshot().enabling).toEqual({ state: "unavailable" });
     expect((await device.flows.get("studio"))?.enabling).toBe("unknown");
 
     // The App restarted: read first, nothing set; another default said so, still not confirmed.
@@ -533,6 +536,237 @@ describe("a configuration set up from the App", () => {
     await reopened.readDefault();
     expect(reopened.snapshot().enabling).toEqual({ state: "unconfirmed", current: "home" });
     expect(host.reviewed).toEqual([]);
+  });
+
+  it("review of 1bae6f9d: an enable never confirmed (written down, the App closed before it was sent) can stop being tracked, its result kept unknown, then read, kept or enabled anew as confirmed", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["home", "r1"], ["studio", "r1"]]);
+    host.defaultBundle = "home";
+    const first = await opened(device, host);
+    await passed(first);
+    const checked = (await device.flows.get("studio"))!;
+    await device.flows.put("studio", { ...checked, enabling: "asked" }); // As the App left it
+
+    const setup = await opened(device, host);
+    await until(() => setup.snapshot().enabling.state === "unconfirmed");
+    expect(setup.canFinish()).toBe(false); // Tracked: neither stopped this way nor kept
+    expect(await setup.keepDefault()).toBe(false);
+
+    // The stop cannot be kept: tracked still, said so (AStopFail), nothing sent; saved again.
+    device.flows.failWrite = true;
+    await setup.stopEnable();
+    expect(setup.snapshot()).toMatchObject({ unsaved: true, enabling: { state: "stopUnsaved" } });
+    expect((await device.flows.get("studio"))?.enabling).toBe("asked");
+    device.flows.failWrite = false;
+
+    // Stopped: its result kept unknown, nothing canceled or sent; the Host read first (AStopped).
+    await setup.stopEnable();
+    expect(setup.snapshot().enabling).toEqual({ state: "stopped", current: undefined, reading: false, failed: false });
+    expect((await device.flows.get("studio"))?.enabling).toBe("stopped");
+    expect(host.reviewed).toEqual([]);
+    expect(host.defaultBundle).toBe("home");
+    expect(await setup.keepDefault()).toBe(true); // The default kept, the Setup with it
+    expect(setup.canFinish()).toBe(true);
+
+    // Left and shown again: still stopped, the Host read only as asked; a read that fails said.
+    const again = await opened(device, host);
+    expect(again.snapshot().enabling).toEqual({ state: "stopped", current: undefined, reading: false, failed: false });
+    host.configsFail = true;
+    await again.readDefault();
+    expect(again.snapshot().enabling).toEqual({ state: "stopped", current: undefined, reading: false, failed: true });
+    host.configsFail = false;
+    await again.readDefault();
+    expect(again.snapshot().enabling).toEqual({ state: "stopped", current: "home", reading: false, failed: false });
+    expect((await device.flows.get("studio"))?.enabling).toBe("stopped");
+
+    // This bundle read as the default after all: said (AActive), nothing set; on as chosen.
+    host.defaultBundle = "studio";
+    await again.readDefault();
+    expect(again.snapshot().enabling).toEqual({ state: "stopped", current: "studio", reading: false, failed: false });
+    expect(again.snapshot().flow?.stage).toBe("check");
+    host.defaultBundle = "home";
+    await again.readDefault();
+
+    // Enabled anew, as confirmed: a new request, compared against the check's files.
+    await again.enable();
+    expect(host.reviewed).toEqual([checked.checked!.files]);
+    expect(host.defaultBundle).toBe("studio");
+    await until(() => again.snapshot().flow?.stage !== "check");
+    expect((await device.flows.get("studio"))?.enabling).toBeNull();
+  });
+
+  it("review of 1bae6f9d: after an enable no longer tracked, a new one known not to have run keeps the earlier result unknown; another default read is no failure of it", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["home", "r1"], ["studio", "r1"]]);
+    host.defaultBundle = "home";
+    const setup = await opened(device, host);
+    await passed(setup);
+    const checked = (await device.flows.get("studio"))!;
+    await device.flows.put("studio", { ...checked, enabling: "stopped" });
+    const stopped = await opened(device, host);
+
+    // Refused as the Host stopped: nothing ran; reviewed back to the enable no longer tracked.
+    host.setDefault = async () => {
+      throw new HostError("host_stopping", "stopping", { status: 503, code: "host_stopping" });
+    };
+    await stopped.enable();
+    expect(stopped.snapshot().enabling).toEqual({ state: "stopping" });
+    expect((await device.flows.get("studio"))?.enabling).toBe("stopped");
+    stopped.reviewEnable();
+    expect(stopped.snapshot().enabling).toMatchObject({ state: "stopped" });
+    expect(host.reviewed).toHaveLength(1); // Never sent again on its own
+
+    // A file saved since: refused, checked again, the earlier result still unknown.
+    host.setDefault = async () => {
+      throw new HostError("conflict", "Changed since it was checked", { status: 409, code: "configuration_changed" });
+    };
+    await stopped.enable();
+    expect(stopped.snapshot().enabling).toEqual({ state: "changed" });
+    expect(await device.flows.get("studio")).toMatchObject({ enabling: "stopped", checked: null });
+    // Its new check keeps it so too.
+    await stopped.check();
+    await until(() => kept(stopped) && stopped.snapshot().asked.step === "idle");
+    expect((await device.flows.get("studio"))?.enabling).toBe("stopped");
+    expect(host.defaultBundle).toBe("home");
+  });
+
+  it("review of 1bae6f9d: enabled, its next step not kept on this device, stays enabled: kept again, or read from the Host again, never sent again", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["studio", "r1"]]);
+    const setup = await opened(device, host);
+    await passed(setup);
+    const set = host.setDefault;
+    host.setDefault = async (name, reviewed) => {
+      const done = await set(name, reviewed);
+      device.flows.failWrite = true; // Made the default; the step after it cannot be kept
+      return done;
+    };
+    await setup.enable();
+    expect(setup.snapshot()).toMatchObject({ unsaved: true, enabling: { state: "enabled", kept: false } });
+    device.flows.failWrite = true;
+    await setup.saveEnabled();
+    expect(setup.snapshot().enabling).toEqual({ state: "enabled", kept: false });
+    device.flows.failWrite = false;
+    expect((await device.flows.get("studio"))?.enabling).toBe("asked");
+
+    // The App restarted meanwhile: the Host read, this bundle the default, kept as enabled.
+    const reopened = await opened(device, host);
+    await until(() => reopened.snapshot().flow?.stage !== "check");
+    expect((await device.flows.get("studio"))).toMatchObject({ stage: "start", enabling: null });
+    expect(host.reviewed).toHaveLength(1);
+
+    // On the first page, kept again as asked.
+    await setup.saveEnabled();
+    expect(host.reviewed).toHaveLength(1);
+  });
+
+  it("review of 1bae6f9d: enabled, its next step not kept, is read again only: the default another since is said and kept as it is, never set back or enabled again", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["home", "r1"], ["studio", "r1"]]);
+    host.defaultBundle = "home";
+    const setup = await opened(device, host);
+    await passed(setup);
+    const set = host.setDefault;
+    host.setDefault = async (name, reviewed) => {
+      const done = await set(name, reviewed);
+      device.flows.failWrite = true;
+      return done;
+    };
+    await setup.enable();
+    expect(setup.snapshot().enabling).toEqual({ state: "enabled", kept: false });
+    device.flows.failWrite = false;
+
+    // Not read: said, read again as asked.
+    host.configsFail = true;
+    await setup.recover();
+    expect(setup.snapshot().enabling).toEqual({ state: "recoverFailed" });
+    host.configsFail = false;
+
+    // Another client chose another default meanwhile: said, never set back.
+    host.defaultBundle = "home";
+    await setup.recover();
+    expect(setup.snapshot().enabling).toEqual({ state: "moved", current: "home" });
+    expect(host.reviewed).toHaveLength(1);
+    // Kept as it is: the Setup kept at its passed check, to enable later as chosen.
+    device.flows.failWrite = true;
+    expect(await setup.keepMoved()).toBe(false);
+    device.flows.failWrite = false;
+    expect(await setup.keepMoved()).toBe(true);
+    expect(await device.flows.get("studio")).toMatchObject({ stage: "check", enabling: null });
+    expect(kept(setup)).toBe(true);
+    expect(host.defaultBundle).toBe("home");
+
+    // Read again with this bundle the default: kept as enabled, on to the restart.
+    const second = await opened(device, host);
+    await passed(second);
+    host.setDefault = async (name, reviewed) => {
+      const done = await set(name, reviewed);
+      device.flows.failWrite = true;
+      return done;
+    };
+    await second.enable();
+    device.flows.failWrite = false;
+    await second.recover();
+    await until(() => second.snapshot().flow?.stage !== "check");
+    expect(host.reviewed).toHaveLength(2);
+  });
+
+  it("review of 1bae6f9d: a check, an enable or a creation refused as the Host stops is let go only as it is reviewed, never sent again", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["studio", "r1"]]);
+    const setup = await opened(device, host);
+    host.stopping = true;
+    await setup.check();
+    await until(() => setup.snapshot().asked.step === "refused");
+    expect(setup.snapshot().asked).toMatchObject({ step: "refused", code: "host_stopping" });
+    expect(setup.canFinish()).toBe(false);
+    host.stopping = false;
+    await setup.reviewCheck();
+    expect(setup.snapshot().asked.step).toBe("idle");
+    expect(host.asked).toHaveLength(0); // Refused before it was sent, never sent since
+
+    await passed(setup);
+    host.stopping = true;
+    await setup.enable();
+    expect(setup.snapshot().enabling).toEqual({ state: "stopping" });
+    expect((await device.flows.get("studio"))?.enabling).toBeNull();
+    setup.reviewEnable();
+    expect(setup.snapshot().enabling).toEqual({ state: "none" });
+    expect(host.reviewed).toHaveLength(0);
+
+    const created = device.setupOf(host);
+    created.open();
+    await created.create("lab", "lab");
+    expect(created.snapshot().creation).toMatchObject({ state: "refused", code: "host_stopping" });
+    created.reviewCreate();
+    expect(created.snapshot().creation).toEqual({ state: "none" });
+    expect(host.bundles.has("lab")).toBe(false);
+  });
+
+  it("review of 1bae6f9d: stopping this setup only ends it on this device, and only with nothing of its own held or tracked", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["home", "r1"], ["studio", "r1"]]);
+    host.defaultBundle = "home";
+    const setup = await opened(device, host);
+    await passed(setup);
+    const checked = (await device.flows.get("studio"))!;
+    await device.flows.put("studio", { ...checked, enabling: "unknown" });
+    const tracked = await opened(device, host);
+    await until(() => tracked.snapshot().enabling.state === "unconfirmed");
+    expect(await tracked.finish()).toBe(false);
+    expect(await device.flows.get("studio")).not.toBeNull();
+    await tracked.stopEnable();
+    expect(tracked.snapshot().enabling.state).toBe("stopped");
+    expect(await tracked.finish()).toBe(true);
+    expect(await device.flows.get("studio")).toBeNull();
+    expect(host.bundles.has("studio")).toBe(true); // Its configuration stays, the default too
+    expect(host.defaultBundle).toBe("home");
   });
 
   it("goes on where it stood after the App restarts: its own check taken up, enabled as chosen, then the Host's restart before the start", async () => {

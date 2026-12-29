@@ -64,6 +64,12 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       held={held}
       onKeep={back}
       onDone={() => void control.done().then(back)}
+      onReview={() => {
+        // Reviewed again only once the environment is read again (whether a restart is needed).
+        void control.done();
+        void reader.read();
+      }}
+      onReconnect={() => services.connections.of(entry.id).refresh()}
       onConfirm={() => {
         // The bundle as reviewed, named and bound to its revision: one saved after, even once the
         // Host accepted the start, fails it before anything runs.

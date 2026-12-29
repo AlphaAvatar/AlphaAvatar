@@ -16,11 +16,12 @@ import { useText, type Messages } from "../../../../../../i18n";
 import type { OperationView, SaveReview, SetupForm } from "../../../../../../protocol";
 import type { Draft } from "../../../../../../services/hosts/host/setup/edit/draft";
 import type { FormNode, Path } from "../../../../../../services/hosts/host/setup/edit/form-model";
-import { changeAt, changedIn, empty, endedAs, fieldAtLocation, keyOf, locationOf, replacing, sectionNodes, shownValue, switching, undecided, writtenAt } from "../../../../../../services/react";
+import { changeAt, changedIn, empty, endedAs, fieldAtLocation, keyOf, locationOf, replacing, sectionNodes, shownValue, switching, undecided, useReconnect, writtenAt } from "../../../../../../services/react";
 import type { SetupEditorState } from "../../../../../../services/hosts/host/setup/edit/setup-editor";
 import { colors, space, type } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import type { HostPageProps } from "../../page";
+import { stoppedPage } from "../../stopped";
 import { AskedEditor, FieldEditor, ProfilesEditor, ServerEditor, SwitchEditor, TaskModelEditor, shown } from "./fields";
 
 type Words = Messages["editing"];
@@ -60,6 +61,8 @@ export interface BundleEditorProps extends HostPageProps {
   readonly onCancel: () => void;
   readonly onCheckAsked: () => void;
   readonly onDone: () => void;
+  /** The Host's connection checked again (a request refused as it stopped or restarted). */
+  readonly onReconnect: () => void;
   readonly onBack: () => void;
   readonly onOpenFile: (file: string, line: number | null) => void;
   /** Add, replace or remove what the selected parts read, on this Host (Setup · Credentials). */
@@ -479,6 +482,9 @@ export function BundleEditorScreen(props: BundleEditorProps) {
   const back = (): void => setView({ kind: "overview" });
   const asked = editor.asked;
   const pending = draft !== null && (draft.conflicts.length > 0 || draft.profileConflicts.length > 0);
+  // Refused as the Host stopped or restarted: reconnecting to the same Host, then reviewed again.
+  const stopped = asked.step === "refused" && asked.code === "host_stopping";
+  const reconnect = useReconnect(props.connection, props.onReconnect, stopped ? asked.change : null);
 
   let title = t.title;
   let lead: string | undefined;
@@ -490,6 +496,12 @@ export function BundleEditorScreen(props: BundleEditorProps) {
     </HostShell>
   );
 
+  if (stopped) {
+    // Nothing of it started, the draft kept: reviewed in the editor once the same Host is verified.
+    const install = asked.change === "install";
+    const shown = stoppedPage(reconnect.step, { host: entry.name, request: install ? t.requestInstall(bundle) : t.requestSave(bundle), kept: t.keptDraft, next: install ? t.nextInstall : t.nextSave, onReconnect: reconnect.reconnect, onBack: reconnect.back, onReview: props.onDone, onLater: props.onBack, t: text.stopping });
+    return shell(bundle, <FactCard outlined fact={{ caption: bundle, title: shown.title, lines: [...shown.lines] }} />, shown.actions);
+  }
   if (asked.step !== "idle") {
     // What was asked comes first: nothing new while it is held.
     const unknown = asked.step === "unknown";

@@ -45,6 +45,7 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       onCheck={(bundle) => void repair.check(bundle)}
       onCheckAsked={() => void repair.checkAsked()}
       onDone={() => void repair.done()}
+      onReconnect={() => services.connections.of(entry.id).refresh()}
       onForm={(bundle, location) => navigate.go(paths.hostSetupEdit(entry.id, bundle, location))}
       onFile={(bundle, file, line) => navigate.go(paths.hostSetupFile(entry.id, file, { line, bundle }))}
       onAvatar={() => navigate.replace(paths.hostAvatar(entry.id))}

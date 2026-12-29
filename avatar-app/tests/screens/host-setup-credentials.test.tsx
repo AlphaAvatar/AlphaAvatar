@@ -17,7 +17,7 @@ import { TextProvider } from "../../src/i18n";
 import type { Credentials, OperationView, SetupForm } from "../../src/protocol";
 import { CredentialsScreen, type CredentialsProps } from "../../src/screens/settings/hosts/host/setup/credentials/CredentialsScreen";
 import type { CredentialEdit, HostCredentialsState } from "../../src/services/hosts/host/setup/credentials/host-credentials";
-import { MOBILE, NOW, connected, savedHost } from "../support/screens";
+import { MOBILE, NOW, checkedAt, connected, savedHost } from "../support/screens";
 import { englishShown } from "../support/no-english";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
@@ -83,6 +83,7 @@ function page(entry: ReturnType<typeof savedHost>, state: HostCredentialsState, 
     onWrite: jest.fn(),
     onCheck: jest.fn(),
     onDone: jest.fn(),
+    onReconnect: jest.fn(),
     onStop: jest.fn(),
     onKeep: jest.fn(),
     onCheckSettings: jest.fn(),
@@ -231,8 +232,17 @@ describe("Setup's credentials", () => {
     const pending = page(entry, read({ asked: { step: "unknown", change: "write", why: "no_answer", final: false } }));
     const view = await render(pending.element);
     expect(screen.getByText(/All key changes on My Mac wait for this request to end\. This applies to all keys on this Host: they are written one at a time/)).toBeTruthy();
-    await view.rerender(page(entry, read({ asked: { step: "refused", change: "write", code: "host_stopping", details: null } })).element);
-    expect(screen.getByText(/The Host is stopping or restarting, so this request wasn’t started/)).toBeTruthy();
+    // Refused as the Host stopped or restarted: reviewed here once a new check verified the same Host.
+    const refused = read({ asked: { step: "refused", change: "write", code: "host_stopping", details: null } });
+    const stopped = page(entry, refused);
+    await view.rerender(stopped.element);
+    expect(screen.getByText("Change keys: Stopping or restarting")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
+    expect(screen.getByRole("header", { name: `Reconnecting to ${entry.name}` })).toBeTruthy();
+    await view.rerender(page(entry, refused, { connection: checkedAt(entry, NOW + 1_000), onDone: stopped.props.onDone }).element);
+    await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
+    expect(stopped.props.onDone).toHaveBeenCalled();
+    expect(stopped.props.onWrite).not.toHaveBeenCalled();
   });
 
   it("in Chinese, with no English left", async () => {

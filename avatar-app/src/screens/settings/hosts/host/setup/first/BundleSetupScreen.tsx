@@ -3,7 +3,10 @@
  * BCheck, BUnknown, BCheckFailed, BSummary, BRefused, BChanged, BEnd, BStopped, BStoreFail,
  * BRead, BReadFail, BNew, BStorage, MChecked, BDefault, BNoDefault, BEnablePending,
  * BEnableReadFail, REnabled, RReading, RUnread, RReady; a request refused as the Host stops:
- * HStopping, HReturn): created with its name and Avatar ID, installing, enabling and starting
+ * HStopping, HConnecting, HReconnectFail, HReturn, shared with the Host's other pages; an enable
+ * not known: AUnavailable, AEnd, AStopFail, AStopped, ARead, AReadFail, AActive, ACurrent,
+ * AConfirm; enabled, its progress not kept: ASaveFail, ARecover, ARecoverFail, AChanged; stopping
+ * this setup: BDrop, BDropFail): created with its name and Avatar ID, installing, enabling and starting
  * nothing; its features and models and its credentials on their own pages, each returning here;
  * then checked as saved and, once its own check passed, enabled as the person chooses, the Host
  * comparing the files that check read; the Host restarted where what was installed needs it, its
@@ -11,7 +14,9 @@
  * it stands is kept on this device: left, or the App or the Host restarted, it goes on at the same
  * step; a record this device cannot read is said so and read again, and a save it could not make
  * stops the step that needed it. A result not known is read before anything is asked again;
- * nothing is repeated on its own.
+ * nothing is repeated on its own. A request refused as the Host stopped is reviewed again where it
+ * is confirmed only once a check of the Host that ended after the person asked to reconnect
+ * verified the same Host.
  */
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -20,10 +25,11 @@ import { FactCard, Notice, PageHeading } from "../../../../../../components/cont
 import { Field, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useText } from "../../../../../../i18n";
-import type { BundleSetupState, FlowStage } from "../../../../../../services/react";
+import { useReconnect, type BundleSetupState, type FlowStage } from "../../../../../../services/react";
 import { space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import type { HostPageProps } from "../../page";
+import { stoppedPage } from "../../stopped";
 
 /** A bundle's name as the Host takes one. */
 const NAME = /^[a-z0-9][a-z0-9_-]*$/;
@@ -53,6 +59,22 @@ export interface BundleSetupProps extends HostPageProps {
   /** Keep the current default (the Setup kept, checked, to enable later). */
   readonly onKeepDefault: () => void;
   readonly onReadDefault: () => void;
+  /** Stop tracking an enable no reading confirmed (its unknown result kept), as confirmed (AEnd). */
+  readonly onStopEnable: () => void;
+  /** Tracking stopped, this bundle read as the default (AActive): on with the Setup. */
+  readonly onContinueEnabled: () => void;
+  /** Enabled, the step after it not kept: save it again, or read the Host again only. */
+  readonly onSaveEnabled: () => void;
+  readonly onRecover: () => void;
+  /** Enabled once, the default another since (AChanged): keep it, the Setup kept to enable later. */
+  readonly onKeepMoved: () => void;
+  /** A request refused as the Host stopped, reviewed once reconnected: back to the steps, the
+   * passed check or the name, where it is confirmed again. */
+  readonly onReviewCheck: () => void;
+  readonly onReviewEnable: () => void;
+  readonly onReviewCreate: () => void;
+  /** Whether this setup may be stopped now (nothing of its own held or tracked). */
+  readonly canDrop: boolean;
   /** Read again what this device keeps of the Setup, and take it up where it stands. */
   readonly onReopen: () => void;
   /** The Host's connection checked again (a request refused as it stopped or restarted). */
@@ -61,18 +83,26 @@ export interface BundleSetupProps extends HostPageProps {
   readonly onRestart: () => void;
   /** Finished: the Avatar's start reviewed on the Avatar page. */
   readonly onStart: () => void;
-  readonly onDrop: () => void;
+  /** Stop this setup, as confirmed: true once its record on this device is gone. */
+  readonly onDrop: () => Promise<boolean>;
   readonly onBack: () => void;
 }
 
 export function BundleSetupScreen(props: BundleSetupProps) {
-  const t = useText().first;
+  const text = useText();
+  const t = text.first;
   const { entry, state } = props;
   const host = entry.name;
   const [name, setName] = useState("");
   const [avatarId, setAvatarId] = useState<string | null>(null);
-  // A request refused as the Host stopped: reconnecting asked (HStopping → HReturn).
-  const [reconnecting, setReconnecting] = useState(false);
+  // Confirming, on this page: stopping an enable's tracking (AEnd), a new enable after it
+  // (AConfirm), stopping this setup (BDrop, and BDropFail where that could not be kept).
+  const [ending, setEnding] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [dropping, setDropping] = useState<"no" | "asked" | "failed">("no");
+  // A request refused as the Host stopped or restarted, while it is shown: reconnecting to it.
+  const refused = state.creation.state === "refused" && state.creation.code === "host_stopping" ? "create" : state.asked.step === "refused" && state.asked.code === "host_stopping" ? "check" : state.enabling.state === "stopping" ? "enable" : null;
+  const reconnect = useReconnect(props.connection, props.onReconnect, refused);
   const back: ButtonProps = { label: t.backToSetup, onPress: props.onBack };
   const later: ButtonProps = { label: t.leave, onPress: props.onBack };
 
@@ -87,6 +117,17 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   );
   const fact = (title: string, lines: readonly string[]) => <FactCard outlined fact={{ caption: host, title, lines: [...lines] }} />;
   const page = (title: string, lines: readonly string[], actions: readonly ButtonProps[]) => shell(title, fact(title, lines), actions);
+  // Stopping this setup, confirmed: its guidance on this device ends, nothing on the Host changes.
+  const drop = () => void props.onDrop().then((done) => (done ? undefined : setDropping("failed")));
+  const dropPage = (bundle: string) =>
+    dropping === "failed"
+      ? page(t.dropFailTitle, t.dropFailLines(host, bundle), [{ label: t.continueSetup, primary: true, onPress: () => setDropping("no") }, { label: t.tryStopAgain, onPress: drop }])
+      : page(t.dropTitle, t.dropLines(host, bundle), [{ label: t.keepSettingUp, primary: true, onPress: () => setDropping("no") }, { label: t.dropSetup, onPress: drop }]);
+  // A request refused as the Host stopped or restarted (the Host's shared pages for it).
+  const stopped = (request: string, kept: string, next: string, onReview: () => void) => {
+    const shown = stoppedPage(reconnect.step, { host, request, kept, next, back: t.backToSetup, onReconnect: reconnect.reconnect, onBack: reconnect.back, onReview, onLater: props.onBack, t: text.stopping });
+    return page(shown.title, shown.lines, shown.actions);
+  };
 
   const creation = state.creation;
   if (creation.state === "creating") return page(t.creating, [t.createLine], [back]);
@@ -96,6 +137,7 @@ export function BundleSetupScreen(props: BundleSetupProps) {
       { label: t.openSaved, onPress: () => props.onEdit(creation.name) },
     ]);
   }
+  if (creation.state === "refused" && creation.code === "host_stopping") return stopped(t.requestCreate(creation.name), t.keptName, t.nextCreate, props.onReviewCreate);
   if (creation.state === "refused") return page(t.refusedTitle, [creation.message], [back]);
   if (creation.state === "unknown") return page(t.unknownTitle, [t.unknownLine], [{ label: t.checkStatus, primary: true, onPress: props.onRecheck }, back]);
   if (creation.state === "none") {
@@ -134,21 +176,9 @@ export function BundleSetupScreen(props: BundleSetupProps) {
     if (asked.final) return page(t.endTitle, t.endLines(host, bundle), [{ label: t.stopTracking, primary: true, onPress: props.onStopCheck }, later]);
     return page(t.pendingTitle, t.pendingLines(host, bundle), [{ label: t.checkResult, primary: true, onPress: props.onCheckAsked }, back]);
   }
-  if (asked.step === "refused" && asked.code === "host_stopping") {
-    // Refused as the Host stopped or restarted: nothing started, nothing sent again on its own.
-    if (reconnecting && props.connection.link.state === "reachable") return page(t.returnedTitle(host), t.returnedLines(bundle), [{ label: t.reviewRequest, primary: true, onPress: props.onCheck }, back]);
-    return page(t.stoppingTitle, t.stoppingLines(bundle), [
-      {
-        label: t.reconnect,
-        primary: true,
-        onPress: () => {
-          setReconnecting(true);
-          props.onReconnect();
-        },
-      },
-      later,
-    ]);
-  }
+  // Refused as the Host stopped or restarted: nothing started; reviewed on its steps once the same
+  // Host is verified again, never sent again on its own.
+  if (asked.step === "refused" && asked.code === "host_stopping") return stopped(t.requestCheck(bundle), t.keptSettings, t.nextCheck, props.onReviewCheck);
   if (asked.step === "refused") return page(t.notStartedTitle, t.notStartedLines(asked.code), [{ label: t.tryAgain, primary: true, onPress: props.onCheck }, back]);
 
   // A check stopped unknown: read its settings again, then a new check only as confirmed.
@@ -172,13 +202,67 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   // Enabling it, as the person chose.
   const enabling = state.enabling;
   if (enabling.state === "setting") return page(t.enableTitle, [t.enablingLine], [later]);
+  if (enabling.state === "stopping") return stopped(t.requestEnable(bundle), t.keptDefault, t.nextEnable, props.onReviewEnable);
+  if (enabling.state === "enabled") {
+    // Enabled as the Host confirmed: never offered again, its next step kept or saved again.
+    if (enabling.kept) return page(t.saveFailTitle, [t.enabledSavingLine], [later]);
+    return page(t.saveFailTitle, t.saveFailLines(host, bundle), [{ label: t.retrySaving, primary: true, onPress: props.onSaveEnabled }, { label: t.checkStatus, onPress: props.onRecover }]);
+  }
+  if (enabling.state === "recovering") return page(t.recoverTitle, t.recoverLines(host, bundle), [{ label: t.readAgain, primary: true, onPress: props.onRecover }, later]);
+  if (enabling.state === "recoverFailed") return page(t.recoverFailTitle, t.recoverFailLines(host, bundle), [{ label: t.readAgain, primary: true, onPress: props.onRecover }, later]);
+  if (enabling.state === "moved") return page(t.movedTitle, t.movedLines(host, bundle, enabling.current), [{ label: t.keepCurrent, primary: true, onPress: props.onKeepMoved }, { label: t.readAgain, onPress: props.onRecover }]);
   if (enabling.state === "changed") return page(t.changedTitle, t.changedLines(bundle), [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, { label: t.viewSettings, onPress: props.onFeatures }]);
   if (enabling.state === "failed") {
     if (enabling.before === null) return page(t.defaultFailedTitle(bundle), t.noDefaultLines(bundle), [{ label: t.retryEnabling, primary: true, onPress: props.onEnable }, { label: t.continueSetup, onPress: props.onKeepDefault }]);
     return page(t.defaultFailedTitle(bundle), t.defaultFailedLines, [{ label: t.setDefault, primary: true, onPress: props.onEnable }, { label: t.keepDefault, onPress: props.onKeepDefault }]);
   }
+  // Not known: read again; tracking stopped only as confirmed (AEnd), its stop kept first.
+  if (ending && (enabling.state === "unavailable" || enabling.state === "unconfirmed")) {
+    return page(t.endEnableTitle, t.endEnableLines(host), [
+      {
+        label: t.stopTracking,
+        primary: true,
+        onPress: () => {
+          setEnding(false);
+          props.onStopEnable();
+        },
+      },
+      { label: t.keepTracking, onPress: () => setEnding(false) },
+    ]);
+  }
+  const stopEnable: ButtonProps = { label: t.stopTracking, onPress: () => setEnding(true) };
   if (enabling.state === "unknown") return page(t.enablePendingTitle(bundle), t.enablePendingLines(host, bundle), [{ label: t.checkStatus, primary: true, onPress: props.onReadDefault }, later]);
-  if (enabling.state === "unconfirmed") return page(t.enableReadFailTitle, t.enableReadFailLines(host, bundle, enabling.current), [{ label: t.checkAgain, primary: true, onPress: props.onReadDefault }, later]);
+  if (enabling.state === "unavailable") return page(t.unavailableTitle, t.unavailableLines(host), [{ label: t.readAgain, primary: true, onPress: props.onReadDefault }, stopEnable]);
+  if (enabling.state === "unconfirmed") return page(t.enableReadFailTitle, t.enableReadFailLines(enabling.current), [{ label: t.checkAgain, primary: true, onPress: props.onReadDefault }, stopEnable]);
+  if (enabling.state === "stopUnsaved") return page(t.stopFailTitle, t.stopFailLines(host, bundle), [{ label: t.retrySaving, primary: true, onPress: props.onStopEnable }, later]);
+  if (enabling.state === "stopped") {
+    // No longer tracked, its result unknown still: the Host read first, only as asked; then this
+    // bundle the default goes on as chosen, or another kept, or a new enable confirmed (compared
+    // against the check's files by the Host).
+    const readAgain: ButtonProps = { label: t.readAgain, primary: true, onPress: props.onReadDefault };
+    if (enabling.reading) return page(t.readDefaultTitle, t.readDefaultLines(host, bundle), [readAgain, later]);
+    if (enabling.failed) return page(t.readDefaultFailTitle, t.readDefaultFailLines(host, bundle), [readAgain, later]);
+    if (enabling.current === undefined) return page(t.trackingStoppedTitle, t.trackingStoppedLines(host, bundle), [{ label: t.readCurrent, primary: true, onPress: props.onReadDefault }, later]);
+    if (enabling.current === bundle) return page(t.activeTitle(bundle), t.activeLines(host, bundle), [{ label: t.continueSetup, primary: true, onPress: props.onContinueEnabled }, back]);
+    const current = enabling.current;
+    if (confirming && flow.checked !== null) {
+      return page(t.confirmTitle(bundle), t.confirmLines(host, bundle, current), [
+        {
+          label: t.enable(bundle),
+          primary: true,
+          onPress: () => {
+            setConfirming(false);
+            props.onEnable();
+          },
+        },
+        { label: t.notNowEnable, onPress: () => setConfirming(false) },
+      ]);
+    }
+    return page(t.currentTitle, t.currentLines(host, bundle, current), [
+      ...(flow.checked === null ? [] : [{ label: t.reviewActivation, primary: true, onPress: () => setConfirming(true) }]),
+      { label: t.keepUnchanged, onPress: props.onKeepDefault },
+    ]);
+  }
   if (flow.stage === "check" && flow.checked !== null) {
     // Its own check passed, kept: enabling it, or keeping the default unchanged, is the person's
     // choice (MChecked), as it finished and as it is taken up again.
@@ -194,7 +278,8 @@ export function BundleSetupScreen(props: BundleSetupProps) {
     return page(t.envReadyTitle, t.envReadyLines(bundle), [{ label: t.reviewStart, primary: true, onPress: props.onStart }, back]);
   }
 
-  // Its steps (BSteps): each the person's to take, in order.
+  // Its steps (BSteps): each the person's to take, in order; stopping it confirmed first.
+  if (dropping !== "no" && (props.canDrop || dropping === "failed")) return dropPage(bundle);
   const at = STEPS.indexOf(flow.stage);
   const status = (step: FlowStage) => {
     if (STEPS.indexOf(step) < at) return t.stepDone;
@@ -207,7 +292,7 @@ export function BundleSetupScreen(props: BundleSetupProps) {
       ? [{ label: t.chooseFeatures, primary: true, onPress: props.onFeatures }, { label: t.continueStep, onPress: () => props.onAdvance("credentials") }]
       : flow.stage === "credentials"
         ? [{ label: t.credentials, primary: true, onPress: props.onCredentials }, { label: t.continueStep, onPress: () => props.onAdvance("check") }]
-        : [{ label: t.checkSettings, primary: true, onPress: props.onCheck }, { label: t.credentials, onPress: props.onCredentials }, { label: t.chooseFeatures, onPress: props.onFeatures }];
+        : [{ label: t.checkSettings, primary: true, onPress: props.onCheck }];
   return shell(
     flow.origin === "new" && flow.stage === "settings" ? t.createdTitle : t.continueTitle(bundle),
     <View style={styles.stack}>
@@ -220,8 +305,9 @@ export function BundleSetupScreen(props: BundleSetupProps) {
       </SettingsGroup>
       <Notice>{t.stepsNote(bundle)}</Notice>
     </View>,
-    [...actions, { label: t.dropSetup, onPress: props.onDrop }],
+    [...actions, ...(props.canDrop ? [{ label: t.dropSetup, onPress: () => setDropping("asked") }] : [])],
   );
+
 }
 
 const styles = StyleSheet.create({

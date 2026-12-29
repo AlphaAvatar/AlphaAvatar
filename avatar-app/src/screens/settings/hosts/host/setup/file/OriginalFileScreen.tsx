@@ -13,11 +13,12 @@ import { StyleSheet, Text, View } from "react-native";
 import { Body, ButtonRow, FactCard, Notice, PageHeading } from "../../../../../../components/content/blocks";
 import { Button, Field, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { useText } from "../../../../../../i18n";
-import { endedAs } from "../../../../../../services/react";
+import { endedAs, useReconnect } from "../../../../../../services/react";
 import type { OriginalFileState } from "../../../../../../services/hosts/host/setup/file/original-file";
 import { colors, space, type } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import type { HostPageProps } from "../../page";
+import { stoppedPage } from "../../stopped";
 
 export interface OriginalFileProps extends HostPageProps {
   /** The file, as the API names it (`profiles/…`, `bundles/…`). */
@@ -34,6 +35,8 @@ export interface OriginalFileProps extends HostPageProps {
   readonly onRead: () => void;
   readonly onCheckAsked: () => void;
   readonly onDone: () => void;
+  /** The Host's connection checked again (a save refused as it stopped or restarted). */
+  readonly onReconnect: () => void;
   readonly onBack: () => void;
   /** The form of the bundle this file was opened from, to repair a setting there (none: opened
    * from no bundle). */
@@ -52,11 +55,15 @@ function excerpt(text: string, line: number): string {
 }
 
 export function OriginalFileScreen(props: OriginalFileProps) {
-  const t = useText().editing;
+  const words = useText();
+  const t = words.editing;
   const { state, name, line } = props;
   const asked = state.asked;
   const read = state.read;
   const end = endedAs(asked);
+  // A save refused as the Host stopped or restarted: reconnecting to the same Host, then reviewed.
+  const stopped = asked.step === "refused" && asked.code === "host_stopping";
+  const reconnect = useReconnect(props.connection, props.onReconnect, stopped ? "write" : null);
   const shell = (content: React.ReactNode, actions: readonly ButtonProps[]) => (
     <HostShell entry={props.entry} page="setup" inner={name} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
       <View style={styles.stack}>
@@ -66,6 +73,11 @@ export function OriginalFileScreen(props: OriginalFileProps) {
     </HostShell>
   );
 
+  if (stopped) {
+    // Nothing of it started, the text kept: reviewed here once the same Host is verified again.
+    const shown = stoppedPage(reconnect.step, { host: props.entry.name, request: t.requestWrite(name), kept: t.keptText, next: t.nextWrite, onReconnect: reconnect.reconnect, onBack: reconnect.back, onReview: props.onDone, onLater: props.onBack, t: words.stopping });
+    return shell(<FactCard outlined fact={{ caption: name, title: shown.title, lines: [...shown.lines] }} />, shown.actions);
+  }
   if (asked.step !== "idle") {
     const lines =
       asked.step === "unknown"

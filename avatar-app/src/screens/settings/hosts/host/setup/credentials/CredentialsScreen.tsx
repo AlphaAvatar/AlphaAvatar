@@ -16,10 +16,11 @@ import { FactCard, Notice, PageHeading } from "../../../../../../components/cont
 import { Field, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useText } from "../../../../../../i18n";
-import { basisOf, endedAs, writtenOf, type CredentialEdit, type CredentialNeed, type HostCredentialsState } from "../../../../../../services/react";
+import { basisOf, endedAs, useReconnect, writtenOf, type CredentialEdit, type CredentialNeed, type HostCredentialsState } from "../../../../../../services/react";
 import { space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import type { HostPageProps } from "../../page";
+import { stoppedPage } from "../../stopped";
 
 export interface CredentialsProps extends HostPageProps {
   readonly bundle: string;
@@ -31,6 +32,8 @@ export interface CredentialsProps extends HostPageProps {
   readonly onCheck: () => void;
   readonly onDone: () => void;
   readonly onStop: () => void;
+  /** The Host's connection checked again (a change refused as it stopped or restarted). */
+  readonly onReconnect: () => void;
   /** Keep the key as the Host holds it now, after a change stopped unknown. */
   readonly onKeep: () => void;
   /** Go on with Setup: the Setup under way's next step, its check (`inSetup`); else this bundle's
@@ -50,10 +53,13 @@ function stateOf(need: CredentialNeed, t: Words): string {
 }
 
 export function CredentialsScreen(props: CredentialsProps) {
-  const t = useText().keys;
+  const text = useText();
+  const t = text.keys;
   const { entry, bundle, state } = props;
   const host = entry.name;
   const read = state.read;
+  // A change refused as the Host stopped or restarted: reconnecting to the same Host, then reviewed.
+  const reconnect = useReconnect(props.connection, props.onReconnect, state.asked.step === "refused" && state.asked.code === "host_stopping" ? "write" : null);
   // What the person is doing, as the Host's credentials keep it: set aside for good once the key
   // is read again changed, the change stopped, the key kept, or a write asked.
   const view: CredentialEdit | { readonly kind: "list" } = state.edit ?? { kind: "list" };
@@ -81,6 +87,11 @@ export function CredentialsScreen(props: CredentialsProps) {
     if (asked.final) return shell(t.endTitle, fact(t.previous, [t.endLine(host), t.oneAtATime(host)]), [{ label: t.stopTracking, primary: true, onPress: props.onStop }, { label: t.later, onPress: props.onBack }]);
     const lost = asked.why === "no_answer" || asked.why === "unreadable";
     return shell(lost ? t.lostTitle : t.pendingTitle, fact(t.previous, [lost ? t.lostLine(host) : t.pendingLine(host), t.oneAtATime(host)]), [{ label: lost ? t.reconnect : t.checkSame, primary: true, onPress: props.onCheck }, { label: t.later, onPress: props.onBack }]);
+  }
+  if (asked.step === "refused" && asked.code === "host_stopping") {
+    // Nothing written, the keys as they were: reviewed here once the same Host is verified again.
+    const shown = stoppedPage(reconnect.step, { host, request: t.requestWrite, kept: `${t.currentKey}: ${t.unchanged}`, next: t.nextWrite, onReconnect: reconnect.reconnect, onBack: reconnect.back, onReview: props.onDone, onLater: props.onBack, t: text.stopping });
+    return shell(shown.title, fact(shown.title, shown.lines), shown.actions);
   }
   if (asked.step === "refused") {
     const reason = t.failCodes[asked.code] ?? t.failOther(asked.code);

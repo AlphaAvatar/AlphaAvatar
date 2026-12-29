@@ -322,10 +322,11 @@ describe("a Host's Setup (F00)", () => {
     const onContinue = jest.fn();
     const flows = [{ bundle: "studio", stage: "credentials" }, { bundle: "lab", stage: "restart" }];
     await render(<HostSetupScreen {...setupProps(entry, connected(entry), { editable: true, flows, onContinue })} />);
-    expect(screen.getByText("Setups in progress")).toBeTruthy();
+    // Listed on Setup home itself, as the originals' notes say (In progress on this device).
+    expect(screen.getByText("In progress on this device")).toBeTruthy();
     expect(screen.getByText("Current: Credentials")).toBeTruthy();
     expect(screen.getByText("Current: Restart Host")).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText(/^Continue setting up lab/));
+    await fireEvent.press(screen.getByLabelText(/^lab · Continue setup/));
     expect(onContinue).toHaveBeenCalledWith("lab");
   });
 

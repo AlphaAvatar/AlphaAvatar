@@ -12,7 +12,7 @@ import { AvatarReviewScreen, AvatarScreen, type AvatarReviewProps, type AvatarSc
 import type { AvatarControlState } from "../../src/services/hosts/host/avatar/avatar-control";
 import { current, type ConnectionState } from "../../src/services/hosts/host/connection/connection-view";
 import type { HostEntry } from "../../src/services/hosts/host-registry";
-import { MOBILE, NOW, avatarView, configList, connected, lost, recordedConfigs, runOf, savedHost } from "../support/screens";
+import { MOBILE, NOW, avatarView, checkedAt, configList, connected, lost, recordedConfigs, runOf, savedHost } from "../support/screens";
 import { englishShown } from "../support/no-english";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
@@ -41,13 +41,14 @@ function page(entry: HostEntry, connection: ConnectionState, control: AvatarCont
     onReviewStart: jest.fn(),
     onReviewStop: jest.fn(),
     onSetup: jest.fn(),
+    onReconnect: jest.fn(),
     ...more,
   };
   return { props, element: <AvatarScreen {...props} /> };
 }
 
-function review(entry: HostEntry, connection: ConnectionState, change: "start" | "stop", control: AvatarControlState = IDLE) {
-  const props: AvatarReviewProps = { entry, connection, now: NOW, client: MOBILE, problem: null, onRetry: jest.fn(), change, control, onConfirm: jest.fn(), onKeep: jest.fn(), onDone: jest.fn() };
+function review(entry: HostEntry, connection: ConnectionState, change: "start" | "stop", control: AvatarControlState = IDLE, more: Partial<AvatarReviewProps> = {}) {
+  const props: AvatarReviewProps = { entry, connection, now: NOW, client: MOBILE, problem: null, onRetry: jest.fn(), change, control, onConfirm: jest.fn(), onKeep: jest.fn(), onDone: jest.fn(), onReview: jest.fn(), onReconnect: jest.fn(), ...more };
   return { props, element: <AvatarReviewScreen {...props} /> };
 }
 
@@ -293,4 +294,33 @@ describe("reviewing a start or a stop", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Stop Avatar" }));
     expect(shown.props.onConfirm).toHaveBeenCalledTimes(1);
   });
+
+  it("review of 1bae6f9d: a start or stop refused as the Host stops is reviewed again on its page once a new check verified the same Host, never resent", async () => {
+    const entry = savedHost();
+    const refused: AvatarControlState = { step: "refused", change: "start", code: "host_stopping", details: null };
+    const shown = review(entry, connected(entry, withDefault), "start", refused);
+    const view = await render(shown.element);
+    expect(screen.getByText("Start Avatar: Stopping or restarting")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
+    expect(shown.props.onReconnect).toHaveBeenCalled();
+    expect(screen.getByText(`Reconnecting to ${entry.name}`)).toBeTruthy();
+    await view.rerender(review(entry, { ...checkedAt(entry, NOW + 1_000), configs: withDefault.configs }, "start", refused, { onReview: shown.props.onReview }).element);
+    expect(screen.getByText(`Connected to ${entry.name}`)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
+    expect(shown.props.onReview).toHaveBeenCalled();
+    expect(shown.props.onConfirm).not.toHaveBeenCalled();
+
+    // Found on the Avatar page: reviewed on its own page, the stop's for a stop.
+    const stop: AvatarControlState = { step: "refused", change: "stop", code: "host_stopping", details: null };
+    const avatar = page(entry, connected(entry, withDefault), stop);
+    await view.rerender(avatar.element);
+    expect(screen.getByText("Stop Avatar: Stopping or restarting")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
+    await view.rerender(page(entry, { ...checkedAt(entry, NOW + 1_000), configs: withDefault.configs }, stop, { onDone: avatar.props.onDone, onReviewStop: avatar.props.onReviewStop }).element);
+    await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
+    expect(avatar.props.onDone).toHaveBeenCalled();
+    expect(avatar.props.onReviewStop).toHaveBeenCalled();
+    expect(avatar.props.onReviewStart).not.toHaveBeenCalled();
+  });
+
 });

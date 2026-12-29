@@ -63,10 +63,24 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
       onKeepDefault={() => void setup.keepDefault().then((kept) => kept && navigate.replace(paths.hostSetup(entry.id)))}
       onReopen={() => setup.open(from)}
       onReadDefault={() => void setup.readDefault()}
+      onStopEnable={() => void setup.stopEnable()}
+      onSaveEnabled={() => void setup.saveEnabled()}
+      onContinueEnabled={() => void setup.continueEnabled()}
+      onRecover={() => void setup.recover()}
+      onKeepMoved={() => void setup.keepMoved().then((kept) => kept && navigate.replace(paths.hostSetup(entry.id)))}
+      onReviewCheck={() => void setup.reviewCheck()}
+      onReviewEnable={() => setup.reviewEnable()}
+      onReviewCreate={() => setup.reviewCreate()}
+      canDrop={setup.canFinish()}
       onReadRestart={() => void setup.readRestart()}
       onRestart={() => name !== null && navigate.replace(paths.hostRestart(entry.id, name))}
       onStart={() => void setup.finish().then((done) => done && navigate.replace(paths.hostAvatarStart(entry.id)))}
-      onDrop={() => void setup.finish().then((done) => done && navigate.replace(paths.hostSetup(entry.id)))}
+      onDrop={() =>
+        setup.finish().then((done) => {
+          if (done) navigate.replace(paths.hostSetup(entry.id));
+          return done;
+        })
+      }
       onBack={() => navigate.replace(paths.hostSetup(entry.id))}
     />
   );

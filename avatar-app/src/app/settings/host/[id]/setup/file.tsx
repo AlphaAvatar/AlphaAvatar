@@ -66,6 +66,7 @@ function Shown({
       onRead={() => void control.read()}
       onCheckAsked={() => void control.checkAsked()}
       onDone={() => void control.done()}
+      onReconnect={() => services.connections.of(entry.id).refresh()}
       onBack={back}
       onForm={bundle === null ? null : back}
     />

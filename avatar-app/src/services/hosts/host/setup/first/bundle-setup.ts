@@ -25,7 +25,23 @@
  * - **An enable not known stays not known.** Its asking is kept before it is sent; an answer lost
  *   is kept as unknown. Shown again, in this page or after the App restarts, the Host's default is
  *   read first, nothing set: this bundle, enabled; another, or none, or not read, still not
- *   confirmed (BEnableReadFail), read again as the person asks, never sent again.
+ *   confirmed (BEnableReadFail; AUnavailable where the Host is not read), read again as the
+ *   person asks, never sent again. Tracking it can be stopped as they confirm (AEnd), its unknown
+ *   result kept first (AStopFail where that cannot be kept); then the Host is read only as asked
+ *   (AStopped, ARead, AReadFail): this bundle the default is said, and the Setup goes on as the
+ *   person chooses (AActive); another, the current default kept or a new enable confirmed
+ *   (ACurrent, AConfirm), compared by the Host against the files the check read like any other.
+ *   Another default, or none, is not the request failing: its result stays unknown.
+ * - **Enabled is kept as such.** Once the Host made it the default, a step this device could not
+ *   keep is saved again (ASaveFail) or the Host read again, only reading (ARecover, ARecoverFail):
+ *   a default changed since is said, never set back (AChanged); enabling is not offered again.
+ * - **Refused as the Host stopped, reviewed again.** A check, an enable or a creation the Host
+ *   refused as it stopped or restarted (`host_stopping`) started nothing; once the page reconnected
+ *   to the same Host, it goes back to where it is confirmed (the steps, the passed check, the
+ *   name), never sent again on its own.
+ * - **Stopping this setup ends only its guidance here.** Its saved configuration, credentials and
+ *   the Host's default stay as they are, and a result not known stays not known: it is allowed
+ *   only with nothing of its own held or tracked.
  * - **A new check after a stopped one is read first.** Its settings are read again from the same
  *   Host (BRead), and only then may the person confirm a new check (BNew).
  * - **Created, or not, as the Host shows.** A name taken is said, with one free to use instead; a
@@ -57,15 +73,23 @@ export type Creation =
   | { readonly state: "refused"; readonly name: string; readonly code: string; readonly message: string }
   | { readonly state: "unknown"; readonly name: string };
 
-/** Making the checked bundle the default: not asked, under way, done, refused as a file the check
- * read was saved since (`changed`: checked again first), failed (`before`: the default kept, null
- * where none is set, undefined where not read), not known (the Host's default not read since), or
- * not confirmed: an earlier request's answer lost and the Host's default read as another
- * (`current`, null: none), for the person to decide. */
+/** Making the checked bundle the default:
+ * - not asked; under way; refused as a file the check read was saved since (`changed`: checked
+ *   again first); refused as the Host stopped or restarted (`stopping`: nothing started); failed
+ *   (`before`: the default kept, null where none is set, undefined where not read);
+ * - not known: being read (`unknown`), not read (`unavailable`), or read as another default
+ *   (`unconfirmed`, `current`, null: none); its stop not kept (`stopUnsaved`); no longer tracked
+ *   as the person chose, its result unknown still (`stopped`: the default as read since, this
+ *   bundle or another, undefined where not read since; `reading`; `failed`, that read failed);
+ * - done, its progress being kept (`enabled`), or the step after it not kept on this device
+ *   (`kept: false`), then read again only: `recovering`, `recoverFailed`, or `moved` (the default
+ *   another since, `current`). */
 export type Enabling =
-  | { readonly state: "none" | "setting" | "enabled" | "unknown" | "changed" }
+  | { readonly state: "none" | "setting" | "unknown" | "unavailable" | "changed" | "stopping" | "stopUnsaved" | "recovering" | "recoverFailed" }
+  | { readonly state: "enabled"; readonly kept: boolean }
   | { readonly state: "failed"; readonly code: string; readonly before: string | null | undefined }
-  | { readonly state: "unconfirmed"; readonly current: string | null };
+  | { readonly state: "unconfirmed" | "moved"; readonly current: string | null }
+  | { readonly state: "stopped"; readonly current: string | null | undefined; readonly reading: boolean; readonly failed: boolean };
 
 /** What the Setup's own check that ended said: as `checkOf` reads it, or ended with its summary
  * alone (its result not kept, so not known to have passed). */
@@ -228,7 +252,8 @@ export class BundleSetup {
     // once enabled, whether to restart read.
     this.#tracker.start();
     const kept = this.#state.flow!;
-    if (kept.enabling !== null) void this.readDefault();
+    if (kept.enabling === "stopped") this.#set({ enabling: { state: "stopped", current: undefined, reading: false, failed: false } });
+    else if (kept.enabling !== null) void this.readDefault();
     if (kept.stage === "restart" || kept.stage === "start") void this.#restart.read();
   }
 
@@ -319,6 +344,13 @@ export class BundleSetup {
     return this.#port.operate((client, own) => client.configs({ signal: own }), this.#leaving.signal);
   }
 
+  /** A creation refused as the Host stopped or restarted, reviewed once the page reconnected to
+   * the same Host: back to its name, where the person creates it again. */
+  reviewCreate(): void {
+    const creation = this.#state.creation;
+    if (creation.state === "refused" && creation.code === "host_stopping") this.#set({ creation: { state: "none" } });
+  }
+
   /** A creation not known, read from the configurations as they are now: there, created. */
   async recheck(): Promise<void> {
     const creation = this.#state.creation;
@@ -346,14 +378,22 @@ export class BundleSetup {
    * anew only by `newCheck`. */
   async check(): Promise<void> {
     const flow = this.#state.flow;
-    if (flow === null || flow.stopped !== null) return;
+    if (flow === null || flow.stopped !== null || flow.enabling === "asked" || flow.enabling === "unknown") return;
     const asked = this.#tracker.snapshot();
     if (asked.step === "ended" || asked.step === "refused") await this.#tracker.done();
     if (this.#tracker.snapshot().step !== "idle") return;
-    if (!(await this.#change({ stage: "check", checked: null, enabling: null }))) return;
+    // An enable no longer tracked stays as such: its result is not known still.
+    if (!(await this.#change({ stage: "check", checked: null, enabling: flow.enabling }))) return;
     this.#set({ check: null, enabling: { state: "none" } });
     const bundle = flow.bundle;
     await this.#tracker.ask("check", () => ({ endpoint: "configs.check", body: { target: bundle, overrides: [] } }), `setup.${flow.id}`);
+  }
+
+  /** Its check refused as the Host stopped or restarted, reviewed once the page reconnected to the
+   * same Host: let go, back to its steps, where the person checks again (never sent on its own). */
+  async reviewCheck(): Promise<void> {
+    const asked = this.#tracker.snapshot();
+    if (asked.step === "refused" && asked.code === "host_stopping") await this.#tracker.done();
   }
 
   /** Read again a check of its own not known: by its operation, else by its request ID; never
@@ -405,10 +445,13 @@ export class BundleSetup {
   /** Make the checked bundle the default, this step alone, as the person chose: only after a check
    * of its own passed, sending the revisions it read (the Host refuses it over a file saved since:
    * checked again). Its asking is kept before it is sent; an answer lost is kept as unknown and the
-   * Host's default read (`readDefault`), never set again on its own. */
+   * Host's default read (`readDefault`), never set again on its own. After one no longer tracked,
+   * a new request, as the person confirmed; refused, the earlier one is kept as it was. */
   async enable(): Promise<void> {
     const flow = this.#state.flow;
-    if (flow === null || flow.checked === null) return;
+    if (flow === null || flow.checked === null || (flow.enabling !== null && flow.enabling !== "stopped")) return;
+    // An earlier one no longer tracked stays unknown where this one is known not to have run.
+    const prior = flow.enabling;
     if (!(await this.#change({ enabling: "asked" }))) return;
     const signal = this.#leaving.signal;
     const reviewed = flow.checked.files;
@@ -424,10 +467,13 @@ export class BundleSetup {
       if (error instanceof HostError && error.detail.status !== undefined) {
         const code = error.detail.code ?? error.kind;
         if (code === "configuration_changed") {
-          await this.#change({ checked: null, enabling: null });
+          await this.#change({ checked: null, enabling: prior });
           this.#set({ enabling: { state: "changed" } });
+        } else if (code === "host_stopping") {
+          await this.#change({ enabling: prior });
+          this.#set({ enabling: { state: "stopping" } });
         } else {
-          await this.#change({ enabling: null });
+          await this.#change({ enabling: prior });
           this.#set({ enabling: { state: "failed", code, before } });
         }
         return;
@@ -438,33 +484,116 @@ export class BundleSetup {
     await this.#enabled();
   }
 
-  /** Enabled: on to the Host's restart, where what was installed needs one, or the start. */
+  /** Enabled: on to the Host's restart, where what was installed needs one, or the start. That
+   * step not kept, enabled still (`kept: false`): saved again or the Host read again, never
+   * enabled anew. */
   async #enabled(): Promise<void> {
-    this.#set({ enabling: { state: "enabled" } });
-    await this.#change({ stage: "restart", enabling: null });
+    this.#set({ enabling: { state: "enabled", kept: true } });
+    if (!(await this.#change({ stage: "restart", enabling: null }))) return this.#set({ enabling: { state: "enabled", kept: false } });
     await this.#restart.read();
   }
 
-  /** A default not known read from the Host as it is now, nothing set: this bundle, enabled;
-   * another (or none), not confirmed, for the person to decide; not read, not known still. */
+  /** Enabled, the step after it not kept: kept again. */
+  async saveEnabled(): Promise<void> {
+    const enabling = this.#state.enabling;
+    if (enabling.state === "enabled" && !enabling.kept) await this.#enabled();
+  }
+
+  /** Enabling refused as the Host stopped or restarted, reviewed once the page reconnected to the
+   * same Host: back to the passed check (or the enable no longer tracked), where the person
+   * chooses again. */
+  reviewEnable(): void {
+    if (this.#state.enabling.state !== "stopping") return;
+    this.#set({ enabling: this.#state.flow?.enabling === "stopped" ? { state: "stopped", current: undefined, reading: false, failed: false } : { state: "none" } });
+  }
+
+  /** Stop tracking an enable no reading confirmed, as the person confirmed: nothing canceled or
+   * sent again. Its unknown result is kept first (not kept: tracked still, `stopUnsaved`); then
+   * the Host is read only as asked, from nothing read since. */
+  async stopEnable(): Promise<void> {
+    const flow = this.#state.flow;
+    const enabling = this.#state.enabling.state;
+    if (flow === null || (flow.enabling !== "asked" && flow.enabling !== "unknown") || (enabling !== "unavailable" && enabling !== "unconfirmed" && enabling !== "stopUnsaved")) return;
+    if (!(await this.#change({ enabling: "stopped" }))) return this.#set({ enabling: { state: "stopUnsaved" } });
+    this.#set({ enabling: { state: "stopped", current: undefined, reading: false, failed: false } });
+  }
+
+  /** The Host's default read as this bundle after tracking stopped (AActive): on with the Setup as
+   * the person chose, as enabled; nothing sent. */
+  async continueEnabled(): Promise<void> {
+    const flow = this.#state.flow;
+    const enabling = this.#state.enabling;
+    if (flow !== null && enabling.state === "stopped" && enabling.current === flow.bundle) await this.#enabled();
+  }
+
+  /** Enabled, the step after it not kept: the Host read again, only reading. This bundle the
+   * default, kept as enabled; another, said (`moved`), never set back; not read, said. */
+  async recover(): Promise<void> {
+    const flow = this.#state.flow;
+    const enabling = this.#state.enabling;
+    if (flow === null || !((enabling.state === "enabled" && !enabling.kept) || enabling.state === "recoverFailed" || enabling.state === "moved")) return;
+    this.#set({ enabling: { state: "recovering" } });
+    try {
+      const listed = await this.#listed();
+      if (listed.default_bundle === flow.bundle) return this.#enabled();
+      this.#set({ enabling: { state: "moved", current: listed.default_bundle } });
+    } catch {
+      this.#set({ enabling: { state: "recoverFailed" } });
+    }
+  }
+
+  /** Enabled once, the default another since (AChanged): kept as it is, the Setup kept at its
+   * check, to enable later. True once kept. */
+  async keepMoved(): Promise<boolean> {
+    if (this.#state.enabling.state !== "moved") return false;
+    if (!(await this.#change({ enabling: null }))) return false;
+    this.#set({ enabling: { state: "none" } });
+    return true;
+  }
+
+  /** A default not known read from the Host as it is now, nothing set: tracked, this bundle is
+   * enabled, another (or none) not confirmed, not read said so (`unavailable`); no longer tracked,
+   * whatever is read is only shown, for the person to decide. */
   async readDefault(): Promise<void> {
     const flow = this.#state.flow;
     if (flow === null) return;
+    const enabling = this.#state.enabling;
+    if (flow.enabling === "stopped") {
+      // No longer tracked: read as asked, and only shown (this bundle too: AActive).
+      const last = enabling.state === "stopped" ? enabling.current : undefined;
+      this.#set({ enabling: { state: "stopped", current: last, reading: true, failed: false } });
+      try {
+        const listed = await this.#listed();
+        this.#set({ enabling: { state: "stopped", current: listed.default_bundle, reading: false, failed: false } });
+      } catch {
+        this.#set({ enabling: { state: "stopped", current: undefined, reading: false, failed: true } });
+      }
+      return;
+    }
     this.#set({ enabling: { state: "unknown" } });
     try {
       const listed = await this.#listed();
       if (listed.default_bundle === flow.bundle) return this.#enabled();
       this.#set({ enabling: { state: "unconfirmed", current: listed.default_bundle } });
     } catch {
-      this.#set({ enabling: { state: "unknown" } });
+      this.#set({ enabling: { state: "unavailable" } });
     }
   }
 
-  /** The current default kept, as the person chose after a passed check (MChecked) or a known
-   * failure to change it: the Setup stays, checked, for enabling later. An enable not known is not
-   * let go this way: it is read from the Host until confirmed. True when nothing is held. */
+  /** The current default kept, as the person chose after a passed check (MChecked), a known
+   * failure to change it, or an enable no longer tracked: the Setup stays where it is, checked, for
+   * enabling later (an earlier result not known kept as such). An enable still tracked is not let
+   * go this way: it is read from the Host until confirmed or stopped. True when nothing is held. */
   async keepDefault(): Promise<boolean> {
-    return this.#state.flow !== null && this.#state.flow.enabling === null;
+    const enabling = this.#state.flow?.enabling;
+    return enabling === null || enabling === "stopped";
+  }
+
+  /** Whether this setup may be stopped now: nothing of its own held (a check under way, or not
+   * known, read back first) and no enable tracked (stopped first). */
+  canFinish(): boolean {
+    const flow = this.#state.flow;
+    return flow !== null && this.#tracker.snapshot().step === "idle" && (flow.enabling === null || flow.enabling === "stopped");
   }
 
   /** Whether the Host must restart first, read again. */
@@ -472,11 +601,12 @@ export class BundleSetup {
     return this.#restart.read();
   }
 
-  /** The Setup is finished (handed to the Avatar's start) or dropped: no longer kept. Only with
-   * nothing of its own held: a check under way is read back first. True once let go. */
+  /** The Setup is finished (handed to the Avatar's start) or stopped as the person confirmed: no
+   * longer kept on this device, nothing on the Host changed or canceled. Only as `canFinish`
+   * allows. True once let go. */
   async finish(): Promise<boolean> {
     const flow = this.#state.flow;
-    if (flow === null || this.#tracker.snapshot().step !== "idle") return false;
+    if (flow === null || !this.canFinish()) return false;
     return this.#save(null, flow.bundle);
   }
 }

@@ -48,6 +48,8 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       control={state}
       onKeep={back}
       onDone={() => void control.done().then(back)}
+      onReview={() => void control.done()}
+      onReconnect={() => services.connections.of(entry.id).refresh()}
       onConfirm={() => {
         // The run as reviewed: another run started meanwhile is never stopped by it.
         const run = connection.avatar.freshness === "unknown" ? null : connection.avatar.value.run;

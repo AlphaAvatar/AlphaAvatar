@@ -13,10 +13,11 @@ import { FactCard, PageHeading } from "../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../components/controls/inputs";
 import { InfoRow, RowGroup } from "../../../../components/controls/settings-rows";
 import { useText } from "../../../../i18n";
-import { endedAs, type HostRestartState } from "../../../../services/react";
+import { endedAs, useReconnect, type HostRestartState } from "../../../../services/react";
 import { space } from "../../../../theme";
 import { HostShell } from "../../shells";
 import type { HostPageProps } from "./page";
+import { stoppedPage } from "./stopped";
 
 export interface RestartProps extends HostPageProps {
   readonly state: HostRestartState;
@@ -28,6 +29,11 @@ export interface RestartProps extends HostPageProps {
   readonly onCheck: () => void;
   readonly onRecheck: () => void;
   readonly onDone: () => void;
+  /** A restart refused as the Host was already stopping or restarting, once reconnected: let go,
+   * whether one is still needed read again here. */
+  readonly onReview: () => void;
+  /** The Host's connection checked again (a restart refused as it stopped or restarted). */
+  readonly onReconnect: () => void;
   readonly onStart: () => void;
   readonly onBack: () => void;
   /** The bundle of the Setup under way it was opened from (null: none): ready, it goes on there. */
@@ -35,10 +41,14 @@ export interface RestartProps extends HostPageProps {
 }
 
 export function RestartScreen(props: RestartProps) {
-  const t = useText().restart;
+  const text = useText();
+  const t = text.restart;
   const { entry, state } = props;
   const host = entry.name;
   const later: ButtonProps = { label: t.leave, onPress: props.onBack };
+  // Refused as the Host was already stopping or restarting: reconnecting to it, then reviewed.
+  const stopping = props.state.asked.step === "refused" && props.state.asked.code === "host_stopping";
+  const reconnect = useReconnect(props.connection, props.onReconnect, stopping ? "restart" : null);
 
   const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[]) => (
     <HostShell entry={entry} page="setup" inner={t.title} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
@@ -70,6 +80,10 @@ export function RestartScreen(props: RestartProps) {
   if (asked.step === "unknown") {
     if (asked.final) return shell(t.endTitle, fact(t.endTitle, [t.endLine]), [{ label: t.stopTracking, primary: true, onPress: props.onDone }, later]);
     return shell(t.unknownTitle, fact(t.unknownTitle, [t.unknownLine]), [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, later]);
+  }
+  if (stopping) {
+    const shown = stoppedPage(reconnect.step, { host, request: t.requestRestart(host), kept: t.keptRestart, next: t.nextRestart, onReconnect: reconnect.reconnect, onBack: reconnect.back, onReview: props.onReview, onLater: props.onBack, t: text.stopping });
+    return shell(shown.title, fact(shown.title, shown.lines), shown.actions);
   }
   if (asked.step === "refused") {
     const unavailable = asked.code === "restart_unavailable";

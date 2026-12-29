@@ -481,7 +481,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         Action.CONFIGS_WRITE,
         DefaultBundle,
         body=ChooseDefault,
-        errors=("not_found", "configuration_changed"),
+        errors=("invalid_name", "not_found", "configuration_changed"),
     ),
     Endpoint(
         "configs.check",

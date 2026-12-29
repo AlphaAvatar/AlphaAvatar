@@ -645,6 +645,7 @@
       },
       "cancellation": null,
       "errors": [
+        "invalid_name",
         "invalid_request",
         "version_required",
         "unauthorized",
@@ -2588,7 +2589,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "384ab96d5a8e6f15",
+  "protocol": "55a4aec27c5207ed",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },

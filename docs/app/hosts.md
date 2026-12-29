@@ -491,17 +491,26 @@ own:
   check that enables it, the Host's restart where what was installed needs one, then the Avatar's
   start, reviewed on the Avatar page. Where it stands is kept on this device for each Host and
   configuration: leaving a page, the App or the Host restarting, it goes on at the same step, and
-  Setup lists each one under way. The editor and the credentials page opened from it, and a
-  restart asked from it, return to it, the Setup moving itself on past the step they finished.
+  Setup's home lists each one under way on this device (going on with one on another device is
+  separate work). The editor and the credentials page opened from it, and a restart asked from
+  it, return to it, the Setup moving itself on past the step they finished; a restart from a
+  Setup goes back to its step with Continue setup, and the start is still confirmed on its own
+  once ready.
   An installation from the editor goes on to its Setup. What this device keeps comes first: a
   record it cannot read is said so and read again, never replaced by a new Setup (its check
   stays its own); a save it cannot make stops the step that needed it (no check is asked under
-  an ID not kept, no enable sent before its asking is kept).
+  an ID not kept, no enable sent before its asking is kept). **Stopping this setup**, asked
+  from its steps and confirmed first, only ends its guidance on this device: its saved
+  configuration, its keys and the Host's default stay as they are, nothing asked is canceled, and
+  other devices' setups do not change. It is offered only with nothing of its own held or
+  tracked (a check or an enable not known is settled or stopped first); a stop this device could
+  not keep is said, the setup still there to go on with or stop again.
 - **Enabled only as chosen, by its own check.** Its check (`config check`, an operation) is
   written down as that Setup's: no other check, another configuration's, Repair's or an earlier
   Setup's, is taken up or enables it. Passed, it is kept with each file's revision as the check
   read them, and the person chooses to enable it or keep the current default, both as it
-  finishes and as it is taken up again. Enabling sends those revisions: the Host makes the
+  finishes and as it is taken up again (keeping the default keeps the setup, checked, to enable
+  later). Enabling sends those revisions: the Host makes the
   configuration the default only while they are unchanged, comparing them under the lock its
   writes take, so a file another client saved since refuses it and it is checked again. A check
   that failed, ended with its summary alone or was refused is checked again only as a new
@@ -510,13 +519,29 @@ own:
   same Host, and a new check is started only as the person confirms, with nothing of it still
   held. An enable is written down before it is sent; one whose answer was lost stays unknown
   across pages and App restarts: shown again, the Host's default is read first and nothing set,
-  this configuration said enabled; another, none or a reading that fails keeps it unknown, read
-  again as the person asks, never sent again. A default that could not change is retried alone,
-  nothing saved again, said so where none was set. A request refused as the Host stops or
-  restarts (`host_stopping`) says it was not started; once reconnected to the same Host, it is
-  reviewed and confirmed again, never resent on its own. Enabled,
-  whether the Host must restart first is read; until it reads not needed, the start is not
-  offered.
+  this configuration said enabled; another default, none or a reading that fails keeps it
+  unknown (none of them proves it failed), read again as the person asks, never sent again.
+  Tracking it can be stopped, as the person confirms: nothing is canceled or sent, the unknown
+  result is kept on this device first (a stop that could not be kept says so, saved again as
+  asked), and stays unknown. The Host's default is then read before anything else: this
+  configuration being the default is said (it does not tell how the earlier request ended) and
+  the setup goes on as chosen; another default can be kept, the setup kept to enable later, or
+  the configuration enabled with a new request the person reviews and confirms, the Host comparing
+  the check's revisions like any enable. A default that could not change is retried alone,
+  nothing saved again, said so where none was set. Once the Host made it the default, a next
+  step this device could not keep stays enabled: it is saved again, or the Host is read again
+  only; a default another client chose since is said and kept as it is, never set back, and
+  enabling is not offered again. Enabled, whether the Host must restart first is read; until it
+  reads not needed, the start is not offered.
+- **Refused as the Host stops or restarts** (`host_stopping`), on whichever page asked (a check,
+  an enable or a creation in a Setup, a save in the editor or a file, a key change, Repair's
+  check, the Avatar's start or stop, a restart): nothing of it started, and what the person chose
+  is kept. Reconnecting waits for a check of the Host that ends after they asked: an earlier
+  result, or one of a check already under way, does not count, and a check that does not reach
+  the Host or verify it as the saved one says so, to reconnect again. Once it did, the request is
+  reviewed on its own page, where it is confirmed anew (a check on the Setup's steps, an enable at
+  its choice, a key at the keys, an installation in the editor, a restart at its confirmation, a
+  start once the environment is read again); nothing is sent again on its own.
 - **Installing, planned first.** Before installing, the editor reads what it would do
   (`setup.plan`): the packages and download of each stage and the room needed and free; it is not
   asked while the room, the machine or a build published nowhere refuses it. A part selected in

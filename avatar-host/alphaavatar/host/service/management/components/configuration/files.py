@@ -463,11 +463,15 @@ def set_default(
     read it, as ``snapshot`` names them), only while the files the bundle reads now are those at
     those revisions: compared under the configuration lock every write of them takes, the default
     committed before it is let go, so no write lands between (``configuration_changed``, with the
-    files changed or added, the default as it was). Without it, chosen as ``config`` chooses one."""
+    files changed or added, the default as it was). Without it, chosen as ``config`` chooses one.
+    A name no bundle may have is refused before anything is read (``invalid_name``)."""
     from alphaavatar.agents.utils.files.atomic import locked_directory
     from alphaavatar.host.configs.settings import set_default_bundle
 
-    name = check_bundle_name(name)
+    try:
+        name = check_bundle_name(name)
+    except ConfigReferenceError as error:
+        raise ManagementError("invalid_name", str(error)) from None
     try:
         if reviewed is None:
             set_default_bundle(paths, name)

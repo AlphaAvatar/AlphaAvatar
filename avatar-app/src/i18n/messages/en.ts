@@ -3,7 +3,7 @@ import { remote } from "./access/remote/en";
 import { add } from "./add/en";
 import { avatar } from "./host/avatar/en";
 import { editing, first, keys, restart } from "./host/setup/en";
-import { connection, host, saveMode } from "./host/en";
+import { connection, host, saveMode, stopping } from "./host/en";
 import { hostWindow } from "./window/en";
 
 /** The App's interface text in English, by where it is shown. The shape every language gives.
@@ -22,6 +22,7 @@ export const en = {
   keys,
   restart,
   connection,
+  stopping,
   saveMode,
   hostWindow,
   shell: {
