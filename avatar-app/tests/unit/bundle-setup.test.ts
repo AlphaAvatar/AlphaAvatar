@@ -1,24 +1,27 @@
 /**
- * A configuration set up from the App (Batch 3 Setup unit D): created installing, enabling and
- * starting nothing; where it stands kept on this device and taken up again by a page shown again
- * or the App restarted; enabled only by a check of its own that passed over the files as saved
- * now (another bundle's, Repair's or an earlier Setup's check never enables it); every end of its
- * check with a way on, a new check a new request; a default not changed retried alone, one not
- * known read from the Host's default; and the start held until the Host is read not to need a
- * restart.
+ * A configuration set up from the App (Batch 3 Setup unit D, with the reviews of fb986d87 and
+ * 950460a5): created installing, enabling and starting nothing; where it stands kept on this
+ * device and taken up again by a page shown again or the App restarted; enabled only as the person
+ * chooses after a check of its own passed, the Host comparing the files that check read (another
+ * bundle's, Repair's or an earlier Setup's check never enables it); every end of its check with a
+ * way on, a new check a new request; a record this device cannot read never replaced, a save it
+ * cannot make stopping what depends on it; an enable whose answer was lost kept unknown and read
+ * from the Host's default when shown again; and the start held until the Host is read not to need
+ * a restart.
  */
 import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
+import { StorageError } from "../../src/platform/storage/types";
 import { HostError, type ConfigList, type Journal, type OperationRequestAnswer, type OperationView } from "../../src/protocol";
 import type { HostClient, OperationAsk } from "../../src/services/hosts/host/connection/host-client";
 import { RestartNeedReader } from "../../src/services/hosts/host/host-restart";
 import { HeldOperations, type HeldOperation } from "../../src/services/hosts/host/operations/held-operations";
 import { HostOperations } from "../../src/services/hosts/host/operations/host-operations";
-import { SetupDrafts, type ScopedFlows } from "../../src/services/hosts/host/setup/edit/drafts";
-import { BundleSetup, changedSince, freeName } from "../../src/services/hosts/host/setup/first/bundle-setup";
+import { SetupDrafts, type ScopedFlows, type SetupFlow } from "../../src/services/hosts/host/setup/edit/drafts";
+import { BundleSetup, freeName } from "../../src/services/hosts/host/setup/first/bundle-setup";
 import { Repair } from "../../src/services/hosts/host/setup/repair/repair";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
@@ -47,16 +50,22 @@ function check(valid: boolean, { target = "studio", files = { "bundles/studio": 
   };
 }
 
+/** A Host as the Setup sees it: its bundles at their revisions, its default, its checks. Making a
+ * bundle the default compares the revisions sent, as the Host does under its write lock. */
 class Host {
   bundles = new Map<string, string>(); // name → revision
   defaultBundle: string | null = null;
   restartRequired: boolean | null = false; // null: setup.parts fails
+  readonly reviewed: (Readonly<Record<string, string>> | undefined)[] = [];
   create: (name: string) => Promise<unknown> = async (name) => {
     if (this.bundles.has(name)) throw new HostError("conflict", "exists", { status: 409, code: "exists" });
     this.bundles.set(name, "r1");
     return { bundle: name, profiles: [], default_bundle: this.defaultBundle };
   };
-  setDefault: (name: string) => Promise<unknown> = async (name) => {
+  setDefault: (name: string, reviewed?: Readonly<Record<string, string>>) => Promise<unknown> = async (name, reviewed) => {
+    if (reviewed !== undefined && Object.entries(reviewed).some(([key, given]) => this.bundles.get(key.replace(/^bundles\//, "")) !== given)) {
+      throw new HostError("conflict", "Changed since it was checked", { status: 409, code: "configuration_changed" });
+    }
     this.defaultBundle = name;
     return { default_bundle: name };
   };
@@ -66,12 +75,19 @@ class Host {
   operation: (id: string) => Promise<OperationView> = async () => {
     throw new HostError("unreachable", "no route");
   };
+  configsFail = false;
 
   client(): HostClient {
     return {
       createBundle: (name: string) => this.create(name),
-      setDefault: (name: string) => this.setDefault(name),
-      configs: async (): Promise<ConfigList> => ({ bundles: [...this.bundles].map(([name, revision]) => ({ name, revision })), profiles: [], default_bundle: this.defaultBundle, settings_problem: null }) as unknown as ConfigList,
+      setDefault: (name: string, options: { reviewed?: Readonly<Record<string, string>> } = {}) => {
+        this.reviewed.push(options.reviewed);
+        return this.setDefault(name, options.reviewed);
+      },
+      configs: async (): Promise<ConfigList> => {
+        if (this.configsFail) throw new TypeError("network");
+        return { bundles: [...this.bundles].map(([name, revision]) => ({ name, revision })), profiles: [], default_bundle: this.defaultBundle, settings_problem: null } as unknown as ConfigList;
+      },
       setupParts: async () => {
         if (this.restartRequired === null) throw new HostError("unreachable", "no route");
         return { environment: { runs: "envs/a", current: "envs/b", restart_required: this.restartRequired } };
@@ -87,6 +103,31 @@ class Host {
   }
 }
 
+/** The Setups this device keeps, whose reads and writes can be made to fail (as a store that
+ * cannot be read, or written, says so: a `StorageError`). */
+class Flows implements ScopedFlows {
+  failRead = false;
+  failWrite = false;
+  writes = 0;
+
+  constructor(readonly kept: ScopedFlows) {}
+
+  async get(bundle: string): Promise<SetupFlow | null> {
+    if (this.failRead) throw new StorageError("read_failed", "A Setup kept on this device cannot be read");
+    return this.kept.get(bundle);
+  }
+
+  async put(bundle: string, flow: SetupFlow | null): Promise<void> {
+    if (this.failWrite) throw new StorageError("write_failed", "A Setup cannot be kept on this device");
+    this.writes += 1;
+    return this.kept.put(bundle, flow);
+  }
+
+  list(): Promise<readonly SetupFlow[]> {
+    return this.kept.list();
+  }
+}
+
 let locks = 0;
 
 /** One device: what it keeps (held requests, Setups) shared by every page made on it. */
@@ -95,7 +136,7 @@ class Device {
   readonly secrets = new MemorySecrets();
   readonly lock = runtimeLock(`first-${(locks += 1)}`);
   readonly held = new HeldOperations({ records: this.records, secrets: this.secrets, lock: this.lock, sha256 });
-  readonly flows: ScopedFlows = new SetupDrafts({ secrets: this.secrets }).flows("entry-1", "remembered");
+  readonly flows = new Flows(new SetupDrafts({ secrets: this.secrets }).flows("entry-1", "remembered"));
   ids = 0;
 
   /** The Setup page of `bundle` (null: a new one), as shown now. */
@@ -113,11 +154,34 @@ class Device {
     const held: HeldOperation = { hostId: HOST, key, endpoint: "configs.check", bodySha256: "0".repeat(64), reading: READING, operationId: `op-${key}`, copies: 1, askedAt: 1, ...(purpose === undefined ? {} : { purpose }) };
     await this.held.scope("entry-1", "remembered").hold(held, "{}");
   }
+
+  heldNow(): Promise<readonly HeldOperation[]> {
+    return this.held.scope("entry-1", "remembered").list();
+  }
 }
 
 async function until(test: () => boolean): Promise<void> {
   for (let tries = 0; !test() && tries < 400; tries += 1) await new Promise((done) => setTimeout(done, 0));
-  expect(test()).toBe(true);
+  if (!test()) throw new Error("not reached: " + test.toString());
+}
+
+const settle = () => new Promise((done) => setTimeout(done, 10));
+const final = (setup: BundleSetup) => (setup.snapshot().asked as { final?: boolean }).final === true;
+/** Its own check passed and kept with the Setup. */
+const kept = (setup: BundleSetup) => (setup.snapshot().flow?.checked ?? null) !== null;
+
+/** A Setup of `bundle`, open and its record read, on `device`. */
+async function opened(device: Device, host: Host, bundle = "studio"): Promise<BundleSetup> {
+  const setup = device.setupOf(host, bundle);
+  setup.open();
+  await until(() => setup.snapshot().record === "read" || setup.snapshot().record === "failed" || setup.snapshot().unsaved);
+  return setup;
+}
+
+/** Its own check asked and passed, kept with the Setup and let go (MChecked shown). */
+async function passed(setup: BundleSetup): Promise<void> {
+  await setup.check();
+  await until(() => kept(setup) && setup.snapshot().asked.step === "idle");
 }
 
 describe("a configuration set up from the App", () => {
@@ -138,7 +202,7 @@ describe("a configuration set up from the App", () => {
     await setup.create("studio2", "studio2");
     expect(setup.snapshot().creation).toEqual({ state: "unknown", name: "studio2" });
     await setup.recheck();
-    expect(setup.snapshot()).toMatchObject({ creation: { state: "created", name: "studio2" }, flow: { bundle: "studio2", origin: "new", stage: "settings" } });
+    expect(setup.snapshot()).toMatchObject({ creation: { state: "created", name: "studio2" }, record: "read", flow: { bundle: "studio2", origin: "new", stage: "settings", enabling: null } });
     expect(await device.flows.get("studio2")).toMatchObject({ stage: "settings", checked: null, stopped: null });
     expect(host.defaultBundle).toBeNull(); // Created only: no default made
   });
@@ -151,33 +215,11 @@ describe("a configuration set up from the App", () => {
     host.operation = async (id) => check(true, { id, target: id === "op-cmVwYWlyLXJlcXVlc3QtMD" ? "home" : "studio" });
     await device.holdCheck("cmVwYWlyLXJlcXVlc3QtMD", undefined); // Repair's, of home
     await device.holdCheck("b3RoZXItc2V0dXAtcmVxMD", "setup.another-setup-of-studio"); // An earlier Setup's
-    const setup = device.setupOf(host, "studio");
-    setup.open();
-    await until(() => setup.snapshot().flow !== null);
-    await new Promise((done) => setTimeout(done, 10));
+    const setup = await opened(device, host);
+    await settle();
     expect(setup.snapshot()).toMatchObject({ asked: { step: "idle" }, check: null, enabling: { state: "none" } });
     expect(host.defaultBundle).toBe("home");
-    expect(await device.held.scope("entry-1", "remembered").list()).toHaveLength(2); // Theirs, left held
-  });
-
-  it("is kept per Host and bundle: moved on only forward by another page of it, listed newest first, one unreadable said so alone", async () => {
-    const secrets = new MemorySecrets();
-    const flows = new SetupDrafts({ secrets }).flows("entry-1", "remembered");
-    const flow = { id: "flow-1xxxxxxxxxxxxxxxx", bundle: "studio", origin: "new" as const, stage: "credentials" as const, checked: null, stopped: null, at: 1 };
-    await flows.put("studio", flow);
-    await flows.put("home/x", { ...flow, id: "flow-2xxxxxxxxxxxxxxxx", bundle: "home/x", at: 2 });
-    await flows.advance("studio", "settings", 3); // Never back
-    expect((await flows.get("studio"))?.stage).toBe("credentials");
-    await flows.advance("studio", "check", 4);
-    expect(await flows.get("studio")).toMatchObject({ stage: "check", at: 4 });
-    await flows.advance("absent", "check", 5); // Outside a Setup: nothing begun
-    expect(await flows.get("absent")).toBeNull();
-    expect((await flows.list()).map((one) => one.bundle)).toEqual(["studio", "home/x"]);
-
-    const name = (await secrets.names()).find((one) => one.includes("home"))!;
-    await secrets.set(name, "{not json", "remembered");
-    expect((await flows.list()).map((one) => one.bundle)).toEqual(["studio"]);
-    await expect(flows.get("home/x")).rejects.toMatchObject({ failure: "corrupt" });
+    expect(await device.heldNow()).toHaveLength(2); // Theirs, left held
   });
 
   it("leaves its own check to itself: Repair never takes it up", async () => {
@@ -189,38 +231,53 @@ describe("a configuration set up from the App", () => {
     const operate = <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, signal: AbortSignal) => work(client, signal);
     const repair = new Repair({ port: { operate }, operations: new HostOperations({ operate }, device.held.scope("entry-1", "remembered"), { sha256 }), hostId: () => HOST });
     repair.open();
-    await new Promise((done) => setTimeout(done, 20));
+    await settle();
     expect(repair.snapshot().asked).toEqual({ step: "idle" });
-    expect(await device.held.scope("entry-1", "remembered").list()).toHaveLength(1); // Still the Setup's
+    expect(await device.heldNow()).toHaveLength(1); // Still the Setup's
     repair.leave();
   });
 
-  it("is enabled by its own check only over the files as that check read them; one saved since is checked again", async () => {
+  it("offers enabling a passed check as the person chooses (MChecked), as it finishes and as it is taken up again; keeping the default keeps it checked", async () => {
     const device = new Device();
     const host = new Host();
     host.bundles = new Map([["home", "r1"], ["studio", "r1"]]);
     host.defaultBundle = "home";
-    expect(changedSince({ "bundles/studio": "r1" }, { bundles: [{ name: "studio", revision: "r2" }], profiles: [], default_bundle: null, settings_problem: null } as unknown as ConfigList)).toEqual(["bundles/studio"]);
-
-    let saveMeanwhile = true;
-    host.start = async () => {
-      if (saveMeanwhile) host.bundles.set("studio", "r2"); // Saved again before enabling
-      return check(true, { files: { "bundles/studio": "r1" } });
-    };
-    const setup = device.setupOf(host, "studio");
-    setup.open();
-    await until(() => setup.snapshot().flow !== null);
-    await setup.check();
-    await until(() => setup.snapshot().enabling.state === "changed");
+    const setup = await opened(device, host);
+    await passed(setup);
+    await settle();
+    expect(setup.snapshot()).toMatchObject({ flow: { stage: "check", checked: { files: { "bundles/studio": "r1" } } }, enabling: { state: "none" } });
+    expect(host.reviewed).toEqual([]); // Never enabled on its own
+    expect(await setup.keepDefault()).toBe(true);
     expect(host.defaultBundle).toBe("home");
-    expect((await device.flows.get("studio"))?.checked).toBeNull();
 
-    saveMeanwhile = false;
-    host.start = async () => check(true, { files: { "bundles/studio": "r2" } });
-    await setup.check();
-    await until(() => setup.snapshot().enabling.state === "enabled");
+    const again = await opened(device, host);
+    await settle();
+    expect(again.snapshot()).toMatchObject({ flow: { stage: "check", checked: { key: expect.any(String) } }, enabling: { state: "none" } });
+    expect(host.reviewed).toEqual([]);
+    await again.enable();
     expect(host.defaultBundle).toBe("studio");
-    expect(host.asked.map((one) => one.endpoint)).toEqual(["configs.check", "configs.check"]);
+  });
+
+  it("review of 950460a5, C-R01: sends the files its check read when enabling, and a save between the check and enabling refuses it", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["home", "r1"], ["studio", "r1"]]);
+    host.defaultBundle = "home";
+    const setup = await opened(device, host);
+    await passed(setup);
+
+    host.bundles.set("studio", "r2"); // Saved by another client after the check passed
+    await setup.enable();
+    expect(host.reviewed).toEqual([{ "bundles/studio": "r1" }]);
+    expect(setup.snapshot()).toMatchObject({ enabling: { state: "changed" }, flow: { checked: null, enabling: null } });
+    expect(host.defaultBundle).toBe("home");
+
+    host.start = async () => check(true, { files: { "bundles/studio": "r2" } });
+    await passed(setup);
+    await setup.enable();
+    expect(host.reviewed).toEqual([{ "bundles/studio": "r1" }, { "bundles/studio": "r2" }]);
+    expect(host.defaultBundle).toBe("studio");
+    expect(host.asked).toHaveLength(2);
   });
 
   it("checks again with a new request after a check that failed, ended with its summary alone, or was refused", async () => {
@@ -228,9 +285,7 @@ describe("a configuration set up from the App", () => {
     const host = new Host();
     host.bundles = new Map([["studio", "r1"]]);
     host.start = async () => check(false);
-    const setup = device.setupOf(host, "studio");
-    setup.open();
-    await until(() => setup.snapshot().flow !== null);
+    const setup = await opened(device, host);
     await setup.check();
     await until(() => setup.snapshot().check !== null);
     expect(setup.snapshot()).toMatchObject({ check: { state: "refused" }, enabling: { state: "none" } });
@@ -245,8 +300,7 @@ describe("a configuration set up from the App", () => {
 
     // Refused, nothing ran: checked again, a new request.
     host.start = async () => check(true);
-    await setup.check();
-    await until(() => setup.snapshot().enabling.state === "enabled");
+    await passed(setup);
     expect(host.asked).toHaveLength(3);
     expect(new Set(host.asked.map((one) => JSON.stringify(one.body)))).toEqual(new Set([JSON.stringify({ target: "studio", overrides: [] })]));
   });
@@ -259,13 +313,11 @@ describe("a configuration set up from the App", () => {
       throw new TypeError("network"); // Sent, no answer
     };
     host.request = async (key) => ({ key, found: "none", operation: null, ended: null, journal: { epoch: "e2", sequence: 9, forgotten_through: 9 } }); // Another record: no reading can tell
-    const setup = device.setupOf(host, "studio");
-    setup.open();
-    await until(() => setup.snapshot().flow !== null);
+    const setup = await opened(device, host);
     await setup.check();
     await until(() => setup.snapshot().asked.step === "unknown");
     await setup.checkAsked();
-    await until(() => setup.snapshot().asked.step === "unknown" && (setup.snapshot().asked as { final: boolean }).final);
+    await until(() => final(setup));
 
     await setup.stopCheck();
     expect(setup.snapshot()).toMatchObject({ asked: { step: "idle" }, flow: { stopped: { at: expect.any(Number) } } });
@@ -273,19 +325,217 @@ describe("a configuration set up from the App", () => {
     expect(host.asked).toHaveLength(1);
 
     // The App restarted: still unknown, kept.
-    const again = device.setupOf(host, "studio");
-    again.open();
-    await until(() => again.snapshot().flow !== null);
+    const again = await opened(device, host);
     expect(again.snapshot().flow?.stopped).not.toBeNull();
 
+    // A new check only once its settings are read again from the same Host (BRead → BNew).
     host.start = async () => check(true);
     await again.newCheck();
-    await until(() => again.snapshot().enabling.state === "enabled");
+    expect(host.asked).toHaveLength(1);
+    host.configsFail = true;
+    await again.readAgain();
+    expect(again.snapshot().reread).toBe("failed"); // BReadFail: no new check
+    await again.newCheck();
+    expect(host.asked).toHaveLength(1);
+    host.configsFail = false;
+    await again.readAgain();
+    expect(again.snapshot().reread).toBe("read");
+    again.notNow(); // BNew, Not now: back to the stopped result
+    expect(again.snapshot().reread).toBe("none");
+    await again.readAgain();
+    await again.newCheck();
+    await until(() => kept(again));
     expect(host.asked).toHaveLength(2);
     expect((await device.flows.get("studio"))?.stopped).toBeNull();
   });
 
-  it("goes on where it stood after the App restarts: its own check taken up and enabled, then the Host's restart before the start", async () => {
+  it("review of 950460a5, C-R02: a record that cannot be read is said so and read again, never replaced, its own check still its own", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["studio", "r1"]]);
+    host.start = async () => {
+      throw new TypeError("network"); // Its check sent, no answer
+    };
+    const first = await opened(device, host);
+    const id = first.snapshot().flow!.id;
+    await first.check();
+    await until(() => first.snapshot().asked.step === "unknown");
+    first.leave();
+
+    // Shown again with the record unreadable: nothing begun over it, nothing taken up or asked.
+    device.flows.failRead = true;
+    const writes = device.flows.writes;
+    host.request = async (key) => ({ key, found: "operation", operation: check(true), ended: null, journal: READING });
+    const blocked = device.setupOf(host, "studio");
+    blocked.open();
+    await until(() => blocked.snapshot().record === "failed");
+    await settle();
+    expect(blocked.snapshot()).toMatchObject({ flow: null, asked: { step: "idle" } });
+    expect(device.flows.writes).toBe(writes); // No new Setup written over it
+    await blocked.check();
+    expect(host.asked).toHaveLength(1);
+    expect(await device.heldNow()).toHaveLength(1);
+
+    // Readable again: the same Setup, its own check taken up and kept as passed.
+    device.flows.failRead = false;
+    blocked.open();
+    await until(() => kept(blocked) && blocked.snapshot().asked.step === "idle");
+    expect(blocked.snapshot().flow?.id).toBe(id);
+    expect(host.asked).toHaveLength(1); // Read back, never asked again
+  });
+
+  it("review of 950460a5, C-R02: a save that fails stops what depends on it: no check under an ID not kept, a passed result held until kept", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["studio", "r1"]]);
+    device.flows.failWrite = true;
+    const setup = device.setupOf(host, "studio");
+    setup.open();
+    await until(() => setup.snapshot().unsaved);
+    expect(setup.snapshot()).toMatchObject({ flow: null, record: "none" });
+    await setup.check();
+    expect(host.asked).toEqual([]); // Never asked under an ID not kept
+
+    device.flows.failWrite = false;
+    setup.open();
+    await until(() => setup.snapshot().flow !== null && !setup.snapshot().unsaved);
+
+    // The stage it checks at not kept: nothing asked.
+    device.flows.failWrite = true;
+    await setup.check();
+    expect(host.asked).toEqual([]);
+
+    // Its check passes; its result cannot be kept: the request stays held, nothing to enable.
+    host.start = async () => {
+      device.flows.failWrite = true; // Fails once the check is asked
+      return check(true);
+    };
+    device.flows.failWrite = false;
+    await setup.check();
+    await until(() => setup.snapshot().check?.state === "passed" && setup.snapshot().unsaved);
+    expect(setup.snapshot()).toMatchObject({ asked: { step: "ended" }, flow: { checked: null } });
+    expect(await device.heldNow()).toHaveLength(1);
+    await setup.enable();
+    expect(host.reviewed).toEqual([]);
+
+    // Tried again: the same request taken up, its result kept, then let go.
+    device.flows.failWrite = false;
+    host.operation = async () => check(true); // Its operation, read by its ID
+    setup.open();
+    await until(() => kept(setup) && setup.snapshot().asked.step === "idle");
+    expect(await device.heldNow()).toHaveLength(0);
+    expect(host.asked).toHaveLength(1);
+  });
+
+  it("review of 950460a5, C-R02: stopping keeps the unknown result first; failing in between, the request stays shown and no new check is asked", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["studio", "r1"]]);
+    host.start = async () => {
+      throw new TypeError("network");
+    };
+    host.request = async (key) => ({ key, found: "none", operation: null, ended: null, journal: { epoch: "e2", sequence: 9, forgotten_through: 9 } });
+    const setup = await opened(device, host);
+    await setup.check();
+    await setup.checkAsked();
+    await until(() => final(setup));
+
+    // The unknown result cannot be kept: nothing let go.
+    device.flows.failWrite = true;
+    await setup.stopCheck();
+    expect(setup.snapshot()).toMatchObject({ asked: { step: "unknown", final: true }, flow: { stopped: null }, unsaved: true });
+    expect(await device.heldNow()).toHaveLength(1);
+
+    // Kept, but letting the request go fails: it stays as it is; no new check.
+    device.flows.failWrite = false;
+    device.records.faults.fail("set");
+    await setup.stopCheck();
+    expect((await device.flows.get("studio"))?.stopped).not.toBeNull();
+    expect(await device.heldNow()).toHaveLength(1);
+    await setup.readAgain(); // Its settings read again: still no new check while it is held
+    expect(setup.snapshot().reread).toBe("read");
+    await setup.newCheck();
+    expect(host.asked).toHaveLength(1);
+    expect((await device.flows.get("studio"))?.stopped).not.toBeNull(); // Its unknown result kept while it is held
+
+    // Shown again: the request taken up and shown first; stopped again, then a new check.
+    const again = await opened(device, host);
+    await until(() => final(again));
+    await again.newCheck();
+    expect(host.asked).toHaveLength(1);
+    expect((await device.flows.get("studio"))?.stopped).not.toBeNull();
+    await again.stopCheck();
+    expect(await device.heldNow()).toHaveLength(0);
+    host.start = async () => check(true);
+    await again.readAgain();
+    await again.newCheck();
+    await until(() => kept(again));
+    expect(host.asked).toHaveLength(2);
+  });
+
+  it("review of 950460a5, C-R03: an enable whose answer was lost stays not known across pages and App restarts, the Host's default read first", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["home", "r1"], ["studio", "r1"]]);
+    host.defaultBundle = "home";
+    const setup = await opened(device, host);
+    await passed(setup);
+
+    // Sent, its answer lost, the Host's default not readable meanwhile.
+    host.setDefault = async () => {
+      host.configsFail = true;
+      throw new TypeError("network");
+    };
+    await setup.enable();
+    expect(setup.snapshot().enabling).toEqual({ state: "unknown" });
+    expect((await device.flows.get("studio"))?.enabling).toBe("unknown");
+
+    // The App restarted: read first, nothing set; another default said so, still not confirmed.
+    host.configsFail = false;
+    const reopened = await opened(device, host);
+    await until(() => reopened.snapshot().enabling.state === "unconfirmed");
+    expect(reopened.snapshot().enabling).toEqual({ state: "unconfirmed", current: "home" });
+    expect(reopened.snapshot().flow?.enabling).toBe("unknown");
+    expect(host.reviewed).toHaveLength(1); // Never sent again on its own
+
+    // The Host's default turns out this bundle: enabled, on to the restart.
+    host.defaultBundle = "studio";
+    const third = await opened(device, host);
+    await until(() => third.snapshot().enabling.state === "enabled");
+    await until(() => third.snapshot().flow?.stage !== "check");
+    expect((await device.flows.get("studio"))?.enabling).toBeNull();
+  });
+
+  it("review of 950460a5, C-R03: an enable written down before it was sent and never answered (the App closed) is read as not known", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["home", "r1"], ["studio", "r1"]]);
+    host.defaultBundle = "home";
+    const setup = await opened(device, host);
+    await passed(setup);
+
+    // Its asking cannot be kept: nothing sent.
+    device.flows.failWrite = true;
+    await setup.enable();
+    expect(host.reviewed).toEqual([]);
+    expect(setup.snapshot()).toMatchObject({ unsaved: true, enabling: { state: "none" } });
+    device.flows.failWrite = false;
+
+    const kept = (await device.flows.get("studio"))!;
+    await device.flows.put("studio", { ...kept, enabling: "asked" }); // As the App left it
+
+    const reopened = await opened(device, host);
+    await until(() => reopened.snapshot().enabling.state === "unconfirmed");
+    expect(reopened.snapshot().enabling).toEqual({ state: "unconfirmed", current: "home" });
+    expect(host.reviewed).toEqual([]); // Read, never set again on its own
+    expect(await reopened.keepDefault()).toBe(false); // Not let go while not confirmed
+    expect((await device.flows.get("studio"))?.enabling).toBe("asked");
+    await reopened.readDefault();
+    expect(reopened.snapshot().enabling).toEqual({ state: "unconfirmed", current: "home" });
+    expect(host.reviewed).toEqual([]);
+  });
+
+  it("goes on where it stood after the App restarts: its own check taken up, enabled as chosen, then the Host's restart before the start", async () => {
     const device = new Device();
     const host = new Host();
     host.bundles = new Map([["home", "r1"], ["studio", "r1"]]);
@@ -293,31 +543,49 @@ describe("a configuration set up from the App", () => {
     host.start = async () => {
       throw new TypeError("network"); // Accepted, its answer lost as the App closed
     };
-    const first = device.setupOf(host, "studio");
-    first.open();
-    await until(() => first.snapshot().flow !== null);
+    const first = await opened(device, host);
     await first.advance("check");
     await first.check();
     await until(() => first.snapshot().asked.step === "unknown");
     first.leave();
 
-    // Shown again in a new App: its own request read back by its ID, ended passed, then enabled.
+    // Shown again in a new App: its own request read back by its ID, kept as passed.
     host.request = async (key) => ({ key, found: "operation", operation: check(true), ended: null, journal: READING });
     host.restartRequired = true;
-    const second = device.setupOf(host, "studio");
-    second.open();
-    await until(() => second.snapshot().flow?.stage === "restart" && second.snapshot().restart.state === "read");
-    expect(host.defaultBundle).toBe("studio");
+    const second = await opened(device, host);
+    await until(() => kept(second) && second.snapshot().asked.step === "idle");
     expect(host.asked).toHaveLength(1); // Read back, never asked again
+    expect(host.defaultBundle).toBe("home"); // Enabled only as chosen
+    await second.enable();
+    await until(() => second.snapshot().flow?.stage === "restart" && second.snapshot().restart.state === "read");
     expect(second.snapshot().restart).toEqual({ state: "read", needed: true });
 
     // The Host restarted: shown again, read not to need one, on to the start.
     host.restartRequired = false;
-    const third = device.setupOf(host, "studio");
-    third.open();
+    const third = await opened(device, host);
     await until(() => third.snapshot().flow?.stage === "start");
-    await third.finish();
+    expect(await third.finish()).toBe(true);
     expect(await device.flows.get("studio")).toBeNull();
+  });
+
+  it("moves on past the step its other page finished, only forward, once kept", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["studio", "r1"]]);
+    const setup = await opened(device, host);
+    setup.open("settings"); // Its features and models saved on the editor
+    await until(() => setup.snapshot().flow?.stage === "credentials");
+    setup.open("credentials");
+    await until(() => setup.snapshot().flow?.stage === "check");
+    setup.open("settings"); // Never back
+    await settle();
+    expect(setup.snapshot().flow?.stage).toBe("check");
+
+    // Outside a Setup: one begun past that step.
+    host.bundles.set("lab", "r1");
+    const lab = device.setupOf(host, "lab");
+    lab.open("credentials");
+    await until(() => lab.snapshot().flow?.stage === "check");
   });
 
   it("is held before the start while whether the Host must restart cannot be read", async () => {
@@ -325,10 +593,9 @@ describe("a configuration set up from the App", () => {
     const host = new Host();
     host.bundles = new Map([["studio", "r1"]]);
     host.restartRequired = null;
-    const setup = device.setupOf(host, "studio");
-    setup.open();
-    await until(() => setup.snapshot().flow !== null);
-    await setup.check();
+    const setup = await opened(device, host);
+    await passed(setup);
+    await setup.enable();
     await until(() => setup.snapshot().restart.state === "failed");
     expect(setup.snapshot().flow?.stage).toBe("restart"); // Not on to the start
 
@@ -344,11 +611,9 @@ describe("a configuration set up from the App", () => {
     host.setDefault = async () => {
       throw new HostError("forbidden", "no", { status: 403, code: "forbidden" });
     };
-    const setup = device.setupOf(host, "studio");
-    setup.open();
-    await until(() => setup.snapshot().flow !== null);
-    await setup.check();
-    await until(() => setup.snapshot().enabling.state === "failed");
+    const setup = await opened(device, host);
+    await passed(setup);
+    await setup.enable();
     expect(setup.snapshot().enabling).toEqual({ state: "failed", code: "forbidden", before: null });
 
     host.setDefault = async () => {
@@ -356,7 +621,21 @@ describe("a configuration set up from the App", () => {
       throw new TypeError("network"); // Changed, its answer lost
     };
     await setup.enable();
-    expect(setup.snapshot().enabling).toEqual({ state: "enabled" });
+    await until(() => setup.snapshot().enabling.state === "enabled");
     expect(host.asked).toHaveLength(1); // Nothing checked again for it
+  });
+
+  it("is kept per Host and bundle: listed newest first, one unreadable left out of the list and said so alone", async () => {
+    const secrets = new MemorySecrets();
+    const flows = new SetupDrafts({ secrets }).flows("entry-1", "remembered");
+    const flow: SetupFlow = { id: "flow-1xxxxxxxxxxxxxxxx", bundle: "studio", origin: "new", stage: "credentials", checked: null, stopped: null, enabling: null, at: 1 };
+    await flows.put("studio", flow);
+    await flows.put("home/x", { ...flow, id: "flow-2xxxxxxxxxxxxxxxx", bundle: "home/x", at: 2 });
+    expect((await flows.list()).map((one) => one.bundle)).toEqual(["home/x", "studio"]);
+
+    const name = (await secrets.names()).find((one) => one.includes("home"))!;
+    await secrets.set(name, "{not json", "remembered");
+    expect((await flows.list()).map((one) => one.bundle)).toEqual(["studio"]);
+    await expect(flows.get("home/x")).rejects.toMatchObject({ failure: "corrupt" });
   });
 });

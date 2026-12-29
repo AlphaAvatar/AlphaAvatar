@@ -52,7 +52,7 @@ export const paths = {
   hostSetupRepair: (id: string) => `/settings/host/${encodeURIComponent(id)}/setup/repair`,
   hostSetupCredentials: (id: string, bundle: string, inSetup = false) => `/settings/host/${encodeURIComponent(id)}/setup/credentials?bundle=${encodeURIComponent(bundle)}${inSetup ? "&setup=1" : ""}`,
   hostRestart: (id: string, bundle?: string) => `/settings/host/${encodeURIComponent(id)}/restart${bundle === undefined ? "" : `?bundle=${encodeURIComponent(bundle)}`}`,
-  hostSetupNew: (id: string, bundle?: string, begin?: string) => `/settings/host/${encodeURIComponent(id)}/setup/new${bundle === undefined ? "" : `?bundle=${encodeURIComponent(bundle)}${begin === undefined ? "" : `&begin=${encodeURIComponent(begin)}`}`}`,
+  hostSetupNew: (id: string, bundle?: string, from?: "settings" | "credentials") => `/settings/host/${encodeURIComponent(id)}/setup/new${bundle === undefined ? "" : `?bundle=${encodeURIComponent(bundle)}${from === undefined ? "" : `&from=${from}`}`}`,
   /** A Host's Avatar, and the pages that review starting or stopping it before anything is sent. */
   hostAvatar: (id: string) => `/settings/host/${encodeURIComponent(id)}/avatar`,
   hostAvatarStart: (id: string) => `/settings/host/${encodeURIComponent(id)}/avatar/start`,

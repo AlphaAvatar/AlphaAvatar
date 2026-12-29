@@ -537,9 +537,13 @@ export class HostClient {
     return this.#call("configs.create_bundle", this.#timeouts.read, { ...options, auth: true, body: { name, avatar_id: avatarId, create_only: true } });
   }
 
-  /** `PUT /api/configs/default` (scope `manage`): `bundle` made the one an Avatar starts. */
-  setDefault(bundle: ChooseDefault["bundle"], options: CallOptions = {}): Promise<DefaultBundle> {
-    return this.#call("configs.set_default", this.#timeouts.read, { ...options, auth: true, body: { bundle } });
+  /** `PUT /api/configs/default` (scope `manage`): `bundle` made the one an Avatar starts; given
+   * `reviewed` (each file's revision as a check read it), only while those files are unchanged,
+   * the Host comparing them under the lock its writes take (`configuration_changed` otherwise). */
+  setDefault(bundle: ChooseDefault["bundle"], options: CallOptions & { readonly reviewed?: Readonly<Record<string, string>> } = {}): Promise<DefaultBundle> {
+    const { reviewed, ...call } = options;
+    const body = reviewed === undefined ? { bundle } : { bundle, reviewed: { ...reviewed } };
+    return this.#call("configs.set_default", this.#timeouts.read, { ...call, auth: true, body });
   }
 
   /** `GET /api/credentials` (scope `manage`): each credential the Host knows of by its name,

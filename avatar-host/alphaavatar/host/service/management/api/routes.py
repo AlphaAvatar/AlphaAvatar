@@ -208,7 +208,8 @@ class ManagementAPI:
         return await created
 
     async def _default(self, call: Call) -> Any:
-        return await self._service.configuration.set_default(call.principal, call.body.bundle)
+        given, configuration = call.body, self._service.configuration
+        return await configuration.set_default(call.principal, given.bundle, given.reviewed)
 
     async def _check(self, call: Call) -> Any:
         given, request = call.body, _requested(call, "configs.check")

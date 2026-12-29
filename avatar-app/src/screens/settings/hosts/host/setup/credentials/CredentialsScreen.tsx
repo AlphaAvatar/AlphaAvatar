@@ -75,12 +75,12 @@ export function CredentialsScreen(props: CredentialsProps) {
   // What was asked of the Host, as it answers it, comes before anything new.
   const asked = state.asked;
   if (asked.step === "sending" || asked.step === "reading" || asked.step === "accepted") {
-    return shell(t.savingTitle, fact(t.savingTitle, [t.savingLine(host)]), [back]);
+    return shell(t.savingTitle, fact(t.savingTitle, [t.savingLine(host), t.oneAtATime(host)]), [back]);
   }
   if (asked.step === "unknown") {
-    if (asked.final) return shell(t.endTitle, fact(t.previous, [t.endLine(host)]), [{ label: t.stopTracking, primary: true, onPress: props.onStop }, { label: t.later, onPress: props.onBack }]);
+    if (asked.final) return shell(t.endTitle, fact(t.previous, [t.endLine(host), t.oneAtATime(host)]), [{ label: t.stopTracking, primary: true, onPress: props.onStop }, { label: t.later, onPress: props.onBack }]);
     const lost = asked.why === "no_answer" || asked.why === "unreadable";
-    return shell(lost ? t.lostTitle : t.pendingTitle, fact(t.previous, [lost ? t.lostLine(host) : t.pendingLine(host)]), [{ label: lost ? t.reconnect : t.checkSame, primary: true, onPress: props.onCheck }, { label: t.later, onPress: props.onBack }]);
+    return shell(lost ? t.lostTitle : t.pendingTitle, fact(t.previous, [lost ? t.lostLine(host) : t.pendingLine(host), t.oneAtATime(host)]), [{ label: lost ? t.reconnect : t.checkSame, primary: true, onPress: props.onCheck }, { label: t.later, onPress: props.onBack }]);
   }
   if (asked.step === "refused") {
     const reason = t.failCodes[asked.code] ?? t.failOther(asked.code);

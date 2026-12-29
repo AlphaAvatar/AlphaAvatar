@@ -50,12 +50,9 @@ function Shown({ managed, bundle, inSetup }: { readonly managed: ReturnType<type
       onDone={() => void credentials.done()}
       onStop={() => void credentials.stop()}
       onKeep={() => void credentials.keep()}
-      onCheckSettings={() => {
-        // From a Setup: on to its check; else this bundle's check, a Setup of it begun there.
-        const flows = services.drafts.flows(entry.id, entry.credential.persistence ?? "remembered");
-        const moved = inSetup ? flows.advance(bundle, "check", Date.now()).catch(() => undefined) : Promise.resolve();
-        void moved.then(() => navigate.replace(paths.hostSetupNew(entry.id, bundle, "check")));
-      }}
+      // Its credentials gone through: the Setup of this bundle, moved on to its check (begun there
+      // where none is kept); the Setup keeps that itself, and says when it cannot.
+      onCheckSettings={() => navigate.replace(paths.hostSetupNew(entry.id, bundle, "credentials"))}
       onBack={() => navigate.replace(inSetup ? paths.hostSetupNew(entry.id, bundle) : paths.hostSetup(entry.id))}
     />
   );

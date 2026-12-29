@@ -323,8 +323,8 @@ describe("a Host's Setup (F00)", () => {
     const flows = [{ bundle: "studio", stage: "credentials" }, { bundle: "lab", stage: "restart" }];
     await render(<HostSetupScreen {...setupProps(entry, connected(entry), { editable: true, flows, onContinue })} />);
     expect(screen.getByText("Setups in progress")).toBeTruthy();
-    expect(screen.getByText("Next: Credentials")).toBeTruthy();
-    expect(screen.getByText("Next: Restart the Host")).toBeTruthy();
+    expect(screen.getByText("Current: Credentials")).toBeTruthy();
+    expect(screen.getByText("Current: Restart Host")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText(/^Continue setting up lab/));
     expect(onContinue).toHaveBeenCalledWith("lab");
   });

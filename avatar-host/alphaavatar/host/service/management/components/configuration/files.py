@@ -456,11 +456,30 @@ def create_bundle(
     return {"bundle": name, "profiles": profiles, "default_bundle": created.default_bundle}
 
 
-def set_default(paths: ApplicationPaths, name: str) -> dict[str, str]:
+def set_default(
+    paths: ApplicationPaths, name: str, reviewed: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """Make the bundle ``name`` the default. Given ``reviewed`` (each file's revision as a check
+    read it, as ``snapshot`` names them), only while the files the bundle reads now are those at
+    those revisions: compared under the configuration lock every write of them takes, the default
+    committed before it is let go, so no write lands between (``configuration_changed``, with the
+    files changed or added, the default as it was). Without it, chosen as ``config`` chooses one."""
+    from alphaavatar.agents.utils.files.atomic import locked_directory
     from alphaavatar.host.configs.settings import set_default_bundle
 
+    name = check_bundle_name(name)
     try:
-        set_default_bundle(paths, check_bundle_name(name))
+        if reviewed is None:
+            set_default_bundle(paths, name)
+            return {"default_bundle": name}
+        paths.configs.root.mkdir(parents=True, exist_ok=True)
+        with locked_directory(paths.configs.root):
+            now = snapshot(paths, name)
+            changed = sorted(key for key in {*now, *reviewed} if now.get(key) != reviewed.get(key))
+            if changed:
+                message = "Changed since it was checked: " + ", ".join(changed)
+                raise ManagementError("configuration_changed", message, result={"files": changed})
+            set_default_bundle(paths, name)
     except ConfigReferenceError as error:
         raise ManagementError("not_found", str(error)) from None
     return {"default_bundle": name}

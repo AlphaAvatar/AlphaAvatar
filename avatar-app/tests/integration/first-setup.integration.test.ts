@@ -3,8 +3,9 @@
  * review of fb986d87): created only, never made the default even where none is set, while a
  * bundle created as `config init` makes one still becomes the default where none is; its Setup
  * kept on this device and taken up by a page made anew; a check this device asked for another
- * bundle (Repair's) never taken up or enabling it; enabled only by its own check that passed, and
- * checked again only as a new request.
+ * bundle (Repair's) never taken up or enabling it; enabled only as chosen after its own check
+ * passed, the Host refusing it over a file another client saved after that check (review of
+ * 950460a5, C-R01); checked again only as a new request.
  */
 import { createHash, randomBytes } from "node:crypto";
 
@@ -86,7 +87,7 @@ describe("a configuration set up from the App on a real Host", () => {
     setup.leave();
   });
 
-  it("never takes up a check this device asked for another bundle; enabled by its own that passed; checked again with a new request", async () => {
+  it("never takes up a check this device asked for another bundle; enabled as chosen by its own that passed, refused over a save since; checked again with a new request", async () => {
     // Repair's check of home, asked from this device and ended, still held.
     const repair = operationsOf();
     const journal = (await paired.operations()).journal;
@@ -103,19 +104,35 @@ describe("a configuration set up from the App on a real Host", () => {
     expect(setup.snapshot()).toMatchObject({ asked: { step: "idle" }, check: null, enabling: { state: "none" } });
     expect((await paired.configs()).default_bundle).toBe("home");
 
-    // Its own check, passed on this Host: only then enabled.
+    // Its own check, passed on this Host: kept, enabling it the person's choice (MChecked).
+    const isKept = () => (setup.snapshot().flow?.checked ?? null) !== null && setup.snapshot().asked.step === "idle";
     await setup.check();
-    await until(() => setup.snapshot().enabling.state === "enabled");
-    expect((await paired.configs()).default_bundle).toBe("studio");
+    await until(isKept);
+    await new Promise((settle) => setTimeout(settle, 200));
+    expect(setup.snapshot().enabling.state).toBe("none");
+    expect((await paired.configs()).default_bundle).toBe("home");
 
-    // Checked again: a new request of its own, never the first one's result.
+    // Review of 950460a5, C-R01: another client saves the bundle after the check passed; enabling
+    // what was checked is refused by the Host, the default as it was, checked again first.
+    const path = "/api/configs/bundles/studio";
+    const read = (await host.local("GET", path)).json as { text: string; revision: string };
+    const saved = await host.local("PUT", path, { text: `${read.text}\n# Saved after the check\n`, base_revision: read.revision });
+    expect(saved.status).toBe(202);
+    let written = false;
+    while (!written) written = (await paired.configs()).bundles.find((one) => one.name === "studio")?.revision !== read.revision;
+    await setup.enable();
+    expect(setup.snapshot()).toMatchObject({ enabling: { state: "changed" }, flow: { checked: null, enabling: null } });
+    expect((await paired.configs()).default_bundle).toBe("home");
+
+    // Checked again, a new request of its own, over what is saved now: then enabled as chosen.
     await setup.check();
-    await until(() => setup.snapshot().enabling.state === "enabled" && setup.snapshot().flow?.checked !== null);
+    await until(isKept);
+    await setup.enable();
+    expect(setup.snapshot().enabling.state).toBe("enabled");
+    expect((await paired.configs()).default_bundle).toBe("studio");
     const studio = (await paired.operations("config.check")).operations.filter((one) => (one.target as { target?: string }).target === "studio");
     expect(studio).toHaveLength(2);
     expect(new Set(studio.map((one) => one.key)).size).toBe(2);
-    const kept = await new SetupDrafts({ secrets }).flows("entry", "remembered").get("studio");
-    expect(studio.map((one) => one.key)).toContain(kept?.checked?.key); // Kept with the request it passed
 
     // Repair's check of home is still held on this device, never let go by the Setup.
     const held = await new HeldOperations({ records, secrets, lock: runtimeLock("first-it-read"), sha256: hash }).scope("entry", "remembered").list();

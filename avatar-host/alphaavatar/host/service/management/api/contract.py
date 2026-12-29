@@ -199,7 +199,10 @@ if TYPE_CHECKING:
 #     check made as it is accepted; an Avatar is not started while the Host must restart to run
 #     what an installation switched current to (``restart_required``); a bundle can be created
 #     only (``create_only``: never made the default, ``default_bundle`` null where none is set).
-SEMANTIC_REVISION = 19
+# 20: the default is chosen over the files as a check read them (``reviewed``): compared under
+#     the configuration lock every write takes, a file changed or added since refuses it
+#     (``configuration_changed``, 409); without it, chosen as ``config`` chooses one.
+SEMANTIC_REVISION = 20
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"
@@ -227,6 +230,7 @@ ERRORS: dict[str, int] = {
     "already_paired": 409,
     "avatar_running": 409,
     "restart_required": 409,
+    "configuration_changed": 409,
     "avatar_changed": 409,
     "avatar_not_running": 409,
     "operation_in_progress": 409,
@@ -477,7 +481,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         Action.CONFIGS_WRITE,
         DefaultBundle,
         body=ChooseDefault,
-        errors=("not_found",),
+        errors=("not_found", "configuration_changed"),
     ),
     Endpoint(
         "configs.check",

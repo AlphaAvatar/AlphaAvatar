@@ -44,15 +44,11 @@ function Shown({ managed, bundle, focus, inSetup }: { readonly managed: ReturnTy
   }, [reached, editor]);
   // Opened from a Setup under way: back to it, where it stands; else to Setup's page.
   const back = () => navigate.replace(inSetup ? paths.hostSetupNew(entry.id, bundle) : paths.hostSetup(entry.id));
-  // Saved from the Setup: on to its credentials; installed: the Setup of this bundle taken up (or
-  // begun) where it stands. What was asked is let go first: its end was shown.
+  // Saved from the Setup: back to it, its features and models done (the Setup moves itself on and
+  // says when it cannot keep that); installed: the Setup of this bundle taken up (or begun) where
+  // it stands. What was asked is let go first: its end was shown.
   const onward = (after: "save" | "install") => {
-    const flows = services.drafts.flows(entry.id, entry.credential.persistence ?? "remembered");
-    void editor
-      .done()
-      .then(() => (after === "save" ? flows.advance(bundle, "credentials", Date.now()) : undefined))
-      .catch(() => undefined)
-      .then(() => navigate.replace(paths.hostSetupNew(entry.id, bundle)));
+    void editor.done().then(() => navigate.replace(paths.hostSetupNew(entry.id, bundle, after === "save" ? "settings" : undefined)));
   };
   return (
     <BundleEditorScreen

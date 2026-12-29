@@ -1517,6 +1517,114 @@ async def test_a_bundle_created_only_is_never_made_the_default_where_none_is_set
     assert created["default_bundle"] == "bob" and read_settings(paths)["default_bundle"] == "bob"
 
 
+async def _choose_over_checked(channels, paths, read_settings) -> None:
+    body = {"name": "alice", "avatar_id": "alice", "create_only": True}
+    assert (await channels.call("local", "POST", "/api/configs/bundles", body=body))[0] == 201
+    status, asked = await channels.call(
+        "local", "POST", "/api/configs/check", body={"target": "alice"}
+    )
+    checked = (await channels.settle(asked["operation"]))["result"]["files"]
+    assert checked and all(given.startswith("sha256:") for given in checked.values())
+
+    # Another client saves the bundle after the check passed, before it is enabled.
+    path = "/api/configs/bundles/alice"
+    status, read = await channels.call("local", "GET", path)
+    text = read["text"] + "\n# Saved after the check\n"
+    status, saved = await channels.call(
+        "local", "PUT", path, body={"text": text, "base_revision": read["revision"]}
+    )
+    assert (await channels.settle(saved["operation"]))["state"] == "succeeded"
+    enable = {"bundle": "alice", "reviewed": checked}
+    status, refused = await channels.call("local", "PUT", "/api/configs/default", body=enable)
+    assert status == 409 and refused["error"]["code"] == "configuration_changed"
+    assert refused["error"]["details"] == {"files": ["bundles/alice"]}
+    assert read_settings(paths).get("default_bundle") is None
+
+    # A file the check did not read counts too: one the bundle names now that it did not.
+    fewer = {key: given for key, given in checked.items() if key != "bundles/alice"}
+    status, refused = await channels.call(
+        "local", "PUT", "/api/configs/default", body={"bundle": "alice", "reviewed": fewer}
+    )
+    assert status == 409 and "bundles/alice" in refused["error"]["details"]["files"]
+    for given in ({}, {"bundles/alice": ""}):
+        status, refused = await channels.call(
+            "local", "PUT", "/api/configs/default", body={"bundle": "alice", "reviewed": given}
+        )
+        assert status == 400 and refused["error"]["code"] == "invalid_request"
+
+    # Checked again over what is saved now: enabled.
+    status, asked = await channels.call(
+        "local", "POST", "/api/configs/check", body={"target": "alice"}
+    )
+    again = (await channels.settle(asked["operation"]))["result"]["files"]
+    status, chosen = await channels.call(
+        "local", "PUT", "/api/configs/default", body={"bundle": "alice", "reviewed": again}
+    )
+    assert status == 200 and chosen == {"default_bundle": "alice"}
+    assert read_settings(paths)["default_bundle"] == "alice"
+
+    # Without a check's files, chosen as `config` chooses one.
+    body = {"name": "bob", "avatar_id": "bob", "create_only": True}
+    assert (await channels.call("local", "POST", "/api/configs/bundles", body=body))[0] == 201
+    status, chosen = await channels.call(
+        "local", "PUT", "/api/configs/default", body={"bundle": "bob"}
+    )
+    assert status == 200 and read_settings(paths)["default_bundle"] == "bob"
+
+
+async def test_the_default_is_chosen_over_the_files_a_check_read_and_a_save_since_refuses_it(
+    paths, owned_addresses, socket_root
+):
+    """Review of 950460a5, C-R01: a client enabling what its check passed sends the files as that
+    check read them; one saved or added since, by any client, refuses it under the lock every
+    write takes (``configuration_changed``, the default as it was). Without them, the default is
+    chosen as ``config`` chooses one."""
+    from alphaavatar.host.configs.settings import read_settings
+
+    # Its checks run `config check` in children: they write no bytecode into the checkout.
+    service = HostService(
+        paths,
+        ManagementConfig(local_port=0, bind="127.0.0.1", port=0),
+        environ={"PYTHONDONTWRITEBYTECODE": "1"},
+        load=lambda target, overrides: configured(paths, target or "demo"),
+        launch=lambda config: StandIn(),
+    )
+    async with serving(service, owned_addresses):
+        channels = Channels(service)
+        try:
+            await _choose_over_checked(channels, paths, read_settings)
+        finally:
+            await channels.close()
+
+
+def test_a_write_waiting_for_the_configuration_lock_lands_after_the_default_it_was_checked_against(
+    paths,
+):
+    """The comparison and the default are one step under the configuration lock: a save that
+    waits for it lands after the default is chosen, never between the comparison and the choice."""
+    import threading
+
+    from alphaavatar.agents.utils.files.atomic import locked_directory
+    from alphaavatar.host.configs import create_bundle
+    from alphaavatar.host.configs.settings import read_settings
+    from alphaavatar.host.service.management.components.configuration import files
+
+    create_bundle(paths, "alice", avatar_id="alice", create_only=True)
+    checked = files.snapshot(paths, "alice")
+    order: list[str] = []
+    with locked_directory(paths.configs.root):
+        # The enabling waits for the lock a save holds; once let go it compares and commits.
+        enabling = threading.Thread(
+            target=lambda: order.append(str(files.set_default(paths, "alice", checked)))
+        )
+        enabling.start()
+        enabling.join(0.3)
+        assert enabling.is_alive() and read_settings(paths).get("default_bundle") is None
+    enabling.join(10)
+    assert order == ["{'default_bundle': 'alice'}"]
+    assert read_settings(paths)["default_bundle"] == "alice"
+
+
 async def test_credentials_are_written_as_an_operation_read_back_by_names_never_values(
     channels, paths
 ):

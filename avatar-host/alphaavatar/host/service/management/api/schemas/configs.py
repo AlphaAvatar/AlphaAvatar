@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from .base import Answer, Body
 
@@ -77,7 +77,21 @@ class CreatedBundle(Answer):
 
 
 class ChooseDefault(Body):
+    """The default bundle chosen. ``reviewed``: each file's revision as a check read it (its
+    result's ``files``), so the bundle is made the default only while they are unchanged; none,
+    chosen as ``config`` chooses one."""
+
     bundle: str = Field(min_length=1)
+    reviewed: dict[str, str] | None = None
+
+    @field_validator("reviewed")
+    @classmethod
+    def _named(cls, reviewed: dict[str, str] | None) -> dict[str, str] | None:
+        if reviewed is not None and (
+            not reviewed or not all(name and given for name, given in reviewed.items())
+        ):
+            raise ValueError("reviewed names each file a check read with its revision")
+        return reviewed
 
 
 class DefaultBundle(Answer):

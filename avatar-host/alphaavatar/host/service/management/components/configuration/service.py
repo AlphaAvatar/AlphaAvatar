@@ -162,9 +162,13 @@ class ConfigurationService:
         create = partial(files.create_bundle, create_only=create_only)
         return await asyncio.to_thread(create, self._paths, name, avatar_id)
 
-    async def set_default(self, principal: Principal, name: str) -> dict[str, str]:
+    async def set_default(
+        self, principal: Principal, name: str, reviewed: Mapping[str, str] | None = None
+    ) -> dict[str, str]:
+        """Make ``name`` the default; given ``reviewed``, only over the files as a check read
+        them (``files.set_default``)."""
         permit(principal, Action.CONFIGS_WRITE)
-        return await asyncio.to_thread(files.set_default, self._paths, name)
+        return await asyncio.to_thread(files.set_default, self._paths, name, reviewed)
 
     async def check(
         self,

@@ -657,7 +657,7 @@ hash of all of it.
 | `GET /api/configs` | manage | Bundles and profiles with their revisions (one a link leads outside its directory is not one), and the default bundle |
 | `GET`, `PUT /api/configs/{bundles\|profiles}/{name}` | manage | A file as written, or its text saved over the `base_revision` it was read at, as an operation; a profile's `{name}` is its whole path, such as `my-avatar/plugins/foundation/voice/main` |
 | `POST /api/configs/bundles` | manage | Create a bundle and its profiles, as `config init` does: the default where none is set; with `create_only`, never the default (`default_bundle` null where none is set), enabling it asked apart |
-| `PUT /api/configs/default` | manage | Choose the default bundle |
+| `PUT /api/configs/default` | manage | Choose the default bundle. Given `reviewed` (each file's revision as a check read it: its result's `files`), only while the files the bundle reads now are those: compared under the configuration lock every write takes, so none lands between; a file changed or added since refuses it (`configuration_changed`, 409, `details.files`), the default as it was. Without it, chosen as `config` chooses one |
 | `POST /api/configs/check` | manage | `config check` of a configuration, as an operation |
 | `GET /api/setup/parts` | manage | Each setting that selects an implementation, with what it can select here: each implementation, whether it is installed and the package that installs it; and the environment the Host runs, with a restart pending to use another |
 | `GET /api/setup/upgrade` | manage | How the last upgrade of the Host's installation ended (Repair after an upgrade, below) |

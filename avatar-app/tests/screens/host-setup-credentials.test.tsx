@@ -226,6 +226,15 @@ describe("Setup's credentials", () => {
     expect(shown.props.onCheckSettings).toHaveBeenCalled();
   });
 
+  it("says why another key waits: one change at a time on a Host, settled first; a change refused as the Host restarts says so", async () => {
+    const entry = savedHost();
+    const pending = page(entry, read({ asked: { step: "unknown", change: "write", why: "no_answer", final: false } }));
+    const view = await render(pending.element);
+    expect(screen.getByText(/All key changes on My Mac wait for this request to end\. This applies to all keys on this Host: they are written one at a time/)).toBeTruthy();
+    await view.rerender(page(entry, read({ asked: { step: "refused", change: "write", code: "host_stopping", details: null } })).element);
+    expect(screen.getByText(/The Host is stopping or restarting, so this request wasn’t started/)).toBeTruthy();
+  });
+
   it("in Chinese, with no English left", async () => {
     await render(zh(page(savedHost(), read()).element));
     expect(screen.getAllByRole("header", { name: "凭据" }).length).toBeGreaterThan(0);

@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "e44401acb6f7f2b3";
-export const SEMANTIC_REVISION = 19;
+export const PROTOCOL = "384ab96d5a8e6f15";
+export const SEMANTIC_REVISION = 20;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -134,6 +134,7 @@ export type ChangeRemote = z.infer<typeof changeRemoteSchema>;
 
 export const chooseDefaultSchema = z.strictObject({
   bundle: z.string().min(1),
+  reviewed: z.record(z.string(), z.string()).nullable().optional(),
 });
 export type ChooseDefault = z.infer<typeof chooseDefaultSchema>;
 
@@ -1636,6 +1637,7 @@ export const ENDPOINTS = {
       "forbidden",
       "origin_refused",
       "not_found",
+      "configuration_changed",
       "too_large",
       "invalid_media_type",
       "misdirected",
@@ -3209,6 +3211,7 @@ export const ERRORS = {
   config_not_yaml: 422,
   config_refused: 422,
   config_uneditable: 422,
+  configuration_changed: 409,
   credential_value: 422,
   exists: 409,
   forbidden: 403,

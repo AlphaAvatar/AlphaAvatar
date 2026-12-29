@@ -16,13 +16,13 @@ import { useServices, useSnapshot } from "../../../../../services/react";
 import { bundleSetup } from "../../../../../services/hosts/host/setup/first/bundle-setup";
 
 export default function HostSetupNew() {
-  const { id, bundle, begin } = useLocalSearchParams<{ id: string; bundle?: string; begin?: string }>();
+  const { id, bundle, from } = useLocalSearchParams<{ id: string; bundle?: string; from?: string }>();
   const managed = useManagedHost(id);
-  const at = begin === "check" || begin === "credentials" ? begin : "settings";
-  return managed.entry === null || managed.connection === null ? <HostMissing list={managed.list} /> : <Shown managed={managed} bundle={bundle || null} begin={at} />;
+  const finished = from === "settings" || from === "credentials" ? from : null;
+  return managed.entry === null || managed.connection === null ? <HostMissing list={managed.list} /> : <Shown managed={managed} bundle={bundle || null} from={finished} />;
 }
 
-function Shown({ managed, bundle, begin }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string | null; readonly begin: "settings" | "credentials" | "check" }) {
+function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string | null; readonly from: "settings" | "credentials" | null }) {
   const entry = managed.entry!;
   const services = useServices();
   const navigate = useNavigate();
@@ -30,11 +30,11 @@ function Shown({ managed, bundle, begin }: { readonly managed: ReturnType<typeof
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the credential's generation stands for the entry
   const setup = useMemo(() => bundleSetup(entry, bundle, services), [entry.id, entry.credential.generation, bundle, services]);
   const state = useSnapshot(setup);
-  // A Setup kept goes on where it stands; `begin` only says where one not kept begins.
+  // A Setup kept goes on where it stands, moved past the step its other page finished (`from`).
   useEffect(() => {
-    setup.open(begin);
+    setup.open(from);
     return () => setup.leave();
-  }, [setup, begin]);
+  }, [setup, from]);
   const name = state.flow?.bundle ?? (state.creation.state === "created" ? state.creation.name : null);
   return (
     <BundleSetupScreen
@@ -55,13 +55,18 @@ function Shown({ managed, bundle, begin }: { readonly managed: ReturnType<typeof
       onCheck={() => void setup.check()}
       onCheckAsked={() => void setup.checkAsked()}
       onStopCheck={() => void setup.stopCheck()}
+      onReadAgain={() => void setup.readAgain()}
+      onNotNow={() => setup.notNow()}
       onNewCheck={() => void setup.newCheck()}
+      onReconnect={() => services.connections.of(entry.id).refresh()}
       onEnable={() => void setup.enable()}
+      onKeepDefault={() => void setup.keepDefault().then((kept) => kept && navigate.replace(paths.hostSetup(entry.id)))}
+      onReopen={() => setup.open(from)}
       onReadDefault={() => void setup.readDefault()}
       onReadRestart={() => void setup.readRestart()}
       onRestart={() => name !== null && navigate.replace(paths.hostRestart(entry.id, name))}
-      onStart={() => void setup.finish().then(() => navigate.replace(paths.hostAvatarStart(entry.id)))}
-      onDrop={() => void setup.finish().then(() => navigate.replace(paths.hostSetup(entry.id)))}
+      onStart={() => void setup.finish().then((done) => done && navigate.replace(paths.hostAvatarStart(entry.id)))}
+      onDrop={() => void setup.finish().then((done) => done && navigate.replace(paths.hostSetup(entry.id)))}
       onBack={() => navigate.replace(paths.hostSetup(entry.id))}
     />
   );
