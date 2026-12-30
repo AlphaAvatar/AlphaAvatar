@@ -586,8 +586,20 @@ own:
   stops, kept as unknown here until the Host's current credentials were read and a new action
   confirmed. What earlier sign-ins left is listed whole, each by its project and the end of its
   record's ID, and checked again; or their follow-up is stopped all together, the confirmation
-  showing every record it lets go, after which their results stay unknown here and the Host's
-  current credentials are read before a new action. Typing them by hand stays offered throughout.
+  showing every record it lets go. A result that lets some go keeps their unknown on this device
+  (with the records) before it is let go, retried or left, and a later result that settles the
+  others still says them unknown; the Host's current credentials are then read, in one press,
+  before a new action. A check answered with no record says only that none is pending now.
+  Typing them by hand stays offered throughout.
+- **A first Setup's credentials step** (`setup/new?bundle=<name>`) reads the sign-in that fills
+  the bundle's credentials, as the sign-in page does: nothing set up, it offers connecting
+  (opening the sign-in page at what connecting does) beside typing the details; credentials saved,
+  using them, managing them, or changing the project (its replacing confirmed apart; nothing
+  cleared before);
+  while that is read, or a result is unknown, a request held, a record unread or something an
+  earlier sign-in left, only looking at it first. Saved credentials are never said signed in. The
+  sign-in or the typed details done, the same Setup goes on to its check with its Host, bundle,
+  features and models as they were.
 - **Restarting the Host** (`/settings/host/<id>/restart`) is offered once the Host reports a
   restart needed to use what was installed, from Setup, an enabled configuration and the Avatar's
   start, which goes there first while one is needed and waits while that is being read or could

@@ -76,6 +76,7 @@ function signIn(entry: ReturnType<typeof savedHost>, state: Partial<CredentialSi
     onCleanUp: jest.fn(),
     onRetryCleanup: jest.fn(),
     onReadAfterForget: jest.fn(),
+    onKeepLetGo: jest.fn(),
     onCheckCredentials: jest.fn(),
     onStopTracking: jest.fn(),
     onReadCurrent: jest.fn(),
@@ -222,17 +223,17 @@ describe("credentials filled by signing in on the Host", () => {
     const cases: [Partial<OperationView>, string, [string, string][]][] = [
       [{ result: { project, set: [], cleanup: { key: "kept", session: "confirmed", home: "confirmed" } } }, "Credentials saved", [["Temporary sign-in", "Ended"]]],
       [{ result: { project, set: [], cleanup: { key: "kept", session: "unknown", home: "kept" } } }, "Credentials saved", [[entry.name, "Saved · Project key kept"], ["Temporary sign-in", "Sign-out not confirmed"]]],
-      [{ state: "failed", error: { code: "credentials_unknown", message: "" }, result: { project, cleanup: { key: "unknown", session: "held", home: "kept" } } }, "Key created, save unconfirmed", [[entry.name, "Checking whether the key was saved"], ["Temporary sign-in", "May still be active"]]],
+      [{ state: "failed", error: { code: "credentials_unknown", message: "" }, result: { project, cleanup: { key: "unknown", session: "held", home: "kept" } } }, "Key created, save unconfirmed", [[entry.name, "Checking whether the key was saved"], ["Temporary sign-in", "Kept for this check"]]],
       [{ state: "failed", error: { code: "sign_in_denied", message: "" }, result: { project: null, cleanup: { key: "not_needed", session: "not_needed", home: "confirmed" } } }, "Approval canceled", [["LiveKit Cloud", "Canceled in the browser"]]],
       [{ state: "failed", error: { code: "sign_in_expired", message: "" }, result: null }, "The link has expired", [["LiveKit Cloud", "Approval can no longer be completed"], ["What it left", "Not kept here · read again"]]],
       [{ state: "failed", error: { code: "no_projects", message: "" }, result: { project: null, cleanup: { key: "not_needed", session: "confirmed", home: "confirmed" } } }, "No projects available", [["LiveKit Cloud", "This sign-in has ended"], [entry.name, "No new credentials saved"], ["studio", "Your choices are unchanged"]]],
       [{ state: "failed", error: { code: "permission_denied", message: "" }, result: { project, cleanup: { key: "not_needed", session: "confirmed", home: "confirmed" } } }, "Project access needed", [["LiveKit Cloud", "This sign-in has ended"], [entry.name, "Credentials unchanged"]]],
       [{ state: "failed", error: { code: "cli_unavailable", message: "Cannot download LiveKit CLI 3.0.2: ClientConnectorError" }, result: { project: null, cleanup: { key: "not_needed", session: "not_needed", home: "confirmed" } } }, "Couldn’t connect", [["Reason", "Cannot download LiveKit CLI 3.0.2: ClientConnectorError"]]],
       [{ state: "failed", error: { code: "credentials_unsaved", message: "" }, result: { project, cleanup: { key: "confirmed", session: "confirmed", home: "confirmed" } } }, "Unused key removed", [[entry.name, "No new credentials saved"], ["Temporary sign-in", "Sign-out confirmed"]]],
-      [{ state: "failed", error: { code: "key_unknown", message: "" }, result: { project, cleanup: { key: "unknown", session: "held", home: "kept" } } }, "Cleanup not confirmed", [[entry.name, "Save and key removal unknown"], ["Temporary sign-in", "May still be active"]]],
+      [{ state: "failed", error: { code: "key_unknown", message: "" }, result: { project, cleanup: { key: "unknown", session: "held", home: "kept" } } }, "Cleanup not confirmed", [[entry.name, "Save and key removal unknown"], ["Temporary sign-in", "Kept for this check"]]],
       [{ state: "canceled", error: { code: "canceled", message: "" }, result: { project: null, cleanup: { key: "not_needed", session: "confirmed", home: "confirmed" } } }, "Connection canceled", [[entry.name, "No credentials saved"], ["Project key", "Confirmed none created"], ["Temporary sign-in", "Sign-out confirmed"]]],
       [{ state: "canceled", error: { code: "canceled", message: "" }, result: { project: { name: "Family" }, cleanup: { key: "kept", session: "unknown", home: "kept" } } }, "Credentials saved", [["Temporary sign-in", "Sign-out not confirmed"]]],
-      [{ state: "canceled", error: { code: "canceled", message: "" }, result: { project: { name: "Family" }, cleanup: { key: "unknown", session: "held", home: "kept" } } }, "Canceled, checks still needed", [["Project", "Family"], [entry.name, "Save and key removal unknown"], ["Temporary sign-in", "May still be active"]]],
+      [{ state: "canceled", error: { code: "canceled", message: "" }, result: { project: { name: "Family" }, cleanup: { key: "unknown", session: "held", home: "kept" } } }, "Canceled, checks still needed", [["Project", "Family"], [entry.name, "Save and key removal unknown"], ["Temporary sign-in", "Kept for this check"]]],
       [{ state: "interrupted", error: { code: "interrupted", message: "" }, result: null }, "Check this connection", [["Previous request", "Ended as the Host restarted"]]],
     ];
     const page = await render(signIn(entry).element);
@@ -297,15 +298,17 @@ describe("credentials filled by signing in on the Host", () => {
     const cases: [ReturnType<typeof cleanedUp> | ReturnType<typeof summarized>, string, [string, string][]][] = [
       [cleanedUp({ result: { cleanups: [item()] } }), "Sign-in checked", [["Family", "…cdef · Saved key kept · Signed out"], [entry.name, "Result confirmed"]]],
       [cleanedUp({ result: { cleanups: [item(), team()] } }), "Both sign-ins checked", [["Team", "…3210 · Saved key kept · Signed out"], [entry.name, "Both results confirmed"]]],
-      [cleanedUp({ result: { cleanups: [] } }), "Nothing to clean up", []],
+      [cleanedUp({ result: { cleanups: [] } }), "No pending sign-ins", [[entry.name, "Check succeeded"], ["Sign-ins needing attention", "None"], ["studio", "Your choices are unchanged"]]],
       [cleanedUp({ result: { cleanups: [item({ session: "unknown", home: "kept" })] } }), "Sign-out incomplete", [["Temporary sign-in", "May still be active"], ["Project key", "Saved · Project key kept"], [entry.name, "Recovery record kept"]]],
       [cleanedUp({ result: { cleanups: [item({ session: "unreadable", home: "kept" })] } }), "Sign-out incomplete", []],
-      [cleanedUp({ result: { cleanups: [item({ key: "unknown", session: "held", home: "kept" })] } }), "Cleanup not confirmed", [["Project", "Family"], ["Temporary sign-in", "May still be active"]]],
+      [cleanedUp({ result: { cleanups: [item({ key: "unknown", session: "held", home: "kept" })] } }), "Temporary sign-in kept", [["Family · …cdef", "Project key not yet confirmed"], ["Temporary sign-in", "Kept for this check"]]],
       [cleanedUp({ result: { cleanups: [item({ key: "unknown", session: "confirmed", home: "kept" })] } }), "Signed out of LiveKit Cloud", [["Project key", "No removal confirmed"]]],
       [cleanedUp({ result: { cleanups: [item({ session: "unknown", home: "kept" }), team({ key: "unknown", session: "held", home: "kept" })] } }), "Earlier sign-ins", [["Family", "…cdef · Key saved · Sign-out unknown"], ["Team", "…3210 · Save and sign-out unknown"]]],
       [cleanedUp({ result: { cleanups: [{ operation: "c".repeat(16), readable: false, problem: "not readable" }] } }), "Earlier sign-ins", [["Unreadable record", "…cccc · Record can’t be read"]]],
       [cleanedUp({ result: { cleanups: [item({ key: "forgotten", session: "forgotten" })] } }), "Follow-up stopped", [["Family", "…cdef · Key let go · Sign-out let go"], ["Temporary sign-ins", "Sign-out unconfirmed"]]],
       [cleanedUp({ result: { cleanups: [{ operation: "c".repeat(16), readable: false, forgotten: true }] } }), "Follow-up stopped", []],
+      // Mixed: one let go, one still left (review of 2e350a83).
+      [cleanedUp({ result: { cleanups: [item({ key: "forgotten", session: "forgotten" }), team({ session: "unknown", home: "kept" })] } }), "One sign-in needs attention", [["Family · …cdef", "Follow-up stopped · Outcome unknown"], ["Team · …3210", "Key saved · Sign-out unconfirmed"]]],
       [cleanedUp({ result: null }), "Cleanup not confirmed", [["Cleanup", "Ended · its result isn’t kept"]]],
       [summarized("cleanup", "succeeded"), "Cleanup not confirmed", [["Cleanup", "Ended · its result isn’t kept"]]],
       [cleanedUp({ state: "failed", error: { code: "internal", message: "" }, result: null }), "Cleanup not confirmed", [["Cleanup", "Ended without finishing (internal)"]]],
@@ -342,6 +345,30 @@ describe("credentials filled by signing in on the Host", () => {
     expect(forgotten.props.onReadAfterForget).toHaveBeenCalledTimes(1);
     await page.rerender(signIn(entry, { asked: cleanedUp({ result: { cleanups: [item({ key: "forgotten", session: "forgotten" })] } }), kept: false }).element);
     header("Progress wasn’t saved");
+    await press("Retry saving");
+    expect(forgotten.props.onKeepLetGo).not.toHaveBeenCalled(); // A new page's own handler
+    expect(buttons()).not.toContain("Read current details");
+
+    // CMixed: the others checked again (the let-go ones kept unknown first, by the controller).
+    const mixed = signIn(entry, { asked: cleanedUp({ result: { cleanups: [item({ key: "forgotten", session: "forgotten" }), team({ session: "unknown", home: "kept" })] } }) });
+    await page.rerender(mixed.element);
+    await press("Check Team");
+    expect(mixed.props.onRetryCleanup).toHaveBeenCalledTimes(1);
+    await press("Review stopping");
+    expect(mixed.props.onDone).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByLabelText(`${entry.name}, Back to setup`));
+    expect(mixed.props.onBack).toHaveBeenCalledTimes(1);
+
+    // CMixedDone: the rest settled, an earlier result still unknown here: the Host read first.
+    const done = signIn(entry, { asked: cleanedUp({ result: { cleanups: [team({ session: "confirmed" })] } }), history: { state: "read", stopped: { names: Object.values(FILLS), at: NOW, records: [{ operation: "0123456789abcdef", project: "Family" }] } } });
+    await page.rerender(done.element);
+    header("Earlier results remain unknown");
+    field("Team · …3210", "Saved key kept · Signed out");
+    field("Family · …cdef", "Follow-up stopped · Outcome unknown");
+    field(entry.name, "Read current credentials first");
+    expect(buttons()).not.toContain("Back to setup");
+    await press("Read current details");
+    expect(done.props.onReadAfterForget).toHaveBeenCalledTimes(1);
   });
 
   it("reads back a request not known (CQuery), tracks it until stopped as confirmed (CUnknown, CEnd, CStopFail), asks nothing while this device's record of earlier sign-ins is read or unreadable (CHistory, CHistoryFail), then reads the Host before a new action (CStopped, CCurrent, CReadOnly, CNew)", async () => {
@@ -421,8 +448,10 @@ describe("credentials filled by signing in on the Host", () => {
     await press("Retry checks");
     expect(left.props.onCleanUp).toHaveBeenCalledWith([]);
     await press("Review stopping");
-    header("Stop follow-up for this sign-in?");
-    field(entry.name, "One request and its temporary sign-in");
+    header("Stop follow-up for one sign-in?");
+    field("Family · …cdef", "Key saved · Sign-out unconfirmed");
+    field(entry.name, "One temporary sign-in");
+    field("LiveKit Cloud", "Check project keys and account sessions");
     await press("Stop follow-up");
     expect(left.props.onCleanUp).toHaveBeenLastCalledWith(["0123456789abcdef"]);
 
@@ -500,6 +529,8 @@ describe("credentials filled by signing in on the Host", () => {
       { asked: cleanedUp({ result: { cleanups: [{ ...item, key: "unknown", session: "confirmed" }] } }) },
       { asked: cleanedUp({ result: { cleanups: [item, { ...item, operation: "fedcba9876543210" }] } }) },
       { asked: cleanedUp({ result: { cleanups: [{ ...item, key: "forgotten", session: "forgotten", home: "removed" }] } }) },
+      { asked: cleanedUp({ result: { cleanups: [{ ...item, key: "forgotten", session: "forgotten", home: "removed" }, { ...item, operation: "fedcba9876543210" }] } }) },
+      { asked: cleanedUp({ result: { cleanups: [{ ...item, key: "forgotten", session: "forgotten", home: "removed" }] } }), kept: false },
       { asked: cleanedUp({ result: { cleanups: [] } }) },
       { asked: cleanedUp({ state: "failed", error: { code: "interrupted", message: "" }, result: null }) },
       { asked: summarized("cleanup", "succeeded") },
@@ -516,11 +547,22 @@ describe("credentials filled by signing in on the Host", () => {
       { offer: { ...OFFER, pending: [{ operation: "0123456789abcdef", readable: true, method: "livekit_cloud", project: "Family", left: { key: "kept", session: "unknown" } }] } },
       { offer: { ...OFFER, pending: [{ operation: "0123456789abcdef", readable: true, method: "livekit_cloud", project: "Family", left: { key: "unknown", session: "held" } }, { operation: "c".repeat(16), readable: false, method: null }] } },
       { asked: { step: "storage", change: "sign_in" } },
+      // CMixedDone, CHeld (review of 2e350a83).
+      { asked: cleanedUp({ result: { cleanups: [{ ...item, session: "confirmed", home: "removed" }] } }), history: { state: "read", stopped: { names: Object.values(FILLS), at: NOW, records: [{ operation: "fedcba9876543210", project: "Family" }] } } },
+      { offer: { ...OFFER, pending: [{ operation: "0123456789abcdef", readable: true, method: "livekit_cloud", project: "Family", left: { key: "unknown", session: "held" } }] } },
     ];
     const page = await render(zh(signIn(entry).element));
     for (const state of states) {
       await page.rerender(zh(signIn(entry, state).element));
       expect(englishShown([entry.name, "studio", "LiveKit Cloud", "Family", "Studio", "wss://family.example.org", "wss://studio.example.org", "Host", "ada@example.org", "AlphaAvatar Host", "API", "App", "cdef", "cccc"])).toEqual([]);
     }
+
+    // CMixedDone reads the Host's credentials, as its original says.
+    await page.rerender(zh(signIn(entry, states.at(-2)).element));
+    header("先前结果仍未知");
+    expect(buttons().slice(-2)).toEqual(["读取当前凭据", "暂时离开"]);
+    await page.rerender(zh(signIn(entry, states.at(-1)).element));
+    header("暂时保留登录");
+    expect(buttons().slice(-2)).toEqual(["核对原请求", "查看放弃影响"]);
   });
 });

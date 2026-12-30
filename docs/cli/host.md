@@ -974,10 +974,15 @@ and no code is typed.
   read, or a deletion is not confirmed, or whether a key was made is not known (its answer lost,
   or canceled while it was asked: ending the request or its CLI does not prove nothing was made),
   the key is not known: never deleted on a guess, looked for again by its description, and the
-  record kept. It never makes a second key, and never deletes one it did not make.
+  record kept. A key whose answer was lost that no list shows stays not known, however often it is
+  looked for (at once, as asked again, as the Host starts again): none listed proves nothing of
+  it, until it is found or the person lets it go; a key whose ID its answer gave and that is
+  listed no longer is gone, as a deletion is confirmed. It never makes a second key, and never
+  deletes one it did not make.
 - **Its temporary sign-in** is then signed out and its directory removed. While its key is not
-  known, the sign-in is held instead (`held`), as only it can look for and delete that key; it
-  is signed out once the key is settled, or the person lets the key go. A session file that
+  known, the sign-in is held instead (`held`), as only it can look for and delete that key, even
+  where its session file cannot be read for the moment; it is signed out once the key is
+  settled, or the person lets the key go. A session file that
   cannot be read is never taken for one signed out: its sign-out is still tried, and confirmed
   only once the directory holds no session; otherwise it is `unreadable`, and kept.
 - **The result** says what it kept and what it left (`cleanup`: `key`, `session`, `home`, each

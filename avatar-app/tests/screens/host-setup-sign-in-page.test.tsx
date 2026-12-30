@@ -31,8 +31,15 @@ async function shown(host: SignInHost, device: SignInDevice) {
   const entry = savedHost();
   const signIn = device.page(host);
   const on = handlers();
-  await render(<SignInPage entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={signIn} inSetup {...on} />);
-  return { entry, signIn, on };
+  const element = (one: typeof signIn, key: string) => <SignInPage key={key} entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={one} inSetup {...on} />;
+  const view = await render(element(signIn, "first"));
+  /** The page left and opened again (the App restarted): a new page over a new controller. */
+  const reopened = async () => {
+    const again = device.page(host);
+    await view.rerender(element(again, "again"));
+    return again;
+  };
+  return { entry, signIn, on, reopened };
 }
 
 const title = (name: string) => screen.findAllByRole("header", { name });
@@ -106,7 +113,7 @@ describe("the sign-in page over its controller", () => {
     await asked(host);
     await move(host, "op1", { state: "canceled", phase: "done", error: { code: "canceled", message: "Canceled" }, result: { project: { name: "demo" }, cleanup: { key: "unknown", session: "held", home: "kept" } } });
     await title("Canceled, checks still needed");
-    field("Temporary sign-in", "May still be active");
+    field("Temporary sign-in", "Kept for this check");
     expect(buttons()).not.toContain("Back to setup");
 
     await press("Check results");
@@ -224,5 +231,76 @@ describe("the sign-in page over its controller", () => {
     await title("Confirm in your browser");
     expect(open).toHaveBeenCalledTimes(2);
     expect(open).toHaveBeenLastCalledWith(link);
+  });
+
+  it("review of 2e350a83: A let go while another device left B: A's unknown kept before anything else; B checked again and settled; left and opened again, A's unknown still asks for the current details and a confirmed new action", async () => {
+    const host = new SignInHost();
+    const device = new SignInDevice();
+    host.offered = { ...host.offered, pending: [{ operation: "aaaaaaaaaaaaaaaa", readable: true, method: "livekit_cloud", project: "Family", left: { key: "unknown", session: "held" } }] };
+    const first = await shown(host, device);
+    await title("Temporary sign-in kept");
+    await press("Review stopping");
+    await title("Stop follow-up for one sign-in?");
+    await press("Stop follow-up");
+    await waitFor(() => expect(host.asked).toHaveLength(1));
+    expect(host.asked[0]).toEqual({ endpoint: "credentials.sign_in_cleanup", body: { forget: ["aaaaaaaaaaaaaaaa"] } });
+    host.offered = { ...host.offered, pending: [{ operation: "bbbbbbbbbbbbbbbb", readable: true, method: "livekit_cloud", project: "Team", left: { key: "kept", session: "unknown" } }] };
+    await move(host, "op1", { state: "succeeded", phase: "done", result: { cleanups: [
+      { operation: "aaaaaaaaaaaaaaaa", readable: true, project: "Family", key: "forgotten", session: "forgotten", home: "removed" },
+      { operation: "bbbbbbbbbbbbbbbb", readable: true, project: "Team", key: "kept", session: "unknown", home: "kept" },
+    ] } });
+    await title("One sign-in needs attention");
+    field("Family · …aaaa", "Follow-up stopped · Outcome unknown");
+    field("Team · …bbbb", "Key saved · Sign-out unconfirmed");
+    await waitFor(() => expect(first.signIn.snapshot().history).toMatchObject({ state: "read", stopped: { names: Object.values(FILLS), records: [{ operation: "aaaaaaaaaaaaaaaa", project: "Family" }] } }));
+
+    await press("Check Team");
+    await waitFor(() => expect(host.asked).toHaveLength(2));
+    expect(host.asked[1]).toEqual({ endpoint: "credentials.sign_in_cleanup", body: { forget: [] } });
+    host.offered = { ...host.offered, pending: [] };
+    await move(host, "op2", { state: "succeeded", phase: "done", result: { cleanups: [{ operation: "bbbbbbbbbbbbbbbb", readable: true, project: "Team", key: "kept", session: "confirmed", home: "removed" }] } });
+    // B settled, A still unknown here (CMixedDone): not "checked", the Host read first.
+    await title("Earlier results remain unknown");
+    field("Family · …aaaa", "Follow-up stopped · Outcome unknown");
+    expect(buttons()).not.toContain("Back to setup");
+
+    // Left and opened again: the same end taken up, A still unknown; one press reads the Host.
+    const again = await first.reopened();
+    await title("Earlier results remain unknown");
+    field("Family · …aaaa", "Follow-up stopped · Outcome unknown");
+    expect(buttons()).not.toContain("Connect");
+    await act(async () => again.start());
+    expect(host.asked).toHaveLength(2);
+    await press("Read current details");
+    await title("No saved credentials");
+    expect(again.snapshot().current).toEqual({ state: "read", complete: false });
+    await press("Review new action");
+    await press("New connection");
+    await title("Request a sign-in link");
+    await press("Request link");
+    await waitFor(() => expect(host.asked).toHaveLength(3));
+  });
+
+  it("review of 2e350a83: what was let go not kept on this device: the result stays, nothing more is asked, until saved again", async () => {
+    const host = new SignInHost();
+    const device = new SignInDevice();
+    host.offered = { ...host.offered, pending: [{ operation: "aaaaaaaaaaaaaaaa", readable: true, method: "livekit_cloud", project: "Family", left: { key: "unknown", session: "held" } }] };
+    await shown(host, device);
+    await title("Temporary sign-in kept");
+    await press("Review stopping");
+    await press("Stop follow-up");
+    await waitFor(() => expect(host.asked).toHaveLength(1));
+    device.secrets.faults.fail("set", 1);
+    await move(host, "op1", { state: "succeeded", phase: "done", result: { cleanups: [
+      { operation: "aaaaaaaaaaaaaaaa", readable: true, project: "Family", key: "forgotten", session: "forgotten", home: "removed" },
+      { operation: "bbbbbbbbbbbbbbbb", readable: true, project: "Team", key: "kept", session: "unknown", home: "kept" },
+    ] } });
+    await title("Progress wasn’t saved");
+    field("This device", "Couldn’t keep what was let go as unknown");
+    expect(buttons()).not.toContain("Retry checks");
+    expect(buttons()).not.toContain("Earlier sign-ins");
+    await press("Retry saving");
+    await title("One sign-in needs attention");
+    expect(host.asked).toHaveLength(1);
   });
 });

@@ -77,17 +77,40 @@ export function fillsOf(needs: SetupForm["needs"], method: SignInMethod): Readon
 /** The phase a step is read again at: where it says something new (the link, the projects). */
 const STEP_PHASES = new Set(["signing_in", "choosing"]);
 
+/** The records a check of earlier sign-ins let go (never confirmed), as its result names them,
+ * whatever it says of the others (none: it is not such a check, or let nothing go). */
+function letGoOf(asked: TrackedState<SignInChange>): readonly { readonly operation: string; readonly project: string | null }[] {
+  if (asked.step !== "ended" || asked.change !== "cleanup") return [];
+  const cleanups = (asked.operation?.result as { readonly cleanups?: unknown } | null | undefined)?.cleanups;
+  if (!Array.isArray(cleanups)) return [];
+  return (cleanups as readonly Readonly<Record<string, unknown>>[])
+    .filter((one) => one.forgotten === true || one.key === "forgotten" || one.session === "forgotten")
+    .map((one) => ({ operation: String(one.operation), project: typeof one.project === "string" ? one.project : null }));
+}
+
+function letGoIn(asked: TrackedState<SignInChange>): boolean {
+  return letGoOf(asked).length > 0;
+}
+
 export class CredentialSignIn {
   readonly #port: OperationsPort;
   readonly #tracker: OperationTracker<SignInChange>;
   readonly #stopped: ScopedStopped;
   readonly #bundle: string;
-  readonly #method: string;
+  /** The method asked for (null: the one the bundle's credentials name, as first read). */
+  readonly #method: string | null;
+  #resolved: string | null = null;
   readonly #listeners = new Set<() => void>();
   #state: CredentialSignInState;
   #leaving = new AbortController();
   /** The operation and phase its step was last read for. */
   #stepFor: string | null = null;
+  /** The variables the method fills, as last read (what the Host's credentials are read for). */
+  #names: readonly string[] = [];
+  /** Writes of this device's record of earlier sign-ins: a reading begun before one is stale. */
+  #historyWrites = 0;
+  /** Keeping the unknown of records a check let go, while under way (one at a time). */
+  #keeping: Promise<boolean> | null = null;
 
   constructor({
     port,
@@ -102,7 +125,7 @@ export class CredentialSignIn {
     readonly operations: HostOperations;
     readonly stopped: ScopedStopped;
     readonly bundle: string;
-    readonly method: string;
+    readonly method: string | null;
     readonly hostId: () => string | null;
     readonly ended: () => void;
   }) {
@@ -133,8 +156,10 @@ export class CredentialSignIn {
     return this.#bundle;
   }
 
+  /** The method this page signs in by: as asked, else as the bundle's credentials name it once
+   * read ("" until then). */
   get method(): string {
-    return this.#method;
+    return this.#method ?? this.#resolved ?? "";
   }
 
   #set(change: Partial<CredentialSignInState>): void {
@@ -142,10 +167,12 @@ export class CredentialSignIn {
     for (const listener of this.#listeners) listener();
   }
 
-  /** The sign-in asked from here moved: its step read again where it says something new. */
+  /** The sign-in asked from here moved: its step read again where it says something new; a check
+   * that let some record go has their unknown kept here as soon as it is seen. */
   #moved(): void {
     const asked = this.#tracker.snapshot();
     this.#set({ asked });
+    if (letGoIn(asked)) void this.#keepLetGo();
     if (asked.step === "idle" || asked.step === "refused") this.#set({ step: { state: "none" }, picked: null, choice: { state: "none" } });
     if (asked.step !== "accepted" || asked.change !== "sign_in") return;
     const at = `${asked.operation.id}|${asked.operation.phase}`;
@@ -167,13 +194,51 @@ export class CredentialSignIn {
   /** Read again what this device keeps of a sign-in whose tracking was stopped. */
   async readHistory(): Promise<void> {
     const signal = this.#leaving.signal;
+    const writes = this.#historyWrites;
     this.#set({ history: { state: "reading" } });
     try {
       const stopped = await this.#stopped.get(STOPPED);
-      if (!signal.aborted) this.#set({ history: { state: "read", stopped } });
+      // Written meanwhile: what this reading found is older than what is kept now.
+      if (!signal.aborted && writes === this.#historyWrites) this.#set({ history: { state: "read", stopped } });
     } catch {
-      if (!signal.aborted) this.#set({ history: { state: "failed" } });
+      if (!signal.aborted && writes === this.#historyWrites) this.#set({ history: { state: "failed" } });
     }
+  }
+
+  /** The variables the method fills: as the Host's offer says now, else as last read. */
+  #namesNow(): readonly string[] {
+    const offer = this.#state.offer;
+    return offer.state === "read" && offer.fills !== null ? Object.values(offer.fills) : this.#names;
+  }
+
+  /** `stopped` written as this device's record of earlier sign-ins whose results stay unknown;
+   * false where it could not be (`kept` false, nothing else changed). */
+  async #keepUnknown(stopped: StoppedChange): Promise<boolean> {
+    this.#historyWrites += 1;
+    try {
+      await this.#stopped.put(STOPPED, stopped);
+    } catch {
+      this.#set({ kept: false });
+      return false;
+    }
+    this.#set({ history: { state: "read", stopped }, kept: true, current: { state: "none" } });
+    return true;
+  }
+
+  /** A check that let some record go (never confirmed): their unknown kept here before anything
+   * lets that end go, asks another check or moves on, an earlier record whose results stay
+   * unknown kept as it is. True once kept (or nothing was let go); false where it could not be
+   * written, and then nothing is let go or asked. */
+  #keepLetGo(): Promise<boolean> {
+    const letGo = letGoOf(this.#state.asked);
+    if (letGo.length === 0) return Promise.resolve(true);
+    const history = this.#state.history;
+    const earlier = history.state === "read" ? history.stopped : null;
+    const records = [...(earlier?.records ?? [])];
+    for (const one of letGo) if (!records.some((kept) => kept.operation === one.operation)) records.push(one);
+    if (earlier !== null && this.#state.kept && records.length === (earlier.records ?? []).length) return Promise.resolve(true);
+    this.#keeping ??= this.#keepUnknown({ names: earlier?.names.length ? earlier.names : this.#namesNow(), at: earlier?.at ?? Date.now(), records }).finally(() => (this.#keeping = null));
+    return this.#keeping;
   }
 
   /** The page left: the waiting stops, nothing canceled (the sign-in goes on on the Host). */
@@ -192,8 +257,11 @@ export class CredentialSignIn {
         this.#port.operate((client, own) => client.setupForm(this.#bundle, { signal: own }), signal),
       ]);
       if (signal.aborted) return;
-      const method = offered.methods.find((one) => one.method === this.#method) ?? null;
+      const wanted = this.#method ?? form.needs.find((need) => need.sign_in !== null && offered.methods.some((one) => one.method === need.sign_in?.method))?.sign_in?.method ?? null;
+      this.#resolved = wanted;
+      const method = offered.methods.find((one) => one.method === wanted) ?? null;
       const fills = method === null ? null : fillsOf(form.needs, method);
+      if (fills !== null) this.#names = Object.values(fills);
       // Saved already: every variable it fills holds a value, as start reads it.
       const saved = fills !== null && Object.values(fills).every((name) => form.needs.some((need) => need.name === name && need.state === "set"));
       this.#set({ offer: { state: "read", method, fills, saved, pending: offered.pending } });
@@ -205,14 +273,17 @@ export class CredentialSignIn {
   }
 
   /** Sign in, as the person asked: a new request, written down first, sent once; only once this
-   * device's history is read and holds no sign-in stopped unknown (a new action confirmed first). */
+   * device's history is read and holds no sign-in stopped unknown (a new action confirmed first),
+   * and no earlier sign-in has something left to look at first (`pending`). */
   async start(): Promise<void> {
     const offer = this.#state.offer;
     if (offer.state !== "read" || offer.method === null || !offer.method.available || offer.fills === null) return;
+    if (offer.pending.length > 0 || this.#state.asked.step !== "idle") return;
     const history = this.#state.history;
     if (history.state !== "read" || history.stopped !== null) return;
     this.#set({ step: { state: "none" }, picked: null, choice: { state: "none" } });
-    await this.#tracker.ask("sign_in", () => ({ endpoint: "credentials.sign_in", body: { method: this.#method } }));
+    const asked = offer.method.method;
+    await this.#tracker.ask("sign_in", () => ({ endpoint: "credentials.sign_in", body: { method: asked } }));
   }
 
   /** The step of the sign-in under way, read again (the link, the account, the projects). */
@@ -263,9 +334,17 @@ export class CredentialSignIn {
     return this.#tracker.check();
   }
 
-  /** Its end was shown: the request let go, what the Host offers read again. */
-  done(): Promise<void> {
-    return this.#tracker.done();
+  /** Its end was shown: the request let go, what the Host offers read again; a check that let
+   * some record go only once their unknown is kept here. */
+  async done(): Promise<void> {
+    if (!(await this.#keepLetGo())) return;
+    await this.#tracker.done();
+  }
+
+  /** The unknown of records a check let go kept here again, as the person asked, where it could
+   * not be the first time. */
+  async keepLetGo(): Promise<void> {
+    await this.#keepLetGo();
   }
 
   /** Stop tracking a sign-in no reading can tell any longer, as the person confirmed: nothing
@@ -274,24 +353,19 @@ export class CredentialSignIn {
   async stopTracking(): Promise<void> {
     const asked = this.#state.asked;
     if (asked.step !== "unknown" || !asked.final) return;
-    const offer = this.#state.offer;
-    const names = offer.state === "read" && offer.fills !== null ? Object.values(offer.fills) : [];
-    const stopped: StoppedChange = { names, at: Date.now() };
-    try {
-      await this.#stopped.put(STOPPED, stopped);
-    } catch {
-      return this.#set({ kept: false });
-    }
-    this.#set({ history: { state: "read", stopped }, kept: true, current: { state: "none" } });
+    if (!(await this.#keepUnknown({ names: this.#namesNow(), at: Date.now() }))) return;
     await this.#tracker.done();
   }
 
-  /** After tracking stopped: what the Host holds under the variables the method fills, read only. */
+  /** After tracking stopped: what the Host holds under the variables the method fills, read only:
+   * those its record names (else as the offer last said), whether the offer is being read again
+   * or not. */
   async readCurrent(): Promise<void> {
-    const offer = this.#state.offer;
-    if (offer.state !== "read" || offer.fills === null) return;
+    const history = this.#state.history;
+    const kept = history.state === "read" && history.stopped !== null ? history.stopped.names : [];
+    const names = kept.length > 0 ? kept : this.#namesNow();
+    if (names.length === 0) return;
     const signal = this.#leaving.signal;
-    const names = Object.values(offer.fills);
     this.#set({ current: { state: "reading" } });
     try {
       const listed = await this.#port.operate((client, own) => client.credentials({ signal: own }), signal);
@@ -309,6 +383,7 @@ export class CredentialSignIn {
   async newAction(): Promise<boolean> {
     const history = this.#state.history;
     if (history.state !== "read" || history.stopped === null || this.#state.current.state !== "read") return false;
+    this.#historyWrites += 1;
     try {
       await this.#stopped.put(STOPPED, null);
     } catch {
@@ -328,22 +403,16 @@ export class CredentialSignIn {
     await this.#tracker.ask("cleanup", () => ({ endpoint: "credentials.sign_in_cleanup", body: { forget: [...forget] } }));
   }
 
-  /** Follow-up stopped for earlier sign-ins (what they left let go, never confirmed): kept here
-   * as an earlier operation whose results stay unknown, written first (not written: `kept` false,
-   * nothing else done); then the shown end let go and the Host's current credentials read, before
-   * any new action is confirmed (CForgotten, then CCurrent or CReadOnly, then CNew). */
+  /** Follow-up stopped for earlier sign-ins (what they left let go, never confirmed): their
+   * unknown kept here first (not written: `kept` false, nothing else done); then the shown end
+   * let go and the Host's current credentials read, in this one step, before any new action is
+   * confirmed (CForgotten, then CCurrent or CReadOnly, then CNew). */
   async afterForgotten(): Promise<void> {
     const asked = this.#state.asked;
-    if (asked.step !== "ended" || asked.change !== "cleanup") return;
-    const offer = this.#state.offer;
-    const names = offer.state === "read" && offer.fills !== null ? Object.values(offer.fills) : [];
-    const stopped: StoppedChange = { names, at: Date.now() };
-    try {
-      await this.#stopped.put(STOPPED, stopped);
-    } catch {
-      return this.#set({ kept: false });
-    }
-    this.#set({ history: { state: "read", stopped }, kept: true, current: { state: "none" } });
+    const history = this.#state.history;
+    const unknown = history.state === "read" && history.stopped !== null;
+    if (asked.step !== "ended" || asked.change !== "cleanup" || !(letGoIn(asked) || unknown)) return;
+    if (!(await this.#keepLetGo())) return;
     await this.#tracker.done();
     if (this.#tracker.snapshot().step === "idle") await this.readCurrent();
   }
@@ -353,10 +422,31 @@ export class CredentialSignIn {
    * once that is written down here is the cleanup asked, a request of its own. */
   async retryCleanup(): Promise<void> {
     if (this.#state.asked.step !== "ended") return;
+    if (!(await this.#keepLetGo())) return; // Records let go kept unknown here first
     await this.#tracker.done();
     if (this.#tracker.snapshot().step !== "idle") return; // Not let go: kept, said; nothing asked
     await this.#tracker.ask("cleanup", () => ({ endpoint: "credentials.sign_in_cleanup", body: { forget: [] } }));
   }
+}
+
+/** How signing in stands for a Setup's credentials step: being read (`checking`); something to
+ * look at first (`attention`: a request held, this device's record unread or keeping a result
+ * unknown, a reading failed, an earlier sign-in left something); offered, nothing saved yet
+ * (`none`) or credentials saved already (`saved`: saved, never "signed in"); not offered on this
+ * Host, the details typed only (`manual`); or no sign-in fills this bundle's credentials
+ * (`absent`). Only `none` and `saved` offer connecting: nothing else is taken for "not set up". */
+export type SignInEntry = "checking" | "attention" | "none" | "saved" | "manual" | "absent";
+
+export function signInEntry(state: CredentialSignInState): SignInEntry {
+  const { asked, offer, history } = state;
+  if (asked.step === "reading") return "checking";
+  if (asked.step !== "idle") return "attention";
+  if (offer.state === "reading" || history.state === "reading") return "checking";
+  if (offer.state === "failed" || history.state !== "read" || history.stopped !== null || !state.kept) return "attention";
+  if (offer.pending.length > 0) return "attention";
+  if (offer.method === null) return "absent";
+  if (!offer.method.available || offer.fills === null) return "manual";
+  return offer.saved ? "saved" : "none";
 }
 
 /** How a sign-in asked from here ended, as its operation says (null: not ended). */
@@ -368,7 +458,7 @@ export function signInEnded(asked: TrackedState<SignInChange>): { readonly state
 }
 
 /** The sign-in `method` filling `bundle`'s credentials on a saved Host, over its own connection. */
-export function credentialSignIn(entry: HostEntry, bundle: string, method: string, { connections, hostOperations, drafts }: Pick<AppServices, "connections" | "hostOperations" | "drafts">): CredentialSignIn {
+export function credentialSignIn(entry: HostEntry, bundle: string, method: string | null, { connections, hostOperations, drafts }: Pick<AppServices, "connections" | "hostOperations" | "drafts">): CredentialSignIn {
   const supervisor = () => connections.of(entry.id);
   const port = supervisorPort(supervisor);
   const persistence = entry.credential.persistence ?? "remembered";

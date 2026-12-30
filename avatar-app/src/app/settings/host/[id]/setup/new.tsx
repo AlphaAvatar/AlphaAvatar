@@ -2,7 +2,10 @@
  * A configuration set up on a saved Host from the App, step by step: created (no `bundle`), or
  * a Setup under way of `bundle` taken up where it stands (one begun for it where none is kept).
  * Its features and models, credentials and the Host's restart are their own pages, each opened in
- * this one's place and returning to it; its start is reviewed on the Avatar page.
+ * this one's place and returning to it; its start is reviewed on the Avatar page. At its
+ * credentials step, the sign-in that fills the bundle's credentials is read here (as the sign-in
+ * page reads it) to offer connecting, using what is saved or changing the project, or to look
+ * first at what an earlier sign-in left.
  */
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo } from "react";
@@ -13,7 +16,11 @@ import { HostMissing } from "../../../../../screens/settings/hosts/host/HostMiss
 import { useManagedHost } from "../../../../../screens/settings/hosts/host/managed";
 import { useNow } from "../../../../../screens/settings/hosts/host/now";
 import { useServices, useSnapshot } from "../../../../../services/react";
+import { credentialSignIn, type CredentialSignInState } from "../../../../../services/hosts/host/setup/credentials/credential-sign-in";
 import { bundleSetup } from "../../../../../services/hosts/host/setup/first/bundle-setup";
+
+/** No sign-in read (no bundle yet). */
+const NONE = { subscribe: () => () => undefined, snapshot: (): CredentialSignInState | null => null };
 
 export default function HostSetupNew() {
   const { id, bundle, from } = useLocalSearchParams<{ id: string; bundle?: string; from?: string }>();
@@ -36,6 +43,23 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
     return () => setup.leave();
   }, [setup, from]);
   const name = state.flow?.bundle ?? (state.creation.state === "created" ? state.creation.name : null);
+  // The sign-in its credentials step offers, the method the bundle's credentials name.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the credential's generation stands for the entry
+  const signIn = useMemo(() => (name === null ? null : credentialSignIn(entry, name, null, services)), [entry.id, entry.credential.generation, name, services]);
+  const signInState = useSnapshot(signIn ?? NONE);
+  const atCredentials = state.flow?.stage === "credentials";
+  useEffect(() => {
+    if (signIn === null || !atCredentials) return;
+    signIn.open();
+    return () => signIn.leave();
+  }, [signIn, atCredentials]);
+  // To the sign-in page, returning here (`start`: what connecting does said first); its method
+  // not read yet, the credentials page, which lists it.
+  const toSignIn = (start: boolean) => {
+    if (name === null) return;
+    const method = signIn?.method ?? "";
+    navigate.replace(method === "" ? paths.hostSetupCredentials(entry.id, name, true) : paths.hostSetupSignIn(entry.id, name, method, true, start));
+  };
   return (
     <BundleSetupScreen
       entry={entry}
@@ -51,6 +75,10 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
       onEdit={(saved) => navigate.go(paths.hostSetupEdit(entry.id, saved))}
       onFeatures={() => name !== null && navigate.replace(paths.hostSetupEdit(entry.id, name, undefined, true))}
       onCredentials={() => name !== null && navigate.replace(paths.hostSetupCredentials(entry.id, name, true))}
+      signIn={atCredentials ? signInState : null}
+      onConnect={() => toSignIn(true)}
+      onChangeProject={() => toSignIn(true)}
+      onReviewSignIn={() => toSignIn(false)}
       onAdvance={(stage) => void setup.advance(stage)}
       onCheck={() => void setup.check()}
       onCheckAsked={() => void setup.checkAsked()}

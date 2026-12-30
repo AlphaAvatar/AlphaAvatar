@@ -218,7 +218,7 @@ if TYPE_CHECKING:
 #     (``credentials.sign_ins``' ``pending``) and cleaned up as the Host starts or as asked
 #     (``credentials.sign_in_cleanup``), let go only as the person decides. A credentials write
 #     waits for a sign-in as for another write.
-SEMANTIC_REVISION = 22
+SEMANTIC_REVISION = 23
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"

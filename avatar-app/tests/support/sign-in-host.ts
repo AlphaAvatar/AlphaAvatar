@@ -60,6 +60,8 @@ export class SignInHost {
   /** The Host's record moved past the request: no reading can tell whether it ran. */
   forgotten = false;
   credentials: { name: string; source: string | null; stored: boolean }[] = [];
+  /** While set, what the Host offers is answered only once it is released (a slow reading). */
+  holdOffer: Promise<void> | null = null;
   #waiters: (() => void)[] = [];
 
   move(id: string, change: Partial<OperationView>): void {
@@ -75,7 +77,10 @@ export class SignInHost {
 
   client(): HostClient {
     return {
-      signIns: async () => this.offered,
+      signIns: async () => {
+        await this.holdOffer;
+        return this.offered;
+      },
       setupForm: async () => ({ needs: this.needs }) as unknown as SetupForm,
       operations: async () => ({ operations: [], journal: READING }),
       startOperation: async (ask: OperationAsk) => {
@@ -125,14 +130,18 @@ export class SignInDevice {
   readonly held = new HeldOperations({ records: this.records, secrets: this.secrets, lock: runtimeLock(`sign-in-${(locks += 1)}`), sha256 });
   readonly drafts = new SetupDrafts({ secrets: this.secrets });
 
-  /** The production controller of the sign-in page, over `host`. */
-  page(host: SignInHost): CredentialSignIn {
+  /** The production controller of the sign-in page, over `host` (`method` null: the one the
+   * bundle's credentials name, as a Setup's credentials step holds it). */
+  /** The sign-in on `host`; `reading`, where given, is awaited after each reading of this
+   * device's record of sign-ins stopped unknown, before it answers (a slow reading). */
+  page(host: SignInHost, method: string | null = "livekit_cloud", reading?: () => Promise<void>): CredentialSignIn {
     const client = host.client();
     const operate = <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, signal: AbortSignal) =>
       signal.aborted ? Promise.reject(signal.reason) : host.stopping ? Promise.reject(new HostError("host_stopping", "stopping", { status: 503, code: "host_stopping" })) : work(client, signal);
     const operations = new HostOperations({ operate }, this.held.scope("entry-1", "remembered"), { sha256 });
-    const stopped = this.drafts.stopped("entry-1", "remembered");
-    return new CredentialSignIn({ port: { operate }, operations, stopped, bundle: "studio", method: "livekit_cloud", hostId: () => HOST, ended: () => undefined });
+    const kept = this.drafts.stopped("entry-1", "remembered");
+    const stopped = reading === undefined ? kept : { get: async (what: string) => kept.get(what).then(async (found) => (await reading(), found)), put: (what: string, change: Parameters<typeof kept.put>[1]) => kept.put(what, change) };
+    return new CredentialSignIn({ port: { operate }, operations, stopped, bundle: "studio", method, hostId: () => HOST, ended: () => undefined });
   }
 
   /** The record this device keeps of a sign-in stopped unknown, made unreadable (corrupt). */

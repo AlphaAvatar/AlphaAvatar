@@ -16,6 +16,8 @@ export interface SignInPageProps extends HostPageProps {
   readonly signIn: CredentialSignIn;
   /** Opened from a Setup under way: going on returns to it. */
   readonly inSetup: boolean;
+  /** Opened to connect at once (a Setup's credentials step). */
+  readonly opening?: "start";
   /** The Host's connection checked again (a request refused as it stopped or restarted). */
   readonly onReconnect: () => void;
   /** The details typed by hand instead (the credentials page's manual entry). */
@@ -25,7 +27,7 @@ export interface SignInPageProps extends HostPageProps {
   readonly onBack: () => void;
 }
 
-export function SignInPage({ signIn, inSetup, onReconnect, onManual, onFinished, onBack, ...page }: SignInPageProps) {
+export function SignInPage({ signIn, inSetup, opening, onReconnect, onManual, onFinished, onBack, ...page }: SignInPageProps) {
   const state = useSnapshot(signIn);
   useEffect(() => {
     signIn.open();
@@ -40,6 +42,7 @@ export function SignInPage({ signIn, inSetup, onReconnect, onManual, onFinished,
       method={signIn.method}
       state={state}
       inSetup={inSetup}
+      opening={opening}
       onRead={() => void signIn.read()}
       onReadHistory={() => void signIn.readHistory()}
       onStart={() => void signIn.start()}
@@ -56,6 +59,7 @@ export function SignInPage({ signIn, inSetup, onReconnect, onManual, onFinished,
       onCleanUp={(forget) => void signIn.cleanUp(forget)}
       onRetryCleanup={() => void signIn.retryCleanup()}
       onReadAfterForget={() => void signIn.afterForgotten()}
+      onKeepLetGo={() => void signIn.keepLetGo()}
       onStopTracking={() => void signIn.stopTracking()}
       onReadCurrent={() => void signIn.readCurrent()}
       onNewAction={() => void signIn.newAction()}

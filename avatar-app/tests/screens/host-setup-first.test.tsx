@@ -601,8 +601,11 @@ describe("a configuration set up from the App", () => {
       const shown = setup(entry, { ...checked, unsaved: true, enabling: { state: "refusalUnsaved", refused, keep: { enabling: null } } });
       await page.rerender(shown.element);
       expect(screen.getByRole("header", { name: "Couldn’t save progress" })).toBeTruthy();
-      expect(screen.getByText(`${entry.name}: Activation was refused`)).toBeTruthy();
-      expect(screen.getByText("This device: The refusal wasn’t saved")).toBeTruthy();
+      // Field rows in one card under the bundle's name (review of 2e350a83: the original's layout).
+      expect(screen.getByRole("header", { name: "studio" })).toBeTruthy();
+      expect(screen.getByLabelText(`${entry.name}, Activation was refused`)).toBeTruthy();
+      expect(screen.getByLabelText("This device, The refusal wasn’t saved")).toBeTruthy();
+      expect(screen.getByLabelText("Next step, Save the result first")).toBeTruthy();
       expect(screen.getByText("studio wasn’t enabled by this request. Save the result on this device to continue. This won’t send another request.")).toBeTruthy();
       for (const offered of ["Enable studio", "Check settings", "Keep default unchanged", "Retry enabling", "Reconnect"]) expect(screen.queryByRole("button", { name: offered })).toBeNull();
       await fireEvent.press(screen.getByRole("button", { name: "Retry saving" }));
@@ -619,8 +622,11 @@ describe("a configuration set up from the App", () => {
       const shown = setup(entry, { ...flow({ stage: "check", checked: null, enabling: "stopped" }), enabling });
       await page.rerender(shown.element);
       expect(screen.getByRole("header", { name: "Check studio again" })).toBeTruthy();
-      expect(screen.getByText("Last activation: Tracking stopped · Outcome unknown")).toBeTruthy();
-      expect(screen.getByText("Saved files: Changed since the last check")).toBeTruthy();
+      expect(screen.getByRole("header", { name: "studio" })).toBeTruthy();
+      expect(screen.getByLabelText("Last activation, Tracking stopped · Outcome unknown")).toBeTruthy();
+      expect(screen.getByLabelText("Saved files, Changed since the last check")).toBeTruthy();
+      expect(screen.getByLabelText("Default configuration, No new activation requested")).toBeTruthy();
+      expect(screen.getByText("Check the saved files again. If they pass, decide whether to enable studio. The earlier outcome stays unknown.")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Review activation" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Read current default" })).toBeNull();
       await fireEvent.press(screen.getByRole("button", { name: "Check settings" }));

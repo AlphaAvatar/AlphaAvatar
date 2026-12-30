@@ -201,4 +201,106 @@ describe("credentials filled by signing in on the Host", () => {
     const held = await device.held.scope("entry-1", "remembered").list();
     expect(held.map((one) => one.endpoint)).toEqual(["credentials.sign_in_cleanup"]); // The sign-in's let go first
   });
+
+  it("review of 2e350a83: follow-up stopped reads the Host's current credentials in the one step, while the offer is being read again", async () => {
+    const host = new Host();
+    const device = new Device();
+    host.offered = { ...host.offered, pending: [{ operation: "0123456789abcdef", readable: true, method: "livekit_cloud", project: "demo", left: { key: "unknown", session: "held" } }] };
+    const page = await opened(device, host);
+    void page.cleanUp(["0123456789abcdef"]);
+    await until(() => page.snapshot().asked.step === "accepted");
+    host.offered = { ...host.offered, pending: [] };
+    host.move("op1", { state: "succeeded", phase: "done", result: { cleanups: [{ operation: "0123456789abcdef", readable: true, project: "demo", key: "forgotten", session: "forgotten", home: "removed" }] } });
+    await until(() => page.snapshot().asked.step === "ended");
+    let release: () => void = () => undefined;
+    host.holdOffer = new Promise<void>((done) => (release = done)); // What the Host offers, read again slowly
+    await page.afterForgotten(); // Once
+    expect(page.snapshot().offer.state).toBe("reading");
+    expect(page.snapshot().current).toEqual({ state: "read", complete: false });
+    release();
+    expect(page.snapshot().history).toMatchObject({ state: "read", stopped: { names: Object.values(FILLS) } });
+  });
+
+  it("review of 2e350a83: a check letting A go while B is left keeps A's unknown first; B checked again and settled, A's unknown stays, and a new sign-in still needs the current details read and a new action confirmed", async () => {
+    const host = new Host();
+    const device = new Device();
+    host.offered = { ...host.offered, pending: [{ operation: "aaaaaaaaaaaaaaaa", readable: true, method: "livekit_cloud", project: "Family", left: { key: "unknown", session: "held" } }] };
+    const page = await opened(device, host);
+    void page.cleanUp(["aaaaaaaaaaaaaaaa"]);
+    await until(() => page.snapshot().asked.step === "accepted");
+    const mixed = { cleanups: [
+      { operation: "aaaaaaaaaaaaaaaa", readable: true, project: "Family", key: "forgotten", session: "forgotten", home: "removed" },
+      { operation: "bbbbbbbbbbbbbbbb", readable: true, project: "Team", key: "kept", session: "unknown", home: "kept" },
+    ] };
+    host.move("op1", { state: "succeeded", phase: "done", result: mixed });
+    await until(() => page.snapshot().history.state === "read" && (page.snapshot().history as { stopped: unknown }).stopped !== null);
+    expect(await device.drafts.stopped("entry-1", "remembered").get("sign_in")).toMatchObject({ names: Object.values(FILLS) });
+
+    void page.retryCleanup();
+    await until(() => host.asked.length === 2);
+    expect(host.asked[1]).toEqual({ endpoint: "credentials.sign_in_cleanup", body: { forget: [] } });
+    host.move("op2", { state: "succeeded", phase: "done", result: { cleanups: [{ operation: "bbbbbbbbbbbbbbbb", readable: true, project: "Team", key: "kept", session: "confirmed", home: "removed" }] } });
+    await until(() => page.snapshot().asked.step === "ended");
+    await page.done();
+    page.leave();
+
+    // Opened again: A's unknown is still kept; nothing is asked until the Host is read and a new
+    // action confirmed.
+    host.offered = { ...host.offered, pending: [] };
+    const again = await opened(device, host);
+    expect(again.snapshot().history).toMatchObject({ state: "read", stopped: { names: Object.values(FILLS) } });
+    await again.start();
+    expect(await again.newAction()).toBe(false);
+    expect(host.asked).toHaveLength(2);
+    await again.readCurrent();
+    expect(await again.newAction()).toBe(true);
+    void again.start();
+    await until(() => host.asked.length === 3);
+    expect(host.asked[2]).toEqual({ endpoint: "credentials.sign_in", body: { method: "livekit_cloud" } });
+  });
+
+  it("review of 2e350a83: what was let go not kept here (this device cannot write it): the result kept as it is, nothing let go or asked, until kept", async () => {
+    const host = new Host();
+    const device = new Device();
+    host.offered = { ...host.offered, pending: [{ operation: "aaaaaaaaaaaaaaaa", readable: true, method: "livekit_cloud", project: "Family", left: { key: "unknown", session: "held" } }] };
+    const page = await opened(device, host);
+    void page.cleanUp(["aaaaaaaaaaaaaaaa"]);
+    await until(() => page.snapshot().asked.step === "accepted");
+    device.secrets.faults.fail("set", 3); // Seen, then the retry, then letting the end go
+    host.move("op1", { state: "succeeded", phase: "done", result: { cleanups: [
+      { operation: "aaaaaaaaaaaaaaaa", readable: true, project: "Family", key: "forgotten", session: "forgotten", home: "removed" },
+      { operation: "bbbbbbbbbbbbbbbb", readable: true, project: "Team", key: "kept", session: "unknown", home: "kept" },
+    ] } });
+    await until(() => page.snapshot().asked.step === "ended" && !page.snapshot().kept);
+    await page.retryCleanup();
+    await page.done();
+    expect(page.snapshot().asked).toMatchObject({ step: "ended", change: "cleanup" });
+    expect(host.asked).toHaveLength(1);
+
+    await page.keepLetGo();
+    expect(page.snapshot()).toMatchObject({ kept: true, history: { state: "read", stopped: { names: Object.values(FILLS) } } });
+    void page.retryCleanup();
+    await until(() => host.asked.length === 2);
+  });
+
+  it("review of 2e350a83: a reading of this device's record begun before what was let go is kept never puts back the older record it found", async () => {
+    const host = new Host();
+    const device = new Device();
+    host.offered = { ...host.offered, pending: [{ operation: "aaaaaaaaaaaaaaaa", readable: true, method: "livekit_cloud", project: "Family", left: { key: "unknown", session: "held" } }] };
+    let slow: Promise<void> = Promise.resolve();
+    const page = device.page(host, METHOD.method, () => slow);
+    page.open();
+    await until(() => page.snapshot().offer.state !== "reading" && page.snapshot().history.state !== "reading");
+    void page.cleanUp(["aaaaaaaaaaaaaaaa"]);
+    await until(() => page.snapshot().asked.step === "accepted");
+
+    let release: () => void = () => undefined;
+    slow = new Promise<void>((done) => (release = done)); // A reading of the record, slow
+    const reading = page.readHistory();
+    host.move("op1", { state: "succeeded", phase: "done", result: { cleanups: [{ operation: "aaaaaaaaaaaaaaaa", readable: true, project: "Family", key: "forgotten", session: "forgotten", home: "removed" }] } });
+    await until(() => page.snapshot().kept && page.snapshot().history.state === "read");
+    release();
+    await reading;
+    expect(page.snapshot().history).toMatchObject({ state: "read", stopped: { records: [{ operation: "aaaaaaaaaaaaaaaa", project: "Family" }] } });
+  });
 });

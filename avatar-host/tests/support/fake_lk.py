@@ -16,7 +16,8 @@ source does (the approval link on stderr, ``--json`` shapes, ``--yes`` on a dele
 refusals it words itself), and LiveKit Cloud's side of them, kept in files of its own folder:
 the person approving or declining in a browser is a test writing a file; a key made while its
 answer is still to come (``create_wait``: made, then a long wait; ``create_wait_first``: the wait
-before it is made) is a create its caller can end midway. Nothing reaches LiveKit. Every call is
+before it is made) is a create its caller can end midway; ``create_lost_none`` loses the answer
+of a create that made nothing. Nothing reaches LiveKit. Every call is
 logged with the home and the environment's names it ran with."""
 
 from __future__ import annotations
@@ -103,6 +104,8 @@ if args[:3] == ["project", "key", "list"]:
 if args[:3] == ["project", "key", "create"]:
     if "create_permission" in modes:
         print("permission denied \u2014 your account doesn't have access to this project or action", file=sys.stderr); sys.exit(1)
+    if "create_lost_none" in modes:
+        print("connection reset by peer", file=sys.stderr); sys.exit(1)
     key, secret = "API" + secrets.token_hex(6), secrets.token_urlsafe(24)
     seen(secret)
     if "create_wait_first" in modes:

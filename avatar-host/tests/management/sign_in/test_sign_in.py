@@ -826,9 +826,16 @@ async def test_a_cancel_before_its_key_is_listed_keeps_it_pending_never_not_need
     assert ended.result["cleanup"] == {"key": "unknown", "session": "held", "home": "kept"}
     assert host.kept() == [operation.id] and len(host.fake.sessions()) == 1
 
+    # Looked for again, none listed: still not known (review of 2e350a83), until let go.
     host.fake.modes()
     found = await cleaned(host)
-    assert found[0]["key"] == "confirmed" and found[0]["home"] == "removed"
+    assert found[0]["key"] == "unknown" and found[0]["session"] == "held"
+    assert host.kept() == [operation.id] and len(host.fake.sessions()) == 1
+    cleanup = await host.sign_in.clean_up(
+        DEVICE, [operation.id], request=requested(DEVICE, next(KEYS), "c", {})
+    )
+    done = await host.ended(cleanup)
+    assert done.result["cleanups"][0]["key"] == "forgotten"
     assert host.fake.keys() == [] and host.fake.sessions() == [] and host.kept() == []
 
 
@@ -952,3 +959,122 @@ async def test_a_key_named_by_its_record_whose_list_cannot_be_read_is_kept_only_
     assert found[0]["key"] == ("kept" if saved else "unknown")
     assert host.kept() == ([] if saved else [operation])
     assert [key["apiKey"] for key in host.fake.keys()] == ["APInamed0000"]
+
+
+"""Review of 2e350a83: a key whose answer was lost, and the session it needs"""
+
+
+async def test_a_key_whose_answer_was_lost_and_no_list_shows_stays_not_known_however_looked_for(
+    host, monkeypatch
+):
+    """P2-1: the answer of a create lost, no list showing a key: none listed proves nothing, at
+    once, as asked again, or as the Host starts again; its session held all along; let go only
+    as the person asks, then signed out."""
+    monkeypatch.setattr("alphaavatar.host.service.sessions.livekit.cloud.session.LIST_GAP", 0.05)
+    host.fake.modes("create_lost_none")
+    operation = await host.start()
+    step = await signed_in(host, operation)
+    host.sign_in.choose(DEVICE, operation.id, step["projects"][0]["id"])
+    ended = await host.ended(operation)
+    assert ended.error["code"] == "key_unknown"
+    assert ended.result["cleanup"] == {"key": "unknown", "session": "held", "home": "kept"}
+
+    host.fake.modes()
+    for _ in range(2):  # Asked again, twice
+        found = await cleaned(host)
+        assert (found[0]["key"], found[0]["session"], found[0]["home"]) == (
+            "unknown",
+            "held",
+            "kept",
+        )
+    service = host.again()  # The Host started again
+    await service.load()
+    done = await asyncio.wait_for(
+        host.operations.settled(host.operations.running("credentials.sign_in_cleanup")), 60
+    )
+    assert (done.result["cleanups"][0]["key"], done.result["cleanups"][0]["session"]) == (
+        "unknown",
+        "held",
+    )
+    assert host.kept() == [operation.id] and len(host.fake.sessions()) == 1
+    assert not any("--revoke" in call["args"] for call in host.fake.calls())
+
+    host.sign_in = service
+    cleanup = await service.clean_up(
+        DEVICE, [operation.id], request=requested(DEVICE, next(KEYS), "c", {})
+    )
+    let_go = await host.ended(cleanup)
+    assert let_go.result["cleanups"][0]["key"] == "forgotten"
+    assert let_go.result["cleanups"][0]["session"] == "confirmed"
+    assert host.fake.sessions() == [] and host.kept() == []
+
+
+async def test_a_key_not_known_keeps_its_session_while_its_home_cannot_be_read_for_a_moment(
+    host, monkeypatch
+):
+    """P2-1: its key not known, its session file unreadable for a moment: never signed out on
+    that (only that session can look for the key); readable again, still held, until the key
+    is settled or let go."""
+    monkeypatch.setattr("alphaavatar.host.service.sessions.livekit.cloud.session.LIST_GAP", 0.05)
+    host.fake.modes("create_lost_none")
+    operation = await host.start()
+    step = await signed_in(host, operation)
+    host.sign_in.choose(DEVICE, operation.id, step["projects"][0]["id"])
+    await host.ended(operation)
+    config = host.records.home(operation.id) / ".livekit" / "cli-config.yaml"
+    held = config.read_text()
+
+    host.fake.modes()
+    config.write_text("users: [unclosed\n")  # Not readable for a moment
+    found = await cleaned(host)
+    assert found[0]["session"] == "held" and found[0]["key"] == "unknown"
+    assert not any("--revoke" in call["args"] for call in host.fake.calls())
+    assert len(host.fake.sessions()) == 1 and host.kept() == [operation.id]
+
+    config.write_text(held)
+    found = await cleaned(host)
+    assert found[0]["session"] == "held" and len(host.fake.sessions()) == 1
+
+
+@pytest.mark.parametrize("known", [True, False])
+async def test_none_listed_confirms_a_key_only_where_its_answer_gave_its_id(host, known):
+    """P2-1: as the Host starts, its key listed no longer: gone where its answer gave its ID (as
+    a deletion is confirmed); not known where its answer was lost."""
+    project = host.fake._read("projects.json", [])[0]["id"]  # noqa: SLF001
+    operation, mark = "7" * 16, f"AlphaAvatar Host · {'7' * 16}"
+    host.records.write(
+        SignInRecord(
+            operation,
+            "livekit_cloud",
+            dict(FILLS),
+            project={"id": project, "name": "demo"},
+            mark=mark,
+            key="APIgone00000" if known else None,
+        )
+    )
+    host.fake.sign_in_session(host.records.make_home(operation))
+    found = await cleaned(host)
+    assert found[0]["key"] == ("confirmed" if known else "unknown")
+    assert host.kept() == ([] if known else [operation])
+
+
+async def test_a_key_listed_no_longer_that_the_credentials_hold_is_kept_never_said_gone(host):
+    """P2-1: a key whose ID its answer gave, listed no longer but held by the Host's saved
+    credentials: kept as they hold it, never said deleted."""
+    project = host.fake._read("projects.json", [])[0]["id"]  # noqa: SLF001
+    operation, mark = "8" * 16, f"AlphaAvatar Host · {'8' * 16}"
+    host.records.write(
+        SignInRecord(
+            operation,
+            "livekit_cloud",
+            dict(FILLS),
+            project={"id": project, "name": "demo"},
+            mark=mark,
+            key="APIheld00000",
+        )
+    )
+    host.fake.sign_in_session(host.records.make_home(operation))
+    files.update_credentials(host.paths, {"LIVEKIT_API_KEY": "APIheld00000"}, [])
+    found = await cleaned(host)
+    assert found[0]["key"] == "kept"
+    assert stored_credentials(host.paths)["LIVEKIT_API_KEY"] == "APIheld00000"

@@ -91,10 +91,12 @@ class SignInService:
       or saving is not known (its answer lost, canceled while it was made, the credentials not
       readable) is never deleted on a guess, and never made again: it is looked for by its mark.
     - **Signed out after.** Its temporary session is signed out once its key is settled, its home
-      then removed; while its key is not known the session is held, as only it can look for and
-      delete that key. What cannot be done is kept and said (``methods``' ``pending``), and done
-      again as the Host starts or as asked (``credentials.sign_in_cleanup``), or let go as the
-      person asks; a home that cannot be read is never taken for one signed out.
+      then removed; while its key is not known the session is held (even where its home cannot
+      be read for the moment), as only it can look for and delete that key; a key whose answer
+      was lost and that no list shows stays not known until found or let go. What cannot be
+      done is kept and said (``methods``' ``pending``), and done again as the Host starts or as
+      asked (``credentials.sign_in_cleanup``), or let go as the person asks; a home that cannot
+      be read is never taken for one signed out.
     """
 
     def __init__(
@@ -231,11 +233,20 @@ class SignInService:
         operation) settled: one the credentials hold kept; the others deleted, as confirmed
         unsaved (the credentials read, none holding it), and confirmed gone. Where the
         credentials cannot be read, or a deletion is not confirmed, its key is not known: kept to
-        look at again, never deleted on a guess."""
+        look at again, never deleted on a guess. None listed proves nothing of a key whose answer
+        was lost (a list read a few times may not show it yet): it stays not known, whenever it
+        is looked for, until it is found or the person lets it go; a key whose ID its answer gave
+        and that is listed no longer is gone, as a deletion is confirmed."""
         assert record.project is not None and record.mark is not None
+        if not made and record.key is None:
+            return record, Cleanup.UNKNOWN
         stored = await self._stored(list(record.fills.values()))
         if stored is None:
             return record, Cleanup.UNKNOWN
+        if not made:
+            if record.key in stored:
+                return dataclasses.replace(record, committed=True), Cleanup.KEPT
+            return dataclasses.replace(record, key_gone=True), Cleanup.CONFIRMED
         kept = [key for key in made if key in stored]
         deleted = [
             await session.delete(record.project["id"], key, record.mark)
@@ -254,12 +265,12 @@ class SignInService:
     ) -> Cleanup:
         """Its session signed out where its home holds one, or may (one that cannot be read is
         never taken for none), confirmed only once the home holds none; held instead while its
-        key is not known (only it can look for and delete that key), unless the person lets the
-        key go."""
+        key is not known (only it can look for and delete that key), whether its home can be read
+        now or not, unless the person lets the key go."""
         state = session.state()
         if state is SessionState.ABSENT:
             return Cleanup.NOT_NEEDED
-        if state is SessionState.PRESENT and key is Cleanup.UNKNOWN and not forget:
+        if key is Cleanup.UNKNOWN and not forget:
             return Cleanup.HELD
         if await session.sign_out():
             return Cleanup.CONFIRMED

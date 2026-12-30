@@ -550,6 +550,28 @@ export const first = {
   credentials: "Credentials",
   checkSettings: "Check settings",
   continueStep: "Continue",
+  // The credentials step's sign-in (a first Setup): connect, or use what is saved, or look first
+  // at what an earlier sign-in left; never "signed in" for credentials only saved.
+  callsLabel: "Calls",
+  keysSavedLabel: "Where keys are saved",
+  keysSavedOn: (host: string) => `${host} · Existing keys stay hidden`,
+  signInChecking: "Checking earlier sign-ins",
+  signInAttention: "An earlier sign-in needs a check first",
+  signInNone: "Not set up · Choose a project after connecting",
+  signInSaved: (host: string) => `Saved on ${host} · Values hidden`,
+  manageCredentials: "Manage credentials",
+  signInManual: "Browser sign-in isn’t available here · Enter the details",
+  signInNoneNote: "Connect in your browser to choose a project, or enter an existing project’s details. Your feature and model choices stay as they are, and this setup goes on to its check.",
+  // LCreds: what is saved, the project changed only as its replacing is confirmed.
+  signInSavedNote: (service: string) => `${service} credentials are configured. You may be signed out. Confirm any replacement first. Your features and models stay selected for the check.`,
+  signInCheckingNote: "Nothing new is asked while this is checked.",
+  signInAttentionNote: "Look at it before connecting again: a result still unknown, or what an earlier sign-in left, comes first. Nothing new is asked until then.",
+  signInManualNote: (host: string) => `${host} can’t connect in the browser. Enter the server address and project credentials.`,
+  connectService: (service: string) => `Connect ${service}`,
+  enterDetails: "Enter details",
+  useExisting: "Use existing credentials",
+  changeProject: "Change project",
+  checkService: (service: string) => `Check ${service}`,
   dropSetup: "Stop this setup",
   // Checking (BCheck, BUnknown) and each end of the check (BCheckFailed, BSummary, BRefused, BChanged).
   checkingTitle: "Checking saved settings",
@@ -657,7 +679,14 @@ export const first = {
   currentLines: (host: string, name: string, current: string | null) => [`${host}: Same Host confirmed`, `Current default: ${current ?? "None set"}`, "Last activation: Outcome unknown · Tracking stopped", `Keeping the current default saves your place. To enable ${name}, review and confirm a new request. The previous request won’t be repeated.`],
   // ARecheck: tracking stopped, the check let go since: checked again before a new enable.
   recheckTitle: (name: string) => `Check ${name} again`,
-  recheckLines: (name: string) => ["Last activation: Tracking stopped · Outcome unknown", "Saved files: Changed since the last check", "Default configuration: No new activation requested", `Check the saved files again. If they pass, decide whether to enable ${name}. The earlier outcome stays unknown.`],
+  recheckCard: (name: string) => ({
+    rows: [
+      ["Last activation", "Tracking stopped · Outcome unknown"],
+      ["Saved files", "Changed since the last check"],
+      ["Default configuration", "No new activation requested"],
+    ] as readonly (readonly [string, string])[],
+    note: `Check the saved files again. If they pass, decide whether to enable ${name}. The earlier outcome stays unknown.`,
+  }),
   reviewActivation: "Review activation",
   confirmTitle: (name: string) => `Enable ${name} now?`,
   confirmLines: (host: string, name: string, current: string | null) => [`Current default: ${current ?? "None set"}`, `New default: ${name} on ${host}`, "Saved settings: Passed the check", "This is a new request. The last outcome stays on record. If the files changed, check them again. Enabling won’t start Avatar."],
@@ -665,7 +694,14 @@ export const first = {
   // An enable the Host refused, that result not kept on this device: saved again only.
   // ARefuseSave: an enable refused, that result not kept on this device: saved again only.
   refuseSaveTitle: "Couldn’t save progress",
-  refuseSaveLines: (host: string, name: string) => [`${host}: Activation was refused`, "This device: The refusal wasn’t saved", "Next step: Save the result first", `${name} wasn’t enabled by this request. Save the result on this device to continue. This won’t send another request.`],
+  refuseSaveCard: (host: string, name: string) => ({
+    rows: [
+      [host, "Activation was refused"],
+      ["This device", "The refusal wasn’t saved"],
+      ["Next step", "Save the result first"],
+    ] as readonly (readonly [string, string])[],
+    note: `${name} wasn’t enabled by this request. Save the result on this device to continue. This won’t send another request.`,
+  }),
   // Enabled, the step after it not kept on this device, then read again only.
   enabledSavingLine: "Enabled. Saving this setup’s progress on this device…",
   saveFailTitle: "Enabled · Progress not saved",
@@ -847,6 +883,37 @@ export const signIn = {
     card([...(project === "" ? [] : [["Project", project] as const]), [host, key], ["Temporary sign-in", session]], "No complete result. Keep the record and check the original request. Do not start another sign-in."),
   checkRequest: "Check request",
   // What a connection left, as the Host says it.
+  // A record named on its own row (CMixed, CMixedDone, CHeld, COne): its project and the end of
+  // its ID, then how it stands.
+  recordLabel: (project: string, tail: string) => `${project} · …${tail}`,
+  cardState: {
+    letGo: "Follow-up stopped · Outcome unknown",
+    keptUnsettled: "Key saved · Sign-out unconfirmed",
+    unknown: "Key and sign-out still unknown",
+    held: "Project key not yet confirmed",
+    resolved: "Saved key kept · Signed out",
+  },
+  // CMixed: some let go, others still left (another device's, say); the let-go ones kept unknown first.
+  mixedTitle: (left: number) => (left === 1 ? "One sign-in needs attention" : `${left} sign-ins need attention`),
+  mixedNote: (host: string, service: string, left: string, letGo: string) => `Only ${left} needs follow-up. ${host} won’t retry ${letGo}. Check its project key and account session in ${service}.`,
+  checkNamed: (name: string) => `Check ${name}`,
+  backToSetupRow: "Back to setup",
+  // CMixedDone: what was left settled, an earlier result still unknown.
+  mixedDoneTitle: "Earlier results remain unknown",
+  readCurrentFirst: "Read current credentials first",
+  readCredentials: "Read current details",
+  mixedDoneNote: (host: string, service: string, settled: string, unknown: string) =>
+    `${settled}’s result does not resolve ${unknown}. Check ${unknown} in ${service}. Read the credentials on ${host} before choosing a new connection or manual entry.`,
+  earlierOperation: "Earlier operation",
+  outcomeUnknown: "Outcome unknown",
+  theEarlierOne: "the earlier operation",
+  // CHeld: one sign-in kept signed in while its key is not known.
+  heldTitle: "Temporary sign-in kept",
+  heldSession: "Kept for this check",
+  heldNote: (host: string) => `${host} needs this sign-in to find the key and remove it only if it was never saved. Check the original request or review what happens if you stop.`,
+  sessionPending: "Sign-out not confirmed",
+  letGoUnsavedCard: (host: string) =>
+    card([["This device", "Couldn’t keep what was let go as unknown"], [host, "Nothing more is asked until it is kept"]], "Retry saving on this device. The result stays as it is until then; nothing is checked again and no sign-in starts."),
   sessionLabel: "Temporary sign-in",
   /** The Host's row of what it left: the save and the key. */
   keyShown: {
@@ -861,7 +928,7 @@ export const signIn = {
     not_needed: "None",
     confirmed: "Sign-out confirmed",
     unknown: "Sign-out not confirmed",
-    held: "May still be active",
+    held: "Kept for this check",
     unreadable: "Can’t be read · not confirmed signed out",
     forgotten: "Let go · sign-out not confirmed",
   } as Record<string, string>,
@@ -891,7 +958,9 @@ export const signIn = {
     return `${keys[key] ?? key} · ${sessions[session] ?? session}`;
   },
   resolvedState: (key: string, session: string): string | null => (key === "kept" && session === "confirmed" ? "Saved key kept · Signed out" : null),
-  forgetTitle: (n: number) => counted(n, "Stop follow-up for this sign-in?", "Stop follow-up for both sign-ins?", `Stop follow-up for all ${n} sign-ins?`),
+  forgetTitle: (n: number) => counted(n, "Stop follow-up for one sign-in?", "Stop follow-up for both sign-ins?", `Stop follow-up for all ${n} sign-ins?`),
+  forgetOneCard: (host: string, service: string) =>
+    card([[host, "One temporary sign-in"], [service, "Check project keys and account sessions"]], `After a final attempt ${host} will stop checking this key and trying to sign out. The key or session may remain active. Saved credentials stay in place.`),
   forgetCard: (host: string, service: string, n: number) =>
     card(
       [[host, counted(n, "One request and its temporary sign-in", "Two requests and both temporary sign-ins", `${n} requests and their temporary sign-ins`)]],
@@ -949,8 +1018,9 @@ export const signIn = {
   resolvedCard: (host: string, bundle: string, n: number) =>
     card([[host, counted(n, "Result confirmed", "Both results confirmed", "All results confirmed")]], `${counted(n, "The temporary sign-in has", "Both temporary sign-ins have", "The temporary sign-ins have")} ended. Check the saved credentials on ${host} before continuing with ${bundle}.`),
   checkCredentials: "Check credentials",
-  cleanupNoneTitle: "Nothing to clean up",
-  cleanupNoneNote: "The Host found no connection that left anything.",
+  cleanupNoneTitle: "No pending sign-ins",
+  cleanupNoneCard: (host: string, bundle: string) =>
+    card([[host, "Check succeeded"], ["Sign-ins needing attention", "None"], [bundle, "Your choices are unchanged"]], `No sign-ins need follow-up on ${host} right now. This does not confirm that an earlier key was removed or a session ended.`),
   signOutTitle: "Sign-out incomplete",
   signOutCard: (host: string, service: string, key: string) =>
     card([["Temporary sign-in", "May still be active"], ["Project key", key], [host, "Recovery record kept"]], `An unreadable session doesn’t prove sign-out. Retry cleanup or review earlier sign-ins. Check your account sessions in ${service}.`),

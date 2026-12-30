@@ -21,11 +21,11 @@
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { FactCard, Notice, PageHeading } from "../../../../../../components/content/blocks";
+import { Body, FactCard, Notice, PageHeading } from "../../../../../../components/content/blocks";
 import { Field, type ButtonProps } from "../../../../../../components/controls/inputs";
-import { InfoRow, RowGroup, SettingsGroup } from "../../../../../../components/controls/settings-rows";
+import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useText } from "../../../../../../i18n";
-import { useReconnect, type BundleSetupState, type FlowStage } from "../../../../../../services/react";
+import { signInEntry, useReconnect, type BundleSetupState, type CredentialSignInState, type FlowStage } from "../../../../../../services/react";
 import { space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import type { HostPageProps } from "../../page";
@@ -47,6 +47,14 @@ export interface BundleSetupProps extends HostPageProps {
   readonly onFeatures: () => void;
   /** Its credentials, returning here. */
   readonly onCredentials: () => void;
+  /** The sign-in that can fill its credentials, as it stands (null: none read for it). */
+  readonly signIn?: CredentialSignInState | null;
+  /** Connect at once: the sign-in page, what it does said first, returning here. */
+  readonly onConnect?: () => void;
+  /** Another project: the sign-in page, its replacing the saved credentials confirmed apart. */
+  readonly onChangeProject?: () => void;
+  /** What an earlier sign-in left, or a result unknown, looked at first (the sign-in page). */
+  readonly onReviewSignIn?: () => void;
   readonly onAdvance: (stage: FlowStage) => void;
   readonly onCheck: () => void;
   readonly onCheckAsked: () => void;
@@ -119,6 +127,22 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   );
   const fact = (title: string, lines: readonly string[]) => <FactCard outlined fact={{ caption: host, title, lines: [...lines] }} />;
   const page = (title: string, lines: readonly string[], actions: readonly ButtonProps[]) => shell(title, fact(title, lines), actions);
+  // A page drawn as field rows in one card under the bundle's name, what to know under it.
+  const fields = (title: string, bundle: string, shown: { readonly rows: readonly (readonly [string, string])[]; readonly note: string }, actions: readonly ButtonProps[]) =>
+    shell(
+      title,
+      <View style={styles.stack}>
+        <SettingsGroup title={bundle}>
+          <RowGroup>
+            {shown.rows.map(([label, value], index) => (
+              <SettingRow key={`${index}:${label}`} label={label} detail={value} />
+            ))}
+          </RowGroup>
+        </SettingsGroup>
+        <Body>{shown.note}</Body>
+      </View>,
+      actions,
+    );
   // Stopping this setup, confirmed: its guidance on this device ends, nothing on the Host changes.
   const drop = () => void props.onDrop().then((done) => (done ? undefined : setDropping("failed")));
   const dropPage = (bundle: string) =>
@@ -207,7 +231,7 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   if (enabling.state === "refusalUnsaved") {
     // Refused, as the Host answered; that not kept here, saving it again comes before anything
     // the refusal allows (checking, enabling or keeping the default), and sends nothing (ARefuseSave).
-    return page(t.refuseSaveTitle, t.refuseSaveLines(host, bundle), [{ label: t.retrySaving, primary: true, onPress: props.onSaveRefusal }, later]);
+    return fields(t.refuseSaveTitle, bundle, t.refuseSaveCard(host, bundle), [{ label: t.retrySaving, primary: true, onPress: props.onSaveRefusal }, later]);
   }
   if (enabling.state === "stopping") return stopped(t.requestEnable(bundle), t.keptDefault, t.nextEnable, props.onReviewEnable);
   if (enabling.state === "enabled") {
@@ -248,7 +272,7 @@ export function BundleSetupScreen(props: BundleSetupProps) {
     // against the check's files by the Host).
     // Its check let go since (a file saved after it): checked again first, before any new enable,
     // the earlier result kept unknown (ARecheck); nothing of the Host needs reading for that.
-    if (flow.checked === null) return page(t.recheckTitle(bundle), t.recheckLines(bundle), [{ label: t.checkSettings, primary: true, onPress: props.onCheck }, { label: t.keepUnchanged, onPress: props.onKeepDefault }]);
+    if (flow.checked === null) return fields(t.recheckTitle(bundle), bundle, t.recheckCard(bundle), [{ label: t.checkSettings, primary: true, onPress: props.onCheck }, { label: t.keepUnchanged, onPress: props.onKeepDefault }]);
     const readAgain: ButtonProps = { label: t.readAgain, primary: true, onPress: props.onReadDefault };
     if (enabling.reading) return page(t.readDefaultTitle, t.readDefaultLines(host, bundle), [readAgain, later]);
     if (enabling.failed) return page(t.readDefaultFailTitle, t.readDefaultFailLines(host, bundle), [readAgain, later]);
@@ -297,12 +321,32 @@ export function BundleSetupScreen(props: BundleSetupProps) {
     if (step === "restart") return t.stepIfNeeded;
     return step === "start" ? t.stepConfirmLater : t.stepLater;
   };
+  // The credentials step's sign-in (L0, LCreds): connecting offered only where nothing earlier is
+  // to be looked at first and nothing is saved; saved credentials used or their project changed;
+  // being read, a result unknown or something an earlier sign-in left: looked at first.
+  const signIn = flow.stage === "credentials" && props.signIn ? props.signIn : null;
+  const entryKind = signIn === null ? "absent" : signInEntry(signIn);
+  const service = signIn !== null && signIn.offer.state === "read" && signIn.offer.method !== null ? signIn.offer.method.name : t.callsLabel;
+  const connecting: { readonly value: string; readonly note: string; readonly actions: ButtonProps[] } | null =
+    entryKind === "checking"
+      ? { value: t.signInChecking, note: t.signInCheckingNote, actions: [later] }
+      : entryKind === "attention"
+        ? { value: t.signInAttention, note: t.signInAttentionNote, actions: [{ label: t.checkService(service), primary: true, onPress: () => props.onReviewSignIn?.() }, later] }
+        : entryKind === "none"
+          ? { value: t.signInNone, note: t.signInNoneNote, actions: [{ label: t.connectService(service), primary: true, onPress: () => props.onConnect?.() }, { label: t.enterDetails, onPress: props.onCredentials }] }
+          : entryKind === "saved"
+            ? { value: t.signInSaved(host), note: t.signInSavedNote(service), actions: [{ label: t.useExisting, primary: true, onPress: () => props.onAdvance("check") }, { label: t.manageCredentials, onPress: props.onCredentials }] }
+            : entryKind === "manual"
+              ? { value: t.signInManual, note: t.signInManualNote(host), actions: signIn?.offer.state === "read" && signIn.offer.saved ? [{ label: t.useExisting, primary: true, onPress: () => props.onAdvance("check") }, { label: t.enterDetails, onPress: props.onCredentials }] : [{ label: t.enterDetails, primary: true, onPress: props.onCredentials }, { label: t.continueStep, onPress: () => props.onAdvance("check") }] }
+              : null;
   const actions: ButtonProps[] =
     flow.stage === "settings"
       ? [{ label: t.chooseFeatures, primary: true, onPress: props.onFeatures }, { label: t.continueStep, onPress: () => props.onAdvance("credentials") }]
-      : flow.stage === "credentials"
-        ? [{ label: t.credentials, primary: true, onPress: props.onCredentials }, { label: t.continueStep, onPress: () => props.onAdvance("check") }]
-        : [{ label: t.checkSettings, primary: true, onPress: props.onCheck }];
+      : connecting !== null
+        ? connecting.actions
+        : flow.stage === "credentials"
+          ? [{ label: t.credentials, primary: true, onPress: props.onCredentials }, { label: t.continueStep, onPress: () => props.onAdvance("check") }]
+          : [{ label: t.checkSettings, primary: true, onPress: props.onCheck }];
   return shell(
     flow.origin === "new" && flow.stage === "settings" ? t.createdTitle : t.continueTitle(bundle),
     <View style={styles.stack}>
@@ -313,6 +357,22 @@ export function BundleSetupScreen(props: BundleSetupProps) {
           ))}
         </RowGroup>
       </SettingsGroup>
+      {connecting !== null ? (
+        <SettingsGroup title={t.credentials}>
+          <RowGroup>
+            {entryKind === "saved" ? (
+              // LCreds: the project changed from its own row, its replacing confirmed apart.
+              <SettingRow label={t.changeProject} detail={connecting.value} onPress={() => props.onChangeProject?.()} />
+            ) : (
+              <>
+                <SettingRow label={service} detail={connecting.value} />
+                <SettingRow label={t.keysSavedLabel} detail={t.keysSavedOn(host)} />
+              </>
+            )}
+          </RowGroup>
+          <Body>{connecting.note}</Body>
+        </SettingsGroup>
+      ) : null}
       <Notice>{t.stepsNote(bundle)}</Notice>
     </View>,
     [...actions, ...(props.canDrop ? [{ label: t.dropSetup, onPress: () => setDropping("asked") }] : [])],

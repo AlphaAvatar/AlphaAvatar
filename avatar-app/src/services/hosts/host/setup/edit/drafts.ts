@@ -36,7 +36,12 @@ const draftSchema = z.strictObject({
 const storedSchema = z.strictObject({ version: z.literal(1), draft: draftSchema });
 const fileText = z.strictObject({ revision: z.string(), text: z.string() });
 const editSchema = z.strictObject({ version: z.literal(1), file: z.string(), edit: z.strictObject({ text: z.string(), base: fileText }) });
-const stoppedSchema = z.strictObject({ version: z.literal(1), names: z.array(z.string()), at: z.number() });
+const stoppedSchema = z.strictObject({
+  version: z.literal(1),
+  names: z.array(z.string()),
+  at: z.number(),
+  records: z.array(z.strictObject({ operation: z.string(), project: z.string().nullable() })).optional(),
+});
 const flowSchema = z.strictObject({
   id: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
   bundle: z.string(),
@@ -80,6 +85,9 @@ export interface ScopedEdits {
 export interface StoppedChange {
   readonly names: readonly string[];
   readonly at: number;
+  /** The records an earlier operation let go (follow-up stopped), their results unknown: what is
+   * named where that unknown is shown again. */
+  readonly records?: readonly { readonly operation: string; readonly project: string | null }[];
 }
 
 /** What one scope keeps of the changes it stopped tracking, by what they wrote (`credentials`). */
@@ -192,7 +200,7 @@ export class SetupDrafts {
         }
         const checked = stoppedSchema.safeParse(parsed);
         if (!checked.success) throw new StorageError("corrupt", "A change kept on this device is not in a known form");
-        return { names: checked.data.names, at: checked.data.at };
+        return { names: checked.data.names, at: checked.data.at, ...(checked.data.records === undefined ? {} : { records: checked.data.records }) };
       },
       put: (what, stopped) => this.#serial(name(what), () => (stopped === null ? this.#secrets.delete(name(what)) : this.#secrets.set(name(what), JSON.stringify({ version: 1, ...stopped }), kept))),
     };

@@ -57,6 +57,8 @@ export interface SignInProps extends HostPageProps {
   readonly onRetryCleanup: () => void;
   /** Follow-up stopped: kept unknown here, the end let go, the Host's credentials read. */
   readonly onReadAfterForget: () => void;
+  /** The unknown of records a check let go kept here again, where it could not be. */
+  readonly onKeepLetGo: () => void;
   readonly onStopTracking: () => void;
   readonly onReadCurrent: () => void;
   /** A new action confirmed after one stopped unknown: then connecting is offered again. */
@@ -69,6 +71,9 @@ export interface SignInProps extends HostPageProps {
   readonly onCheckCredentials: () => void;
   /** Opened from a Setup under way: going on returns to it. */
   readonly inSetup?: boolean;
+  /** Opened to connect at once (a Setup's credentials step): what connecting does is said first
+   * (CStart), wherever nothing earlier is to be looked at first. */
+  readonly opening?: "start";
   /** Its end shown and let go: back to the Setup under way (`inSetup`), else the credentials. */
   readonly onFinished: () => void;
   readonly onBack: () => void;
@@ -104,7 +109,7 @@ export function SignInScreen(props: SignInProps) {
   const service = offer.state === "read" && offer.method !== null ? offer.method.name : props.method;
   const refused = asked.step === "refused" && asked.code === "host_stopping" ? "sign_in" : null;
   const reconnect = useReconnect(props.connection, props.onReconnect, refused);
-  const [local, setLocal] = useState<Local>("none");
+  const [local, setLocal] = useState<Local>(props.opening === "start" ? "start" : "none");
   const to = (next: Local) => () => setLocal(next);
   const later: ButtonProps = { label: t.leave, onPress: props.onBack };
   const away: ButtonProps = { label: t.leaveAway, onPress: props.onBack };
@@ -149,6 +154,16 @@ export function SignInScreen(props: SignInProps) {
     t.recordOf(tailOf(operation), !readable ? t.recordUnreadable : (t.resolvedState(key ?? "", session ?? "") ?? t.recordState(key ?? "", session ?? ""))),
   ];
   const pendingRow = (one: Pending) => recordRow(one.operation, one.project, one.readable, one.left?.key, one.left?.session);
+  // A record on its own row, its project and the end of its ID its label (CMixed, CHeld, COne).
+  const namedOf = (operation: string, project: string | null | undefined, readable: boolean) => t.recordLabel(project ?? (readable ? t.earlierSignIn : t.unreadableRecord), tailOf(operation));
+  const cardState = (key: string | undefined, session: string | undefined): string => {
+    if (key === "forgotten" || session === "forgotten") return t.cardState.letGo;
+    if (session === "held") return t.cardState.held;
+    if (key === "kept" && session === "confirmed") return t.cardState.resolved;
+    if (key === "kept" && SIGNED_IN.has(session ?? "")) return t.cardState.keptUnsettled;
+    if (key === "unknown") return t.cardState.unknown;
+    return t.recordState(key ?? "", session ?? "");
+  };
 
   // A request refused as the Host stopped (HStopping), reviewed once the same Host answers.
   if (refused !== null) {
@@ -189,13 +204,26 @@ export function SignInScreen(props: SignInProps) {
       return page(t.cleanFailTitle, extended(t.cleanFailCard(host, projects, keyShown("unknown"), sessionShown("unknown")), [[t.cleanupReason, reason]]), [{ label: t.checkRequest, primary: true, onPress: props.onRetryCleanup }, earlier]);
     }
     const n = items.length;
-    if (n === 0) return page(t.cleanupNoneTitle, { rows: [[host, t.cleanupNoneNote]], note: "" }, [{ label: t.backToSetup, primary: true, onPress: props.onFinished }]);
+    // A full answer listing none (CEmpty): never a proof that an earlier key or session is gone.
+    if (n === 0) return page(t.cleanupNoneTitle, t.cleanupNoneCard(host, bundle), [{ label: t.backToSetup, primary: true, onPress: props.onFinished }]);
     const rows = items.map((one) => recordRow(String(one.operation), typeof one.project === "string" ? one.project : null, one.readable !== false, typeof one.key === "string" ? one.key : undefined, typeof one.session === "string" ? one.session : undefined));
     const forgotten = items.some((one) => one.forgotten === true || one.key === "forgotten" || one.session === "forgotten");
     const left = items.some((one) => one.home === "kept" || (one.readable === false && one.forgotten !== true));
-    if (forgotten && !left) {
+    // Records let go: their unknown kept on this device before anything else; not written, the
+    // result stays as it is and nothing more is asked.
+    if (forgotten && !state.kept) return page(t.storeTitle, extended({ rows, note: "" }, t.letGoUnsavedCard(host).rows, t.letGoUnsavedCard(host).note), [{ label: t.retrySaving, primary: true, onPress: props.onKeepLetGo }, later]);
+    const named = items.map((one): readonly [string, string] => [namedOf(String(one.operation), typeof one.project === "string" ? one.project : null, one.readable !== false), one.readable === false ? t.recordUnreadable : cardState(typeof one.key === "string" ? one.key : undefined, typeof one.session === "string" ? one.session : undefined)]);
+    const isLetGo = (one: Readonly<Record<string, unknown>>) => one.forgotten === true || one.key === "forgotten" || one.session === "forgotten";
+    const projectsOf = (some: readonly Readonly<Record<string, unknown>>[]) => some.map((one) => (typeof one.project === "string" ? one.project : t.earlierSignIn)).join(", ");
+    if (forgotten && left) {
+      // CMixed: some let go, others still left (another device's, say); the let-go ones kept
+      // unknown first (by the controller), the others checked again.
+      const others = items.filter((one) => !isLetGo(one));
+      const retry: ButtonProps = { label: others.length === 1 ? t.checkNamed(projectsOf(others)) : t.retryChecks, primary: true, onPress: props.onRetryCleanup };
+      return page(t.mixedTitle(others.length), { rows: named, note: t.mixedNote(host, service, projectsOf(others), projectsOf(items.filter(isLetGo))) }, [retry, { label: t.reviewStopping, onPress: props.onDone }], [{ label: host, detail: t.backToSetupRow, onPress: props.onBack }]);
+    }
+    if (forgotten) {
       // Follow-up stopped (CForgotten): never confirmed; the Host's credentials read before more.
-      if (!state.kept) return page(t.storeTitle, t.storeCard(host), [{ label: t.retrySaving, primary: true, onPress: props.onReadAfterForget }, later]);
       const confirmed = items.every((one) => one.readable !== false && (one.session === "confirmed" || one.session === "not_needed"));
       return page(t.forgottenTitle(n), extended({ rows, note: "" }, t.forgottenCard(host, service, n, t.forgottenSessions(n, confirmed)).rows, t.forgottenCard(host, service, n, "").note), [{ label: t.readCurrent, primary: true, onPress: props.onReadAfterForget }, away]);
     }
@@ -203,10 +231,24 @@ export function SignInScreen(props: SignInProps) {
       const only = n === 1 && items[0]!.readable !== false ? items[0]! : null;
       const project = typeof only?.project === "string" ? only.project : "";
       const retry: ButtonProps = { label: t.checkRequest, primary: true, onPress: props.onRetryCleanup };
+      // CHeld: its sign-in kept to find its key, said as such.
+      if (only !== null && only.session === "held") return page(t.heldTitle, { rows: [named[0]!, [t.sessionLabel, t.heldSession]], note: t.heldNote(host) }, [retry, { label: t.reviewStopping, onPress: props.onDone }], [{ label: host, detail: t.backToSetupRow, onPress: props.onBack }]);
       if (only !== null && only.key === "unknown" && only.session === "confirmed") return page(t.exitedTitle(service), t.exitedCard(host), [retry, away]);
       if (only !== null && only.key === "unknown") return page(t.cleanFailTitle, t.cleanFailCard(host, project, keyShown("unknown"), sessionShown(String(only.session))), [retry, earlier]);
       if (only !== null && SIGNED_IN.has(String(only.session))) return page(t.signOutTitle, t.signOutCard(host, service, keyShown(String(only.key))), [{ label: t.retrySignOut, primary: true, onPress: props.onRetryCleanup }, earlier]);
       return page(t.leftTitle, { rows, note: t.leftCard(n).note }, [{ label: t.retryChecks, primary: true, onPress: props.onRetryCleanup }, earlier]);
+    }
+    // Every record settled, an earlier result still unknown here (CMixedDone): the Host's
+    // credentials read before anything new.
+    const history = state.history;
+    if (history.state === "read" && history.stopped !== null) {
+      const earlier = history.stopped.records ?? [];
+      const rows: (readonly [string, string])[] = [...named];
+      for (const one of earlier) rows.push([namedOf(one.operation, one.project, true), t.cardState.letGo]);
+      if (earlier.length === 0) rows.push([t.earlierOperation, t.outcomeUnknown]);
+      rows.push([host, t.readCurrentFirst]);
+      const unknownNames = earlier.length > 0 ? earlier.map((one) => one.project ?? t.earlierSignIn).join(", ") : t.theEarlierOne;
+      return page(t.mixedDoneTitle, { rows, note: t.mixedDoneNote(host, service, projectsOf(items), unknownNames) }, [{ label: t.readCredentials, primary: true, onPress: props.onReadAfterForget }, away]);
     }
     // Every record settled (CResolved): what is saved checked on the credentials page.
     return page(t.resolvedTitle(n), extended({ rows, note: "" }, t.resolvedCard(host, bundle, n).rows, t.resolvedCard(host, bundle, n).note), [{ label: t.checkCredentials, primary: true, onPress: props.onCheckCredentials }, { label: t.backToSetup, onPress: props.onFinished }]);
@@ -233,7 +275,7 @@ export function SignInScreen(props: SignInProps) {
       if (cleanup === null) return page(t.savedTitle, t.savedLeftCard(host, project), [finish, { label: t.readLeft, onPress: props.onDone }]);
       if (cleanup.session !== undefined && SIGNED_IN.has(cleanup.session)) {
         // CSession: its temporary sign-in opens the earlier requests (the end let go first).
-        const link: Link = { label: t.sessionLabel, detail: sessionShown(cleanup.session), onPress: props.onDone };
+        const link: Link = { label: t.sessionLabel, detail: cleanup.session === "unknown" ? t.sessionPending : sessionShown(cleanup.session), onPress: props.onDone };
         return page(t.savedTitle, t.sessionCard(host, project), [finish, { label: t.retrySignOut, onPress: props.onRetryCleanup }], [link]);
       }
       return page(t.savedTitle, t.readyCard(host, bundle, project), [finish, backToSetup]);
@@ -397,7 +439,19 @@ export function SignInScreen(props: SignInProps) {
         setLocal("none");
         props.onCleanUp(shown);
       };
-      return page(t.forgetTitle(n), extended({ rows, note: "" }, t.forgetCard(host, service, n).rows, t.forgetCard(host, service, n).note), [{ label: t.forget(n), primary: true, onPress: confirmed }, { label: t.goBack, onPress: to("none") }]);
+      const actions: readonly ButtonProps[] = [{ label: t.forget(n), primary: true, onPress: confirmed }, { label: t.goBack, onPress: to("none") }];
+      // COne: the one record, its key and sign-out as they stand.
+      if (n === 1) {
+        const one = pending[0]!;
+        const row: readonly [string, string] = [namedOf(one.operation, one.project, one.readable), one.readable ? cardState(one.left?.key, one.left?.session) : t.recordUnreadable];
+        return page(t.forgetTitle(1), extended({ rows: [row], note: "" }, t.forgetOneCard(host, service).rows, t.forgetOneCard(host, service).note), actions);
+      }
+      return page(t.forgetTitle(n), extended({ rows, note: "" }, t.forgetCard(host, service, n).rows, t.forgetCard(host, service, n).note), actions);
+    }
+    // CHeld: one earlier sign-in kept signed in to find its key, said as such.
+    const only = n === 1 && pending[0]!.readable && pending[0]!.left?.session === "held" ? pending[0]! : null;
+    if (only !== null) {
+      return page(t.heldTitle, { rows: [[namedOf(only.operation, only.project, true), t.cardState.held], [t.sessionLabel, t.heldSession]], note: t.heldNote(host) }, [{ label: t.checkRequest, primary: true, onPress: () => props.onCleanUp([]) }, { label: t.reviewStopping, onPress: to("forget") }], [{ label: host, detail: t.backToSetupRow, onPress: props.onBack }]);
     }
     return page(t.leftTitle, { rows, note: t.leftCard(n).note }, [{ label: t.retryChecks, primary: true, onPress: () => props.onCleanUp([]) }, { label: t.reviewStopping, onPress: to("forget") }], [{ label: host, detail: t.pendingRow(n), onPress: props.onBack }]);
   }

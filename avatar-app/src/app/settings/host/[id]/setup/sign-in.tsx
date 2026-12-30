@@ -15,12 +15,12 @@ import { useServices } from "../../../../../services/react";
 import { credentialSignIn } from "../../../../../services/hosts/host/setup/credentials/credential-sign-in";
 
 export default function HostSetupSignIn() {
-  const { id, bundle, method, setup } = useLocalSearchParams<{ id: string; bundle: string; method: string; setup?: string }>();
+  const { id, bundle, method, setup, start } = useLocalSearchParams<{ id: string; bundle: string; method: string; setup?: string; start?: string }>();
   const managed = useManagedHost(id);
-  return managed.entry === null || managed.connection === null || !bundle || !method ? <HostMissing list={managed.list} /> : <Shown managed={managed} bundle={bundle} method={method} inSetup={setup === "1"} />;
+  return managed.entry === null || managed.connection === null || !bundle || !method ? <HostMissing list={managed.list} /> : <Shown managed={managed} bundle={bundle} method={method} inSetup={setup === "1"} opening={start === "1" ? "start" : undefined} />;
 }
 
-function Shown({ managed, bundle, method, inSetup }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string; readonly method: string; readonly inSetup: boolean }) {
+function Shown({ managed, bundle, method, inSetup, opening }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string; readonly method: string; readonly inSetup: boolean; readonly opening?: "start" }) {
   const entry = managed.entry!;
   const services = useServices();
   const navigate = useNavigate();
@@ -39,6 +39,7 @@ function Shown({ managed, bundle, method, inSetup }: { readonly managed: ReturnT
       onDevicesAndAccess={() => void services.localHost.devicesAndAccess()}
       signIn={signIn}
       inSetup={inSetup}
+      opening={opening}
       onReconnect={() => services.connections.of(entry.id).refresh()}
       onManual={credentials}
       // Its credentials saved: the Setup of this bundle, moved on past them; else the credentials.

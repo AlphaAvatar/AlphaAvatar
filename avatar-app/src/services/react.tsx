@@ -22,8 +22,8 @@ export { changeAt, changedIn, empty, replacing, shownValue, switching, undecided
 export { fieldAtLocation, keyOf, locationOf, masked, sectionNodes, writtenAt } from "./hosts/host/setup/edit/form-model";
 export { endedAs } from "./hosts/host/operations/operation-tracker";
 export { basisOf, writtenOf } from "./hosts/host/setup/credentials/host-credentials";
-export { signInEnded } from "./hosts/host/setup/credentials/credential-sign-in";
-export type { CredentialSignInState } from "./hosts/host/setup/credentials/credential-sign-in";
+export { signInEnded, signInEntry } from "./hosts/host/setup/credentials/credential-sign-in";
+export type { CredentialSignInState, SignInEntry } from "./hosts/host/setup/credentials/credential-sign-in";
 export type { CredentialEdit, CredentialNeed, HostCredentialsState } from "./hosts/host/setup/credentials/host-credentials";
 export type { HostRestartState, RestartNeed } from "./hosts/host/host-restart";
 export type { BundleSetupState } from "./hosts/host/setup/first/bundle-setup";
