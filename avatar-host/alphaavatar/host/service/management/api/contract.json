@@ -2870,7 +2870,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "f7839eeab2bc8c86",
+  "protocol": "83dd0f2a1dd7f60f",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -4710,6 +4710,7 @@
                   "not_needed",
                   "confirmed",
                   "kept",
+                  "held",
                   "unreadable",
                   "unknown",
                   "forgotten"
@@ -7231,6 +7232,13 @@
           },
           "type": "object"
         },
+        "key_kind": {
+          "enum": [
+            "personal",
+            "service"
+          ],
+          "type": "string"
+        },
         "method": {
           "type": "string"
         },
@@ -7255,6 +7263,7 @@
         "method",
         "name",
         "fills",
+        "key_kind",
         "version",
         "available",
         "reason"
@@ -7950,7 +7959,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 21,
+  "semantic_revision": 22,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

@@ -221,7 +221,7 @@ describe("Setup's editing of a saved bundle on a real Host", () => {
     again.leave();
   });
 
-  it("is refused an installation where this Host's Setup installs nothing, and reads the last upgrade as kept", async () => {
+  it("is refused an installation plan where this Host's Setup installs nothing, so no installation is asked, and reads the last upgrade as kept", async () => {
     expect(await paired.setupParts()).toMatchObject({ installs: false, environment: null });
     await save("setup-parts");
     const editor = editorOf("alpha");
@@ -230,9 +230,10 @@ describe("Setup's editing of a saved bundle on a real Host", () => {
     expect(editor.snapshot().parts).toMatchObject({ installs: false, environment: null });
     editor.set(LANGUAGE, "it");
     await until(() => editor.snapshot().draft?.changes.length === 1);
-    await editor.install();
-    expect(editor.snapshot().asked).toMatchObject({ step: "refused", change: "install", code: "install_unavailable" });
-    await editor.done();
+    await editor.plan();
+    expect(editor.snapshot().plan).toMatchObject({ state: "refused", code: "install_unavailable" });
+    await editor.install(); // No plan read for this draft: nothing asked (review of 154e78a3, MReview)
+    expect(editor.snapshot().asked).toEqual({ step: "idle" });
     editor.leave();
     expect(await paired.setupUpgrade()).toEqual({ upgrade: null, problem: null });
     await save("setup-upgrade");

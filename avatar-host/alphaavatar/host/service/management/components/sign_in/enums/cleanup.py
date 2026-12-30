@@ -19,13 +19,16 @@ from enum import StrEnum
 class Cleanup(StrEnum):
     """How one thing a sign-in leaves behind ended: nothing to do (``not_needed``); done and
     confirmed (``confirmed``: the session signed out, a key deleted and no longer listed, the
-    home removed); kept, as the credentials hold it (``kept``: the key written); not readable
-    (``unreadable``: what would reach it is gone or not recognized); tried, its outcome not
-    confirmed (``unknown``); or let go as the person asked, never confirmed (``forgotten``)."""
+    home removed); kept, as the credentials hold it (``kept``: the key written); kept signed in
+    on purpose (``held``: the session, while its key is not known, as only it can look for and
+    delete that key); not readable (``unreadable``: what would reach it is gone, or cannot be
+    read or recognized); tried, its outcome not confirmed (``unknown``); or let go as the person
+    asked, never confirmed (``forgotten``)."""
 
     NOT_NEEDED = "not_needed"
     CONFIRMED = "confirmed"
     KEPT = "kept"
+    HELD = "held"
     UNREADABLE = "unreadable"
     UNKNOWN = "unknown"
     FORGOTTEN = "forgotten"

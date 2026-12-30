@@ -44,17 +44,20 @@ class WriteCredentials(Body):
     remove: list[str] = []
 
 
-Left = Literal["not_needed", "confirmed", "kept", "unreadable", "unknown", "forgotten"]
+Left = Literal["not_needed", "confirmed", "kept", "held", "unreadable", "unknown", "forgotten"]
 
 
 class SignInMethod(Answer):
     """A sign-in this Host offers (``credentials.sign_in``): its method, the service's name as
-    shown, the variable each role it gives fills, the version of what it runs, and whether it can
-    run here (``reason`` where not)."""
+    shown, the variable each role it gives fills, the kind of key it makes (``key_kind``:
+    ``personal``, owned by the account that signs in, able to do in the project what any of its
+    keys can, and ending as that account leaves the project; ``service``, owned by no person), the
+    version of what it runs, and whether it can run here (``reason`` where not)."""
 
     method: str
     name: str
     fills: dict[str, str]
+    key_kind: Literal["personal", "service"]
     version: str
     available: bool
     reason: str | None

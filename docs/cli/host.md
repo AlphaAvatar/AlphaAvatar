@@ -958,25 +958,39 @@ and no code is typed.
   project (`POST .../choice`, `{"project": id}`), once (`sign_in_chosen` for another,
   `sign_in_not_choosing` before the list or after); 15 minutes without an approval or a choice
   ends it (`sign_in_expired`).
-- **The key** made in that project is an API key of the signed-in account (the CLI's default
-  kind, not a service account), described `AlphaAvatar Host · <operation>`. Its server, key and
-  secret are written to the stored credentials in one commit, as `credentials.write` writes them,
-  replacing what was stored under those names; a value the environment or an `.env` file gives
-  still comes first. The secret is never answered, recorded or logged. Credentials change one at
-  a time: a write or a sign-in waits for none, it is refused while another runs
-  (`operation_in_progress`).
-- **However it ends**, the temporary sign-in is signed out and its directory removed. A key it
-  made and did not save is deleted (one the credentials hold is saved, even where its write
-  reported a failure after its commit; a cancel arriving during the write lets it end first); a
-  key whose making is not known is looked for by its
-  description, and deleted when found; it never makes a second one, and never deletes a key it
-  did not make. The result says what it kept and what it left (`cleanup`: `key`, `session`,
-  `home`, each `not_needed`, `confirmed`, `kept` or `unknown`), and the project, once one was
-  chosen. Its errors: `sign_in_denied`, `sign_in_expired`, `sign_in_failed`, `no_projects`,
+- **The key** made in that project is of the kind the sign-in says (`key_kind`): LiveKit's is a
+  personal key of the signed-in account (the CLI's default, not a service account), which can do
+  in the project what any of its keys can, and which LiveKit Cloud revokes as that account is
+  removed from the project. It is described `AlphaAvatar Host · <operation>`; the project and
+  that description are recorded before the key is asked. Its server, key and secret are written
+  to the stored credentials in one commit, as `credentials.write` writes them, replacing what was
+  stored under those names; a value the environment or an `.env` file gives still comes first.
+  The secret is never answered, recorded or logged. Credentials change one at a time: a write or
+  a sign-in waits for none, it is refused while another runs (`operation_in_progress`).
+- **However it ends**, a key it made is settled first. One the stored credentials hold is kept
+  (even where its write reported a failure after its commit; a cancel arriving during the write
+  lets it end first). Another is deleted only when it is its own (described with its operation)
+  and confirmed unsaved: the stored credentials read, and not holding it. Where they cannot be
+  read, or a deletion is not confirmed, or whether a key was made is not known (its answer lost,
+  or canceled while it was asked: ending the request or its CLI does not prove nothing was made),
+  the key is not known: never deleted on a guess, looked for again by its description, and the
+  record kept. It never makes a second key, and never deletes one it did not make.
+- **Its temporary sign-in** is then signed out and its directory removed. While its key is not
+  known, the sign-in is held instead (`held`), as only it can look for and delete that key; it
+  is signed out once the key is settled, or the person lets the key go. A session file that
+  cannot be read is never taken for one signed out: its sign-out is still tried, and confirmed
+  only once the directory holds no session; otherwise it is `unreadable`, and kept.
+- **The result** says what it kept and what it left (`cleanup`: `key`, `session`, `home`, each
+  `not_needed`, `confirmed`, `kept`, `held`, `unreadable`, `unknown` or `forgotten`), and the
+  project, once one was chosen. A cancel is said as such; what it left is in `cleanup`, apart from
+  it. Its errors: `sign_in_denied`, `sign_in_expired`, `sign_in_failed`, `no_projects`,
   `permission_denied`, `cli_unavailable`, `key_unknown`, `credentials_unsaved`,
+  `credentials_unknown` (the key made, whether it was saved not known: kept, checked again),
   `recovery_unsaved` (it could not record what it would have to clean up, so it did not go on),
   `canceled`.
-- **What is left** (a sign-out or a deletion not confirmed, the Host stopped under it) is listed
-  (`pending`, with the project and what is left, or that its record cannot be read) and cleaned up
-  again as the Host starts or as asked (`POST .../cleanup`). A record is let go only when the
-  person names it in `forget`; what it left is then theirs to look at in the service.
+- **What is left** (a key not known, a sign-out not confirmed, the Host stopped under it) is
+  listed (`pending`, with the project and what is left, or that its record cannot be read) and
+  cleaned up again as the Host starts or as asked (`POST .../cleanup`, each result naming its
+  project). A record is let go only when the person names it in `forget`, each one on its own:
+  then the Host signs its session out where it can, and what is still left is said `forgotten`
+  (not confirmed), theirs to look at in the service.

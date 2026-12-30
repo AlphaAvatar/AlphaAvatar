@@ -310,6 +310,43 @@ describe("a saved bundle's editor", () => {
     expect(shown.props.onSave).not.toHaveBeenCalled();
   });
 
+  it("review of 154e78a3 (MReview): an installation refused as the Host stops is reviewed with its choices restored, then the latest plan read before anything is installed", async () => {
+    const entry = savedHost();
+    const draft = setValue(newDraft(FORM, NOW), FORM, LANGUAGE, "en", NOW);
+    const parts = { installs: true, parts: [], environment: null };
+    const refused = state({ asked: { step: "refused", change: "install", code: "host_stopping", details: null }, parts, form: { state: "read", form: { ...FORM, installs: true }, at: NOW } }, draft);
+    const shown = editor(entry, refused);
+    const page = await render(shown.element);
+    expect(screen.getByText("Install for alpha: Stopping or restarting")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
+    await page.rerender(editor(entry, refused, checkEnded(entry, 2), { onDone: shown.props.onDone, onPlan: shown.props.onPlan, onInstall: shown.props.onInstall }).element);
+    await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
+    expect(shown.props.onDone).toHaveBeenCalledTimes(1);
+
+    // Its request let go: the choices restored, nothing installed, the latest plan asked for.
+    const restored = state({ parts, form: { state: "read", form: { ...FORM, installs: true }, at: NOW } }, draft);
+    await page.rerender(editor(entry, restored, checkEnded(entry, 2), { onDone: shown.props.onDone, onPlan: shown.props.onPlan, onInstall: shown.props.onInstall }).element);
+    expect(screen.getAllByRole("header", { name: "Review installation" }).length).toBeGreaterThan(0);
+    expect(screen.getByLabelText("Restored selection, alpha · 1 change")).toBeTruthy();
+    expect(screen.getByLabelText(`${entry.name}, Read the latest plan first`)).toBeTruthy();
+    expect(screen.getByLabelText("Before installation, Check download, free space and impact")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Install packages" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "View current plan" }));
+    expect(shown.props.onPlan).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Install packages" }).props.accessibilityState?.disabled).toBe(true); // Until it is read
+    expect(shown.props.onInstall).not.toHaveBeenCalled();
+
+    // The same, in Chinese, with no English left.
+    const given = [...FORM.files.map((file) => file.name), ...FORM.parts.flatMap((part) => [part.title, part.location, ...part.offered.map((one) => one.name)]), entry.name, "alpha"];
+    await page.rerender(zh(editor(entry, refused, checkEnded(entry, 2), { onDone: shown.props.onDone }).element));
+    await fireEvent.press(screen.getByRole("button", { name: "重新连接" }));
+    await page.rerender(zh(editor(entry, refused, checkEnded(entry, 3), { onDone: shown.props.onDone }).element));
+    await fireEvent.press(screen.getByRole("button", { name: "查看请求" }));
+    await page.rerender(zh(editor(entry, restored, checkEnded(entry, 3), { onDone: shown.props.onDone }).element));
+    expect(screen.getAllByRole("header", { name: "核对安装" }).length).toBeGreaterThan(0);
+    expect(englishShown(given)).toEqual([]);
+  });
+
   it("in Chinese, with no English left: the overview, the check, an installation and a save not known", async () => {
     const entry = savedHost();
     const draft = setValue(newDraft(FORM, NOW), FORM, LANGUAGE, "en", NOW);

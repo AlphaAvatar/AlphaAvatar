@@ -21,6 +21,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from alphaavatar.host.configs.credentials.sign_in import SignInError, installed_sign_ins
+from alphaavatar.host.configs.enums import SessionState
 
 from ...errors import ManagementError
 from ...security.access import permit
@@ -50,11 +51,7 @@ CHANGES = ("credentials.write", KIND, CLEANUP)
 
 
 class _NotKnown(Exception):
-    """A key whose making is not known (its answer lost), with the record that finds it."""
-
-    def __init__(self, record: SignInRecord) -> None:
-        super().__init__("not known")
-        self.record = record
+    """A key whose making is not known: its answer lost, or not one that can be read."""
 
 
 @dataclass(slots=True)
@@ -88,12 +85,16 @@ class SignInService:
       each step that reaches the service; not written, the step is not taken.
     - **Kept as one.** The server, key and secret are written to the Host's credentials in one
       commit (``credentials.write``'s store), the project's key kept as they hold it.
-    - **Its own only.** Canceled or failed, only the key it made and did not keep is deleted;
-      nothing the credentials held before, and no other key, is touched. A key whose making is
-      not known is looked up by its mark, never made again.
-    - **Signed out after.** Its temporary session is signed out whatever the end, its home then
-      removed; what cannot be done is kept and said (``methods``' ``pending``), and done again as
-      the Host starts or as asked (``credentials.sign_in_cleanup``), or let go as the person asks.
+    - **Its own only, confirmed unsaved.** Canceled or failed, a key is deleted only where it is
+      its own (made under its mark) and confirmed unsaved (the credentials read, and not holding
+      it); nothing the credentials held before, and no other key, is touched. A key whose making
+      or saving is not known (its answer lost, canceled while it was made, the credentials not
+      readable) is never deleted on a guess, and never made again: it is looked for by its mark.
+    - **Signed out after.** Its temporary session is signed out once its key is settled, its home
+      then removed; while its key is not known the session is held, as only it can look for and
+      delete that key. What cannot be done is kept and said (``methods``' ``pending``), and done
+      again as the Host starts or as asked (``credentials.sign_in_cleanup``), or let go as the
+      person asks; a home that cannot be read is never taken for one signed out.
     """
 
     def __init__(
@@ -173,15 +174,17 @@ class SignInService:
         except OSError as error:
             logger.error("Cannot update sign-in record id=%s error=%r", record.operation, error)
 
-    async def _stored(self, names: Sequence[str]) -> set[str]:
+    async def _stored(self, names: Sequence[str]) -> set[str] | None:
         """The values the credentials store under ``names`` now, in memory only: what tells
-        a key kept from one only made."""
+        a key kept from one only made. None where they cannot be read: not known, never taken
+        for none (a key they may hold is never deleted on that)."""
         from alphaavatar.host.configs.credentials.sources import stored_credentials
 
         try:
             stored = await asyncio.to_thread(stored_credentials, self._paths)
-        except Exception:
-            return set()
+        except Exception as error:
+            logger.warning("Cannot read the stored credentials error=%s", type(error).__name__)
+            return None
         return {value for name, value in stored.items() if name in names}
 
     def _pending(self) -> list[dict[str, Any]]:
@@ -198,12 +201,12 @@ class SignInService:
             entry = {"operation": operation, "readable": record is not None}
             if record is not None:
                 entry |= {"method": record.method, "project": (record.project or {}).get("name")}
-                entry |= {"left": self._left(record)}
+                entry |= {"left": {item: str(state) for item, state in self._left(record).items()}}
             found.append(entry)
         return found
 
     @staticmethod
-    def _left(record: SignInRecord) -> dict[str, str]:
+    def _left(record: SignInRecord) -> dict[str, Cleanup]:
         """What a record says it still leaves, item by item, as its last cleanup found it."""
         key = (
             Cleanup.KEPT
@@ -219,11 +222,53 @@ class SignInService:
             if record.signed_out
             else Cleanup(record.cleanup.get("session", Cleanup.UNKNOWN))
         )
-        return {"key": key.value, "session": session.value}
+        return {"key": key, "session": session}
+
+    async def _key_ended(
+        self, session: SignInSession, record: SignInRecord, made: Sequence[str]
+    ) -> tuple[SignInRecord, Cleanup]:
+        """The keys made under its mark (``made``: its own, as their description names this
+        operation) settled: one the credentials hold kept; the others deleted, as confirmed
+        unsaved (the credentials read, none holding it), and confirmed gone. Where the
+        credentials cannot be read, or a deletion is not confirmed, its key is not known: kept to
+        look at again, never deleted on a guess."""
+        assert record.project is not None and record.mark is not None
+        stored = await self._stored(list(record.fills.values()))
+        if stored is None:
+            return record, Cleanup.UNKNOWN
+        kept = [key for key in made if key in stored]
+        deleted = [
+            await session.delete(record.project["id"], key, record.mark)
+            for key in made
+            if key not in kept
+        ]
+        if not all(deleted):
+            return dataclasses.replace(record, committed=bool(kept)), Cleanup.UNKNOWN
+        if kept:
+            return dataclasses.replace(record, committed=True), Cleanup.KEPT
+        return dataclasses.replace(record, key_gone=True), Cleanup.CONFIRMED
+
+    @staticmethod
+    async def _session_ended(
+        session: SignInSession, key: Cleanup, *, forget: bool = False
+    ) -> Cleanup:
+        """Its session signed out where its home holds one, or may (one that cannot be read is
+        never taken for none), confirmed only once the home holds none; held instead while its
+        key is not known (only it can look for and delete that key), unless the person lets the
+        key go."""
+        state = session.state()
+        if state is SessionState.ABSENT:
+            return Cleanup.NOT_NEEDED
+        if state is SessionState.PRESENT and key is Cleanup.UNKNOWN and not forget:
+            return Cleanup.HELD
+        if await session.sign_out():
+            return Cleanup.CONFIRMED
+        return Cleanup.UNREADABLE if state is SessionState.UNREADABLE else Cleanup.UNKNOWN
 
     async def _recovered(self, operation: str, forget: bool) -> dict[str, Any]:
-        """One sign-in left behind, cleaned up: its key deleted where it was made and not kept
-        (found by its mark), its session signed out, its home and record removed once nothing is
+        """One sign-in left behind, cleaned up: its key, where not known, looked for by its mark
+        and settled (kept where the credentials hold it, deleted where confirmed unsaved), its
+        session signed out once its key is settled, its home and record removed once nothing is
         left; what cannot be done kept and said, or let go as the person asked (``forget``)."""
         home = self._records.home(operation)
         try:
@@ -242,50 +287,40 @@ class SignInService:
                 session = await self._session(method, home)
             except ManagementError:
                 session = None  # Its CLI not to be had now: tried again later
-        left = self._left(record) if record is not None else {"key": "not_needed"}
+        left = self._left(record) if record is not None else {"key": Cleanup.NOT_NEEDED}
 
-        # The key: kept where the credentials hold it, else deleted where found by its mark.
-        if record is not None and left["key"] == Cleanup.UNKNOWN and record.project and record.mark:
-            stored = await self._stored(list(record.fills.values()))
-            found = await session.looked_up(record.project["id"], record.mark) if session else None
+        # The key, where not known: its own looked for by its mark and settled; else, its ID
+        # known and the credentials holding it, kept; else not known still.
+        if record is not None and left["key"] is Cleanup.UNKNOWN and record.project and record.mark:
+            found = None
+            if session is not None:
+                found = await session.looked_up(record.project["id"], record.mark)
             if session is not None and found is not None:
-                kept = [key for key in found if key in stored]
-                deleted = [
-                    await session.delete(record.project["id"], key, record.mark)
-                    for key in found
-                    if key not in kept
-                ]
-                gone = all(deleted)
-                state = Cleanup.KEPT if kept else Cleanup.CONFIRMED
-                left["key"] = state if gone else Cleanup.UNKNOWN
-                record = dataclasses.replace(
-                    record, committed=bool(kept), key_gone=gone and not kept
-                )
-            elif record.key is not None and record.key in stored:
-                left["key"] = Cleanup.KEPT
-                record = dataclasses.replace(record, committed=True)
+                record, left["key"] = await self._key_ended(session, record, found)
+            elif record.key is not None:
+                stored = await self._stored(list(record.fills.values()))
+                if stored is not None and record.key in stored:
+                    record, left["key"] = dataclasses.replace(record, committed=True), Cleanup.KEPT
 
-        # The session: signed out where its home holds one; none there, nothing to sign out, or,
-        # its home gone, nothing to reach it with.
+        # The session, where not signed out: as its home holds it; its home gone, nothing is
+        # left to reach it with.
         if record is None or not record.signed_out:
-            if session is not None and session.signed_in():
-                signed_out = await session.sign_out()
-                left["session"] = Cleanup.CONFIRMED if signed_out else Cleanup.UNKNOWN
+            if session is not None:
+                left["session"] = await self._session_ended(session, left["key"], forget=forget)
             elif home.is_dir():
-                left["session"] = Cleanup.NOT_NEEDED if session is not None else Cleanup.UNKNOWN
+                left["session"] = Cleanup.UNKNOWN
             else:
                 left["session"] = Cleanup.UNREADABLE
             if record is not None:
                 record = dataclasses.replace(
-                    record, signed_out=left["session"] == Cleanup.CONFIRMED
+                    record, signed_out=left["session"] is Cleanup.CONFIRMED
                 )
 
         if forget:
             left = {
-                item: state if Cleanup(state).settled else Cleanup.FORGOTTEN
-                for item, state in left.items()
+                item: state if state.settled else Cleanup.FORGOTTEN for item, state in left.items()
             }
-        settled = all(Cleanup(state).settled for state in left.values())
+        settled = all(state.settled for state in left.values())
         if settled:
             await asyncio.to_thread(self._records.remove, operation)
         elif record is not None:
@@ -296,6 +331,7 @@ class SignInService:
         return {
             "operation": operation,
             "readable": True,
+            "project": (record.project or {}).get("name") if record is not None else None,
             **states,
             "home": "removed" if settled else "kept",
         }
@@ -322,15 +358,10 @@ class SignInService:
         held = {item["name"]: item for item in listing["credentials"]}
         return [held.get(name, {"name": name, "source": None, "stored": False}) for name in names]
 
-    async def _made(
-        self,
-        live: Live,
-        method: SignInProvider,
-        session: SignInSession,
-        record: SignInRecord,
-        progress: Progress,
-    ) -> tuple[SignInRecord, SignInProject, SignInMade]:
-        """Signed in, a project chosen, its key made: the record as it stands then."""
+    async def _chosen(
+        self, live: Live, method: SignInProvider, session: SignInSession, progress: Progress
+    ) -> SignInProject:
+        """Signed in, its projects listed, one chosen by the person who asked."""
         live.account = await session.sign_in(partial(self._linked, live, progress))
         live.link = None  # Used: a sign-in is approved once
         projects = await session.projects()
@@ -340,31 +371,26 @@ class SignInService:
         live.projects, live.existing = projects, await self._existing(list(live.fills.values()))
         progress.phase("choosing")
         try:
-            project = await asyncio.wait_for(asyncio.shield(live.chosen), self._choose_timeout)
+            return await asyncio.wait_for(asyncio.shield(live.chosen), self._choose_timeout)
         except TimeoutError:
             raise ManagementError("sign_in_expired", "No project was chosen in time") from None
 
-        progress.phase("creating")
-        mark = f"AlphaAvatar Host · {record.operation}"
-        record = dataclasses.replace(
-            record, project={"id": project.id, "name": project.name}, mark=mark
-        )
-        try:
-            await self._write(record)
-        except OSError:
-            message = "The Host cannot keep what finds the key it would make, so it made none"
-            raise ManagementError("recovery_unsaved", message) from None
-        created = await session.create(project, mark)
-        if created is None:
-            raise _NotKnown(record)
-        return record, project, created
-
-    async def _kept(
-        self, live: Live, method: SignInProvider, record: SignInRecord, created: SignInMade
-    ) -> SignInRecord:
-        """The values written to the credentials in one commit: the record as it stands then."""
+    async def _saved(self, live: Live, record: SignInRecord, created: SignInMade) -> SignInRecord:
+        """The values written to the credentials in one commit: the record as it stands then. A
+        write that fails is checked against what the credentials hold: the key there, it was
+        saved (its failure came after its commit); not there, it was not; the credentials not
+        readable, whether it was is not known."""
         values = {variable: created.values[role] for role, variable in live.fills.items()}
-        await to_its_end(files.update_credentials, self._paths, values, [])
+        try:
+            await to_its_end(files.update_credentials, self._paths, values, [])
+        except (ManagementError, OSError):
+            stored = await self._stored(list(live.fills.values()))
+            if stored is None:
+                message = "Whether the key was saved on this Host is not known"
+                raise ManagementError("credentials_unknown", message) from None
+            if created.key not in stored:
+                message = "The key could not be saved on this Host"
+                raise ManagementError("credentials_unsaved", message) from None
         return dataclasses.replace(record, committed=True)
 
     async def _ended(
@@ -374,8 +400,8 @@ class SignInService:
         created: SignInMade | None,
         left: dict[str, Cleanup],
     ) -> SignInRecord:
-        """Whatever the end: a key made and not kept deleted, the session signed out, then its
-        home and record removed, or kept with what is left. A step that fails is what is left."""
+        """Whatever the end: its key settled, its session signed out, then its home and record
+        removed, or kept with what is left. A step that fails is what is left."""
         try:
             return await self._ending(session, record, created, left)
         except Exception as error:
@@ -392,21 +418,19 @@ class SignInService:
         created: SignInMade | None,
         left: dict[str, Cleanup],
     ) -> SignInRecord:
-        if created is not None and not record.committed and session is not None:
-            assert record.project is not None and record.mark is not None
-            stored = await self._stored(list(record.fills.values()))
-            if created.key in stored:  # Written after all: kept
-                record, left["key"] = dataclasses.replace(record, committed=True), Cleanup.KEPT
-            else:
-                gone = await session.delete(record.project["id"], created.key, record.mark)
-                left["key"] = Cleanup.CONFIRMED if gone else Cleanup.UNKNOWN
-                record = dataclasses.replace(record, key_gone=gone)
-        if session is not None and session.signed_in():
-            signed_out = await session.sign_out()
-            left["session"] = Cleanup.CONFIRMED if signed_out else Cleanup.UNKNOWN
-            record = dataclasses.replace(record, signed_out=signed_out)
-        elif session is not None:
-            left["session"] = Cleanup.NOT_NEEDED  # Never signed in: no session in its home
+        # Its key, where its making or its saving is not known: its answer had, that key; else
+        # looked for by its mark. None listed yet, or the list not read: not known, looked for
+        # again as the Host starts or as asked.
+        unsettled = left["key"] is Cleanup.UNKNOWN and not record.committed
+        if unsettled and session is not None and record.project and record.mark:
+            if created is not None:
+                record, left["key"] = await self._key_ended(session, record, [created.key])
+            elif found := await session.looked_up(record.project["id"], record.mark):
+                record, left["key"] = await self._key_ended(session, record, found)
+
+        if session is not None:
+            left["session"] = await self._session_ended(session, left["key"])
+            record = dataclasses.replace(record, signed_out=left["session"] is Cleanup.CONFIRMED)
         if all(state.settled for item, state in left.items() if item != "home"):
             await asyncio.to_thread(self._records.remove, record.operation)
             left["home"] = Cleanup.CONFIRMED
@@ -433,7 +457,7 @@ class SignInService:
         created: SignInMade | None = None
         outcome: ManagementError | None = None
         project: SignInProject | None = None
-        canceled = False
+        canceled = unknown = False
         try:
             progress.phase("preparing")
             try:
@@ -445,29 +469,40 @@ class SignInService:
             left["home"] = Cleanup.UNKNOWN
             session = await self._session(method, home)
             left["session"] = Cleanup.UNKNOWN
+            project = await self._chosen(live, method, session, progress)
+
+            # The project and the mark its key is described by, written before the key is asked
+            # (not written, none is): from then on its making is not known until its answer says,
+            # whatever ends the asking (a cancel, its CLI ended) meanwhile.
+            progress.phase("creating")
+            mark = f"AlphaAvatar Host · {operation}"
+            record = dataclasses.replace(
+                record, project={"id": project.id, "name": project.name}, mark=mark
+            )
             try:
-                record, project, created = await self._made(live, method, session, record, progress)
-            except _NotKnown as unknown:
-                record, left["key"] = unknown.record, Cleanup.UNKNOWN
-                raise
+                await self._write(record)
+            except OSError:
+                message = "The Host cannot keep what finds the key it would make, so it made none"
+                raise ManagementError("recovery_unsaved", message) from None
             left["key"] = Cleanup.UNKNOWN
-            await self._noted(dataclasses.replace(record, key=created.key))
-            record = dataclasses.replace(record, key=created.key)
-            progress.phase("writing")
             try:
-                record = await self._kept(live, method, record, created)
-            except (ManagementError, OSError):
-                # Failed after its commit, the credentials hold it: kept, as they say.
-                if created.key not in await self._stored(list(live.fills.values())):
-                    message = "The key could not be saved on this Host"
-                    raise ManagementError("credentials_unsaved", message) from None
-                record = dataclasses.replace(record, committed=True)
+                created = await session.create(project, mark)
+            except SignInError:
+                left["key"] = Cleanup.NOT_NEEDED  # Refused as the CLI words it itself: none made
+                raise
+            if created is None:
+                raise _NotKnown
+            record = dataclasses.replace(record, key=created.key)
+            await self._noted(record)
+
+            progress.phase("writing")
+            record = await self._saved(live, record, created)
             left["key"] = Cleanup.KEPT
             await self._noted(record)
             created = None  # Kept: its secret is no longer held here
             progress.phase("signing_out")
         except _NotKnown:
-            outcome = await self._unknown(session, record, left)
+            unknown = True
         except ManagementError as error:
             outcome = error
         except SignInError as error:
@@ -495,6 +530,23 @@ class SignInService:
         result = {"cleanup": cleanup, "project": None if chosen is None else {"name": chosen}}
         if canceled:
             raise ManagementError("canceled", "Canceled", result=result)
+        if unknown:
+            message = (
+                "A key was made but its secret was not received: it was deleted, nothing saved"
+                if left["key"] is Cleanup.CONFIRMED
+                else "Whether a key was made is not known: it is looked for again by its "
+                "description, as the Host starts or as asked"
+            )
+            outcome = ManagementError("key_unknown", message)
+        if outcome is not None and outcome.code == "credentials_unknown":
+            # Its saving not known as it ended, then found as the credentials hold it: saved; or
+            # confirmed unsaved and deleted: not saved.
+            if record.committed:
+                outcome = None
+            elif left["key"] is Cleanup.CONFIRMED:
+                outcome = ManagementError(
+                    "credentials_unsaved", "The key could not be saved on this Host"
+                )
         if outcome is not None:
             raise ManagementError(outcome.code, outcome.message, result=result)
         assert project is not None
@@ -504,30 +556,6 @@ class SignInService:
             "set": named,
             "cleanup": cleanup,
         }
-
-    async def _unknown(
-        self, session: SignInSession | None, record: SignInRecord, left: dict[str, Cleanup]
-    ) -> ManagementError:
-        """A key whose making is not known, looked up by its mark, never made again: found,
-        deleted (its secret never received, it can never be kept); none found where every list
-        was read, none left; else not known, kept to be looked for again."""
-        assert session is not None and record.project is not None and record.mark is not None
-        found = await session.looked_up(record.project["id"], record.mark)
-        if found:
-            gone = all(
-                [await session.delete(record.project["id"], key, record.mark) for key in found]
-            )
-            left["key"] = Cleanup.CONFIRMED if gone else Cleanup.UNKNOWN
-            message = (
-                "A key was made but its secret was not received: it was deleted, nothing saved"
-            )
-        elif found == []:
-            left["key"] = Cleanup.UNKNOWN
-            message = "Whether a key was made is not known: none is listed by its description"
-        else:
-            left["key"] = Cleanup.UNKNOWN
-            message = "Whether a key was made is not known: the project's keys could not be read"
-        return ManagementError("key_unknown", message)
 
     """Entry points"""
 
@@ -543,6 +571,7 @@ class SignInService:
                     "method": method.method,
                     "name": method.name,
                     "fills": dict(method.fills),
+                    "key_kind": str(method.key_kind),
                     "version": method.version,
                     "available": reason is None,
                     "reason": reason,

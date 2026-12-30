@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
+    from ..enums import KeyKind, SessionState
     from ..schemas import SignInAccount, SignInMade, SignInProject
 
 
@@ -33,13 +34,15 @@ class SignInError(Exception):
 
 
 class SignInSession(Protocol):
-    """One sign-in to a credential's service, in a temporary home of its own on the Host: signed
-    in as the person approves it on their own device (``link`` given the page), its projects
-    listed, one key made in the chosen one (None: its making not known, looked up by its mark,
-    never made again), a key found by its mark or deleted, and signed out. Every step is
-    asynchronous and blocks nothing; what a step reads is never logged."""
+    """One sign-in to a credential's service, in a temporary home of its own on the Host: what
+    its home holds (``state``: a session, none, or what cannot be read, never taken for none),
+    signed in as the person approves it on their own device (``link`` given the page), its
+    projects listed, one key made in the chosen one (None: its making not known, looked up by its
+    mark, never made again), a key found by its mark or deleted, and signed out (true only once
+    its home holds none). Every step is asynchronous and blocks nothing; what a step reads is
+    never logged."""
 
-    def signed_in(self) -> bool: ...
+    def state(self) -> SessionState: ...
 
     async def sign_in(self, link: Callable[[str], None]) -> SignInAccount: ...
 
@@ -57,9 +60,10 @@ class SignInSession(Protocol):
 class SignInProvider(Protocol):
     """A way to fill credentials by signing in to their service, as the part that reads them
     offers it (a session backend's ``sign_ins``): its method's name, the service's name as shown,
-    the variable each role it gives fills (``fills``), the version of what it runs, whether it
-    can run on this Host, and a session in a temporary home (``cache``: where what it runs is
-    kept between sign-ins). Nothing of it is imported by what offers it until a sign-in asks."""
+    the variable each role it gives fills (``fills``), the kind of key it makes (``key_kind``),
+    the version of what it runs, whether it can run on this Host, and a session in a temporary
+    home (``cache``: where what it runs is kept between sign-ins). Nothing of it is imported by
+    what offers it until a sign-in asks."""
 
     @property
     def method(self) -> str: ...
@@ -69,6 +73,9 @@ class SignInProvider(Protocol):
 
     @property
     def fills(self) -> Mapping[str, str]: ...
+
+    @property
+    def key_kind(self) -> KeyKind: ...
 
     @property
     def version(self) -> str: ...

@@ -540,8 +540,9 @@ own:
   result, or one of a check already under way, does not count, and a check that does not reach
   the Host or verify it as the saved one says so, to reconnect again. Once it did, the request is
   reviewed on its own page, where it is confirmed anew (a check on the Setup's steps, an enable at
-  its choice, a key at the keys, an installation in the editor, a restart at its confirmation, a
-  start once the environment is read again); nothing is sent again on its own.
+  its choice, a key at the keys, an installation with its choices restored and the latest plan
+  read again before it can be confirmed, a restart at its confirmation, a start once the
+  environment is read again); nothing is sent again on its own.
 - **Installing, planned first.** Before installing, the editor reads what it would do
   (`setup.plan`): the packages and download of each stage and the room needed and free; it is not
   asked while the room, the machine or a build published nowhere refuses it. A part selected in
@@ -566,19 +567,27 @@ own:
   nothing of whether its service works.
 - **Signing in instead** (`setup/sign-in?bundle=<name>&method=<method>`) is offered on the
   credentials page for the keys a sign-in the Host offers fills, named as the Host names its
-  service. What it does is said first: the browser on this or another device the person controls
-  approves it, a project is chosen here, and its credentials are saved on the chosen Host. Asked,
+  service. Nothing is asked until this device's record of an earlier sign-in whose result stayed
+  unknown is read; one that cannot be read is said, and read again as asked. What it does is said
+  first: the Host gets a sign-in link, which this device opens at a tap of its own (a browser
+  that does not open is said, the link kept to try again or share with another device the person
+  controls); a project is chosen here, and its credentials are saved on the chosen Host. Asked,
   the Host signs in (an operation, written down first, read back by its request ID and never sent
-  again); this device opens the page to approve, or shares its link, as the person taps. The
-  projects are listed with their servers; the one chosen is confirmed with where its credentials
-  go, and replacing credentials already there is confirmed apart, or they are kept and the
-  sign-in ended. Every end says what the Host kept and what it left: saved, the temporary sign-in
-  ended or its sign-out not confirmed (retried as asked); declined, expired, no project, no access
-  or failed, with no key made; a key made and not kept, deleted or its deletion not confirmed;
-  canceled as confirmed. One whose result no reading can tell is tracked until the person stops,
-  kept as unknown here until the Host's current credentials were read and a new action confirmed.
-  What an earlier sign-in left is cleaned up again, or let go only as confirmed. Typing them by
-  hand stays offered throughout.
+  again). The projects are listed with their servers; the one chosen is confirmed with the kind of
+  key made (a personal key: what it can do, and that it ends as the account leaves the project)
+  and where its credentials go, and replacing credentials already there is confirmed apart, or
+  they are kept and the sign-in ended. Every end says how it ended and, apart from that, what the
+  Host kept and left as it says it: saved, the temporary sign-in ended or not; a key made whose
+  saving is not confirmed, checked by a cleanup, never made again; declined, expired, no project
+  or no access (connect again or type the details: that sign-in is over), or failed; canceled. A
+  cleanup is retried as a request of its own, once the end shown is let go here; it is said
+  finished only where its result says each item settled, never where it failed, was interrupted
+  or its result is not kept. One whose result no reading can tell is tracked until the person
+  stops, kept as unknown here until the Host's current credentials were read and a new action
+  confirmed. What earlier sign-ins left is listed whole, each by its project and the end of its
+  record's ID, and checked again; or their follow-up is stopped all together, the confirmation
+  showing every record it lets go, after which their results stay unknown here and the Host's
+  current credentials are read before a new action. Typing them by hand stays offered throughout.
 - **Restarting the Host** (`/settings/host/<id>/restart`) is offered once the Host reports a
   restart needed to use what was installed, from Setup, an enabled configuration and the Avatar's
   start, which goes there first while one is needed and waits while that is being read or could

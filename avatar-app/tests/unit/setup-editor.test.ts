@@ -170,6 +170,8 @@ class Host {
   waits: (OperationView | Promise<OperationView>)[] = [];
   readonly canceled: string[] = [];
   readonly plans: SaveForm[] = [];
+  /** Stopping or restarting: the connection refuses every call before sending it. */
+  stopping = false;
 
   client(): HostClient {
     return {
@@ -236,7 +238,8 @@ function editorOf(records: MemoryRecords, host: Host) {
   draftsOf.set(records, shared);
   const store = new HeldOperations({ records, secrets, lock: runtimeLock(`setup-${locks}`), sha256 });
   const client = host.client();
-  const operate = <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, signal: AbortSignal) => (signal.aborted ? Promise.reject(signal.reason) : work(client, signal));
+  const operate = <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, signal: AbortSignal) =>
+    signal.aborted ? Promise.reject(signal.reason) : host.stopping ? Promise.reject(new HostError("host_stopping", "stopping", { status: 503, code: "host_stopping" })) : work(client, signal);
   const operations = new HostOperations({ operate }, store.scope("entry-1", "remembered"), { sha256 });
   const drafts = shared.scope("entry-1", "remembered");
   const ended = { count: 0 };
@@ -372,6 +375,9 @@ describe("editing a saved bundle", () => {
     await until(() => editor.snapshot().form.state === "read");
     editor.set(LANGUAGE, "en");
     await until(() => editor.snapshot().draft?.changes.length === 1);
+    await editor.install(); // No plan read for this draft: nothing asked
+    expect(host.asked).toEqual([]);
+    await editor.plan();
     const asking = editor.install();
     await until(() => editor.snapshot().asked.step === "accepted" && operationIs(editor, 2));
     expect(editor.snapshot().asked).toMatchObject({ operation: { progress: { completed: 10, total: 30, item: "second.whl" } } });
@@ -382,6 +388,34 @@ describe("editing a saved bundle", () => {
     expect(host.canceled).toEqual(["op1"]);
     expect(editor.snapshot().asked).toMatchObject({ step: "ended", change: "install", operation: { state: "canceled" } });
     expect((await drafts.get("alpha"))?.changes).toHaveLength(1);
+  });
+});
+
+describe("an installation refused as the Host stopped (review of 154e78a3, MReview)", () => {
+  it("drops the plan read before the Host stopped: nothing is installed until the latest plan is read for the draft", async () => {
+    const host = new Host();
+    const { editor } = editorOf(new MemoryRecords(), host);
+    editor.open();
+    await until(() => editor.snapshot().form.state === "read");
+    editor.set(LANGUAGE, "en");
+    await until(() => editor.snapshot().draft?.changes.length === 1);
+    await editor.plan();
+    host.stopping = true;
+    await editor.install();
+    expect(editor.snapshot().asked).toMatchObject({ step: "refused", change: "install", code: "host_stopping" });
+    expect(editor.snapshot().plan).toEqual({ state: "none" });
+
+    // Reviewed: the request let go; installing is asked only over a plan read again.
+    host.stopping = false;
+    await editor.done();
+    await editor.install();
+    expect(host.asked).toEqual([]); // The refused one never reached the Host; nothing since
+    expect(host.plans).toHaveLength(1);
+    await editor.plan();
+    expect(host.plans).toHaveLength(2);
+    void editor.install();
+    await until(() => host.asked.length === 1);
+    expect(host.asked[0]!.ask).toMatchObject({ endpoint: "setup.install", params: { name: "alpha" } });
   });
 });
 

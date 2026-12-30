@@ -117,7 +117,13 @@ export class SetupEditor {
     const changeOf = (held: HeldOperation) => (held.params?.["name"] === bundle ? (ENDPOINTS[held.endpoint] ?? null) : null);
     this.#tracker = new OperationTracker(operations, { hostId, changeOf, ended: () => this.#ended(ended) });
     this.#state = { form: { state: "reading" }, draft: null, kept: "kept", review: { state: "none" }, asked: this.#tracker.snapshot(), parts: null, plan: { state: "none" } };
-    this.#tracker.subscribe(() => this.#set({ asked: this.#tracker.snapshot() }));
+    this.#tracker.subscribe(() => {
+      const asked = this.#tracker.snapshot();
+      // An installation refused as the Host stopped or restarted: the plan read before it is no
+      // longer the latest (what is installed, the room there is), so it is read again first.
+      const stale = asked.step === "refused" && asked.change === "install" && asked.code === "host_stopping";
+      this.#set(stale ? { asked, plan: { state: "none" } } : { asked });
+    });
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -331,11 +337,13 @@ export class SetupEditor {
     }
   }
 
-  /** Install what the draft needs and this Host lacks (never saving it): asked once, written
-   * down first; cancelable, a cancellation the Host's to carry out. */
+  /** Install what the draft needs and this Host lacks (never saving it), only as the plan read
+   * for this draft says, the person having reviewed it: asked once, written down first;
+   * cancelable, a cancellation the Host's to carry out. */
   install(): Promise<void> {
     const draft = this.#state.draft;
-    if (draft === null) return Promise.resolve();
+    const plan = this.#state.plan;
+    if (draft === null || plan.state !== "planned" || plan.draft !== draft) return Promise.resolve();
     const body = saveOf(draft);
     return this.#tracker.ask("install", () => ({ endpoint: "setup.install", params: { name: this.#bundle }, body }));
   }

@@ -14,8 +14,10 @@
 """A stand-in for the LiveKit CLI ``lk``, answering the commands a sign-in runs as v3.0.2's
 source does (the approval link on stderr, ``--json`` shapes, ``--yes`` on a delete, the
 refusals it words itself), and LiveKit Cloud's side of them, kept in files of its own folder:
-the person approving or declining in a browser is a test writing a file. Nothing reaches
-LiveKit. Every call is logged with the home and the environment's names it ran with."""
+the person approving or declining in a browser is a test writing a file; a key made while its
+answer is still to come (``create_wait``: made, then a long wait; ``create_wait_first``: the wait
+before it is made) is a create its caller can end midway. Nothing reaches LiveKit. Every call is
+logged with the home and the environment's names it ran with."""
 
 from __future__ import annotations
 
@@ -60,6 +62,8 @@ if args[:2] == ["cloud", "auth"] and "--revoke" in args:
         print("nobody is signed in, so there is no session to revoke", file=sys.stderr); sys.exit(1)
     if "revoke_fail" in modes:
         print("couldn't revoke the session, which is still signed in: network", file=sys.stderr); sys.exit(1)
+    if "revoke_lies" in modes:
+        print("Signed out", file=sys.stderr); sys.exit(0)
     write("sessions.json", [s for s in read("sessions.json", []) if s != session()])
     os.remove(config)
     print("Signed out", file=sys.stderr); sys.exit(0)
@@ -101,7 +105,11 @@ if args[:3] == ["project", "key", "create"]:
         print("permission denied \u2014 your account doesn't have access to this project or action", file=sys.stderr); sys.exit(1)
     key, secret = "API" + secrets.token_hex(6), secrets.token_urlsafe(24)
     seen(secret)
+    if "create_wait_first" in modes:
+        time.sleep(60)
     write("keys.json", keys + [{"apiKey": key, "description": flag("--description"), "project": project}])
+    if "create_wait" in modes:
+        time.sleep(60)
     if "create_lost" in modes:
         print("connection reset by peer", file=sys.stderr); sys.exit(1)
     if "create_garbage" in modes:

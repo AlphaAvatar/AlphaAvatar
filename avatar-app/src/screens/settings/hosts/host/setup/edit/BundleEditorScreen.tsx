@@ -36,6 +36,9 @@ type EditorView =
   | { readonly kind: "conflicts" }
   | { readonly kind: "review" }
   | { readonly kind: "plan" }
+  /** An installation refused as the Host stopped, the choices restored (MReview): the latest plan
+   * read and reviewed before anything is installed. */
+  | { readonly kind: "reviewInstall" }
   | { readonly kind: "leave" };
 
 export interface BundleEditorProps extends HostPageProps {
@@ -499,7 +502,14 @@ export function BundleEditorScreen(props: BundleEditorProps) {
   if (stopped) {
     // Nothing of it started, the draft kept: reviewed in the editor once the same Host is verified.
     const install = asked.change === "install";
-    const shown = stoppedPage(reconnect.step, { host: entry.name, request: install ? t.requestInstall(bundle) : t.requestSave(bundle), kept: t.keptDraft, next: install ? t.nextInstall : t.nextSave, onReconnect: reconnect.reconnect, onBack: reconnect.back, onReview: props.onDone, onLater: props.onBack, t: text.stopping });
+    // An installation reviewed: its restored choices, then the latest plan, read again (MReview).
+    const review = install
+      ? () => {
+          props.onDone();
+          setView({ kind: "reviewInstall" });
+        }
+      : props.onDone;
+    const shown = stoppedPage(reconnect.step, { host: entry.name, request: install ? t.requestInstall(bundle) : t.requestSave(bundle), kept: t.keptDraft, next: install ? t.nextInstall : t.nextSave, onReconnect: reconnect.reconnect, onBack: reconnect.back, onReview: review, onLater: props.onBack, t: text.stopping });
     return shell(bundle, <FactCard outlined fact={{ caption: bundle, title: shown.title, lines: [...shown.lines] }} />, shown.actions);
   }
   if (asked.step !== "idle") {
@@ -723,6 +733,31 @@ export function BundleEditorScreen(props: BundleEditorProps) {
       actions = installs
         ? [{ label: t.installPackages, primary: true, disabled: blocked, onPress: props.onInstall }, { label: t.planAgain, onPress: props.onPlan }, { label: t.changeSettings, onPress: back }]
         : [{ label: t.changeSettings, primary: true, onPress: back }];
+      break;
+    }
+    case "reviewInstall": {
+      // The plan read before the Host stopped is not the latest: read again, then confirmed.
+      title = t.reviewInstallTitle;
+      body = (
+        <View style={styles.stack}>
+          <SettingsGroup title={bundle}>
+            <RowGroup>
+              <SettingRow label={t.restoredChoices} detail={`${bundle} · ${t.changed(draft.changes.length + draft.profiles.length)}`} />
+              <SettingRow label={entry.name} detail={t.readLatestPlan} />
+              <SettingRow label={t.beforeInstalling} detail={t.checkSpace} />
+            </RowGroup>
+          </SettingsGroup>
+          <Text style={styles.note}>{t.reviewInstallNote}</Text>
+        </View>
+      );
+      const current = () => {
+        setView({ kind: "plan" });
+        props.onPlan();
+      };
+      actions = [
+        { label: t.viewPlan, primary: true, onPress: current },
+        { label: t.backToSetup, onPress: props.onBack },
+      ];
       break;
     }
     case "leave": {

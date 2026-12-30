@@ -224,6 +224,14 @@ export const editing = {
   keptText: "Your text: Kept on this device",
   nextSave: "Review your changes and save again",
   nextInstall: "Review what to install and confirm again",
+  // MReview: an installation refused as the Host stopped, its choices restored; the latest plan read first.
+  reviewInstallTitle: "Review installation",
+  restoredChoices: "Restored selection",
+  readLatestPlan: "Read the latest plan first",
+  beforeInstalling: "Before installation",
+  checkSpace: "Check download, free space and impact",
+  reviewInstallNote: "Review the plan for this selection. If it changes, read it again. Nothing is installed until you choose Install.",
+  viewPlan: "View current plan",
   nextWrite: "Review the text and save again",
   refusedAsked: (code: string) => `Refused (${code}): nothing ran.`,
   unsaved: "This device could not write the request down, so nothing was sent.",
@@ -679,143 +687,281 @@ export const first = {
 };
 
 /** Signing in to a credential's service on the Host (Setup · Credentials, the sign-in pages). */
+/** A connection page's facts as its card shows them (Figma's field rows): each field's label and
+ * value, a hairline between two; then what to know, under the card. */
+export interface SignInCard {
+  readonly rows: readonly (readonly [string, string])[];
+  readonly note: string;
+}
+
+const card = (rows: readonly (readonly [string, string])[], note: string): SignInCard => ({ rows, note });
+/** Two, or one, or more: "both", "this", "all `n`". */
+const counted = (n: number, one: string, two: string, more: string) => (n === 1 ? one : n === 2 ? two : more);
+
 export const signIn = {
   context: (host: string, bundle: string) => `${host} · ${bundle}`,
   title: (service: string) => `Connect ${service}`,
   back: "Back",
   leave: "Leave for now",
+  leaveAway: "Leave for now",
   enterDetails: "Enter details",
   connect: "Connect",
   connectAgain: "Connect again",
   checkStatus: "Check status",
+  checkProgress: "Check status",
   cancelConnection: "Cancel connection",
   backToSetup: "Back to setup",
   continueSetup: "Continue setup",
   backToKeys: "Back to credentials",
   retrySaving: "Retry saving",
   readAgain: "Read again",
+  calls: "Calls",
   // Reading what the Host offers.
   reading: "Reading sign-in options",
-  readingLine: (host: string) => `${host}: Reading what it offers. Nothing is sent.`,
+  readingCard: (host: string) => card([["Selected Host", host]], "Reading what it offers. Nothing is sent."),
   readFailed: "Can’t read sign-in options",
-  readFailedLine: "Reconnect to the same Host and read again, or enter the details by hand.",
+  readFailedCard: (reason: string) => card([["Sign-in options", "Not read"], ["Reason", reason]], "Reconnect to the same Host and read again, or enter the details by hand."),
+  // CHistory, CHistoryFail: this device's record of earlier sign-ins, read before anything is asked.
+  historyReading: "Checking earlier sign-ins",
+  historyReadingCard: (host: string) =>
+    card([["This device", "Reading saved progress"], [host, "Checking pending requests"], ["New connections", "Paused until this check finishes"]], "We’ll return to the original request or show the available ways to connect. Nothing will be sent again."),
+  historyFailedTitle: "Can’t read earlier sign-ins",
+  historyFailedCard: (host: string) =>
+    card([["This device", "Progress unavailable"], [host, "Previous outcome unknown"], ["New connections", "Paused"]], "Read the saved record again before starting a new sign-in. Leaving keeps the record and your setup choices."),
   // CReadFail: the Host's current credentials not read after tracking stopped.
   verifyTitle: (host: string) => `Can’t verify ${host}`,
-  verifyLines: (host: string) => [`Selected Host: ${host}`, "Connection: Offline or identity not confirmed", "Changes: Waiting for verification", "Reconnect to the same Host. No credentials can be changed until its identity and current information are confirmed."],
+  verifyCard: (host: string) => card([["Selected Host", host], ["Connection", "Offline or identity not confirmed"], ["Changes", "Waiting for verification"]], "Reconnect to the same Host. No credentials can be changed until its identity and current information are confirmed."),
   reconnect: "Reconnect",
-  // CEntry / CNoKey.
-  entryLines: (host: string, bundle: string, service: string) => [`Selected Host: ${host} · ${bundle}`, "Saved details: Use saved credentials", `${service}: Connect to select a project`, `Use saved credentials, connect in your browser or enter details manually. Your credentials stay on ${host}.`],
-  noKeyLines: (host: string, bundle: string, service: string) => [`Selected Host: ${host} · ${bundle}`, "Project credentials: No saved credentials", `${service}: Choose a project after approval`, "Use your browser to connect, or enter an existing project’s server address and credentials. Setup stays on this device."],
+  // CEntry / CNoKey (the saved details' row opens them).
+  entryCard: (host: string, bundle: string, service: string) =>
+    card([["Selected Host", `${host} · ${bundle}`], [service, "Connect to select a project"]], `Use saved credentials, connect in your browser or enter details manually. Your credentials stay on ${host}.`),
+  savedDetails: "Saved details",
   useSaved: "Use saved credentials",
+  noKeyCard: (host: string, bundle: string, service: string) =>
+    card([["Selected Host", `${host} · ${bundle}`], ["Project credentials", "No saved credentials"], [service, "Choose a project after approval"]], "Use your browser to connect, or enter an existing project’s server address and credentials. Setup stays on this device."),
   // CUnsupported.
   unsupportedTitle: "Connect manually",
-  unsupportedLines: (host: string, service: string, reason: string | null) => [`${host}: Can’t open a ${service} connection`, "Manual setup: Available", "Existing credentials: Still available", reason ?? `This Host doesn’t support browser approval yet. Enter the server address and project credentials, or use what’s saved.`],
-  // CStart, then the link (CLink), waiting (CWait) and another device (COther).
-  startLines: (host: string) => [`Selected Host: ${host}`, "Browser: Confirm on this or another device", "After approval: Choose a project here", `${host} will request temporary access to your projects. Return to this app to choose one. No key will be created yet.`],
-  openBrowser: "Open browser",
-  preparingLine: (host: string) => `${host}: Preparing the sign-in. The first time, it downloads what the sign-in runs.`,
+  unsupportedCard: (host: string, service: string, reason: string | null) =>
+    card([[host, `Can’t open a ${service} connection`], ["Calls", "Manual setup is available"], ["Existing credentials", "Still available"]], reason ?? "This Host doesn’t support browser approval yet. Enter the server address and project credentials, or use what’s saved."),
+  // CStart (the Host asked for a link), CPrepare (getting it), CLink (opened at a press of its own),
+  // COpenFail (a browser that did not open), CWait, COther.
+  startTitle: "Request a sign-in link",
+  startCard: (host: string) => card([["Host", host], ["Browser", "Opens when you choose"], ["After approval", "Return here to choose a project"]], `Ask ${host} for a private link. No project key is created until you confirm saving.`),
+  requestLink: "Request link",
+  prepareTitle: "Getting a sign-in link",
+  prepareCard: (host: string, service: string) => card([["Selected Host", host], [service, "Waiting for a link"], ["Setup", "Your choices are saved here"]], "Check this request again or come back later. Leaving won’t cancel it."),
   linkTitle: (service: string) => `Open ${service}`,
-  linkLines: (host: string) => [`Selected Host: ${host}`, "Browser: Use the original approval link", "After approval: Return to this device", "Open the link only on a trusted device. Come back here after you confirm. If you close the browser, you can check the same request."],
-  open: (service: string) => `Open ${service}`,
-  otherDevice: "View other device",
+  linkCard: (host: string) => card([["Selected Host", host], ["Sign-in link", "Ready to open"], ["After approval", "Return to this app"]], "Open the link in a browser you trust. You can also confirm on another device. Setup stays here."),
+  openBrowser: "Open browser",
+  otherDevice: "Another device",
+  openFailedTitle: "Browser didn’t open",
+  openFailedCard: (host: string) => card([["Selected Host", host], ["Sign-in link", "Still available"], ["Your request", "Waiting for approval"]], "Open the same link again or use another device. This won’t start another sign-in."),
+  openAgain: "Open again",
   waitTitle: "Confirm in your browser",
-  waitLines: (host: string, service: string) => [`${host}: Waiting for ${service}`, "Approve in your browser, then come back here. Leaving won’t cancel this request or move setup to another device."],
-  reopen: "Browser · Reopen the same link",
-  shareRow: "Another device · Share this link with yourself",
+  waitCard: (host: string, service: string) => card([[host, `Waiting for ${service}`]], "Approve in your browser, then come back here. Leaving won’t cancel this request or move setup to another device."),
+  reopen: ["Browser", "Reopen the same link"] as readonly [string, string],
+  shareRow: ["Another device", "Share this link with yourself"] as readonly [string, string],
   otherTitle: "Confirm on another device",
-  otherLines: (host: string) => [`${host}: Waiting for your approval`, "Link: Only for this request", "After approval: Return to this app", "Share the link only with a device you control. Open it there and confirm. Continue setup on the device you started with."],
+  otherCard: (host: string) => card([[host, "Waiting for your approval"], ["Link", "Only for this request"], ["After approval", "Return to this app"]], "Share the link only with a device you control. Open it there and confirm. Continue setup on the device you started with."),
   share: "Share link",
   returnToSetup: "Return to setup",
   // CLoading, CProjects, CReview, CReplace, CKeep.
   loadingTitle: "Reading projects",
-  loadingLines: (host: string, service: string) => [`${service}: Access confirmed`, `${host}: Reading available projects`, "Project key: Not created", "Choose a project after the list loads. Approval alone doesn’t save credentials."],
+  loadingCard: (host: string, service: string) => card([[service, "Access confirmed"], [host, "Reading available projects"], ["Project key", "Not created"]], "Choose a project after the list loads. Approval alone doesn’t save credentials."),
   refresh: "Refresh list",
   projectsTitle: "Choose a project",
   projectsLead: "Select a project to review its server and where its credentials will be saved. No key will be created until you confirm.",
   account: (who: string) => `Signed in as ${who}`,
   reviewTitle: "Save project credentials?",
-  reviewLines: (host: string, bundle: string, project: string, url: string) => [`Project: ${project}`, `Server: ${url}`, `Save on: ${host} · ${bundle}`, `${host} will create one key for this project and save it with the server address. The key won’t be shown here.`],
+  reviewCard: (host: string, bundle: string, project: string, url: string, note: string) => card([["Project", project], ["Server", url], ["Save on", `${host} · ${bundle}`]], note),
+  // What saving says of the key, by the kind the Host's sign-in makes.
+  reviewNote: {
+    personal: (host: string) => `${host} will save a personal key and the server address. The key may stop working if your account loses project access. Its value stays hidden.`,
+    service: (host: string) => `${host} will save a service key and the server address. Its value stays hidden.`,
+  } as Record<string, (host: string) => string>,
+  reviewNoteAny: (host: string) => `${host} will create one key for this project and save it with the server address. Its value stays hidden.`,
   saveOn: (host: string) => `Save on ${host}`,
   chooseAnother: "Choose another",
+  choiceRefused: "Choice",
   replaceTitle: "Replace saved credentials?",
-  replaceLines: (host: string, bundle: string, project: string, service: string) => [`Project: ${project}`, `Save on: ${host}`, `Known references: ${bundle} · ${service}`, "Replacing the saved key may affect calls. Other uses may be unknown. A key from system settings or a file still takes priority. Keeping the saved key creates no new one."],
+  replaceCard: (host: string, bundle: string, project: string, personal: boolean) =>
+    card(
+      [["Project", project], ["Save on", host], ["Known references", `${bundle} · Calls`]],
+      `Other uses may be unknown. System or file values take priority.${personal ? " Your new personal key may stop working if you lose project access." : ""} Keeping the current key creates none.`,
+    ),
   replace: "Replace and save",
   keepExisting: "Keep existing",
+  keepCurrent: "Keep existing",
   keepTitle: "Keep saved credentials?",
-  keepLines: (host: string) => [`${host}: Keep using the existing details`, "New key: Won’t be created", "Temporary sign-in: Will be ended", `Keep the current credentials on ${host} and return to the same setup. This won’t replace or delete any project key.`],
+  keepCard: (host: string) => card([[host, "Keep using the existing details"], ["New key", "Won’t be created"], ["Temporary sign-in", "Will be ended"]], `Keep the current credentials on ${host} and return to the same setup. This won’t replace or delete any project key.`),
   goBack: "Go back",
   choiceFailed: (code: string) => `The choice wasn’t accepted (${code}). Choose again, or cancel the connection.`,
-  // CSaving, CReady, CSession.
+  // CSaving, CReady, CSession, CKey.
   savingTitle: "Saving credentials",
-  savingLines: (host: string, project: string) => [`Project: ${project}`, `${host}: Creating and saving one key`, "Your choices: Kept on this device", `Wait for ${host} to confirm the save. You can leave and return to this request. Don’t create another key.`],
+  savingCard: (host: string, project: string) => card([["Project", project], [host, "Creating and saving one key"], ["Your choices", "Kept on this device"]], `Wait for ${host} to confirm the save. You can leave and return to this request. Don’t create another key.`),
   savedTitle: "Credentials saved",
-  readyLines: (host: string, bundle: string, project: string) => [`Project: ${project}`, `Saved on: ${host} · ${bundle}`, "Temporary sign-in: Ended", `Your features and models are unchanged. Continue from the same step. Check the settings before choosing whether to enable ${bundle}.`],
-  sessionLines: (host: string, project: string) => [`Project: ${project}`, `${host}: Project key saved for calls`, "Temporary sign-in: Sign-out not confirmed", "You can continue setup. Retry signing out of this temporary session only. This won’t delete the saved key or sign you out elsewhere."],
+  readyCard: (host: string, bundle: string, project: string) =>
+    card([["Project", project], ["Saved on", `${host} · ${bundle}`], ["Temporary sign-in", "Ended"]], `Your features and models are unchanged. Continue from the same step. Check the settings before choosing whether to enable ${bundle}.`),
+  sessionCard: (host: string, project: string) =>
+    card([["Project", project], [host, "Saved · Project key kept"]], "Continue setup or retry sign-out. The saved key stays in place. Select Temporary sign-in to review earlier requests."),
+  savedLeftCard: (host: string, project: string) =>
+    card([["Project", project], [host, "Saved · Project key kept"], ["What it left", "Not kept on the Host · read again"]], "The credentials were saved. Read what this connection left before you leave it: the temporary sign-in may still need ending."),
   retrySignOut: "Retry sign-out",
-  // Ended before a key was kept.
+  keyTitle: "Key created, save unconfirmed",
+  keyCard: (host: string, project: string) => card([["Project", project], [host, "Checking whether the key was saved"]], `Check the original save. Until ${host} can read it back, keep the key. Don’t delete it or create another one.`),
+  checkSave: "Check save",
+  // Ended before a key was kept (CBrowserCancel, CExpired, CNone, CDenied, CFail).
   browserCancelTitle: "Approval canceled",
-  browserCancelLines: (host: string, service: string) => [`${service}: Canceled in the browser`, `${host}: No new credentials saved`, "Your settings: Unchanged", `${service} confirmed the cancellation. You can use saved credentials or start a new connection.`],
+  browserCancelCard: (host: string, service: string) => card([[service, "Canceled in the browser"], [host, "No new credentials saved"], ["Your settings", "Unchanged"]], `${service} confirmed the cancellation. You can use saved credentials or start a new connection.`),
   expiredTitle: "The link has expired",
-  expiredLines: (host: string, service: string) => [`${service}: Approval can no longer be completed`, `${host}: No key was created`, "Your choices: Kept on this device", "The old link can’t be used again. Start a new connection when you’re ready or enter your details manually."],
+  expiredCard: (host: string, service: string) => card([[service, "Approval can no longer be completed"], [host, "No key was created"], ["Your choices", "Kept on this device"]], "The old link can’t be used again. Start a new connection when you’re ready or enter your details manually."),
   noneTitle: "No projects available",
-  noneLines: (host: string, service: string) => [`${service}: Connected`, `${host}: No project to choose yet`, "Saved credentials: Unchanged", "Create a project in your browser, then connect again. You can also enter details manually."],
-  deniedTitle: "Access needed",
-  deniedLines: (host: string, service: string) => [`${service}: Project access was denied`, `${host}: No credentials saved`, "Existing keys: Unchanged", "Ask the project owner for access, then connect again. Or use credentials you already have."],
+  noneCard: (host: string, bundle: string, service: string) =>
+    card([[service, "This sign-in has ended"], [host, "No new credentials saved"], [bundle, "Your choices are unchanged"]], `Create or join a project in ${service}, then connect again. You can also enter existing details.`),
+  deniedTitle: "Project access needed",
+  deniedCard: (host: string, bundle: string, service: string) =>
+    card([[service, "This sign-in has ended"], [host, "Credentials unchanged"], [bundle, "Your choices are unchanged"]], "Ask the project owner for access before connecting again, or enter details for a project you can use."),
   failTitle: "Couldn’t connect",
-  failLines: (host: string, service: string, reason: string | null) => [`${service}: Connection ended`, "Project key: No key created", `${host}: Saved details unchanged`, ...(reason === null ? [] : [reason]), "The connection ended before a key was created. Check access and start again, or use your existing project details."],
-  cleanDoneTitle: "Unused key removed",
-  cleanDoneLines: (host: string, service: string, project: string) => [`Project: ${project}`, `${service}: Removal confirmed`, `${host}: No new credentials saved`, "The unused key was removed. Existing credentials are unchanged. Use existing project details or start a new connection."],
-  cleanFailTitle: "Key may still be active",
-  cleanFailLines: (host: string, project: string) => [`Project: ${project}`, "Unused key: Removal not confirmed", `${host}: Not saved`, "Check the project with its owner. If this key can’t be identified safely, leave other keys alone. Verify the result before continuing."],
-  checkProject: "Check project",
-  // Cancel: CCancel, CStopping, CCancelled.
+  failCard: (host: string, service: string, reason: string | null) =>
+    card([[service, "Connection declined"], ["Project key", "No key created"], [host, "Saved details unchanged"], ...(reason === null ? [] : [["Reason", reason] as const])], "The connection ended before a key was created. Check access and start again, or use your existing project details."),
+  // Cancel: CCancel, CStopping, CCancelled, CCancelLeft (a cancel that left something to check).
   cancelTitle: "Cancel this connection?",
-  cancelLines: (host: string, service: string) => [`${host}: Stop this connection request`, `${service}: End the temporary sign-in`, "Saved credentials: No keys will be deleted", "Until cancellation is confirmed, check this same request. Leaving the page won’t cancel it. You can return to your earlier choices."],
+  cancelCard: (host: string) =>
+    card([[host, "Ask to cancel this request"], ["Project key", "A key may already exist"], ["Temporary sign-in", "Sign-out must be checked"]], "Leaving doesn’t cancel the request. After cancellation, check what was saved and what still needs attention."),
   stoppingTitle: "Canceling connection",
-  stoppingLines: (host: string) => [`${host}: Waiting for confirmation`, "Temporary sign-in: Ending this session", "Saved credentials: Unchanged", "If the request already finished, we’ll show what happened. Leaving doesn’t confirm cancellation."],
+  stoppingCard: (host: string) =>
+    card([[host, "Waiting for confirmation"], ["Project key", "Save and removal not confirmed"], ["Temporary sign-in", "Sign-out not confirmed"]], "The request may already have finished. Check the original result. Leaving doesn’t confirm cancellation."),
   canceledTitle: "Connection canceled",
-  canceledLines: (host: string) => [`${host}: Cancellation confirmed`, "Temporary sign-in: No active session", "Project key: No key created", "Your original choices are still here. Return to setup to use saved credentials or enter details manually."],
-  // Sign-out left (CSignOut), and letting what was left go.
-  signOutTitle: "Sign-out incomplete",
-  signOutLines: (service: string) => ["Temporary sign-in: May still be active", "Project credentials: Check saving separately", "This device: Other sign-ins won’t change", `Retry ending just this temporary sign-in. If that’s unavailable, check your ${service} account sessions. Closing the app doesn’t confirm sign-out.`],
-  unreadableLine: "A sign-in record on the Host can’t be read",
-  letGo: "Let it go",
-  letGoTitle: "Let this go?",
-  letGoLines: (host: string, service: string) => [`${host} stops trying to finish it.`, `Check ${service} yourself: delete any API key described “AlphaAvatar Host” you don’t use, and sign out the device named after the Host.`, "This doesn’t change your saved keys."],
+  canceledCard: (host: string, session: string) => card([[host, "No credentials saved"], ["Project key", "Confirmed none created"], ["Temporary sign-in", session]], "Your choices are unchanged. Return to setup or enter existing project details."),
+  cancelLeftTitle: "Canceled, checks still needed",
+  cancelLeftCard: (host: string, project: string, key: string, session: string) =>
+    card([["Project", project], [host, key], ["Temporary sign-in", session]], "Cancellation was confirmed. Keep the recovery record and check this request before removing a key or signing in again."),
+  checkResults: "Check results",
+  earlierSignIns: "Earlier sign-ins",
+  // A key made and not kept: removed (CCleanDone), or what became of it not confirmed (CCleanFail).
+  cleanDoneTitle: "Unused key removed",
+  cleanDoneCard: (host: string, project: string, service: string, session: string) =>
+    card([["Project", project], [host, "No new credentials saved"], ["Temporary sign-in", session]], `${service} confirmed removal of this request’s unused key. Existing credentials are unchanged. Your setup choices are kept.`),
+  cleanFailTitle: "Cleanup not confirmed",
+  cleanFailCard: (host: string, project: string, key: string, session: string) =>
+    card([...(project === "" ? [] : [["Project", project] as const]), [host, key], ["Temporary sign-in", session]], "No complete result. Keep the record and check the original request. Do not start another sign-in."),
+  checkRequest: "Check request",
+  // What a connection left, as the Host says it.
+  sessionLabel: "Temporary sign-in",
+  /** The Host's row of what it left: the save and the key. */
+  keyShown: {
+    not_needed: "No credentials saved",
+    kept: "Saved · Project key kept",
+    confirmed: "No new credentials saved",
+    unknown: "Save and key removal unknown",
+    unreadable: "Save and key removal can’t be checked",
+    forgotten: "Let go · not confirmed",
+  } as Record<string, string>,
+  sessionShown: {
+    not_needed: "None",
+    confirmed: "Sign-out confirmed",
+    unknown: "Sign-out not confirmed",
+    held: "May still be active",
+    unreadable: "Can’t be read · not confirmed signed out",
+    forgotten: "Let go · sign-out not confirmed",
+  } as Record<string, string>,
+  homeLabel: "Recovery record",
+  homeKept: (host: string) => `Kept on ${host} · tried again as it starts`,
+  leftLabel: "What it left",
+  leftNotKept: "Not kept here · read again",
+  leftNote: "Canceling or failing doesn’t by itself remove a key or end the sign-in. Check again now, or leave it: the Host tries again as it starts.",
+  readLeft: "Read what’s left",
+  // Earlier sign-ins (CLeft), stopping their follow-up (CForget), each named by its project and
+  // the end of its record's ID.
+  leftTitle: "Earlier sign-ins",
+  leftCard: (n: number) => card([], counted(n, "Retry checks this request. Saved keys stay in place. If you can’t finish, review what stopping follow-up would leave behind.", "Retry checks both requests. Saved keys stay in place. If you can’t finish, review what stopping follow-up would leave behind.", `Retry checks all ${n} requests. Saved keys stay in place. If you can’t finish, review what stopping follow-up would leave behind.`)),
+  pendingRow: (n: number) => `${n} pending · Back to setup`,
+  retryChecks: "Retry checks",
+  reviewStopping: "Review stopping",
+  earlierSignIn: "Earlier connection",
+  unreadableRecord: "Unreadable record",
+  recordOf: (tail: string, state: string) => `…${tail} · ${state}`,
+  recordUnreadable: "Record can’t be read",
+  /** One record's state, as short as its row: the save or key, then the sign-out. */
+  recordState: (key: string, session: string) => {
+    const unsettled = session === "unknown" || session === "held" || session === "unreadable";
+    if (key === "unknown" && unsettled) return "Save and sign-out unknown";
+    const keys: Record<string, string> = { kept: "Key saved", unknown: "Save unknown", confirmed: "Unused key removed", not_needed: "No key", unreadable: "Key can’t be checked", forgotten: "Key let go" };
+    const sessions: Record<string, string> = { unknown: "Sign-out unknown", held: "Sign-out unknown", unreadable: "Sign-out unknown", confirmed: "Signed out", not_needed: "No sign-in", forgotten: "Sign-out let go" };
+    return `${keys[key] ?? key} · ${sessions[session] ?? session}`;
+  },
+  resolvedState: (key: string, session: string): string | null => (key === "kept" && session === "confirmed" ? "Saved key kept · Signed out" : null),
+  forgetTitle: (n: number) => counted(n, "Stop follow-up for this sign-in?", "Stop follow-up for both sign-ins?", `Stop follow-up for all ${n} sign-ins?`),
+  forgetCard: (host: string, service: string, n: number) =>
+    card(
+      [[host, counted(n, "One request and its temporary sign-in", "Two requests and both temporary sign-ins", `${n} requests and their temporary sign-ins`)]],
+      `After a final attempt ${host} will stop checking ${counted(n, "its key and ending its session", "both keys and ending both sessions", "these keys and ending these sessions")}. Check project keys and account sessions in ${service}. ${counted(n, "The request isn’t canceled.", "Neither request is canceled.", "No request is canceled.")}`,
+    ),
+  forget: (n: number) => counted(n, "Stop follow-up", "Stop follow-up for both", "Stop follow-up for all"),
   // Its request, not known: CQuery, CUnknown, CEnd, CStopFail, CStopped, CCurrent, CReadOnly, CNew, CStore.
   queryTitle: "Check this connection",
-  queryLines: (host: string, bundle: string, previous: string) => [`Selected Host: ${host} · ${bundle}`, `Previous request: ${previous}`, "Saved choices: Kept on this device", `Reconnect to ${host} and check the original request. Continue only when its result is confirmed. No new key or sign-in is requested.`],
+  queryCard: (host: string, bundle: string, previous: string) =>
+    card([["Selected Host", `${host} · ${bundle}`], ["Previous request", previous], ["Saved choices", "Kept on this device"]], `Reconnect to ${host} and check the original request. Continue only when its result is confirmed. No new key or sign-in is requested.`),
   waitingReply: "Waiting for a reply",
   endedRestart: "Ended as the Host restarted",
   unknownTitle: "Result still unknown",
-  unknownLines: (host: string) => [`${host}: Can’t retrieve the original result`, "Project key: May already exist", "Saved credentials: Not confirmed", "A missing result doesn’t mean the request failed. Check again or stop tracking on this device. No request will be repeated."],
+  unknownCard: (host: string) => card([[host, "Can’t retrieve the original result"], ["Project key", "May already exist"], ["Saved credentials", "Not confirmed"]], "A missing result doesn’t mean the request failed. Check again or stop tracking on this device. No request will be repeated."),
   checkAgain: "Check again",
   stopTracking: "Stop tracking",
   endTitle: "Stop tracking?",
-  endLines: (host: string, service: string) => ["Previous request: Outcome unknown", "This device: Stop looking for the result", `${host} and ${service}: The request could still finish`, "This won’t cancel the operation, sign out or delete any keys. The unknown outcome will be kept. Read the current details before any new action."],
+  endCard: (host: string, service: string) =>
+    card([["Previous request", "Outcome unknown"], ["This device", "Stop looking for the result"], [`${host} and ${service}`, "The request could still finish"]], "This won’t cancel the operation, sign out or delete any keys. The unknown outcome will be kept. Read the current details before any new action."),
   keepTracking: "Keep tracking",
   stopFailTitle: "Tracking is still on",
-  stopFailLines: ["This device: Couldn’t save the change", "Previous request: Outcome unknown", "Project key: May already exist", "Save the tracking change on this device first. Leaving keeps the original request available to check."],
+  stopFailCard: card([["This device", "Couldn’t save the change"], ["Previous request", "Outcome unknown"], ["Project key", "May already exist"]], "Save the tracking change on this device first. Leaving keeps the original request available to check."),
   stoppedTitle: "Tracking stopped",
-  stoppedLines: (host: string, service: string) => ["Previous request: Outcome still unknown", `${host}: Current details not yet read`, `${service}: A project key may still exist`, `Read what’s on ${host}. A saved key can’t tell us whether the previous request succeeded. Check the project before making changes.`],
+  stoppedCard: (host: string, service: string) =>
+    card([["Previous request", "Outcome still unknown"], [host, "Current details not yet read"], [service, "A project key may still exist"]], `Read what’s on ${host}. A saved key can’t tell us whether the previous request succeeded. Check the project before making changes.`),
   readCurrent: "Read current details",
   currentTitle: "Current credentials",
-  currentLines: (host: string, bundle: string, service: string) => [`${host}: ${bundle} · ${service}`, "Saved credentials: Use saved credentials", "Previous request: Tracking stopped · Outcome unknown", "Check the keys in your project before starting again. You can use the current details or confirm a new action. The old result stays unknown."],
+  currentCard: (host: string, bundle: string) =>
+    card([[host, `${bundle} · Calls`], ["Earlier operation", "Unconfirmed results stay unknown"]], "Use your saved credentials or review a new action. Check the project keys first. Current details cannot confirm a previous result."),
+  savedCredentials: "Saved credentials",
   readOnlyTitle: "No saved credentials",
-  readOnlyLines: (host: string, bundle: string, service: string) => [`Selected Host: ${host} · ${bundle}`, "Previous request: Tracking stopped · Outcome unknown", `${service}: A key may already exist`, `We didn’t find complete credentials on ${host}. Check the project before starting a new action. The previous result stays unknown.`],
+  readOnlyCard: (host: string, bundle: string, service: string) =>
+    card([["Selected Host", `${host} · ${bundle}`], ["Earlier operation", "Unconfirmed results stay unknown"], [service, "A key may already exist"]], `No complete credentials were found on ${host}. Check the project before starting again. Any unconfirmed results remain unknown.`),
   reviewNew: "Review new action",
   newTitle: "Start a new action?",
-  newLines: (host: string, service: string) => ["Previous request: Outcome still unknown", `${service}: Check for keys already created`, `${host}: Current details read`, "A new connection may create another key if you later confirm saving. Check the project first. You can also enter existing details without creating a new key."],
+  newCard: (host: string, service: string) =>
+    card([["Earlier operation", "Some results are still unknown"], [service, "Check for keys already created"], [host, "Current details read"]], "A new connection may create another key if you later confirm saving. Check the project first. You can also enter existing details without creating a new key."),
   newConnection: "New connection",
+  newFailTitle: "The earlier record is still kept",
+  newFailCard: card([["This device", "Couldn’t update the earlier record"], ["Earlier operation", "Some results are still unknown"], ["New connection", "Not started"]], "Try again. Nothing is sent to the Host until this device has updated the earlier record."),
+  tryAgain: "Try again",
   storeTitle: "Progress wasn’t saved",
-  storeLines: (host: string) => ["This device: Couldn’t save the recovery details", `${host}: Check the original result`, "New actions: Paused", "Retry saving this record only. This won’t create a key, repeat the request or sign out again. Reopen this setup to check what happened."],
+  storeCard: (host: string) =>
+    card([["This device", "Couldn’t save the recovery details"], [host, "Check the original result"], ["New actions", "Paused"]], "Retry saving this record only. This won’t create a key, repeat the request or sign out again. Reopen this setup to check what happened."),
   // A request refused as the Host stopped (HStopping, shared).
   requestConnect: (service: string) => `Connect ${service}`,
   keptNoKey: "No key was created by this request",
   nextConnect: "Review the Host and confirm the connection again.",
-  cleanedTitle: "Cleanup finished",
-  cleanupLeftTitle: "Cleanup not finished",
-  cleanupItem: (key: string, session: string) => `${key} · ${session}`,
-  key: { not_needed: "API key: None created", kept: "API key: Kept for this setup", confirmed: "API key: The new one was deleted", unknown: "API key: Not confirmed · Check the project’s keys", unreadable: "API key: Can’t be checked", forgotten: "API key: Let go" } as Record<string, string>,
-  session: { not_needed: "Temporary sign-in: None", confirmed: "Temporary sign-in: Ended", unknown: "Temporary sign-in: Sign-out not confirmed", unreadable: "Temporary sign-in: Can’t be reached · It expires on its own", forgotten: "Temporary sign-in: Let go" } as Record<string, string>,
+  // A cleanup asked from here: under way (CCleanWait), then how it ended, item by item as the Host
+  // says (CResolved, CSignOut, CExited, CCleanFail, CForgotten).
+  cleaningTitle: "Checking earlier sign-ins",
+  cleaningCard: (host: string, projects: string) =>
+    card([...(projects === "" ? [] : [["Project", projects] as const]), [host, "Save and key removal being checked"], ["Temporary sign-in", "Checking sign-out"]], "Only a key confirmed unsaved from the original request can be removed. Check this cleanup request without starting a new sign-in."),
+  resolvedTitle: (n: number) => counted(n, "Sign-in checked", "Both sign-ins checked", `All ${n} sign-ins checked`),
+  resolvedCard: (host: string, bundle: string, n: number) =>
+    card([[host, counted(n, "Result confirmed", "Both results confirmed", "All results confirmed")]], `${counted(n, "The temporary sign-in has", "Both temporary sign-ins have", "The temporary sign-ins have")} ended. Check the saved credentials on ${host} before continuing with ${bundle}.`),
+  checkCredentials: "Check credentials",
+  cleanupNoneTitle: "Nothing to clean up",
+  cleanupNoneNote: "The Host found no connection that left anything.",
+  signOutTitle: "Sign-out incomplete",
+  signOutCard: (host: string, service: string, key: string) =>
+    card([["Temporary sign-in", "May still be active"], ["Project key", key], [host, "Recovery record kept"]], `An unreadable session doesn’t prove sign-out. Retry cleanup or review earlier sign-ins. Check your account sessions in ${service}.`),
+  exitedTitle: (service: string) => `Signed out of ${service}`,
+  exitedCard: (host: string) => card([["Temporary sign-in", "Sign-out confirmed"], ["Project key", "No removal confirmed"], [host, "Saving still needs a check"]], "Signing out only ends this temporary sign-in. Check the original request before creating or removing a key."),
+  forgottenTitle: (_n: number) => "Follow-up stopped",
+  forgottenCard: (host: string, service: string, n: number, session: string) =>
+    card([["Temporary sign-ins", session]], `${host} won’t retry ${counted(n, "this record", "these two records", `these ${n} records`)}. Check project keys and account sessions in ${service}. Read current details before another action.`),
+  forgottenSessions: (n: number, confirmed: boolean) => (confirmed ? counted(n, "Sign-out confirmed", "Both sign-outs confirmed", "All sign-outs confirmed") : counted(n, "Sign-out unconfirmed", "Both sign-outs unconfirmed", "Some sign-outs unconfirmed")),
+  cleanupReason: "Cleanup",
+  cleanupInterrupted: "Ended as the Host restarted",
+  cleanupStopped: (code: string | null) => (code === null ? "Ended without finishing" : `Ended without finishing (${code})`),
+  cleanupNotKept: "Ended · its result isn’t kept",
 };

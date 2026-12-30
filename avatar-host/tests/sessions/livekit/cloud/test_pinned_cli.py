@@ -14,19 +14,22 @@
 """The LiveKit CLI a sign-in runs: only the pinned release, its archive and its binary checked
 against the SHA-256 pinned for this computer's build before it is kept, a binary kept checked
 again each time, and nothing else run in its place; and each command run in the sign-in's own
-home, with no variable of the Host's and no browser to open on it."""
+home, with no variable of the Host's and no browser to open on it; what that home holds read
+as a session, none, or what cannot be read, never taken for none."""
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import io
+import os
 import tarfile
 from pathlib import Path
 
 import pytest
 
 from alphaavatar.host.configs.credentials.sign_in import SignInError
+from alphaavatar.host.configs.enums import SessionState
 from alphaavatar.host.service.sessions.livekit.cloud.cli import CLIHome, PinnedCLI, build_of
 from alphaavatar.host.service.sessions.livekit.cloud.release import BUILDS, VERSION
 
@@ -211,3 +214,43 @@ async def test_a_command_that_does_not_end_in_time_or_is_canceled_is_ended(tmp_p
     with pytest.raises(asyncio.CancelledError):
         await running
     assert asyncio.get_running_loop().time() - started < 10
+
+
+@pytest.mark.parametrize(
+    ("config", "state"),
+    [
+        (None, SessionState.ABSENT),
+        ("", SessionState.ABSENT),
+        ("users: []\n", SessionState.ABSENT),
+        ("default_user: u1\nusers:\n  - id: u1\n    session_token: ''\n", SessionState.ABSENT),
+        ("users:\n  - id: u1\n    session_token: sess_x\n", SessionState.PRESENT),
+        ("users: [unclosed\n", SessionState.UNREADABLE),
+        ("users:\n\tsession_token: sess_x\n", SessionState.UNREADABLE),
+        ("- a list, not a config\n", SessionState.UNREADABLE),
+        ("users: not-a-list\n", SessionState.UNREADABLE),
+        ("users:\n  - id: u1\n    session_token: 12\n", SessionState.UNREADABLE),
+    ],
+)
+def test_what_a_home_holds_is_a_session_none_or_unreadable_never_taken_for_none(
+    tmp_path, config, state
+):
+    """Review of 154e78a3 (H3): a config that cannot be read or understood is ``unreadable``,
+    never ``absent``: the session it may hold is still to sign out."""
+    home = CLIHome(tmp_path / "lk", tmp_path)
+    if config is not None:
+        home.config().parent.mkdir(parents=True)
+        home.config().write_text(config)
+    assert home.state() is state
+
+
+def test_a_config_this_user_cannot_read_is_unreadable(tmp_path):
+    home = CLIHome(tmp_path / "lk", tmp_path)
+    home.config().parent.mkdir(parents=True)
+    home.config().write_text("users:\n  - session_token: sess_x\n")
+    home.config().chmod(0)
+    try:
+        if home.config().stat().st_uid == 0 or os.geteuid() == 0:
+            pytest.skip("root reads any file")
+        assert home.state() is SessionState.UNREADABLE and home.account() == (None, None)
+    finally:
+        home.config().chmod(0o600)

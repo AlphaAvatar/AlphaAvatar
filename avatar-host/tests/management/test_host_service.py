@@ -1669,6 +1669,7 @@ async def test_a_sign_in_is_asked_read_and_chosen_through_the_api_its_link_never
             "api_key": "LIVEKIT_API_KEY",
             "api_secret": "LIVEKIT_API_SECRET",
         },
+        "key_kind": "personal",
         "version": "3.0.2",
         "available": True,
         "reason": None,

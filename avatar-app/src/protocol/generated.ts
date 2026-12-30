@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "f7839eeab2bc8c86";
-export const SEMANTIC_REVISION = 21;
+export const PROTOCOL = "83dd0f2a1dd7f60f";
+export const SEMANTIC_REVISION = 22;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -530,7 +530,7 @@ export const lastUpgradeSchema = z.strictObject({
 export type LastUpgrade = z.infer<typeof lastUpgradeSchema>;
 
 export const leftBehindSchema = z.strictObject({
-  left: z.record(z.string(), z.enum(["not_needed", "confirmed", "kept", "unreadable", "unknown", "forgotten"])).nullable().optional(),
+  left: z.record(z.string(), z.enum(["not_needed", "confirmed", "kept", "held", "unreadable", "unknown", "forgotten"])).nullable().optional(),
   method: z.string().nullable().optional(),
   operation: z.string(),
   project: z.string().nullable().optional(),
@@ -1052,6 +1052,7 @@ export type SignInAccount = z.infer<typeof signInAccountSchema>;
 export const signInMethodSchema = z.strictObject({
   available: z.boolean(),
   fills: z.record(z.string(), z.string()),
+  key_kind: z.enum(["personal", "service"]),
   method: z.string(),
   name: z.string(),
   reason: z.string().nullable(),

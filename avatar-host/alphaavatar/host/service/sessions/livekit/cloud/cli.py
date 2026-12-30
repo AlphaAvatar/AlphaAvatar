@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from alphaavatar.host.configs.credentials.sign_in import SignInError
+from alphaavatar.host.configs.enums import SessionState
 
 from .release import BUILDS, LINK, RELEASE, VERSION
 
@@ -196,12 +197,24 @@ class CLIHome:
     def config(self) -> Path:
         return self._home / ".livekit" / "cli-config.yaml"
 
-    def _user(self) -> dict[str, object]:
-        """The signed-in user the config holds (its default, else its only one); {} for none."""
+    def _loaded(self) -> object:
+        """The config as read: None where there is none (or it is empty); raises ``OSError`` or
+        ``yaml.YAMLError`` where it cannot be read."""
         import yaml
 
         try:
-            loaded = yaml.safe_load(self.config().read_text(encoding="utf-8"))
+            text = self.config().read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        return yaml.safe_load(text)
+
+    def _user(self) -> dict[str, object]:
+        """The signed-in user the config holds (its default, else its only one); {} for none,
+        or where it cannot be read: who signed in is shown, never relied on."""
+        import yaml
+
+        try:
+            loaded = self._loaded()
         except (OSError, yaml.YAMLError):
             return {}
         users = loaded.get("users") if isinstance(loaded, dict) else None
@@ -212,10 +225,27 @@ class CLIHome:
         chosen = [user for user in found if default in (user.get("id"), user.get("email"))]
         return (chosen or found or [{}])[0]
 
-    def session(self) -> bool:
-        """Whether the home holds a session to sign out (its user's session token)."""
-        token = self._user().get("session_token")
-        return isinstance(token, str) and token != ""
+    def state(self) -> SessionState:
+        """What the home holds: a user's session token (present); no config, an empty one, or
+        users none of whom holds one (absent); or a config that cannot be read or understood
+        (unreadable), never taken for none: the session it may hold is still to sign out."""
+        import yaml
+
+        try:
+            loaded = self._loaded()
+        except (OSError, yaml.YAMLError):
+            return SessionState.UNREADABLE
+        if loaded is None:
+            return SessionState.ABSENT
+        users = loaded.get("users") if isinstance(loaded, dict) else ()
+        if not isinstance(users, list) or not all(isinstance(user, dict) for user in users):
+            return SessionState.UNREADABLE
+        tokens = [user.get("session_token") for user in users]
+        if any(isinstance(token, str) and token != "" for token in tokens):
+            return SessionState.PRESENT
+        if all(token is None or token == "" for token in tokens):
+            return SessionState.ABSENT
+        return SessionState.UNREADABLE
 
     def account(self) -> tuple[str | None, str | None]:
         """Who signed in (name, email), as the config names them; read for the person alone."""

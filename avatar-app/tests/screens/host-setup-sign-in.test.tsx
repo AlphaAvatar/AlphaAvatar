@@ -5,7 +5,7 @@
  * same pages in Chinese with no English left. The service is named as the Host names it.
  */
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import type { ReactElement } from "react";
 import { Share } from "react-native";
 
@@ -34,7 +34,7 @@ const zh = (element: ReactElement) => (
   </TextProvider>
 );
 const FILLS = { url: "LIVEKIT_URL", api_key: "LIVEKIT_API_KEY", api_secret: "LIVEKIT_API_SECRET" };
-const METHOD = { method: "livekit_cloud", name: "LiveKit Cloud", fills: FILLS, version: "3.0.2", available: true, reason: null };
+const METHOD = { method: "livekit_cloud", name: "LiveKit Cloud", fills: FILLS, key_kind: "personal" as const, version: "3.0.2", available: true, reason: null };
 const OFFER = { state: "read" as const, method: METHOD, fills: FILLS, saved: false, pending: [] };
 const PROJECTS = [
   { id: "p1", name: "Family", url: "wss://family.example.org" },
@@ -46,6 +46,9 @@ function operation(change: Partial<OperationView> = {}): OperationView {
 }
 const accepted = (change: Partial<OperationView> = {}) => ({ step: "accepted" as const, change: "sign_in" as const, operation: operation(change), stale: false });
 const ended = (change: Partial<OperationView>) => ({ step: "ended" as const, change: "sign_in" as const, operation: operation({ state: "succeeded", phase: "done", ...change }), summary: null });
+const cleanedUp = (change: Partial<OperationView>) => ({ step: "ended" as const, change: "cleanup" as const, operation: operation({ kind: "credentials.sign_in_cleanup", state: "succeeded", phase: "done", cancellable: false, ...change }), summary: null });
+/** An end kept without its result (the Host keeps only its summary). */
+const summarized = (change: "sign_in" | "cleanup", state: "succeeded" | "failed") => ({ step: "ended" as const, change, operation: null, summary: { id: "op1", kind: "credentials.sign_in", state, error: null, ended_at: "" } as never });
 const step = (change: Record<string, unknown> = {}) => ({ state: "read" as const, step: { operation: "op1", phase: "choosing", link: null, account: null, projects: null, existing: null, chosen: null, ...change } });
 
 function signIn(entry: ReturnType<typeof savedHost>, state: Partial<CredentialSignInState> = {}, more: Partial<SignInProps> = {}) {
@@ -59,10 +62,11 @@ function signIn(entry: ReturnType<typeof savedHost>, state: Partial<CredentialSi
     onDevicesAndAccess: jest.fn(),
     bundle: "studio",
     method: "livekit_cloud",
-    state: { offer: OFFER, asked: { step: "idle" }, step: { state: "none" }, picked: null, choice: { state: "none" }, stopped: null, kept: true, current: { state: "none" }, ...state },
+    state: { offer: OFFER, asked: { step: "idle" }, step: { state: "none" }, picked: null, choice: { state: "none" }, history: { state: "read", stopped: null }, kept: true, current: { state: "none" }, ...state },
     onRead: jest.fn(),
+    onReadHistory: jest.fn(),
     onStart: jest.fn(),
-    onOpen: jest.fn(),
+    onOpen: jest.fn(async (_: string) => true),
     onReadStep: jest.fn(),
     onPick: jest.fn(),
     onChoose: jest.fn(),
@@ -70,6 +74,9 @@ function signIn(entry: ReturnType<typeof savedHost>, state: Partial<CredentialSi
     onCheck: jest.fn(),
     onDone: jest.fn(),
     onCleanUp: jest.fn(),
+    onRetryCleanup: jest.fn(),
+    onReadAfterForget: jest.fn(),
+    onCheckCredentials: jest.fn(),
     onStopTracking: jest.fn(),
     onReadCurrent: jest.fn(),
     onNewAction: jest.fn(),
@@ -86,53 +93,75 @@ function signIn(entry: ReturnType<typeof savedHost>, state: Partial<CredentialSi
 // The page's title (the shell may name the same page above it too).
 const header = (name: string) => expect(screen.getAllByRole("header", { name }).length).toBeGreaterThan(0);
 const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
+/** A field of the page's card: its label and value, said as one row. */
+const field = (label: string, value: string) => expect(screen.getByLabelText(`${label}, ${value}`)).toBeTruthy();
+const buttons = () => screen.queryAllByRole("button").map((one) => one.props.accessibilityLabel as string);
+const STOPPED = { names: Object.values(FILLS), at: NOW };
+const history = (stopped: typeof STOPPED | null = STOPPED) => ({ state: "read" as const, stopped });
 
 describe("credentials filled by signing in on the Host", () => {
-  it("offers connecting (CNoKey, CEntry), explains it before anything is asked (CStart), or offers typing only where the Host cannot (CUnsupported)", async () => {
+  it("offers connecting (CNoKey, CEntry: its saved details' row opens them), explains it before anything is asked (CStart: the Host requests a link, the browser opens later), or offers typing only where the Host cannot (CUnsupported)", async () => {
     const entry = savedHost();
     const shown = signIn(entry);
     const page = await render(shown.element);
     header("Connect LiveKit Cloud");
-    expect(screen.getByText("Project credentials: No saved credentials")).toBeTruthy();
+    expect(screen.getByRole("header", { name: "studio" })).toBeTruthy(); // The card under the bundle's name
+    field("Project credentials", "No saved credentials");
     await press("Enter details");
     expect(shown.props.onManual).toHaveBeenCalledTimes(1);
     await press("Connect");
-    expect(screen.getByText("Browser: Confirm on this or another device")).toBeTruthy();
+    header("Request a sign-in link");
+    field("Browser", "Opens when you choose");
+    field("After approval", "Return here to choose a project");
+    expect(buttons()).not.toContain("Open browser"); // This step asks for the link; it opens nothing
     expect(shown.props.onStart).not.toHaveBeenCalled(); // Explained first: nothing asked yet
-    await press("Open browser");
+    await press("Request link");
     expect(shown.props.onStart).toHaveBeenCalledTimes(1);
 
     const saved = signIn(entry, { offer: { ...OFFER, saved: true } });
     await page.rerender(saved.element);
     await press("Back");
-    expect(screen.getByText("Saved details: Use saved credentials")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Use saved credentials" })).toBeTruthy();
+    field("Saved details", "Use saved credentials");
+    await fireEvent.press(screen.getByLabelText("Saved details, Use saved credentials"));
+    expect(saved.props.onBack).toHaveBeenCalledTimes(1);
 
     const unsupported = signIn(entry, { offer: { ...OFFER, method: { ...METHOD, available: false, reason: "LiveKit CLI 3.0.2 has no release build for this computer" } } });
     await page.rerender(unsupported.element);
     header("Connect manually");
+    field("Calls", "Manual setup is available");
     expect(screen.getByText("LiveKit CLI 3.0.2 has no release build for this computer")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
   });
 
-  it("opens the approval on this device (CLink, CWait), or shares it with another the person controls (COther), and cancels only as confirmed (CCancel, CStopping)", async () => {
+  it("gets the link (CPrepare), opens it at a press of its own (CLink, CWait), says a browser that did not open with the same link kept (COpenFail), shares it with another device (COther), and cancels only as confirmed (CCancel, CStopping)", async () => {
     const entry = savedHost();
     const share = jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction", activityType: undefined });
     const link = "https://cloud.livekit.io/cli/claim?t=x";
-    const shown = signIn(entry, { asked: accepted({ phase: "signing_in" }), step: step({ phase: "signing_in", link }) });
-    const page = await render(shown.element);
+    const page = await render(signIn(entry, { asked: accepted({ phase: "signing_in" }), step: step({ phase: "signing_in", link: null }) }).element);
+    header("Getting a sign-in link");
+    field("LiveKit Cloud", "Waiting for a link");
+    const opens = [false, true];
+    const shown = signIn(entry, { asked: accepted({ phase: "signing_in" }), step: step({ phase: "signing_in", link }) }, { onOpen: jest.fn(async (_: string) => opens.shift() ?? true) });
+    await page.rerender(shown.element);
     header("Open LiveKit Cloud");
-    await press("Open LiveKit Cloud");
+    field("Sign-in link", "Ready to open");
+    await act(async () => press("Open browser"));
     expect(shown.props.onOpen).toHaveBeenCalledWith(link);
+    header("Browser didn’t open");
+    field("Sign-in link", "Still available");
+    await act(async () => press("Open again"));
+    expect(shown.props.onOpen).toHaveBeenCalledTimes(2);
     header("Confirm in your browser");
-    await fireEvent.press(screen.getByText("Another device · Share this link with yourself"));
+    field("Browser", "Reopen the same link");
+    await fireEvent.press(screen.getByLabelText("Another device, Share this link with yourself"));
     header("Confirm on another device");
     await press("Share link");
     expect(share).toHaveBeenCalledWith({ message: link });
     await press("Return to setup");
     await press("Cancel connection");
     header("Cancel this connection?");
-    expect(screen.getByText("Saved credentials: No keys will be deleted")).toBeTruthy();
+    field("Project key", "A key may already exist");
+    field("Temporary sign-in", "Sign-out must be checked");
     await press("Go back");
     expect(shown.props.onCancel).not.toHaveBeenCalled();
     await press("Cancel connection");
@@ -140,13 +169,15 @@ describe("credentials filled by signing in on the Host", () => {
     expect(shown.props.onCancel).toHaveBeenCalledTimes(1);
     await page.rerender(signIn(entry, { asked: accepted({ phase: "signing_in", state: "cancel_requested" }) }).element);
     header("Canceling connection");
+    field("Project key", "Save and removal not confirmed");
   });
 
-  it("lists the projects with their servers (CLoading, CProjects), then confirms one (CReview), replacing saved credentials apart (CReplace) or keeping them (CKeep)", async () => {
+  it("lists the projects with their servers (CLoading, CProjects), then confirms one (CReview) saying what its key is for the account, replacing saved credentials apart (CReplace) or keeping them (CKeep)", async () => {
     const entry = savedHost();
     const page = await render(signIn(entry, { asked: accepted({ phase: "choosing" }) }).element);
     header("Reading projects");
-    const listed = signIn(entry, { asked: accepted({ phase: "choosing" }), step: step({ projects: PROJECTS, account: { name: "Ada", email: "ada@example.org" }, existing: [{ name: "LIVEKIT_URL", source: null, stored: false }] }) });
+    const account = { name: "Ada", email: "ada@example.org" };
+    const listed = signIn(entry, { asked: accepted({ phase: "choosing" }), step: step({ projects: PROJECTS, account, existing: [{ name: "LIVEKIT_URL", source: null, stored: false }] }) });
     await page.rerender(listed.element);
     header("Choose a project");
     expect(screen.getByText("Signed in as ada@example.org")).toBeTruthy();
@@ -154,17 +185,26 @@ describe("credentials filled by signing in on the Host", () => {
     await fireEvent.press(screen.getByText("Family"));
     expect(listed.props.onPick).toHaveBeenCalledWith("p1");
 
-    const review = signIn(entry, { asked: accepted({ phase: "choosing" }), picked: "p1", step: step({ projects: PROJECTS, existing: [{ name: "LIVEKIT_URL", source: null, stored: false }] }) });
+    const review = signIn(entry, { asked: accepted({ phase: "choosing" }), picked: "p1", step: step({ projects: PROJECTS, account, existing: [{ name: "LIVEKIT_URL", source: null, stored: false }] }) });
     await page.rerender(review.element);
     header("Save project credentials?");
-    expect(screen.getByText("Server: wss://family.example.org")).toBeTruthy();
+    field("Project", "Family");
+    field("Server", "wss://family.example.org");
+    field("Save on", `${entry.name} · studio`);
+    expect(screen.getByText(`${entry.name} will save a personal key and the server address. The key may stop working if your account loses project access. Its value stays hidden.`)).toBeTruthy();
     await press(`Save on ${entry.name}`);
     expect(review.props.onChoose).toHaveBeenCalledTimes(1);
+
+    const service = signIn(entry, { offer: { ...OFFER, method: { ...METHOD, key_kind: "service" } }, asked: accepted({ phase: "choosing" }), picked: "p1", step: step({ projects: PROJECTS, existing: [] }) });
+    await page.rerender(service.element);
+    expect(screen.getByText(`${entry.name} will save a service key and the server address. Its value stays hidden.`)).toBeTruthy();
 
     const replacing = signIn(entry, { asked: accepted({ phase: "choosing" }), picked: "p1", step: step({ projects: PROJECTS, existing: [{ name: "LIVEKIT_URL", source: "stored", stored: true }] }) });
     await page.rerender(replacing.element);
     await press(`Save on ${entry.name}`);
     header("Replace saved credentials?");
+    field("Known references", "studio · Calls");
+    expect(screen.getByText(/Your new personal key may stop working if you lose project access/)).toBeTruthy();
     expect(replacing.props.onChoose).not.toHaveBeenCalled();
     await press("Keep existing");
     header("Keep saved credentials?");
@@ -176,39 +216,135 @@ describe("credentials filled by signing in on the Host", () => {
     expect(replacing.props.onCancel).toHaveBeenCalledTimes(1); // Kept: no key made, its sign-in ended
   });
 
-  it("says each end as the Host does: saved (CReady, CSession), ended before a key (CBrowserCancel, CExpired, CNone, CDenied, CFail), a key made and not kept (CCleanDone, CCleanFail), canceled, or the Host restarted", async () => {
+  it("says each end as the Host does, and apart from it what it left: saved (CReady, CSession), a key whose saving is not confirmed (CKey), ended before a key (CBrowserCancel, CExpired, CNone, CDenied, CFail), a key made and not kept (CCleanDone, CCleanFail), canceled (CCancelled, CCancelLeft), or the Host restarted", async () => {
     const entry = savedHost();
     const project = { name: "Family", url: "wss://family.example.org" };
-    const cases: [Partial<OperationView>, string, string][] = [
-      [{ result: { project, set: [], cleanup: { key: "kept", session: "confirmed", home: "confirmed" } } }, "Credentials saved", "Temporary sign-in: Ended"],
-      [{ result: { project, set: [], cleanup: { key: "kept", session: "unknown", home: "kept" } } }, "Credentials saved", "Temporary sign-in: Sign-out not confirmed"],
-      [{ state: "failed", error: { code: "sign_in_denied", message: "" }, result: { project: null, cleanup: { key: "not_needed", session: "not_needed", home: "confirmed" } } }, "Approval canceled", "LiveKit Cloud: Canceled in the browser"],
-      [{ state: "failed", error: { code: "sign_in_expired", message: "" }, result: null }, "The link has expired", "LiveKit Cloud: Approval can no longer be completed"],
-      [{ state: "failed", error: { code: "no_projects", message: "" }, result: null }, "No projects available", "LiveKit Cloud: Connected"],
-      [{ state: "failed", error: { code: "permission_denied", message: "" }, result: { project, cleanup: { key: "not_needed", session: "confirmed", home: "confirmed" } } }, "Access needed", "LiveKit Cloud: Project access was denied"],
-      [{ state: "failed", error: { code: "cli_unavailable", message: "Cannot download LiveKit CLI 3.0.2: ClientConnectorError" }, result: null }, "Couldn’t connect", "Cannot download LiveKit CLI 3.0.2: ClientConnectorError"],
-      [{ state: "failed", error: { code: "credentials_unsaved", message: "" }, result: { project, cleanup: { key: "confirmed", session: "confirmed", home: "confirmed" } } }, "Unused key removed", "LiveKit Cloud: Removal confirmed"],
-      [{ state: "failed", error: { code: "key_unknown", message: "" }, result: { project, cleanup: { key: "unknown", session: "confirmed", home: "kept" } } }, "Key may still be active", "Unused key: Removal not confirmed"],
-      [{ state: "canceled", error: { code: "canceled", message: "" }, result: { project: null, cleanup: { key: "not_needed", session: "confirmed", home: "confirmed" } } }, "Connection canceled", `${entry.name}: Cancellation confirmed`],
-      [{ state: "canceled", error: { code: "canceled", message: "" }, result: { project: { name: "Family" }, cleanup: { key: "kept", session: "unknown", home: "kept" } } }, "Credentials saved", "Temporary sign-in: Sign-out not confirmed"],
-      [{ state: "interrupted", error: { code: "interrupted", message: "" }, result: null }, "Check this connection", "Previous request: Ended as the Host restarted"],
+    const cases: [Partial<OperationView>, string, [string, string][]][] = [
+      [{ result: { project, set: [], cleanup: { key: "kept", session: "confirmed", home: "confirmed" } } }, "Credentials saved", [["Temporary sign-in", "Ended"]]],
+      [{ result: { project, set: [], cleanup: { key: "kept", session: "unknown", home: "kept" } } }, "Credentials saved", [[entry.name, "Saved · Project key kept"], ["Temporary sign-in", "Sign-out not confirmed"]]],
+      [{ state: "failed", error: { code: "credentials_unknown", message: "" }, result: { project, cleanup: { key: "unknown", session: "held", home: "kept" } } }, "Key created, save unconfirmed", [[entry.name, "Checking whether the key was saved"], ["Temporary sign-in", "May still be active"]]],
+      [{ state: "failed", error: { code: "sign_in_denied", message: "" }, result: { project: null, cleanup: { key: "not_needed", session: "not_needed", home: "confirmed" } } }, "Approval canceled", [["LiveKit Cloud", "Canceled in the browser"]]],
+      [{ state: "failed", error: { code: "sign_in_expired", message: "" }, result: null }, "The link has expired", [["LiveKit Cloud", "Approval can no longer be completed"], ["What it left", "Not kept here · read again"]]],
+      [{ state: "failed", error: { code: "no_projects", message: "" }, result: { project: null, cleanup: { key: "not_needed", session: "confirmed", home: "confirmed" } } }, "No projects available", [["LiveKit Cloud", "This sign-in has ended"], [entry.name, "No new credentials saved"], ["studio", "Your choices are unchanged"]]],
+      [{ state: "failed", error: { code: "permission_denied", message: "" }, result: { project, cleanup: { key: "not_needed", session: "confirmed", home: "confirmed" } } }, "Project access needed", [["LiveKit Cloud", "This sign-in has ended"], [entry.name, "Credentials unchanged"]]],
+      [{ state: "failed", error: { code: "cli_unavailable", message: "Cannot download LiveKit CLI 3.0.2: ClientConnectorError" }, result: { project: null, cleanup: { key: "not_needed", session: "not_needed", home: "confirmed" } } }, "Couldn’t connect", [["Reason", "Cannot download LiveKit CLI 3.0.2: ClientConnectorError"]]],
+      [{ state: "failed", error: { code: "credentials_unsaved", message: "" }, result: { project, cleanup: { key: "confirmed", session: "confirmed", home: "confirmed" } } }, "Unused key removed", [[entry.name, "No new credentials saved"], ["Temporary sign-in", "Sign-out confirmed"]]],
+      [{ state: "failed", error: { code: "key_unknown", message: "" }, result: { project, cleanup: { key: "unknown", session: "held", home: "kept" } } }, "Cleanup not confirmed", [[entry.name, "Save and key removal unknown"], ["Temporary sign-in", "May still be active"]]],
+      [{ state: "canceled", error: { code: "canceled", message: "" }, result: { project: null, cleanup: { key: "not_needed", session: "confirmed", home: "confirmed" } } }, "Connection canceled", [[entry.name, "No credentials saved"], ["Project key", "Confirmed none created"], ["Temporary sign-in", "Sign-out confirmed"]]],
+      [{ state: "canceled", error: { code: "canceled", message: "" }, result: { project: { name: "Family" }, cleanup: { key: "kept", session: "unknown", home: "kept" } } }, "Credentials saved", [["Temporary sign-in", "Sign-out not confirmed"]]],
+      [{ state: "canceled", error: { code: "canceled", message: "" }, result: { project: { name: "Family" }, cleanup: { key: "unknown", session: "held", home: "kept" } } }, "Canceled, checks still needed", [["Project", "Family"], [entry.name, "Save and key removal unknown"], ["Temporary sign-in", "May still be active"]]],
+      [{ state: "interrupted", error: { code: "interrupted", message: "" }, result: null }, "Check this connection", [["Previous request", "Ended as the Host restarted"]]],
     ];
     const page = await render(signIn(entry).element);
-    for (const [change, title, line] of cases) {
-      const shown = signIn(entry, { asked: ended(change) });
-      await page.rerender(shown.element);
+    for (const [change, title, fields] of cases) {
+      await page.rerender(signIn(entry, { asked: ended(change) }).element);
       header(title);
-      expect(screen.getByText(line)).toBeTruthy();
+      for (const [label, value] of fields) field(label, value);
     }
+
+    // CSession: its sign-out retried as a check of its own, after its end; its row opens the
+    // earlier sign-ins.
     const session = signIn(entry, { asked: ended({ result: { project, set: [], cleanup: { key: "kept", session: "unknown", home: "kept" } } }) });
     await page.rerender(session.element);
     await press("Retry sign-out");
-    expect(session.props.onCleanUp).toHaveBeenCalledWith([]);
+    expect(session.props.onRetryCleanup).toHaveBeenCalledTimes(1);
+    expect(session.props.onCleanUp).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByLabelText("Temporary sign-in, Sign-out not confirmed"));
+    expect(session.props.onDone).toHaveBeenCalledTimes(1);
     await press("Continue setup");
     expect(session.props.onFinished).toHaveBeenCalledTimes(1);
+
+    // CKey: checked again, never a new key or sign-in.
+    const key = signIn(entry, { asked: ended({ state: "failed", error: { code: "credentials_unknown", message: "" }, result: { project, cleanup: { key: "unknown", session: "held", home: "kept" } } }) });
+    await page.rerender(key.element);
+    await press("Check save");
+    expect(key.props.onRetryCleanup).toHaveBeenCalledTimes(1);
+    expect(buttons()).not.toContain("Connect again");
+
+    // A3: a cancel is not cleaned up: what it left said, checked again, nothing else offered.
+    const canceled = signIn(entry, { asked: ended({ state: "canceled", error: { code: "canceled", message: "" }, result: { project, cleanup: { key: "unknown", session: "held", home: "kept" } } }) });
+    await page.rerender(canceled.element);
+    header("Canceled, checks still needed");
+    expect(buttons()).toEqual(expect.arrayContaining(["Check results", "Earlier sign-ins"]));
+    expect(buttons()).not.toContain("Back to setup");
+    await press("Check results");
+    expect(canceled.props.onRetryCleanup).toHaveBeenCalledTimes(1);
+    await press("Earlier sign-ins");
+    expect(canceled.props.onDone).toHaveBeenCalledTimes(1);
+
+    // Any end whose sign-out is not confirmed says so and is checked again (CNone here).
+    const none = signIn(entry, { asked: ended({ state: "failed", error: { code: "no_projects", message: "" }, result: { project: null, cleanup: { key: "not_needed", session: "unknown", home: "kept" } } }) });
+    await page.rerender(none.element);
+    header("No projects available");
+    field("Temporary sign-in", "Sign-out not confirmed");
+    field("Recovery record", `Kept on ${entry.name} · tried again as it starts`);
+    await press("Check results");
+    expect(none.props.onRetryCleanup).toHaveBeenCalledTimes(1);
+    expect(buttons()).not.toContain("Connect again");
+
+    // Kept without its result: saved, but what it left is read again, never taken for ended.
+    await page.rerender(signIn(entry, { asked: summarized("sign_in", "succeeded") }).element);
+    header("Credentials saved");
+    field("What it left", "Not kept on the Host · read again");
+    expect(screen.queryByLabelText("Temporary sign-in, Ended")).toBeNull();
   });
 
-  it("reads back a request not known (CQuery), tracks it until stopped as confirmed (CUnknown, CEnd, CStopFail), then reads the Host before a new action (CStopped, CCurrent, CReadOnly, CNew)", async () => {
+  it("review of 154e78a3 (A2): a check of earlier sign-ins is settled only as its result says, record by record (CResolved, CSignOut, CExited, CCleanFail, CForgotten); one that failed, was interrupted or whose result is missing is never said settled; let go is said not confirmed", async () => {
+    const entry = savedHost();
+    const item = (change: Record<string, unknown> = {}) => ({ operation: "0123456789abcdef", readable: true, project: "Family", key: "kept", session: "confirmed", home: "removed", ...change });
+    const team = (change: Record<string, unknown> = {}) => item({ operation: "fedcba9876543210", project: "Team", ...change });
+    const settled = ["Sign-in checked", "Both sign-ins checked"];
+    const cases: [ReturnType<typeof cleanedUp> | ReturnType<typeof summarized>, string, [string, string][]][] = [
+      [cleanedUp({ result: { cleanups: [item()] } }), "Sign-in checked", [["Family", "…cdef · Saved key kept · Signed out"], [entry.name, "Result confirmed"]]],
+      [cleanedUp({ result: { cleanups: [item(), team()] } }), "Both sign-ins checked", [["Team", "…3210 · Saved key kept · Signed out"], [entry.name, "Both results confirmed"]]],
+      [cleanedUp({ result: { cleanups: [] } }), "Nothing to clean up", []],
+      [cleanedUp({ result: { cleanups: [item({ session: "unknown", home: "kept" })] } }), "Sign-out incomplete", [["Temporary sign-in", "May still be active"], ["Project key", "Saved · Project key kept"], [entry.name, "Recovery record kept"]]],
+      [cleanedUp({ result: { cleanups: [item({ session: "unreadable", home: "kept" })] } }), "Sign-out incomplete", []],
+      [cleanedUp({ result: { cleanups: [item({ key: "unknown", session: "held", home: "kept" })] } }), "Cleanup not confirmed", [["Project", "Family"], ["Temporary sign-in", "May still be active"]]],
+      [cleanedUp({ result: { cleanups: [item({ key: "unknown", session: "confirmed", home: "kept" })] } }), "Signed out of LiveKit Cloud", [["Project key", "No removal confirmed"]]],
+      [cleanedUp({ result: { cleanups: [item({ session: "unknown", home: "kept" }), team({ key: "unknown", session: "held", home: "kept" })] } }), "Earlier sign-ins", [["Family", "…cdef · Key saved · Sign-out unknown"], ["Team", "…3210 · Save and sign-out unknown"]]],
+      [cleanedUp({ result: { cleanups: [{ operation: "c".repeat(16), readable: false, problem: "not readable" }] } }), "Earlier sign-ins", [["Unreadable record", "…cccc · Record can’t be read"]]],
+      [cleanedUp({ result: { cleanups: [item({ key: "forgotten", session: "forgotten" })] } }), "Follow-up stopped", [["Family", "…cdef · Key let go · Sign-out let go"], ["Temporary sign-ins", "Sign-out unconfirmed"]]],
+      [cleanedUp({ result: { cleanups: [{ operation: "c".repeat(16), readable: false, forgotten: true }] } }), "Follow-up stopped", []],
+      [cleanedUp({ result: null }), "Cleanup not confirmed", [["Cleanup", "Ended · its result isn’t kept"]]],
+      [summarized("cleanup", "succeeded"), "Cleanup not confirmed", [["Cleanup", "Ended · its result isn’t kept"]]],
+      [cleanedUp({ state: "failed", error: { code: "internal", message: "" }, result: null }), "Cleanup not confirmed", [["Cleanup", "Ended without finishing (internal)"]]],
+      [cleanedUp({ state: "failed", error: { code: "interrupted", message: "" }, result: null }), "Cleanup not confirmed", [["Cleanup", "Ended as the Host restarted"]]],
+      // A check that failed is never settled by what its result lists.
+      [cleanedUp({ state: "failed", error: { code: "internal", message: "" }, result: { cleanups: [item()] } }), "Cleanup not confirmed", [["Cleanup", "Ended without finishing (internal)"]]],
+    ];
+    const page = await render(signIn(entry).element);
+    for (const [asked, title, fields] of cases) {
+      await page.rerender(signIn(entry, { asked }).element);
+      header(title);
+      for (const [label, value] of fields) field(label, value);
+      if (!settled.includes(title)) for (const name of settled) expect(screen.queryByRole("header", { name })).toBeNull();
+    }
+
+    // Settled: what is saved checked on the credentials page, or onward to the setup.
+    const resolved = signIn(entry, { asked: cleanedUp({ result: { cleanups: [item()] } }) });
+    await page.rerender(resolved.element);
+    await press("Check credentials");
+    expect(resolved.props.onCheckCredentials).toHaveBeenCalledTimes(1);
+    await press("Back to setup");
+    expect(resolved.props.onFinished).toHaveBeenCalledTimes(1);
+
+    // Not settled: checked again, a request of its own.
+    const failed = signIn(entry, { asked: cleanedUp({ state: "failed", error: { code: "interrupted", message: "" }, result: null }) });
+    await page.rerender(failed.element);
+    await press("Check request");
+    expect(failed.props.onRetryCleanup).toHaveBeenCalledTimes(1);
+
+    // Follow-up stopped: kept unknown here, then the Host's credentials read before more.
+    const forgotten = signIn(entry, { asked: cleanedUp({ result: { cleanups: [item({ key: "forgotten", session: "forgotten" })] } }) });
+    await page.rerender(forgotten.element);
+    await press("Read current details");
+    expect(forgotten.props.onReadAfterForget).toHaveBeenCalledTimes(1);
+    await page.rerender(signIn(entry, { asked: cleanedUp({ result: { cleanups: [item({ key: "forgotten", session: "forgotten" })] } }), kept: false }).element);
+    header("Progress wasn’t saved");
+  });
+
+  it("reads back a request not known (CQuery), tracks it until stopped as confirmed (CUnknown, CEnd, CStopFail), asks nothing while this device's record of earlier sign-ins is read or unreadable (CHistory, CHistoryFail), then reads the Host before a new action (CStopped, CCurrent, CReadOnly, CNew)", async () => {
     const entry = savedHost();
     const why = { kind: "unreachable" } as never;
     const pending = signIn(entry, { asked: { step: "unknown", change: "sign_in", why, final: false } });
@@ -226,43 +362,92 @@ describe("credentials filled by signing in on the Host", () => {
     await page.rerender(signIn(entry, { asked: { step: "unknown", change: "sign_in", why, final: true }, kept: false }).element);
     header("Tracking is still on");
 
-    const stopped = { names: Object.values(FILLS), at: NOW };
-    const read = signIn(entry, { stopped });
+    // A4: being read, or not readable: no connecting offered; read again as asked.
+    const reading = signIn(entry, { history: { state: "reading" } });
+    await page.rerender(reading.element);
+    header("Checking earlier sign-ins");
+    field("New connections", "Paused until this check finishes");
+    expect(buttons()).not.toContain("Connect");
+    const unreadable = signIn(entry, { history: { state: "failed" } });
+    await page.rerender(unreadable.element);
+    header("Can’t read earlier sign-ins");
+    field("New connections", "Paused");
+    expect(buttons()).not.toContain("Connect");
+    expect(buttons()).not.toContain("Enter details");
+    await press("Read again");
+    expect(unreadable.props.onReadHistory).toHaveBeenCalledTimes(1);
+    expect(unreadable.props.onStart).not.toHaveBeenCalled();
+
+    const read = signIn(entry, { history: history() });
     await page.rerender(read.element);
     header("Tracking stopped");
+    expect(buttons()).not.toContain("Connect");
     await press("Read current details");
     expect(read.props.onReadCurrent).toHaveBeenCalledTimes(1);
-    const unverified = signIn(entry, { stopped, current: { state: "failed" } });
+    const unverified = signIn(entry, { history: history(), current: { state: "failed" } });
     await page.rerender(unverified.element);
     header(`Can’t verify ${entry.name}`);
     await press("Reconnect");
     expect(unverified.props.onReconnect).toHaveBeenCalledTimes(1);
     header("Tracking stopped"); // Then read again only as asked
     expect(unverified.props.onReadCurrent).not.toHaveBeenCalled();
-    await page.rerender(signIn(entry, { stopped, current: { state: "read", complete: true } }).element);
+    const complete = signIn(entry, { history: history(), current: { state: "read", complete: true } });
+    await page.rerender(complete.element);
     header("Current credentials");
-    const none = signIn(entry, { stopped, current: { state: "read", complete: false } });
+    field("Earlier operation", "Unconfirmed results stay unknown");
+    await fireEvent.press(screen.getByLabelText("Saved credentials, Use saved credentials"));
+    expect(complete.props.onBack).toHaveBeenCalledTimes(1);
+    const none = signIn(entry, { history: history(), current: { state: "read", complete: false } });
     await page.rerender(none.element);
     header("No saved credentials");
     await press("Review new action");
     header("Start a new action?");
+    field("Earlier operation", "Some results are still unknown");
     await press("New connection");
     expect(none.props.onNewAction).toHaveBeenCalledTimes(1);
+    await page.rerender(signIn(entry, { history: history(), current: { state: "read", complete: false }, kept: false }).element);
+    header("The earlier record is still kept");
   });
 
-  it("finishes what an earlier sign-in left (CSignOut, CCleanFail) or lets it go only as confirmed; a request the Host refused as it stopped is reviewed once the same Host answers; one this device could not keep is saved again (CStore)", async () => {
+  it("review of 154e78a3 (A5): what earlier sign-ins left is listed whole (CLeft), checked again, or their follow-up stopped all together, the confirmation showing every record it lets go (CForget); a request refused as the Host stopped is reviewed once it answers; one this device could not keep is saved again (CStore)", async () => {
     const entry = savedHost();
-    const left = signIn(entry, { offer: { ...OFFER, pending: [{ operation: "0123456789abcdef", readable: true, method: "livekit_cloud", project: "Family", left: { key: "kept", session: "unknown" } }] } });
+    const family = { operation: "0123456789abcdef", readable: true, method: "livekit_cloud", project: "Family", left: { key: "kept" as const, session: "unknown" as const } };
+    const left = signIn(entry, { offer: { ...OFFER, pending: [family] } });
     const page = await render(left.element);
-    header("Sign-out incomplete");
-    await press("Retry sign-out");
+    header("Earlier sign-ins");
+    field("Family", "…cdef · Key saved · Sign-out unknown");
+    await fireEvent.press(screen.getByLabelText(`${entry.name}, 1 pending · Back to setup`));
+    expect(left.props.onBack).toHaveBeenCalledTimes(1);
+    await press("Retry checks");
     expect(left.props.onCleanUp).toHaveBeenCalledWith([]);
-    await press("Let it go");
-    header("Let this go?");
-    await press("Let it go");
-    expect(left.props.onCleanUp).toHaveBeenCalledWith(["0123456789abcdef"]);
-    await page.rerender(signIn(entry, { offer: { ...OFFER, pending: [{ operation: "0123456789abcdef", readable: true, method: "livekit_cloud", project: "Family", left: { key: "unknown", session: "confirmed" } }] } }).element);
-    header("Key may still be active");
+    await press("Review stopping");
+    header("Stop follow-up for this sign-in?");
+    field(entry.name, "One request and its temporary sign-in");
+    await press("Stop follow-up");
+    expect(left.props.onCleanUp).toHaveBeenLastCalledWith(["0123456789abcdef"]);
+
+    const team = { operation: "fedcba9876543210", readable: true, method: "livekit_cloud", project: "Team", left: { key: "unknown" as const, session: "held" as const } };
+    const two = signIn(entry, { offer: { ...OFFER, pending: [family, team] } });
+    await page.rerender(two.element);
+    await press("Review stopping");
+    header("Stop follow-up for both sign-ins?");
+    field("Family", "…cdef · Key saved · Sign-out unknown");
+    field("Team", "…3210 · Save and sign-out unknown");
+    field(entry.name, "Two requests and both temporary sign-ins");
+    await press("Go back");
+    expect(two.props.onCleanUp).not.toHaveBeenCalled();
+    await press("Review stopping");
+    await press("Stop follow-up for both");
+    expect(two.props.onCleanUp).toHaveBeenCalledTimes(1);
+    expect(two.props.onCleanUp).toHaveBeenLastCalledWith(["0123456789abcdef", "fedcba9876543210"]); // Every record shown, no other
+
+    const three = signIn(entry, { offer: { ...OFFER, pending: [family, team, { operation: "c".repeat(16), readable: false, method: null }] } });
+    await page.rerender(three.element);
+    await press("Review stopping");
+    header("Stop follow-up for all 3 sign-ins?");
+    field("Unreadable record", "…cccc · Record can’t be read");
+    await press("Stop follow-up for all");
+    expect(three.props.onCleanUp).toHaveBeenLastCalledWith(["0123456789abcdef", "fedcba9876543210", "c".repeat(16)]);
 
     const refused = { step: "refused" as const, change: "sign_in" as const, code: "host_stopping", details: null };
     const stopping = signIn(entry, { asked: refused });
@@ -285,37 +470,57 @@ describe("credentials filled by signing in on the Host", () => {
     const entry = savedHost();
     const project = { name: "Family", url: "wss://family.example.org" };
     const why = { kind: "unreachable" } as never;
-    const stopped = { names: Object.values(FILLS), at: NOW };
+    const item = { operation: "0123456789abcdef", readable: true, project: "Family", key: "kept", session: "unknown", home: "kept" };
+    const account = { name: "Ada", email: "ada@example.org" };
     const states: Partial<CredentialSignInState>[] = [
       {},
       { offer: { ...OFFER, saved: true } },
       { offer: { ...OFFER, method: { ...METHOD, available: false, reason: null } } },
+      { asked: accepted({ phase: "signing_in" }) },
       { asked: accepted({ phase: "signing_in" }), step: step({ phase: "signing_in", link: "https://cloud.livekit.io/cli/claim?t=x" }) },
       { asked: accepted({ phase: "choosing" }) },
       { asked: accepted({ phase: "choosing" }), step: step({ projects: PROJECTS, existing: [] }) },
-      { asked: accepted({ phase: "choosing" }), picked: "p1", step: step({ projects: PROJECTS, existing: [] }) },
+      { asked: accepted({ phase: "choosing" }), picked: "p1", step: step({ projects: PROJECTS, account, existing: [] }) },
       { asked: accepted({ phase: "writing" }), step: step({ projects: PROJECTS, chosen: "p1" }) },
       { asked: accepted({ phase: "signing_in", state: "cancel_requested" }) },
       { asked: ended({ result: { project, set: [], cleanup: { key: "kept", session: "confirmed", home: "confirmed" } } }) },
       { asked: ended({ result: { project, set: [], cleanup: { key: "kept", session: "unknown", home: "kept" } } }) },
+      { asked: ended({ state: "failed", error: { code: "credentials_unknown", message: "" }, result: { project, cleanup: { key: "unknown", session: "held", home: "kept" } } }) },
       ...["sign_in_denied", "sign_in_expired", "no_projects", "permission_denied", "interrupted"].map((code) => ({ asked: ended({ state: "failed", error: { code, message: "" }, result: null }) })),
       { asked: ended({ state: "failed", error: { code: "credentials_unsaved", message: "" }, result: { project, cleanup: { key: "confirmed", session: "confirmed", home: "confirmed" } } }) },
-      { asked: ended({ state: "failed", error: { code: "key_unknown", message: "" }, result: { project, cleanup: { key: "unknown", session: "confirmed", home: "kept" } } }) },
-      { asked: ended({ state: "canceled", error: { code: "canceled", message: "" }, result: null }) },
+      { asked: ended({ state: "failed", error: { code: "key_unknown", message: "" }, result: { project, cleanup: { key: "unknown", session: "held", home: "kept" } } }) },
+      { asked: ended({ state: "canceled", error: { code: "canceled", message: "" }, result: { project, cleanup: { key: "unknown", session: "unreadable", home: "kept" } } }) },
+      { asked: ended({ state: "canceled", error: { code: "canceled", message: "" }, result: { project: null, cleanup: { key: "not_needed", session: "confirmed", home: "confirmed" } } }) },
+      { asked: summarized("sign_in", "succeeded") },
+      { asked: { step: "accepted", change: "cleanup", operation: operation({ kind: "credentials.sign_in_cleanup", phase: "cleaning" }), stale: false } },
+      { asked: cleanedUp({ result: { cleanups: [item] } }) },
+      { asked: cleanedUp({ result: { cleanups: [{ ...item, session: "confirmed", home: "removed" }] } }) },
+      { asked: cleanedUp({ result: { cleanups: [{ ...item, session: "confirmed", home: "removed" }, { ...item, operation: "fedcba9876543210", session: "confirmed", home: "removed" }] } }) },
+      { asked: cleanedUp({ result: { cleanups: [{ ...item, key: "unknown", session: "held" }] } }) },
+      { asked: cleanedUp({ result: { cleanups: [{ ...item, key: "unknown", session: "confirmed" }] } }) },
+      { asked: cleanedUp({ result: { cleanups: [item, { ...item, operation: "fedcba9876543210" }] } }) },
+      { asked: cleanedUp({ result: { cleanups: [{ ...item, key: "forgotten", session: "forgotten", home: "removed" }] } }) },
+      { asked: cleanedUp({ result: { cleanups: [] } }) },
+      { asked: cleanedUp({ state: "failed", error: { code: "interrupted", message: "" }, result: null }) },
+      { asked: summarized("cleanup", "succeeded") },
       { asked: { step: "unknown", change: "sign_in", why, final: false } },
       { asked: { step: "unknown", change: "sign_in", why, final: true } },
       { asked: { step: "unknown", change: "sign_in", why, final: true }, kept: false },
-      { stopped },
-      { stopped, current: { state: "read", complete: true } },
-      { stopped, current: { state: "read", complete: false } },
-      { stopped, current: { state: "failed" } },
+      { history: { state: "reading" } },
+      { history: { state: "failed" } },
+      { history: history() },
+      { history: history(), current: { state: "read", complete: true } },
+      { history: history(), current: { state: "read", complete: false } },
+      { history: history(), current: { state: "failed" } },
+      { history: history(), current: { state: "read", complete: false }, kept: false },
       { offer: { ...OFFER, pending: [{ operation: "0123456789abcdef", readable: true, method: "livekit_cloud", project: "Family", left: { key: "kept", session: "unknown" } }] } },
+      { offer: { ...OFFER, pending: [{ operation: "0123456789abcdef", readable: true, method: "livekit_cloud", project: "Family", left: { key: "unknown", session: "held" } }, { operation: "c".repeat(16), readable: false, method: null }] } },
       { asked: { step: "storage", change: "sign_in" } },
     ];
     const page = await render(zh(signIn(entry).element));
     for (const state of states) {
       await page.rerender(zh(signIn(entry, state).element));
-      expect(englishShown([entry.name, "studio", "LiveKit Cloud", "Family", "Studio", "wss://family.example.org", "wss://studio.example.org", "Host"])).toEqual([]);
+      expect(englishShown([entry.name, "studio", "LiveKit Cloud", "Family", "Studio", "wss://family.example.org", "wss://studio.example.org", "Host", "ada@example.org", "AlphaAvatar Host", "API", "App", "cdef", "cccc"])).toEqual([]);
     }
   });
 });

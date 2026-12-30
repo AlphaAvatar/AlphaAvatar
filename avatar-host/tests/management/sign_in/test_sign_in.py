@@ -230,6 +230,7 @@ async def test_a_sign_in_is_asked_once_with_its_request_and_refused_where_it_can
             "method": "livekit_cloud",
             "name": "LiveKit Cloud",
             "fills": FILLS,
+            "key_kind": "personal",
             "version": "3.0.2",
             "available": False,
             "reason": "no build here",
@@ -344,14 +345,18 @@ async def test_a_key_whose_answer_was_lost_is_found_by_its_mark_deleted_never_ma
     assert sum(call["args"][:3] == ["project", "key", "create"] for call in host.fake.calls()) == 1
 
 
-async def test_a_key_not_known_whose_list_cannot_be_read_is_kept_to_clean_up_then_cleaned(host):
+async def test_a_key_not_known_whose_list_cannot_be_read_is_kept_its_session_held_then_cleaned(
+    host,
+):
+    """Review of 154e78a3 (H2): a key not known is kept to look for again with what can reach
+    it: its session held, not signed out, so a later cleanup can still find and delete it."""
     host.fake.modes("create_lost", "list_fail")
     operation = await host.start()
     step = await signed_in(host, operation)
     host.sign_in.choose(DEVICE, operation.id, step["projects"][0]["id"])
     ended = await host.ended(operation)
-    assert ended.error["code"] == "key_unknown" and "could not be read" in ended.error["message"]
-    assert ended.result["cleanup"] == {"key": "unknown", "session": "confirmed", "home": "kept"}
+    assert ended.error["code"] == "key_unknown" and "looked for again" in ended.error["message"]
+    assert ended.result["cleanup"] == {"key": "unknown", "session": "held", "home": "kept"}
     pending = (await host.sign_in.methods(DEVICE))["pending"]
     assert pending == [
         {
@@ -359,23 +364,45 @@ async def test_a_key_not_known_whose_list_cannot_be_read_is_kept_to_clean_up_the
             "readable": True,
             "method": "livekit_cloud",
             "project": "alpha_avatar_demo",
-            "left": {"key": "unknown", "session": "confirmed"},
+            "left": {"key": "unknown", "session": "held"},
         }
     ]
-    assert len(host.fake.keys()) == 1  # Made, its secret never received
+    assert len(host.fake.keys()) == 1 and len(host.fake.sessions()) == 1
 
-    # Signed out already: nothing reaches the project now; said, kept, until let go.
+    # Its list read again: found by its mark, confirmed unsaved, deleted; then signed out.
     host.fake.modes()
     cleanup = await host.sign_in.clean_up(
         DEVICE, [], request=requested(DEVICE, next(KEYS), "c", {})
     )
     done = await host.ended(cleanup)
-    assert done.result["cleanups"][0]["key"] == "unknown" and host.kept() == [operation.id]
+    assert done.result["cleanups"] == [
+        {
+            "operation": operation.id,
+            "readable": True,
+            "project": "alpha_avatar_demo",
+            "key": "confirmed",
+            "session": "confirmed",
+            "home": "removed",
+        }
+    ]
+    assert host.fake.keys() == [] and host.fake.sessions() == [] and host.kept() == []
+
+
+async def test_a_key_not_known_let_go_signs_its_held_session_out_and_says_it_forgotten(host):
+    host.fake.modes("create_lost", "list_fail")
+    operation = await host.start()
+    step = await signed_in(host, operation)
+    host.sign_in.choose(DEVICE, operation.id, step["projects"][0]["id"])
+    await host.ended(operation)
+
     cleanup = await host.sign_in.clean_up(
         DEVICE, [operation.id], request=requested(DEVICE, next(KEYS), "c", {})
     )
     done = await host.ended(cleanup)
-    assert done.result["cleanups"][0]["key"] == "forgotten" and host.kept() == []
+    # The key let go, never confirmed; the session no longer needed for it, signed out.
+    assert done.result["cleanups"][0]["key"] == "forgotten"
+    assert done.result["cleanups"][0]["session"] == "confirmed"
+    assert host.fake.sessions() == [] and host.kept() == [] and len(host.fake.keys()) == 1
 
 
 async def test_a_key_the_host_cannot_keep_is_deleted_and_the_credentials_left_as_they_were(
@@ -481,6 +508,7 @@ async def test_kept_but_not_signed_out_is_said_and_signed_out_again_later(host):
         {
             "operation": operation.id,
             "readable": True,
+            "project": "alpha_avatar_demo",
             "key": "kept",
             "session": "confirmed",
             "home": "removed",
@@ -567,6 +595,7 @@ async def test_what_a_stopped_host_left_is_cleaned_up_as_it_starts_its_own_key_a
         {
             "operation": "a" * 16,
             "readable": True,
+            "project": "demo",
             "key": "confirmed",
             "session": "confirmed",
             "home": "removed",
@@ -574,6 +603,7 @@ async def test_what_a_stopped_host_left_is_cleaned_up_as_it_starts_its_own_key_a
         {
             "operation": "b" * 16,
             "readable": True,
+            "project": "demo",
             "key": "kept",
             "session": "confirmed",
             "home": "removed",
@@ -610,3 +640,315 @@ async def test_a_record_that_cannot_be_read_or_a_home_gone_is_said_kept_and_let_
     found = {item["operation"]: item for item in done.result["cleanups"]}
     assert found[operation] == {"operation": operation, "readable": False, "forgotten": True}
     assert found[gone]["session"] == "forgotten" and host.kept() == []
+
+
+"""Review of 154e78a3: what cannot be read or is not known is never taken for none"""
+
+
+def blinded(monkeypatch) -> dict[str, bool]:
+    """The stored credentials made unreadable to the sign-in while ``switch["blind"]`` (for one
+    reading only where ``switch["once"]``)."""
+    from alphaavatar.host.configs.credentials import sources
+
+    real, switch = sources.stored_credentials, {"blind": False, "once": False}
+
+    def reading(paths):
+        if switch["blind"]:
+            switch["blind"] = not switch["once"]
+            raise OSError(5, "Input/output error")
+        return real(paths)
+
+    monkeypatch.setattr(sources, "stored_credentials", reading)
+    return switch
+
+
+async def cleaned(host: Host) -> list[dict]:
+    cleanup = await host.sign_in.clean_up(
+        DEVICE, [], request=requested(DEVICE, next(KEYS), "c", {})
+    )
+    return (await host.ended(cleanup)).result["cleanups"]
+
+
+async def test_committed_then_failing_with_the_credentials_unreadable_deletes_no_key(
+    host, monkeypatch
+):
+    """H1, after its commit: the write fails and the credentials cannot be read, so whether the
+    key was saved is not known: never deleted, its record (key, mark) and its session kept to
+    finish; read again, it is found saved: kept, then signed out."""
+    switch, write = blinded(monkeypatch), files.update_credentials
+
+    def committed_then_failed(*given):
+        write(*given)
+        switch["blind"] = True
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(files, "update_credentials", committed_then_failed)
+    operation = await host.start()
+    step = await signed_in(host, operation)
+    host.sign_in.choose(DEVICE, operation.id, step["projects"][0]["id"])
+    ended = await host.ended(operation)
+    assert ended.state == "failed" and ended.error["code"] == "credentials_unknown"
+    assert ended.result["cleanup"] == {"key": "unknown", "session": "held", "home": "kept"}
+    made = host.fake.keys()
+    assert len(made) == 1 and stored_credentials(host.paths)["LIVEKIT_API_KEY"] == made[0]["apiKey"]
+    record = host.records.read(operation.id)
+    assert record is not None and record.key == made[0]["apiKey"] and not record.committed
+    assert len(host.fake.sessions()) == 1
+
+    switch["blind"] = False
+    assert await cleaned(host) == [
+        {
+            "operation": operation.id,
+            "readable": True,
+            "project": "alpha_avatar_demo",
+            "key": "kept",
+            "session": "confirmed",
+            "home": "removed",
+        }
+    ]
+    assert host.fake.keys() == made and host.fake.sessions() == [] and host.kept() == []
+
+
+async def test_a_write_failing_with_the_credentials_unreadable_keeps_the_key_until_read(
+    host, monkeypatch
+):
+    """H1, at once: nothing written, the credentials not readable as it ends: its key is never
+    deleted on that; read again and confirmed unsaved, it is deleted, then signed out."""
+    switch = blinded(monkeypatch)
+
+    def full(*_):
+        switch["blind"] = True
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(files, "update_credentials", full)
+    operation = await host.start()
+    step = await signed_in(host, operation)
+    host.sign_in.choose(DEVICE, operation.id, step["projects"][0]["id"])
+    ended = await host.ended(operation)
+    assert ended.error["code"] == "credentials_unknown"
+    assert ended.result["cleanup"] == {"key": "unknown", "session": "held", "home": "kept"}
+    assert len(host.fake.keys()) == 1
+
+    switch["blind"] = False
+    found = await cleaned(host)
+    assert found[0]["key"] == "confirmed" and found[0]["session"] == "confirmed"
+    assert host.fake.keys() == [] and host.fake.sessions() == [] and host.kept() == []
+
+
+async def test_a_stopped_host_whose_credentials_cannot_be_read_deletes_no_key_as_it_starts(
+    host, monkeypatch
+):
+    """H1, as the Host starts: a key written before the Host stopped, its record not yet saying
+    so, the credentials not readable: never deleted; readable again, found saved and kept."""
+    project = host.fake._read("projects.json", [])[0]["id"]  # noqa: SLF001
+    operation, mark = "e" * 16, f"AlphaAvatar Host · {'e' * 16}"
+    host.records.write(
+        SignInRecord(
+            operation,
+            "livekit_cloud",
+            dict(FILLS),
+            project={"id": project, "name": "demo"},
+            mark=mark,
+            key="APIsaved0000",
+        )
+    )
+    host.fake.sign_in_session(host.records.make_home(operation))
+    host.fake.add_key(project, "APIsaved0000", mark)
+    files.update_credentials(host.paths, {"LIVEKIT_API_KEY": "APIsaved0000"}, [])
+    switch = blinded(monkeypatch)
+    switch["blind"] = True
+
+    service = host.again()
+    await service.load()
+    done = await asyncio.wait_for(
+        host.operations.settled(host.operations.running("credentials.sign_in_cleanup")), 60
+    )
+    assert done.result["cleanups"][0] | {"operation": None} == {
+        "operation": None,
+        "readable": True,
+        "project": "demo",
+        "key": "unknown",
+        "session": "held",
+        "home": "kept",
+    }
+    assert [key["apiKey"] for key in host.fake.keys()] == ["APIsaved0000"]
+
+    switch["blind"] = False
+    host.sign_in = service
+    found = await cleaned(host)
+    assert found[0]["key"] == "kept" and found[0]["session"] == "confirmed"
+    assert [key["apiKey"] for key in host.fake.keys()] == ["APIsaved0000"] and host.kept() == []
+
+
+async def test_a_cancel_while_its_key_is_made_keeps_its_record_and_finds_that_key(host):
+    """H2: the project and mark held before the key is asked; canceled while it is made (its
+    CLI ended), the key is not taken for none: looked for by its mark, confirmed unsaved and
+    deleted, then signed out."""
+    host.fake.modes("create_wait")
+    operation = await host.start()
+    step = await signed_in(host, operation)
+    host.sign_in.choose(DEVICE, operation.id, step["projects"][0]["id"])
+    for _ in range(600):
+        if host.fake.keys():
+            break
+        await asyncio.sleep(0.02)
+    record = host.records.read(operation.id)
+    assert record is not None and record.mark == f"AlphaAvatar Host · {operation.id}"
+    host.operations.cancel(DEVICE, operation.id)
+    ended = await host.ended(operation)
+    assert ended.state == "canceled"
+    assert ended.result["cleanup"] == {
+        "key": "confirmed",
+        "session": "confirmed",
+        "home": "confirmed",
+    }
+    assert host.fake.keys() == [] and host.fake.sessions() == [] and host.kept() == []
+
+
+async def test_a_cancel_before_its_key_is_listed_keeps_it_pending_never_not_needed(
+    host, monkeypatch
+):
+    """H2: canceled while the key is asked, none listed yet: whether one was made stays not
+    known (never "nothing to clean up"), its record and session kept; looked for again later,
+    none is there: confirmed, signed out."""
+    monkeypatch.setattr("alphaavatar.host.service.sessions.livekit.cloud.session.LIST_GAP", 0.05)
+    host.fake.modes("create_wait_first")
+    operation = await host.start()
+    step = await signed_in(host, operation)
+    host.sign_in.choose(DEVICE, operation.id, step["projects"][0]["id"])
+    for _ in range(600):
+        if any(call["args"][:3] == ["project", "key", "create"] for call in host.fake.calls()):
+            break
+        await asyncio.sleep(0.02)
+    host.operations.cancel(DEVICE, operation.id)
+    ended = await host.ended(operation)
+    assert ended.state == "canceled"
+    assert ended.result["cleanup"] == {"key": "unknown", "session": "held", "home": "kept"}
+    assert host.kept() == [operation.id] and len(host.fake.sessions()) == 1
+
+    host.fake.modes()
+    found = await cleaned(host)
+    assert found[0]["key"] == "confirmed" and found[0]["home"] == "removed"
+    assert host.fake.keys() == [] and host.fake.sessions() == [] and host.kept() == []
+
+
+def unreadable_session(host: Host, operation: str, *, token: str | None = None) -> None:
+    """The session file of ``operation``'s home, made not readable as YAML: holding its token
+    in a form the CLI still reads (``token``), or none it can."""
+    config = host.records.home(operation) / ".livekit" / "cli-config.yaml"
+    config.write_text(f"users:\n\tsession_token: {token}\n" if token else "users: [unclosed\n")
+
+
+async def test_a_session_file_that_cannot_be_read_is_never_taken_for_signed_out(host):
+    """H3: its home's session file not readable, the sign-out still tried; the CLI unable too,
+    the home (what holds the session) and record are kept and said, never removed; let go only
+    as the person asks, and then said let go, not signed out."""
+    operation = await host.start()
+    await signed_in(host, operation)
+    unreadable_session(host, operation.id)
+    host.operations.cancel(DEVICE, operation.id)
+    ended = await host.ended(operation)
+    assert ended.result["cleanup"] == {"key": "not_needed", "session": "unreadable", "home": "kept"}
+    assert host.kept() == [operation.id] and host.records.home(operation.id).is_dir()
+    assert len(host.fake.sessions()) == 1
+    assert (
+        sum(
+            call["args"][:2] == ["cloud", "auth"] and "--revoke" in call["args"]
+            for call in host.fake.calls()
+        )
+        == 1
+    )
+
+    found = await cleaned(host)
+    assert found[0]["session"] == "unreadable" and host.kept() == [operation.id]
+    cleanup = await host.sign_in.clean_up(
+        DEVICE, [operation.id], request=requested(DEVICE, next(KEYS), "c", {})
+    )
+    done = await host.ended(cleanup)
+    assert done.result["cleanups"][0]["session"] == "forgotten" and host.kept() == []
+
+
+async def test_a_session_file_only_the_cli_can_read_is_signed_out_and_confirmed(host):
+    operation = await host.start()
+    await signed_in(host, operation)
+    unreadable_session(host, operation.id, token=host.fake.sessions()[0])
+    host.operations.cancel(DEVICE, operation.id)
+    ended = await host.ended(operation)
+    assert ended.result["cleanup"] == {
+        "key": "not_needed",
+        "session": "confirmed",
+        "home": "confirmed",
+    }
+    assert host.fake.sessions() == [] and host.kept() == []
+
+
+async def test_a_record_whose_cleanup_this_host_does_not_read_is_said_unreadable(host):
+    operation = "f" * 16
+    record = SignInRecord(operation, "livekit_cloud", dict(FILLS)).to_dict()
+    host.paths.host.sign_in_dir.mkdir(parents=True)
+    (host.paths.host.sign_in_dir / f"{operation}.json").write_text(
+        json.dumps(record | {"cleanup": {"session": "gone_somewhere"}})
+    )
+    assert (await host.sign_in.methods(DEVICE))["pending"] == [
+        {"operation": operation, "readable": False, "method": None}
+    ]
+
+
+async def test_committed_then_failing_read_again_before_it_ends_ends_saved(host, monkeypatch):
+    """H1: the credentials unreadable as the write failed, readable again as the sign-in ends:
+    the key found as they hold it, so it ends saved, kept, signed out."""
+    switch, write = blinded(monkeypatch), files.update_credentials
+
+    def committed_then_failed(*given):
+        write(*given)
+        switch["blind"], switch["once"] = True, True
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(files, "update_credentials", committed_then_failed)
+    operation = await host.start()
+    step = await signed_in(host, operation)
+    host.sign_in.choose(DEVICE, operation.id, step["projects"][0]["id"])
+    ended = await host.ended(operation)
+    assert ended.state == "succeeded", ended.error
+    assert ended.result["cleanup"] == {"key": "kept", "session": "confirmed", "home": "confirmed"}
+    assert len(host.fake.keys()) == 1 and host.fake.sessions() == [] and host.kept() == []
+
+
+async def test_a_sign_out_the_cli_claims_with_its_session_still_there_is_not_confirmed(host):
+    """H3: signed out only once its home holds no session, whatever the CLI says."""
+    host.fake.modes("revoke_lies")
+    operation = await host.start()
+    await signed_in(host, operation)
+    host.operations.cancel(DEVICE, operation.id)
+    ended = await host.ended(operation)
+    assert ended.result["cleanup"] == {"key": "not_needed", "session": "unknown", "home": "kept"}
+    assert host.kept() == [operation.id] and len(host.fake.sessions()) == 1
+
+
+@pytest.mark.parametrize("saved", [True, False])
+async def test_a_key_named_by_its_record_whose_list_cannot_be_read_is_kept_only_as_saved(
+    host, saved
+):
+    """H1, as the Host starts: its key named by its record, the project's keys not readable: kept
+    where the credentials hold it; otherwise not known, kept to look for, never taken for kept."""
+    project = host.fake._read("projects.json", [])[0]["id"]  # noqa: SLF001
+    operation, mark = "9" * 16, f"AlphaAvatar Host · {'9' * 16}"
+    host.records.write(
+        SignInRecord(
+            operation,
+            "livekit_cloud",
+            dict(FILLS),
+            project={"id": project, "name": "demo"},
+            mark=mark,
+            key="APInamed0000",
+        )
+    )
+    host.fake.sign_in_session(host.records.make_home(operation))
+    host.fake.add_key(project, "APInamed0000", mark)
+    if saved:
+        files.update_credentials(host.paths, {"LIVEKIT_API_KEY": "APInamed0000"}, [])
+    host.fake.modes("list_fail")
+    found = await cleaned(host)
+    assert found[0]["key"] == ("kept" if saved else "unknown")
+    assert host.kept() == ([] if saved else [operation])
+    assert [key["apiKey"] for key in host.fake.keys()] == ["APInamed0000"]

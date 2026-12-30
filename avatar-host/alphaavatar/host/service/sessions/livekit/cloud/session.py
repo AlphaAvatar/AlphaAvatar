@@ -18,6 +18,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from alphaavatar.host.configs.credentials.sign_in import SignInError
+from alphaavatar.host.configs.enums import SessionState
 from alphaavatar.host.configs.schemas import SignInAccount, SignInMade, SignInProject
 
 from .release import REFUSED
@@ -52,15 +53,15 @@ class LiveKitSession:
     def __init__(self, home: CLIHome, sign_in_timeout: float) -> None:
         self._home, self._timeout = home, sign_in_timeout
 
-    def signed_in(self) -> bool:
-        return self._home.session()
+    def state(self) -> SessionState:
+        return self._home.state()
 
     async def sign_in(self, link: Callable[[str], None]) -> SignInAccount:
         """Signed in as the person approves the page ``link`` is given, else refused: declined
         or not approved in time (``sign_in_denied``, ``sign_in_expired``), or another failure
         (``sign_in_failed``)."""
         code, printed = await self._home.sign_in(self._timeout, link)
-        if code == 0 and self._home.session():
+        if code == 0 and self._home.state() is SessionState.PRESENT:
             return SignInAccount(*self._home.account())
         lowered = printed.lower()
         if "access denied" in lowered:
@@ -152,8 +153,9 @@ class LiveKitSession:
         return after is not None and key not in after
 
     async def sign_out(self) -> bool:
-        """The session signed out (``lk cloud auth --revoke``), as the CLI confirms it: true when
-        it says signed out, or that the session is no longer valid. Short-lived tokens it got
-        for that session may stay valid until they expire; no key is deleted by it."""
+        """The session signed out (``lk cloud auth --revoke``), confirmed only where the CLI
+        says so and the home then holds none (a home that cannot be read is never taken for
+        signed out). Short-lived tokens it got for that session may stay valid until they
+        expire; no key is deleted by it."""
         code, _, _ = await self._home.run("cloud", "auth", "--revoke")
-        return code == 0 and not self._home.session()
+        return code == 0 and self._home.state() is SessionState.ABSENT

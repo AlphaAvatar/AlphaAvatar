@@ -23,6 +23,8 @@ import tempfile
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from .enums import Cleanup
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -68,6 +70,9 @@ class SignInRecord:
             raise RecordError(f"a sign-in record missing what it must hold: {error}") from None
         if not OPERATION.fullmatch(record.operation) or not isinstance(record.fills, dict):
             raise RecordError("a sign-in record that names no operation")
+        states = record.cleanup.values() if isinstance(record.cleanup, dict) else (None,)
+        if not all(state in {item.value for item in Cleanup} for state in states):
+            raise RecordError("a sign-in record whose cleanup this Host does not read")
         return record
 
 

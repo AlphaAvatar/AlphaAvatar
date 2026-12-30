@@ -4486,3 +4486,46 @@ macOS native 未触发。修复后的新 SHA 的 CI 要在用户提交后按那�
 **剩余边界。** 不在本轮：OpenRouter、OpenAI 的登录，本设备进度的跨设备续接，升级与 Doctor 单元，MReview。主仓库未提交，提交后的 CI 按新 SHA 记录。
 
 **证据。** `/home/ecs-user/alphaavatar-ci-evidence/2026-12-30-review-33f674ef/`（README 逐项说明）。
+
+### 19.24 154e78a3 复审：登录流程的 8 项 P2（Host 三项、App 五项），与设计对齐（含 MReview），可读取的交付件（2026-12-30）
+
+**来由。** 用户把 §19.23 提交为 154e78a3，基于它独立复审（契约 21，协议 `f7839eeab2bc8c86`）：上一轮四项 App 问题可以关闭；新登录流程还有 8 项 P2（H1 凭据读取失败当作未保存；H2 创建过程中取消丢掉恢复记录；H3 会话文件不可读当作未登录；A1 “重试退出”不发收尾；A2 收尾失败显示完成；A3 取消与收尾结果混在一起；A4 历史读取失败时仍可新授权；A5 放弃收尾的确认范围与提交范围不一致），并要求代码与设计对齐（新版信息卡、CKey 语义、自动补偿的条件、MReview、个人 key 的权限影响），回归要覆盖生产控制器与页面接线；验证包、真实运行步骤和交接文件要给出可读取的副本与完整 SHA-256。本轮不启动真实账号授权、不创建项目 key、不做桌面或真机核验。
+
+**154e78a3 的 CI（按完整 SHA）。** Quality 52701274490（App 86 组 1638 项，Python 安装环境 2101 项）、Docs site 52701275255、Linux package 52701274558、macOS bundle 52701274443（bundle 作业 15 步实际执行）都在第 1 次通过；iOS App 52701274491 未执行：simulator 作业没有拿到 runner，0 步，15 分钟后取消，结论记为 failure；macOS native 未触发。
+
+**Host（H1–H3）。**
+- H1：`_stored()` 读不到已存凭据时返回“未知”（None），不再当作空集合。只有确认属于本次（描述带操作 ID）且确认未保存（读到凭据、其中没有它）的 key 才删除（`_key_ended`）。即时收尾、写入提交后报错（读不到时新错误码 `credentials_unknown`，收尾时再读一次：读到已保存则判为成功，读到未保存并删除则改为 `credentials_unsaved`）、Host 启动时的恢复都按这条规则；未知时 key 不删，记录（key ID、标记、项目）保留。
+- H2：项目与标记在发出创建请求前写入记录，外层持有；从这时起 key 记为未知，直到应答说明。创建期间取消（CLI 被终止）不再当作没有创建：收尾按标记查找，找到并确认未保存就删除；还没列出就保持未知，记录保留，之后再查（Host 启动时的恢复中，列表读到且没有即确认）。CLI 自己说明拒绝的，才记为没有创建。
+- key 未知时保留临时登录（新清理状态 `held`），因为只有它能查找和删除那把 key；key 处理完毕或本人放弃时再退出。
+- H3：`CLIHome.state()` 区分 present、absent、unreadable（`configs/enums/SessionState`，协议 `SignInSession.state()` 取代 `signed_in()`）。读不出或看不懂的会话文件仍尝试退出，只有目录里不再有会话才算确认（CLI 说已退出但会话还在也不算）；否则记为 `unreadable`，目录和记录都保留。放弃时尽量退出，仍未完成的记为 `forgotten`（未经确认）。记录里看不懂的清理值整条记为不可读。
+- 密钥类型：登录方式声明 `key_kind`（`personal`／`service`，枚举 `KeyKind`），LiveKit 为 `personal`；`credentials.sign_ins` 的每种方式带上它。收尾结果的每一条带项目名。契约 `SEMANTIC_REVISION` 22，协议 `83dd0f2a1dd7f60f`，App 的 `generated.ts` 重新生成。
+
+**App（A1–A5）。**
+- A1：`retryCleanup()` 先放下已显示的结束结果（写不下就停在 CStore，不发任何请求），再发出独立的收尾请求；从不重新登录或创建 key。CSession 的 [重试退出]、CKey 的 [核对保存结果]、各结束页的 [核对结果]／[核对原请求] 都走这条路。`SignInPage` 的“继续”只在结果已放下后才离开。
+- A2：收尾只按结果逐条判断：失败、中断、结果缺失或只剩摘要一律是 CCleanFail（另加一行原因），不再把 `result: null` 当作空列表；全部确认是 CResolved；放弃是 CForgotten（标明未经确认）；单条遗留按情况是 CSignOut、CExited 或 CCleanFail，多条用 CLeft 的列表。
+- A3：取消与它留下的内容分开显示：Host 说明有遗留时是 CCancelLeft（[核对结果] [查看先前登录]），只有 key 确认未创建且退出确认时才是 CCancelled；其他结束页在退出未确认时也加上遗留的行和核对入口。
+- A4：控制器明确记录本机历史“读取中／读取成功／读取失败”（`history`），提供重新读取；读取中或失败时页面不提供连接或手动入口，控制器的 `start()` 也拒绝；有“结果未知”的记录时，必须先读取 Host 当前凭据（`newAction()` 在读到之前拒绝），再确认新操作。
+- A5：按设计改为“全部列出、一并确认”：CLeft 列出每条记录（项目名与记录 ID 末 4 位），CForget 列出将放下的全部记录，确认后提交的正是页面列出的这些；控制器只接受页面显示过的记录。放弃之后（CForgotten）[读取当前凭据] 先在本机记下“先前操作结果未知”，再读取 Host 当前凭据，经 CCurrent／CReadOnly 到 CNew。
+- 打开浏览器失败时显示 COpenFail（同一链接重新打开或用另一台设备），不再当作已打开；CStart 的按钮改为 [申请链接]，浏览器在下一页由本人点按打开。
+
+**与设计对齐。** 只读读取了原件（设计 agent 本轮重排：04E 保留入口与确认页，状态页移到 05F，新增 CPrepare、COpenFail、CCancelLeft、CHistory、CHistoryFail、CLeft、CForget、CForgotten、CExited、CResolved，CKey、CNone、CDenied、CCleanFail、CSession、CSignOut 等改版）。登录页按新版信息卡实现：以配置名为题的分组、一张字段卡片（标签在上、值在下、行间分隔线）、卡外说明、页脚动作，原件带“›”的行在卡片内可点；中英文文字都换成原件。CReview／CReplace 的说明按 Host 声明的密钥类型给出（个人密钥：账号失去项目访问权限后可能失效）。对应表与 18 点差异见交接文件，由用户转交设计 agent。
+- MReview：现有路径并不等价（被拒后回到编辑页时仍显示 Host 停止前读到的计划，安装按钮可用），本轮实现：安装被 `host_stopping` 拒绝时控制器丢弃旧计划；复核页“核对安装”列出已恢复的选择，[查看当前计划] 重新读取，读到当前草稿的计划之前不能安装（控制器的 `install()` 也只按为当前草稿读到的计划发起）。真实 Host 集成测试中“Host 不安装时被拒绝安装”一项相应改为：计划被拒绝，于是不发起安装。
+
+**修复前失败的证据。** 用当前测试在 154e78a3 的源码上运行（`prefix.py`，运行后按哈希复原）：Host 登录测试 12 项失败（H1 三项、H2 三项、H3 三项和三项预期改变的旧测试）；App 五个相关测试文件 17 项失败，接线测试文件无法加载。另用一份只放在证据目录的测试，把 154e78a3 的页面按当时路由的方式接到当时的控制器上，复现了 6 个缺陷：重试退出不发请求、失败的收尾显示完成、取消显示“没有会话、没有 key”、历史不可读时仍发出新登录、放弃一条却提交全部、浏览器没打开也进入等待页。临时文件已按路径删除。
+
+**检查。**
+- App：类型检查、lint、协议核对通过；单元与页面测试 87 组 1651 项通过（登录控制器 7 项、登录页 8 项、接线 8 项、编辑器的 MReview 两项）。
+- 真实 Host 集成：协议变化后 `pnpm test:integration:record` 11 组 101 项通过，重新录制 13 个样本（只有协议、合成 ID 和时间变化）；MReview 改动后普通运行 11 组 101 项通过，样本哈希不变。
+- Host：登录与 CLI 的测试 54 项通过（新增 H1 六项、H2 三项、H3 四项、`held` 与放弃两项，CLI 主目录三态单元 11 项）。
+- Python 全量（仓库根目录 pytest）：第一次 2184 项通过、1 项失败（`test_host_service.py` 中 API 层登录测试的预期答复缺 `key_kind`），改正预期后重跑 2185 项全部通过（约 19 分钟）；前后被忽略文件的清单与开始时相同，环境之外 0 个 `.pyc`。
+- 静态检查：ruff、format（1042 个文件）、`git diff --check`、`uv lock --check`、check_workspace、`version.py check`、协议 `83dd0f2a1dd7f60f`、check_docs 108/0 都通过。
+- 文档站从克隆构建：76 项测试通过，858 个地址，Host 指南的新内容已出现；克隆已删除，alphaavatar-docs 无改动。
+- 变异检查：Host 19 项、App 26 项全部拦下，源码按哈希复原。第一轮各有没拦下的（Host：恢复时只凭记录的 key ID 判为保留；App：结果未放下就离开、失败的收尾仍带结果列表、非取消结束的遗留），都是测试缺口，已补上测试后重跑拦下。
+
+**交付件。** `delivery/`：验证包第四版（整包 SHA-256 `2cb43f7fc355cdc0cbd22827079f022075d922e73789f3040d9405d96f1ba0a7`，可读源码与中文操作指南在包内）、本轮从全新解包重跑的 Linux 自测（全部符合预期，退出码 0）、隔离记录、两轮的交接文件、下一步验收计划、上一轮的 SSH 工程步骤，以及 `SHA256SUMS`；打包为 `review-154e78a3-delivery.tar.gz`，已发给用户。第四版仍只在 Linux 上自测过，在 Mac 上实际运行前要先在 Mac 上自测。
+
+**状态区分。** 已实现：上面的 Host 与 App 修复、设计对齐、MReview。自动化通过：上面的检查。真实远程流程未验证：远程 Host 上的真实登录、用户设备浏览器确认、回到原 App 选项目、保存、退出临时登录、用新凭据完成实际通话；key 在账号失去项目权限后的有效期；iOS 与 macOS 上的页面。下一步的验收计划见交付件 `next-real-run-zh.md`；SSH 隧道只作工程测试接入。
+
+**剩余边界。** 不在本轮：OpenRouter、OpenAI 的登录，升级与 Doctor。ARecheck、ARefuseSave 仍是旧的单卡文字版式（不属于登录页面，已在交接中列出）。CUnused 不单独出现（Host 在同一次操作中删除确认未保存的 key）。主仓库未提交，提交后的 CI 按新 SHA 记录。
+
+**证据。** `/home/ecs-user/alphaavatar-ci-evidence/2026-12-30-review-154e78a3/`（README 逐项说明）。

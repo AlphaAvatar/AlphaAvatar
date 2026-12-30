@@ -4,15 +4,14 @@
  * Host; a request not known read back, never sent again.
  */
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo } from "react";
-import { Linking } from "react-native";
+import { useMemo } from "react";
 
 import { paths, useNavigate } from "../../../../../components/shell/navigation";
-import { SignInScreen } from "../../../../../screens/settings/hosts/host/setup/credentials/SignInScreen";
+import { SignInPage } from "../../../../../screens/settings/hosts/host/setup/credentials/SignInPage";
 import { HostMissing } from "../../../../../screens/settings/hosts/host/HostMissing";
 import { useManagedHost } from "../../../../../screens/settings/hosts/host/managed";
 import { useNow } from "../../../../../screens/settings/hosts/host/now";
-import { useServices, useSnapshot } from "../../../../../services/react";
+import { useServices } from "../../../../../services/react";
 import { credentialSignIn } from "../../../../../services/hosts/host/setup/credentials/credential-sign-in";
 
 export default function HostSetupSignIn() {
@@ -28,14 +27,9 @@ function Shown({ managed, bundle, method, inSetup }: { readonly managed: ReturnT
   const now = useNow();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the credential's generation stands for the entry
   const signIn = useMemo(() => credentialSignIn(entry, bundle, method, services), [entry.id, entry.credential.generation, bundle, method, services]);
-  const state = useSnapshot(signIn);
-  useEffect(() => {
-    signIn.open();
-    return () => signIn.leave();
-  }, [signIn]);
   const credentials = () => navigate.replace(paths.hostSetupCredentials(entry.id, bundle, inSetup));
   return (
-    <SignInScreen
+    <SignInPage
       entry={entry}
       connection={managed.connection!}
       now={now}
@@ -43,27 +37,12 @@ function Shown({ managed, bundle, method, inSetup }: { readonly managed: ReturnT
       problem={managed.problem}
       onRetry={managed.retry}
       onDevicesAndAccess={() => void services.localHost.devicesAndAccess()}
-      bundle={bundle}
-      method={method}
-      state={state}
+      signIn={signIn}
       inSetup={inSetup}
-      onRead={() => void signIn.read()}
-      onStart={() => void signIn.start()}
-      onOpen={(link) => void Linking.openURL(link).catch(() => undefined)}
-      onReadStep={() => void signIn.readStep()}
-      onPick={(project) => signIn.pick(project)}
-      onChoose={() => void signIn.choose()}
-      onCancel={() => void signIn.cancel()}
-      onCheck={() => void signIn.checkAsked()}
-      onDone={() => void signIn.done()}
-      onCleanUp={(forget) => void signIn.cleanUp(forget)}
-      onStopTracking={() => void signIn.stopTracking()}
-      onReadCurrent={() => void signIn.readCurrent()}
-      onNewAction={() => void signIn.newAction()}
       onReconnect={() => services.connections.of(entry.id).refresh()}
       onManual={credentials}
       // Its credentials saved: the Setup of this bundle, moved on past them; else the credentials.
-      onFinished={() => void signIn.done().then(() => (inSetup ? navigate.replace(paths.hostSetupNew(entry.id, bundle, "credentials")) : credentials()))}
+      onFinished={() => (inSetup ? navigate.replace(paths.hostSetupNew(entry.id, bundle, "credentials")) : credentials())}
       onBack={credentials}
     />
   );
