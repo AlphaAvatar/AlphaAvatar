@@ -33,8 +33,6 @@ from .schemas import Choice
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
-    from pydantic.fields import FieldInfo
-
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.host.configs.host_config import HostConfig
 
@@ -75,24 +73,12 @@ def selections() -> dict[str, str]:
     return HostConfig.selections() | avatar
 
 
-def _field(location: str) -> tuple[FieldInfo, FieldInfo | None]:
-    """The field a setting is in a bundle's schemas, and the field holding its section."""
-    from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.host.configs.host_config import HostConfig
-
-    keys = location.split(".")
-    model, keys = (HostConfig, keys[1:]) if keys[0] == "host" else (AvatarConfig, keys)
-    holder = None
-    for key in keys[:-1]:
-        holder = model.model_fields[key]
-        model = holder.annotation
-    return model.model_fields[keys[-1]], holder
-
-
 def title(location: str) -> str:
     """The name of the part a setting selects an implementation for, as the field holding it
     in the bundle's schemas gives it; else the setting's own location."""
-    _, holder = _field(location)
+    from alphaavatar.host.configs.application_config import selection_fields
+
+    _, holder = selection_fields(location)
     return holder.title if holder is not None and holder.title else location
 
 
@@ -112,9 +98,11 @@ def choices(plugins: Mapping[str, Mapping[str, str]] | None = None) -> tuple[Cho
     (``plugins``, by capability type and name; None: the installed packages), its schema's
     default first, and whether it can be off. A default not offered leaves it off where it
     can be."""
+    from alphaavatar.host.configs.application_config import selection_fields
+
     found = []
     for location, kind in selections().items():
-        field, _ = _field(location)
+        field, _ = selection_fields(location)
         optional = type(None) in get_args(field.annotation)
         offered = _offered(kind, plugins)
         default = field.default if field.default in offered else None
@@ -131,6 +119,11 @@ def parts(plugins: Mapping[str, Mapping[str, str]] | None = None) -> list[dict[s
     and what installs it, the catalog's requirement, or None where it offers none."""
     from importlib.metadata import entry_points
 
+    from pydantic.fields import FieldInfo
+
+    from alphaavatar.agents.configs.setup_marks import shown_of
+    from alphaavatar.host.configs.application_config import selection_fields
+
     found = []
     for choice in choices(plugins):
         installed = {entry.name for entry in entry_points(group=f"alphaavatar.{choice.module}")}
@@ -139,10 +132,12 @@ def parts(plugins: Mapping[str, Mapping[str, str]] | None = None) -> list[dict[s
             {"name": name, "installed": name in installed, "package": catalog.get(name)}
             for name in sorted({*choice.offered, *installed})
         ]
+        _, holder = selection_fields(choice.location)
         found.append(
             {
                 "location": choice.location,
                 "title": choice.title,
+                "shown": shown_of(holder if holder is not None else FieldInfo()),
                 "module": choice.module,
                 "default": choice.default,
                 "optional": choice.optional,

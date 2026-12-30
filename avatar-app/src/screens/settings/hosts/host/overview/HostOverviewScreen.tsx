@@ -27,13 +27,20 @@ import type { HostPageProps } from "../page";
 /** A long name wraps between words; only a word wider than the line breaks (Web). */
 const WRAP = (Platform.OS === "web" ? { overflowWrap: "break-word" } : {}) as TextStyle;
 
+/** Where a restart asked from this device stands while it is not confirmed back: asked or under
+ * way, the Host not read started again (`restarting`); its result not known, or the Host back and
+ * what it runs being read (`checking`). */
+export type RestartShown = "restarting" | "checking";
+
 /** The heading of a Host's own pages (Figma C05): its name, how it is reached, and how its
- * connection stands, with when it was last checked. */
-export function HostHeading({ entry, connection, now, client }: Pick<HostPageProps, "entry" | "connection" | "now" | "client">) {
+ * connection stands, with when it was last checked; while a restart asked from here is not
+ * confirmed back (`restart`), that, never an earlier reading said as now. */
+export function HostHeading({ entry, connection, now, client, restart = null }: Pick<HostPageProps, "entry" | "connection" | "now" | "client"> & { readonly restart?: RestartShown | null }) {
   const h = useText().host;
   const { compact } = useLayout();
-  const { title, tone } = linkFact(connection, client, h.facts);
-  const { checkedAt } = connection.link;
+  const read = linkFact(connection, client, h.facts);
+  const { title, tone } = restart === null ? read : { title: restart === "restarting" ? h.restarting : h.restartChecking, tone: "waiting" as const };
+  const checkedAt = restart === null ? connection.link.checkedAt : null;
   return (
     <View style={styles.heading}>
       <Text accessibilityRole="header" style={[compact ? type.headingMedium : type.headingLarge, styles.name, WRAP]}>
@@ -77,12 +84,13 @@ function attention(entry: HostEntry, connection: ConnectionState, now: number, t
   return facts;
 }
 
-export function HostOverviewScreen({ entry, connection, now, client, problem, onRetry, onContinuePairing, onDevicesAndAccess }: HostPageProps & { readonly onContinuePairing: () => void }) {
+export function HostOverviewScreen({ entry, connection, now, client, problem, onRetry, onContinuePairing, onDevicesAndAccess, restart = null }: HostPageProps & { readonly onContinuePairing: () => void; readonly restart?: RestartShown | null }) {
   const navigate = useNavigate();
   const h = useText().host;
   const { sidebar } = useLayout();
   const next = nextStep(entry, connection, navigate, onContinuePairing, h.next);
-  const avatar = avatarFact(connection, now, h.facts);
+  // While the Host restarts, the Avatar's last reading is no longer its state: not said as one.
+  const avatar = restart === null ? avatarFact(connection, now, h.facts) : { title: h.avatarDuringRestart, lines: [] };
   // Setup, the one entry to what runs and what is saved, wherever the size puts it.
   const setup = <SettingRow icon="setup" label={h.pages.setup} detail={h.setupDetail} onPress={() => navigate.replace(paths.hostSetup(entry.id))} />;
   // Devices & access: this computer's Host in the application's own window; a remote one once
@@ -94,7 +102,7 @@ export function HostOverviewScreen({ entry, connection, now, client, problem, on
       : null;
   return (
     <HostShell entry={entry} page="overview" onDevicesAndAccess={onDevicesAndAccess} problem={problem} onRetry={onRetry} footer={next === null ? undefined : { actions: [next] }}>
-      <HostHeading entry={entry} connection={connection} now={now} client={client} />
+      <HostHeading entry={entry} connection={connection} now={now} client={client} restart={restart} />
       {attention(entry, connection, now, h.facts).map((fact) => (
         <View key={fact.caption} style={styles.attention}>
           <FactCard outlined fact={fact} />

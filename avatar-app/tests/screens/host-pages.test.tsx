@@ -50,9 +50,21 @@ jest.mock("../../src/components/shell/layout", () => {
   const actual = jest.requireActual<typeof import("../../src/components/shell/layout")>("../../src/components/shell/layout");
   return { ...actual, useLayout: () => (mockWidth.value === null ? actual.useLayout() : actual.layoutFor(mockWidth.value)) };
 });
+// What a page reads of a restart asked from this device, where a test gives none: none held, and a
+// connection that never answers.
+const mockQuiet = {
+  hostOperations: () => ({ held: async () => [] }),
+  connections: { of: () => ({ operate: () => new Promise(() => undefined), subscribe: () => () => undefined, snapshot: () => ({ host: { freshness: "unknown" } }), refresh: () => undefined }) },
+};
+// The same services for the same test's, as the App's are one for its life.
+const mockMerged = new WeakMap<object, object>();
 jest.mock("../../src/services/react", () => ({
   ...jest.requireActual<object>("../../src/services/react"),
-  useServices: () => mockServices.current,
+  useServices: () => {
+    const given = mockServices.current as object;
+    if (!mockMerged.has(given)) mockMerged.set(given, { ...mockQuiet, ...given });
+    return mockMerged.get(given);
+  },
 }));
 
 beforeEach(() => {
@@ -260,6 +272,27 @@ describe("a Host's overview (C05)", () => {
       </TextProvider>,
     );
     expect(englishShown()).toEqual([]);
+  });
+});
+
+describe("a Host's overview while a restart asked from this device is not confirmed back (P3)", () => {
+  it("says the restart, never the last reading as now: neither connected and checked just now nor the Avatar running", async () => {
+    const entry = savedHost();
+    const running = connected(entry, { avatar: current(avatarView({ state: "running" }), NOW) });
+    const shown = await render(<HostOverviewScreen {...pageProps(entry, running)} onContinuePairing={jest.fn()} restart="restarting" />);
+    expect(screen.getAllByText("Restarting").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Connected")).toBeNull();
+    expect(screen.queryByText("Checked just now")).toBeNull();
+    expect(screen.getByLabelText(/^Avatar, Not confirmed while the Host restarts/)).toBeTruthy();
+    expect(screen.queryByText(/^Running/)).toBeNull();
+
+    await shown.rerender(<HostOverviewScreen {...pageProps(entry, running)} onContinuePairing={jest.fn()} restart="checking" />);
+    expect(screen.getAllByText("Checking after the restart").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Connected")).toBeNull();
+
+    // Confirmed back: its readings stand again.
+    await shown.rerender(<HostOverviewScreen {...pageProps(entry, running)} onContinuePairing={jest.fn()} restart={null} />);
+    expect(screen.getAllByText("Connected").length).toBeGreaterThan(0);
   });
 });
 
@@ -1260,7 +1293,7 @@ describe("the Host page's management target", () => {
     const refresh = jest.fn();
     const drafts = new SetupDrafts({ secrets: new MemorySecrets() });
     // Setup reads whether the Host must restart over the Host's own connection: never answered here.
-    const connections = { of: () => ({ operate: () => new Promise(() => undefined) }) };
+    const connections = mockQuiet.connections;
     mockServices.current = { client: MOBILE, registry: { ...registry, select }, supervisor: { ...store<ConnectionView>(connected(a)), refresh }, pairing: {}, drafts, connections };
     mockParams.id = "host-b";
 

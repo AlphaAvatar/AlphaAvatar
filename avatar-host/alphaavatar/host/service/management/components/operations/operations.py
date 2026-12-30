@@ -77,7 +77,8 @@ class Progress:
     """What running work reports about itself: its phase, and its count when it has one."""
 
     def __init__(self, operation: Operation, change: Callable[..., None]) -> None:
-        self._operation, self._change = operation, change
+        self._operation = operation
+        self._change = change
 
     @property
     def operation(self) -> Operation:
@@ -90,6 +91,25 @@ class Progress:
         """``completed`` of ``total`` in ``unit``, ``item`` the one it is at (None: none named)."""
         progress = {"completed": completed, "total": total, "unit": unit, "item": item}
         self._change(progress=progress)
+
+    def _checks(self) -> dict[str, Any]:
+        return self._operation.checks or {"total": None, "sequence": 0, "items": []}
+
+    def checks_total(self, total: int) -> None:
+        """How many checks the work runs, once it knows."""
+        self._change(checks=self._checks() | {"total": total})
+
+    def check(self, item: dict[str, Any]) -> None:
+        """One of the work's checks as it now stands (its ``id``, its ``sequence``): in place of
+        its earlier state, where it was first reported; one older than the state it has is not
+        taken."""
+        checks = self._checks()
+        items = {found["id"]: found for found in checks["items"]}
+        if (known := items.get(item["id"])) is not None and known["sequence"] >= item["sequence"]:
+            return
+        items[item["id"]] = item
+        sequence = max(checks["sequence"], item["sequence"])
+        self._change(checks=checks | {"sequence": sequence, "items": list(items.values())})
 
 
 Work = Callable[[Progress], Awaitable[Any]]

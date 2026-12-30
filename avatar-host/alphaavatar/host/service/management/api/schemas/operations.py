@@ -19,8 +19,17 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from alphaavatar.host.configs.enums import (
+    CheckKind,
+    CheckReason,
+    CheckRemedy,
+    CheckScope,
+    CheckState,
+)
+
 from ...components.operations.enums import OperationState
 from .base import Answer, Query
+from .setup import Shown
 
 OperationKind = Literal[
     "avatar.start",
@@ -45,6 +54,41 @@ class Progress(Answer):
     total: int | None
     unit: str
     item: str | None = None
+
+
+class CheckItem(Answer):
+    """One check an operation runs, as it stands: its stable ID (``configuration``,
+    ``part:<the setting selecting it>``, ``models``, ``credentials``, ``storage``), what it
+    covers (``part``: the setting selecting it, ``shown``: how its module names it), the checks
+    it waits for (``depends``) and what its passing shows (``kind``: ``validation``, never a
+    service reached, a run or a call); then how it stands, why it failed or was not run
+    (``reason``: ``missing_credentials``, ``not_installed``, ``refused``, ``failed``, or
+    ``blocked`` as a check it waits for did not pass), what repairs it (``remedy``) and the
+    settings at fault (``locations``; for credentials, their variables), a safe detail, and the
+    count of the operation's check changes at its last one (``sequence``)."""
+
+    id: str
+    scope: CheckScope
+    depends: list[str]
+    part: str | None
+    shown: Shown | None
+    kind: CheckKind
+    state: CheckState
+    reason: CheckReason | None
+    remedy: CheckRemedy | None
+    locations: list[str]
+    detail: str | None
+    sequence: int
+
+
+class CheckProgress(Answer):
+    """The checks an operation runs as they stand: how many there are, once known (null before:
+    only the current one is), the count of their changes, and each in the order first reported.
+    A newer view holds a higher ``sequence``; an item's own says which change it was."""
+
+    total: int | None
+    sequence: int
+    items: list[CheckItem]
 
 
 class OperationError(Answer):
@@ -81,8 +125,11 @@ class OperationSummary(Answer):
 
 
 class OperationView(OperationSummary):
-    """An operation with its result, its kind's own (a run, a check's answer, a report)."""
+    """An operation with its result, its kind's own (a run, a check's answer, a report), and the
+    checks it runs as they stand while it runs (null: none, or ended: what it ended with is in
+    its result)."""
 
+    checks: CheckProgress | None
     result: Any
 
 

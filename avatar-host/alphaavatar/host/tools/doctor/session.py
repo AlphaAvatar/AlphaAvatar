@@ -92,6 +92,7 @@ def _asked(settings: Any) -> list[str]:
     them; none where they are no model."""
     from pydantic import BaseModel
 
+    from alphaavatar.agents.configs.enums import SetupMark
     from alphaavatar.agents.configs.setup_marks import mark
 
     if not isinstance(settings, BaseModel):
@@ -100,7 +101,7 @@ def _asked(settings: Any) -> list[str]:
         str(getattr(settings, name))
         for name, field in type(settings).model_fields.items()
         if (found := mark(field)) is not None
-        and found["setup"] == "asked"
+        and found["setup"] == SetupMark.ASKED
         and getattr(settings, name) is not None
     ]
 

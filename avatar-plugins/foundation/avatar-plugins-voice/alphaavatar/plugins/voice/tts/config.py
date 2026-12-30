@@ -17,7 +17,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from alphaavatar.agents.configs.setup_marks import asked, server
+from alphaavatar.agents.configs.setup_marks import asked, server, shown
 from alphaavatar.agents.utils.env_utils import check_server_key
 
 from .codec.pcm import PCMSettings
@@ -35,6 +35,10 @@ TTS_INSTRUCTIONS = (
 )
 # OpenAI's models reading no instructions.
 NO_INSTRUCTIONS = ("tts-1", "tts-1-hd")
+# How an interface names what setup asks here.
+MODEL = shown(title={"en": "Speech model", "zh": "语音模型"})
+VOICE = shown(title={"en": "Voice", "zh": "声音"})
+SERVER = shown(title={"en": "Use your own server", "zh": "使用自有服务器"})
 
 
 class TTSConfig(BaseModel):
@@ -46,7 +50,7 @@ class TTSConfig(BaseModel):
         default=None,
         description="A server of your own with the provider's API in place of its own; null: "
         "the provider's.",
-        json_schema_extra=server(key="api_key_env", remote_https=True),
+        json_schema_extra=server(key="api_key_env", remote_https=True) | SERVER,
     )
     api_key_env: str | None = Field(
         default=None,
@@ -109,7 +113,7 @@ class OpenAITTSConfig(TTSConfig):
         default="gpt-4o-mini-tts",
         pattern=r"\S",
         description="The speech model.",
-        json_schema_extra=asked(("gpt-4o-mini-tts", *NO_INSTRUCTIONS), custom=True),
+        json_schema_extra=asked(("gpt-4o-mini-tts", *NO_INSTRUCTIONS), custom=True) | MODEL,
     )
     speaker: str = Field(
         default="ash",
@@ -118,7 +122,8 @@ class OpenAITTSConfig(TTSConfig):
         json_schema_extra=asked(
             tuple("alloy ash ballad coral echo fable nova onyx sage shimmer verse".split()),
             custom=True,
-        ),
+        )
+        | VOICE,
     )
     instructions: str | None = Field(
         default=TTS_INSTRUCTIONS,
@@ -152,13 +157,13 @@ class VoiceAITTSConfig(TTSConfig):
         default="voiceai-tts-v1-latest",
         pattern=r"\S",
         description="The speech model.",
-        json_schema_extra=asked(("voiceai-tts-v1-latest",), custom=True),
+        json_schema_extra=asked(("voiceai-tts-v1-latest",), custom=True) | MODEL,
     )
     voice_id: str | None = Field(
         default=None,
         pattern=r"\S",
         description="The Voice.ai voice it speaks with, by its ID; null: its default voice.",
-        json_schema_extra=asked(custom=True),
+        json_schema_extra=asked(custom=True) | VOICE,
     )
     language: str = Field(
         default="en", pattern=r"\S", description="The language Voice.ai speaks the text in."

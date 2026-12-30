@@ -11,10 +11,12 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import type { ReactElement } from "react";
+import { Text } from "react-native";
 
 import { TextProvider } from "../../src/i18n";
 import { BundleSetupScreen, type BundleSetupProps } from "../../src/screens/settings/hosts/host/setup/first/BundleSetupScreen";
 import { RestartScreen, type RestartProps } from "../../src/screens/settings/hosts/host/RestartScreen";
+import type { CheckItem, OperationView } from "../../src/protocol";
 import type { SetupFlow } from "../../src/services/hosts/host/setup/edit/drafts";
 import type { BundleSetupState } from "../../src/services/hosts/host/setup/first/bundle-setup";
 import type { HostRestartState } from "../../src/services/hosts/host/host-restart";
@@ -49,7 +51,7 @@ const zh = (element: ReactElement) => (
   </TextProvider>
 );
 
-const FLOW: SetupFlow = { id: "flow-1xxxxxxxxxxxxxxxx", bundle: "studio", origin: "new", stage: "settings", checked: null, stopped: null, enabling: null, at: NOW };
+const FLOW: SetupFlow = { id: "flow-1xxxxxxxxxxxxxxxx", bundle: "studio", origin: "new", stage: "parts", checked: null, stopped: null, enabling: null, startStopped: null, at: NOW };
 const flow = (change: Partial<SetupFlow> = {}): Partial<BundleSetupState> => ({ creation: { state: "created", name: "studio" }, record: "read", flow: { ...FLOW, ...change } });
 
 function setup(entry: ReturnType<typeof savedHost>, state: Partial<BundleSetupState> = {}, more: Partial<BundleSetupProps> = {}) {
@@ -60,12 +62,12 @@ function setup(entry: ReturnType<typeof savedHost>, state: Partial<BundleSetupSt
     client: MOBILE,
     problem: null,
     onRetry: jest.fn(),
-    state: { creation: { state: "none" }, flow: null, record: "none", unsaved: false, reread: "none", asked: { step: "idle" }, check: null, enabling: { state: "none" }, restart: { state: "reading" }, ...state },
+    state: { creation: { state: "none" }, flow: null, record: "none", unsaved: false, reread: "none", asked: { step: "idle" }, rechecking: false, avatar: { state: "none" }, started: false, check: null, enabling: { state: "none" }, restart: { state: "reading" }, ...state },
     onCreate: jest.fn(),
     onRecheck: jest.fn(),
     onEdit: jest.fn(),
-    onFeatures: jest.fn(),
-    onCredentials: jest.fn(),
+    renderStep: jest.fn((stage: string) => <Text>{`Step page: ${stage}`}</Text>),
+    onRemedy: jest.fn(),
     onAdvance: jest.fn(),
     onCheck: jest.fn(),
     onCheckAsked: jest.fn(),
@@ -90,7 +92,11 @@ function setup(entry: ReturnType<typeof savedHost>, state: Partial<BundleSetupSt
     onReopen: jest.fn(),
     onReadRestart: jest.fn(),
     onRestart: jest.fn(),
-    onStart: jest.fn(),
+    onReadBeforeStart: jest.fn(),
+    onStartAvatar: jest.fn(),
+    onStopStart: jest.fn(),
+    onStartShown: jest.fn(),
+    onOpenAvatar: jest.fn(),
     onDrop: jest.fn(async () => true),
     onBack: jest.fn(),
     ...more,
@@ -141,33 +147,31 @@ describe("a configuration set up from the App", () => {
     expect(shown.props.onCreate).toHaveBeenLastCalledWith("studio2", "studio2");
   });
 
-  it("created: its steps in order (BSteps), where it stands, each on its own page", async () => {
+  it("each of its five steps is a page of its own; its check, nothing of its own held, is asked as the person chooses", async () => {
     const entry = savedHost();
-    const created = setup(entry, flow());
-    const page = await render(created.element);
-    expect(screen.getByRole("header", { name: "Settings created" })).toBeTruthy();
-    expect(screen.getByText("Current · Choose features and models")).toBeTruthy();
-    expect(screen.getByText("Only if needed")).toBeTruthy();
-    expect(screen.getByText("Confirm later")).toBeTruthy();
-    await fireEvent.press(screen.getByRole("button", { name: "Choose features" }));
-    expect(created.props.onFeatures).toHaveBeenCalled();
-    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
-    expect(created.props.onAdvance).toHaveBeenCalledWith("credentials");
+    const steps = ["parts", "install", "capabilities", "models", "credentials"] as const;
+    const first = setup(entry, flow());
+    const page = await render(first.element);
+    for (const stage of steps) {
+      const shown = setup(entry, flow({ stage }));
+      await page.rerender(shown.element);
+      expect(screen.getByText(`Step page: ${stage}`)).toBeTruthy();
+      expect(shown.props.renderStep).toHaveBeenLastCalledWith(stage);
+    }
 
-    const keys = setup(entry, flow({ stage: "credentials" }));
-    await page.rerender(keys.element);
-    expect(screen.getByRole("header", { name: "Continue setting up studio" })).toBeTruthy();
-    await fireEvent.press(screen.getByRole("button", { name: "Credentials" }));
-    expect(keys.props.onCredentials).toHaveBeenCalled();
+    // Its own request under way comes before a step's page.
+    await page.rerender(setup(entry, { ...flow({ stage: "credentials" }), asked: { step: "unknown", change: "check", why: "no_answer", final: false } }).element);
+    expect(screen.queryByText("Step page: credentials")).toBeNull();
 
     const checking = setup(entry, flow({ stage: "check" }));
     await page.rerender(checking.element);
-    expect(screen.getAllByText("Done")).toHaveLength(2);
-    expect(screen.getByText("After the check, choose whether to enable studio. Restart the Host only if needed, then confirm startup.")).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Continue setting up studio" })).toBeTruthy();
+    expect(screen.getByText(/validates the configuration as written, installed and stored/)).toBeTruthy();
     expect(buttons().indexOf("Check settings")).toBeLessThan(buttons().indexOf("Stop this setup"));
-    expect(screen.queryByRole("button", { name: "Choose features" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Check settings" }));
     expect(checking.props.onCheck).toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to credentials" }));
+    expect(checking.props.onAdvance).toHaveBeenCalledWith("credentials");
     await fireEvent.press(screen.getByRole("button", { name: "Stop this setup" }));
     expect(checking.props.onDrop).not.toHaveBeenCalled();
     await fireEvent.press(screen.getAllByRole("button", { name: "Stop this setup" })[0]!);
@@ -178,8 +182,11 @@ describe("a configuration set up from the App", () => {
     const entry = savedHost();
     const running = setup(entry, { ...flow({ stage: "check" }), asked: { step: "sending", change: "check" } });
     const page = await render(running.element);
-    expect(screen.getByRole("header", { name: "Checking saved settings" })).toBeTruthy();
-    expect(screen.getByText(/Unchanged until you choose Enable/)).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Checking studio" })).toBeTruthy();
+    expect(screen.getByText("Asking the Host to check")).toBeTruthy(); // Not taken yet: its stage only
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Leave for now" }));
+    expect(running.props.onBack).toHaveBeenCalled();
 
     const lost = setup(entry, { ...flow({ stage: "check" }), asked: { step: "unknown", change: "check", why: "no_answer", final: false } });
     await page.rerender(lost.element);
@@ -188,11 +195,10 @@ describe("a configuration set up from the App", () => {
     expect(lost.props.onCheckAsked).toHaveBeenCalled();
     expect(lost.props.onCheck).not.toHaveBeenCalled(); // Read back, never asked anew
 
+    // Ended without its checks kept: what it said, checked again.
     const failed = setup(entry, { ...flow({ stage: "check" }), asked: { step: "ended", change: "check", operation: null, summary: null }, check: { state: "refused", problems: [], detail: "voice.stt.plugin is not offered" } });
     await page.rerender(failed.element);
     expect(screen.getByRole("header", { name: "Check didn’t pass" })).toBeTruthy();
-    await fireEvent.press(screen.getByRole("button", { name: "Review settings" }));
-    expect(failed.props.onFeatures).toHaveBeenCalled();
     await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
     expect(failed.props.onCheck).toHaveBeenCalled();
 
@@ -201,6 +207,13 @@ describe("a configuration set up from the App", () => {
     expect(screen.getByRole("header", { name: "Only a summary remains" })).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
     expect(summary.props.onCheck).toHaveBeenCalled();
+
+    // Ended without saying whether it passed: checked again, or back to its steps.
+    const untold = setup(entry, { ...flow({ stage: "check" }), check: { state: "untold", detail: "config check ended with exit code 1" } });
+    await page.rerender(untold.element);
+    expect(screen.getByRole("header", { name: "Check didn’t say" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to credentials" }));
+    expect(untold.props.onAdvance).toHaveBeenCalledWith("credentials");
 
     const refused = setup(entry, { ...flow({ stage: "check" }), asked: { step: "refused", change: "check", code: "operation_in_progress", details: null } });
     await page.rerender(refused.element);
@@ -212,7 +225,7 @@ describe("a configuration set up from the App", () => {
     await page.rerender(changed.element);
     expect(screen.getByRole("header", { name: "Settings changed after the check" })).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "View settings" }));
-    expect(changed.props.onFeatures).toHaveBeenCalled();
+    expect(changed.props.onAdvance).toHaveBeenCalledWith("models");
     expect(changed.props.onEnable).not.toHaveBeenCalled();
   });
 
@@ -297,31 +310,204 @@ describe("a configuration set up from the App", () => {
     expect(other.props.onReadDefault).toHaveBeenCalled();
   });
 
-  it("enabled: the environment read before the start is offered (RReading, RUnread, REnabled, RReady)", async () => {
+  it("enabled: the environment and the Avatar read before its one confirmation (RReading, RStart); needed, the restart first; running, shown as it runs", async () => {
     const entry = savedHost();
-    const reading = setup(entry, { ...flow({ stage: "restart" }), restart: { state: "reading" } });
+    const checked = { checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" } } };
+    const reading = setup(entry, { ...flow({ stage: "start", ...checked }), avatar: { state: "reading" }, restart: { state: "reading" } });
     const page = await render(reading.element);
-    expect(screen.getByRole("header", { name: "Checking before startup" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Review start" })).toBeNull();
+    expect(screen.getByRole("header", { name: "Checking My Mac" })).toBeTruthy();
+    expect(screen.getByText("Reading the current environment")).toBeTruthy();
+    expect(screen.getByText("Checking whether it is running")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
 
-    const unread = setup(entry, { ...flow({ stage: "restart" }), restart: { state: "failed", message: "no route" } });
+    const unread = setup(entry, { ...flow({ stage: "start", ...checked }), avatar: { state: "failed", message: "no route" }, restart: { state: "read", needed: false } });
     await page.rerender(unread.element);
-    expect(screen.getByRole("header", { name: "Can’t confirm the environment" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Review start" })).toBeNull();
+    expect(screen.getByRole("header", { name: "Can’t confirm the current state" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Read again" }));
-    expect(unread.props.onReadRestart).toHaveBeenCalled();
+    expect(unread.props.onReadBeforeStart).toHaveBeenCalled();
 
-    const needed = setup(entry, { ...flow({ stage: "restart" }), restart: { state: "read", needed: true } });
+    const stopped = { state: "read" as const, avatar: { state: "stopped" as const, run: null, operation: null, restart_required: false, changed_files: [], status: null } };
+    const needed = setup(entry, { ...flow({ stage: "restart", ...checked }), avatar: stopped, restart: { state: "read", needed: true } });
     await page.rerender(needed.element);
     expect(screen.getByText(/Restart the Host to use the installed features before starting Avatar/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Review restart" }));
     expect(needed.props.onRestart).toHaveBeenCalled();
 
-    const ready = setup(entry, { ...flow({ stage: "start" }), restart: { state: "read", needed: false } });
+    // Ready and stopped: the start's one confirmation, here.
+    const ready = setup(entry, { ...flow({ stage: "start", ...checked }), avatar: stopped, restart: { state: "read", needed: false } });
     await page.rerender(ready.element);
-    expect(screen.getByRole("header", { name: "Ready to start" })).toBeTruthy();
-    await fireEvent.press(screen.getByRole("button", { name: "Review start" }));
-    expect(ready.props.onStart).toHaveBeenCalled();
+    expect(screen.getByRole("header", { name: "Start Avatar with studio?" })).toBeTruthy();
+    expect(screen.getByText(/This is the only confirmation/)).toBeTruthy();
+    expect(buttons().indexOf("Start Avatar")).toBeLessThan(buttons().indexOf("Not now"));
+    await fireEvent.press(screen.getByRole("button", { name: "Start Avatar" }));
+    expect(ready.props.onStartAvatar).toHaveBeenCalledTimes(1);
+
+    // Found running: as it runs, never a start offered over it.
+    const running = setup(entry, { ...flow({ stage: "start", ...checked }), avatar: { ...stopped, avatar: { ...stopped.avatar, state: "running" } }, restart: { state: "read", needed: false } });
+    await page.rerender(running.element);
+    expect(screen.getByRole("header", { name: "Avatar is running" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Open Avatar" }));
+    expect(running.props.onOpenAvatar).toHaveBeenCalled();
+  });
+
+  it("its check as the Host reports it: each item, a count and bar only once the total is known, nothing advanced by time; ended, what needs attention repaired at its step", async () => {
+    const entry = savedHost();
+    const item = (id: string, state: CheckItem["state"], sequence: number, more: Partial<CheckItem> = {}): CheckItem => ({ id, scope: id.startsWith("part:") ? "part" : (id as CheckItem["scope"]), depends: [], part: id.startsWith("part:") ? id.slice(5) : null, shown: null, kind: "validation", state, reason: null, remedy: null, locations: [], detail: null, sequence, ...more });
+    const memory = item("part:memory.plugin", "running", 6, { shown: { title: { en: "Memory", zh: "记忆" }, purpose: {}, use: {} } });
+    const operation = (checks: OperationView["checks"]): OperationView => ({ id: "op1", kind: "config.check", target: { target: "studio" }, state: "running", phase: "checking", progress: null, checks, cancellable: false, error: null, key: null, requested_by: null, created_at: "", started_at: null, ended_at: null, revision: 2, result: null });
+    const asked = (checks: OperationView["checks"]) => ({ ...flow({ stage: "check" }), asked: { step: "accepted" as const, change: "check" as const, operation: operation(checks), stale: false } });
+
+    // The configuration read, its parts not known yet: the stage alone, no count, no bar.
+    const reading = setup(entry, asked({ total: null, sequence: 2, items: [item("configuration", "running", 2)] }));
+    const page = await render(reading.element);
+    expect(screen.getByText("Checking Configuration")).toBeTruthy();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByText(/complete/)).toBeNull();
+
+    // The total known and every item reported: how many ended, with a bar; the one under way said.
+    const counted = asked({ total: 4, sequence: 6, items: [item("configuration", "passed", 3), item("storage", "passed", 5), memory, item("credentials", "waiting", 4)] });
+    await page.rerender(setup(entry, counted).element);
+    expect(screen.getByText("2 of 4 complete")).toBeTruthy();
+    expect(screen.getByRole("progressbar").props.accessibilityValue).toEqual({ min: 0, max: 4, now: 2 });
+    expect(screen.getByLabelText("Memory, Checking")).toBeTruthy();
+    expect(screen.getByLabelText("Credentials needed, Waiting")).toBeTruthy();
+    // Pressing anywhere but its actions changes nothing it shows.
+    await fireEvent.press(screen.getByLabelText("Memory, Checking"));
+    expect(screen.getByRole("progressbar")).toBeTruthy();
+
+    // A check asked again after one ended: why every item runs again.
+    await page.rerender(setup(entry, { ...counted, rechecking: true }).element);
+    expect(screen.getByText(/Every item is checked again, as each reads the whole configuration/)).toBeTruthy();
+
+    // Ended: what needs attention, what it depends on not run, the repair at the step that holds it.
+    const credentials = item("credentials", "failed", 9, { reason: "missing_credentials", remedy: "credentials", locations: ["OPENAI_API_KEY"], detail: "OPENAI_API_KEY, for loop holds no value" });
+    const ended: OperationView = { ...operation(null), state: "succeeded", ended_at: "", result: { check: { valid: false, error: {}, checks: [item("configuration", "passed", 3), item("part:memory.plugin", "passed", 7), credentials] } } };
+    const failed = setup(entry, { ...flow({ stage: "check" }), asked: { step: "ended", change: "check", operation: ended, summary: null }, check: { state: "refused", problems: [], detail: null } });
+    await page.rerender(failed.element);
+    expect(screen.getByRole("header", { name: "Some checks need attention" })).toBeTruthy();
+    expect(screen.getByLabelText("Credentials needed, Needs attention, OPENAI_API_KEY, for loop holds no value")).toBeTruthy();
+    expect(screen.queryByLabelText(/^Memory/)).toBeNull(); // Only what needs attention
+    expect(screen.getByText(/doesn’t reach any service or make a call/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Add credentials" }));
+    expect(failed.props.onRemedy).toHaveBeenCalledWith(credentials);
+    await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
+    expect(failed.props.onCheck).toHaveBeenCalled();
+  });
+
+  it("its start, tracked as the Host answers it: checked again, never sent anew; no reading can tell, tracking stopped as confirmed, kept first; the Host read before a new start (05I)", async () => {
+    const entry = savedHost();
+    const checked = { checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" } } };
+    const waiting = setup(entry, { ...flow({ stage: "start", ...checked }), asked: { step: "unknown", change: "start", why: "no_answer", final: false } });
+    const page = await render(waiting.element);
+    expect(screen.getByRole("header", { name: "Checking this start" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
+    expect(waiting.props.onCheckAsked).toHaveBeenCalled();
+    expect(waiting.props.onStartAvatar).not.toHaveBeenCalled();
+
+    const gone = setup(entry, { ...flow({ stage: "start", ...checked }), asked: { step: "unknown", change: "start", why: "forgotten", final: true } });
+    await page.rerender(gone.element);
+    expect(screen.getByRole("header", { name: "Stop tracking this start?" })).toBeTruthy();
+    expect(screen.getByText(/won’t cancel the start or stop Avatar/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Stop tracking" }));
+    expect(gone.props.onStopStart).toHaveBeenCalled();
+
+    const unsaved = setup(entry, { ...flow({ stage: "start", ...checked }), unsaved: true, asked: { step: "unknown", change: "start", why: "forgotten", final: true } });
+    await page.rerender(unsaved.element);
+    expect(screen.getByRole("header", { name: "Tracking hasn’t stopped" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Retry saving" }));
+    expect(unsaved.props.onStopStart).toHaveBeenCalled();
+
+    const stoppedTracking = setup(entry, flow({ stage: "start", ...checked, startStopped: { at: NOW } }));
+    await page.rerender(stoppedTracking.element);
+    expect(screen.getByRole("header", { name: "Tracking stopped" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Check current state" }));
+    expect(stoppedTracking.props.onReadBeforeStart).toHaveBeenCalled();
+
+    await page.rerender(setup(entry, { ...flow({ stage: "start", ...checked, startStopped: { at: NOW } }), avatar: { state: "reading" }, restart: { state: "reading" } }).element);
+    expect(screen.getByRole("header", { name: "Checking My Mac" })).toBeTruthy();
+    expect(screen.getByText("Result unknown · Tracking stopped")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
+
+    const unread = setup(entry, { ...flow({ stage: "start", ...checked, startStopped: { at: NOW } }), avatar: { state: "failed", message: "no route" }, restart: { state: "read", needed: false } });
+    await page.rerender(unread.element);
+    expect(screen.getByRole("header", { name: "Can’t confirm the current state" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Read again" }));
+    expect(unread.props.onReadBeforeStart).toHaveBeenCalled();
+
+    // Read not running, the environment ready: a new start only as confirmed, the earlier result still said unknown.
+    const stopped = { state: "read" as const, avatar: { state: "stopped" as const, run: null, operation: null, restart_required: false, changed_files: [], status: null } };
+    const again = setup(entry, { ...flow({ stage: "start", ...checked, startStopped: { at: NOW } }), avatar: stopped, restart: { state: "read", needed: false } });
+    await page.rerender(again.element);
+    expect(screen.getByText("Result unknown · Tracking stopped")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Start Avatar" }));
+    expect(again.props.onStartAvatar).toHaveBeenCalledTimes(1);
+
+    const failedStart: OperationView = { id: "s1", kind: "avatar.start", target: {}, state: "failed", phase: "failed", progress: null, checks: null, cancellable: false, error: { code: "configuration_changed", message: "Saved since it was checked" }, key: null, requested_by: null, created_at: "", started_at: null, ended_at: "", revision: 3, result: null };
+    // A file saved after its check: checked again first, never offered to start over it.
+    const changed = setup(entry, { ...flow({ stage: "start", ...checked }), asked: { step: "ended", change: "start", operation: failedStart, summary: null } });
+    await page.rerender(changed.element);
+    expect(screen.getByRole("header", { name: "Avatar didn’t start" })).toBeTruthy();
+    expect(screen.getByText("Changed since it was checked")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Read again" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
+    expect(changed.props.onStartShown).toHaveBeenCalled();
+
+    const otherFailure: OperationView = { ...failedStart, error: { code: "avatar_failed", message: "The runtime did not become ready" } };
+    const failed = setup(entry, { ...flow({ stage: "start", ...checked }), asked: { step: "ended", change: "start", operation: otherFailure, summary: null } });
+    await page.rerender(failed.element);
+    expect(screen.getByText("The runtime did not become ready")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Read again" }));
+    expect(failed.props.onStartShown).toHaveBeenCalled();
+
+    // Refused: its code said in words.
+    await page.rerender(setup(entry, { ...flow({ stage: "start", ...checked }), asked: { step: "refused", change: "start", code: "avatar_running", details: null } }).element);
+    expect(screen.getByText("Not accepted (avatar_running)")).toBeTruthy();
+
+    // Ended failed, the Avatar may start again.
+    const failedAvatar = { state: "read" as const, avatar: { ...stopped.avatar, state: "failed" as const } };
+    const restartable = setup(entry, { ...flow({ stage: "start", ...checked }), avatar: failedAvatar, restart: { state: "read", needed: false } });
+    await page.rerender(restartable.element);
+    await fireEvent.press(screen.getByRole("button", { name: "Start Avatar" }));
+    expect(restartable.props.onStartAvatar).toHaveBeenCalledTimes(1);
+
+    // Started as the Host confirmed: its record let go (no flow), the Avatar shown as it runs.
+    const started = setup(entry, { creation: { state: "created", name: "studio" }, flow: null, record: "none", started: true });
+    await page.rerender(started.element);
+    expect(screen.getByRole("header", { name: "Avatar is running" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Open Avatar" }));
+    expect(started.props.onOpenAvatar).toHaveBeenCalled();
+
+    // Its record not let go: said so, let go again as asked; never a start again.
+    const unkept = setup(entry, { ...flow({ stage: "start", ...checked }), started: true, unsaved: true });
+    await page.rerender(unkept.element);
+    expect(screen.getByRole("header", { name: "Avatar is running" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Retry saving" }));
+    expect(unkept.props.onDrop).toHaveBeenCalled();
+  });
+
+  it.each(["zh"] as const)("in Chinese, its check and its start states with no English left (%s)", async () => {
+    const entry = savedHost();
+    const checked = { checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" } } };
+    const stopped = { state: "read" as const, avatar: { state: "stopped" as const, run: null, operation: null, restart_required: false, changed_files: [], status: null } };
+    const states: Partial<BundleSetupState>[] = [
+      { ...flow({ stage: "check" }), asked: { step: "sending", change: "check" } },
+      { ...flow({ stage: "start", ...checked }), avatar: stopped, restart: { state: "read", needed: false } },
+      { ...flow({ stage: "start", ...checked }), asked: { step: "unknown", change: "start", why: "forgotten", final: true } },
+      flow({ stage: "start", ...checked, startStopped: { at: NOW } }),
+    ];
+    const page = await render(zh(setup(entry, states[0]).element));
+    for (const state of states) {
+      await page.rerender(zh(setup(entry, state).element));
+      expect(englishShown([entry.name, "studio", "Avatar", "Host"])).toEqual([]);
+    }
   });
 
   it("review of 950460a5: what this device keeps comes first: a record it cannot read (BStorage), a save it could not make, a passed result not kept", async () => {
@@ -556,7 +742,7 @@ describe("a configuration set up from the App", () => {
   it("review of 1bae6f9d: stopping this setup is confirmed first (BDrop), ends only its guidance on this device, and one that could not be kept is said (BDropFail)", async () => {
     const entry = savedHost();
     const onDrop = jest.fn(async () => false);
-    const steps = setup(entry, flow({ stage: "credentials" }), { onDrop });
+    const steps = setup(entry, flow({ stage: "check" }), { onDrop });
     const page = await render(steps.element);
     await fireEvent.press(screen.getByRole("button", { name: "Stop this setup" }));
     expect(onDrop).not.toHaveBeenCalled();
@@ -668,7 +854,7 @@ describe("a configuration set up from the App", () => {
     await page.rerender(zh(setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: {} }, enabling: "unknown" }), enabling: { state: "unconfirmed", current: "home" } }).element));
     await fireEvent.press(screen.getByRole("button", { name: "停止跟踪" }));
     expect(englishShown([entry.name, "studio", "home"])).toEqual([]);
-    await page.rerender(zh(setup(entry, flow({ stage: "credentials" }), { onDrop: jest.fn(async () => false) }).element));
+    await page.rerender(zh(setup(entry, flow({ stage: "check" }), { onDrop: jest.fn(async () => false) }).element));
     await fireEvent.press(screen.getByRole("button", { name: "停止这次设置" }));
     expect(englishShown([entry.name, "studio"])).toEqual([]);
     await fireEvent.press(screen.getByRole("button", { name: "停止这次设置" }));

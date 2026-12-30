@@ -8,6 +8,7 @@ AlphaAvatar 的 Python 代码应有的写法。范例是 `avatar-core/alphaavata
 
 - 模块以许可证头和 `from __future__ import annotations` 开头，然后是按组排列的导入：标准库、第三方、`alphaavatar` 绝对导入、相对导入；仅用于类型标注的导入放在 `TYPE_CHECKING` 下。模块的私有辅助函数和私有类放在使用它们的公共代码之前。
 - 类的顺序为：一行文档字符串、类常量（`_UPPER_CASE`，按用途分组）、`__init__`、属性、静态方法，然后是其他方法。
+- 每个赋值只设一个名称：每个模块常量和每个字段各占一行（`AGENT = profile("agent")`，下一行 `FOUNDATION = profile("plugins/foundation")`），不一次设置多个（`AGENT, FOUNDATION = ...`）。把一个本身包含多个值的结果拆开（如 `heading, message = text.splitlines()[:2]`）不在此列。
 - 函数定义在调用它的代码之前：私有方法放在调用它的方法上方。相互递归的函数是唯一的例外。
 - 私有方法放在公共方法之前，除非类用 `"""Source state operations"""` 或 `"""Runtime operations"""` 这样的分区字符串划分为功能分区；在每个分区内，这一顺序同样适用。
 - 生命周期放在最后：私有实现（`_start`、`_stop`、`_close`）放在其公共入口（`start` 和 `stop`，或 `on_start` 和 `on_stop`）之前。
@@ -42,7 +43,7 @@ class PerceptionRuntime:
 包里的数据类型和枚举与使用它们的代码分开存放：
 
 - 承载数据而非行为的类，放在包的 `schemas/` 子包中，每个主题一个模块（`schemas/report.py`、`schemas/session.py`）：dataclass、`NamedTuple`、表示记录或消息的 pydantic 模型。只读取或转换自身数据的方法（如 `to_dict`）不改变这一点。
-- 枚举（`Enum`、`StrEnum`、`IntEnum`）以同样方式放在包的 `enums/` 子包中。固定的一组状态或种类用枚举表示，而不是字符串的 `Literal`。
+- 枚举（`Enum`、`StrEnum`、`IntEnum`）以同样方式放在包的 `enums/` 子包中。固定的一组状态或种类用枚举表示，而不是字符串：既不用字符串的 `Literal`，也不直接写出并比较字符串值，例如 setup 标记的 `{"setup": "profile"}`（应为 `SetupMark.PROFILE`）。
 - 每个子包的 `__init__.py` 用 `__all__` 重新导出其中的名称，其他模块从子包导入：`from .schemas import Report`、`from ..enums import CheckStatus`。
 - 有行为的类和异常留在拥有它们的模块中。
 - 配置不属于 schema：配置模型，以及由它们构建的配置对象（如 `ApplicationConfig`），留在其所有者处。只服务于本目录的配置（例如某个 processor 的配置）就是该目录的 `config.py`；被其他配置组合、或需要与其他配置区分的，以所配置的内容命名为 `<主题>_config.py`，例如 `alphaavatar.agents.configs` 中的 `avatar_config.py`、`runtime_config.py`，`alphaavatar.host.configs` 中的 `host_config.py`、`application_config.py`；只由 Host 某个部分读取的配置（如 `health_config.py`、`session_config.py`）留在该部分的目录中。

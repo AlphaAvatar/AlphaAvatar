@@ -621,7 +621,7 @@ Doctor 在已授权或已配置时可能下载模型或调用远端供应商。
 | [manifest.yaml](docs/manifest.yaml) | 文档站可发布哪些文档，以及各文档的 ID、路径、标题、类型、语言、路由、导航、公开范围和适用版本。 |
 | [DEPLOY.md](docs/DEPLOY.md) | Linux 与源码部署、服务配置、凭据和操作流程。 |
 | [quickstart.md](docs/quickstart.md) | 从零到运行中的 Host：前提条件、安装、setup、Doctor、启动、客户端，以及源码路径。 |
-| [coding-conventions.md](docs/coding-conventions.md) | 模块与类的顺序、功能分区字符串、方法命名、数据类型／枚举／配置的位置、构造函数字段分组和函数体内的代码块。 |
+| [coding-conventions.md](docs/coding-conventions.md) | 模块与类的顺序、每个赋值只设一个名称、功能分区字符串、方法命名、数据类型／枚举／配置的位置、构造函数字段分组和函数体内的代码块。 |
 | [identifiers-zh.md](docs/identifiers-zh.md) | 标识含义、所有者、唯一性与生命周期、初始化和关联规则。 |
 | [layouts/application-home.md](docs/layouts/application-home.md) | 三个根目录（应用主目录、应用缓存、Avatar 工作区）：各自如何选定、应用主目录存放什么、哪些按需创建或预留。 |
 | [layouts/avatar-workspace.md](docs/layouts/avatar-workspace.md) | Avatar 工作区的布局、个人数据、日志和备份边界。 |

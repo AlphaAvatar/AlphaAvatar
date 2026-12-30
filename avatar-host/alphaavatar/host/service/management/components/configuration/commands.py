@@ -207,25 +207,43 @@ async def check_configuration(
     target: str | None,
     overrides: Sequence[str],
     *,
+    credentials: bool,
     environ: Mapping[str, str],
     scrub: Callable[[str], str],
     progress: Progress,
 ) -> dict[str, Any]:
-    """``config check --json``: valid or not, its JSON either way; a check that could not run
-    fails the operation."""
+    """``config check --report`` (``--credentials`` where asked): each of its checks heard as it
+    changes (``progress``), then
+    its answer, valid or not, with every check as it ended; a check that could not run fails
+    the operation."""
+
+    def reported(line: dict[str, Any]) -> None:
+        if isinstance(checks := line.get("checks"), dict) and isinstance(checks.get("total"), int):
+            progress.checks_total(checks["total"])
+        elif isinstance(item := line.get("check"), dict):
+            progress.check(item)
+
     progress.phase("checking")
     finished = await run_command(
-        command("config", "check", *configuration_arguments(target, overrides), "--json"),
+        command(
+            "config",
+            "check",
+            *configuration_arguments(target, overrides),
+            "--report",
+            *(["--credentials"] if credentials else []),
+        ),
         environ=environ,
         scrub=scrub,
         progress=progress,
+        reports=reported,
     )
     if finished.canceled:
         raise ManagementError("canceled", "The check was stopped")
-    if finished.code not in (0, 2) or not isinstance(finished.output, dict):
+    answer = finished.output.get("result") if isinstance(finished.output, dict) else None
+    if finished.code not in (0, 2) or not isinstance(answer, dict):
         message = f"config check ended with exit code {finished.code}"
         raise ManagementError("command_failed", message, result={"log": list(finished.log)})
-    return {"exit_code": finished.code, "check": finished.output}
+    return {"exit_code": finished.code, "check": answer}
 
 
 async def diagnose(

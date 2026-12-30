@@ -57,9 +57,32 @@ if TYPE_CHECKING:
     from alphaavatar.host.workspace import ApplicationPaths
 
 
-def _task(path: tuple[str, ...], task: ProviderTaskConfig) -> dict[str, Any]:
+def _shown_at(root: Any, keys: Sequence[str]) -> dict[str, dict[str, str]]:
+    """How the nearest setting holding ``keys`` under ``root`` names itself: the last field along
+    them that gives a title, with its purpose; each empty where none does."""
+    from pydantic import BaseModel
+
+    from alphaavatar.agents.configs.setup_marks import shown_of
+
+    found = {"title": {}, "purpose": {}, "use": {}}
+    node = root
+    for key in keys:
+        if isinstance(node, BaseModel) and key in type(node).model_fields:
+            if (named := shown_of(type(node).model_fields[key]))["title"]:
+                found = named
+            node = getattr(node, key)
+        elif isinstance(node, dict):
+            node = node.get(key)
+        else:
+            break
+    return found
+
+
+def _task(
+    path: tuple[str, ...], task: ProviderTaskConfig, shown: dict[str, dict[str, str]]
+) -> dict[str, Any]:
     """A provider task as setup asks it, with the providers its backend serves and the models
-    each offers for it."""
+    each offers for it; ``shown``, how the setting holding it names itself."""
     from alphaavatar.agents.avatar.provider.enums import ProviderKind
     from alphaavatar.agents.runtime.plugin import AvatarModule, PluginError, resolve_plugin
 
@@ -72,6 +95,7 @@ def _task(path: tuple[str, ...], task: ProviderTaskConfig) -> dict[str, Any]:
     return {
         "path": list(path),
         "kind": task.kind.value,
+        "shown": shown,
         "provider": task.provider,
         "model": task.model,
         "server": task.extra.base_url,
@@ -214,12 +238,25 @@ def models(config: AvatarConfig) -> list[dict[str, Any]]:
     each setting a schema marks for setup to ask (``asked``), with its options, its value
     offered where it is one of them, or to offer a server of one's own for in place of its
     provider's (``server``), with the implementation whose API it serves."""
+    from alphaavatar.agents.configs.enums import SetupMark
+    from alphaavatar.agents.configs.setup_marks import shown_of
     from alphaavatar.agents.runtime.plugin import resolve_plugins, settings_tasks
 
-    found = [_task(path, task) for path, task in settings_tasks(resolve_plugins(config))]
+    selection = resolve_plugins(config)
+
+    def owned(path: tuple[str, ...]) -> dict[str, dict[str, str]]:
+        # Named under the settings a plugin reads itself, by the keys holding them.
+        keys = max((keys for keys in selection.settings if path[: len(keys)] == keys), key=len)
+        return _shown_at(selection.settings[keys], path[len(keys) :])
+
+    found = [_task(path, task, owned(path)) for path, task in settings_tasks(selection)]
     for location in config.plugin_factories():
         where = tuple(location.split(".")[:-1])
-        found += [_task(path, task) for path, task in _tasks_in(config.section(location), where)]
+        section = config.section(location)
+        found += [
+            _task(path, task, _shown_at(section, path[len(where) :]))
+            for path, task in _tasks_in(section, where)
+        ]
 
     # Each part's own, what is asked of it before the server it may have.
     first: dict[int, int] = {}
@@ -227,12 +264,12 @@ def models(config: AvatarConfig) -> list[dict[str, Any]]:
         _marked(config),
         key=lambda found: (
             first.setdefault(id(found[1]), len(first)),
-            found[2]["setup"] != "asked",
+            found[2]["setup"] != SetupMark.ASKED,
         ),
     )
     for path, owner, mark, implementation in marked:
         value = getattr(owner, path[-1])
-        if mark["setup"] == "asked":
+        if mark["setup"] == SetupMark.ASKED:
             options = list(mark["options"])
             found.append(
                 {
@@ -244,9 +281,10 @@ def models(config: AvatarConfig) -> list[dict[str, Any]]:
                     "custom": mark["custom"],
                     "optional": _optional(owner, path[-1]),
                     "description": type(owner).model_fields[path[-1]].description,
+                    "shown": shown_of(type(owner).model_fields[path[-1]]),
                 }
             )
-        elif mark["setup"] == "server":
+        elif mark["setup"] == SetupMark.SERVER:
             found.append(
                 {
                     "path": list(path),
@@ -255,6 +293,7 @@ def models(config: AvatarConfig) -> list[dict[str, Any]]:
                     "key_path": [*path[:-1], mark["key"]],
                     "of": implementation,
                     "remote_https": mark["remote_https"],
+                    "shown": shown_of(type(owner).model_fields[path[-1]]),
                 }
             )
     return found
@@ -304,15 +343,19 @@ def switches(config: AvatarConfig) -> list[dict[str, Any]]:
     Avatar's sections, or the selected parts' installed implementations, mark a switch, as the
     settings have it, with what its schema says of it and what it uses while on (``_uses``).
     A switch under one that is off is not asked: nothing creates it."""
+    from alphaavatar.agents.configs.enums import SetupMark
+    from alphaavatar.agents.configs.setup_marks import shown_of
+
     return [
         {
             "path": list(path),
             "value": getattr(owner, path[-1]),
             "description": type(owner).model_fields[path[-1]].description,
+            "shown": shown_of(type(owner).model_fields[path[-1]]),
         }
         | _uses(config, path, owner)
         for path, owner, mark, _ in _marked(config)
-        if mark["setup"] == "switch"
+        if mark["setup"] == SetupMark.SWITCH
     ]
 
 
@@ -548,9 +591,10 @@ def form(
     written that this version refuses, left out of the load, its section's default in its place
     (``refused``: located as config check locates it, never its value)."""
     from pydantic import TypeAdapter
+    from pydantic.fields import FieldInfo
 
     from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.agents.configs.setup_marks import merged_needs
+    from alphaavatar.agents.configs.setup_marks import merged_needs, shown_of
     from alphaavatar.host.configs import describe_application, layers, resolve_capabilities
     from alphaavatar.host.configs.credentials.needs import configuration_needs
     from alphaavatar.host.configs.credentials.sign_in import sign_in_roles
@@ -586,7 +630,8 @@ def form(
     # How signing in can fill each, as the installed sign-ins say what they fill.
     signs_in = sign_in_roles()
     listed = [
-        {"name": n.name, "purpose": n.purpose, "secret": n.secret, "required": n.required}
+        {"name": n.name, "purpose": n.purpose, "service": n.service, "readers": list(n.readers)}
+        | {"secret": n.secret, "required": n.required}
         | {"source": source, "state": state, "stored": n.name in settings.credentials}
         | {"sign_in": signs_in.get(n.name)}
         for (_, source, state), found in readings.items()
@@ -602,6 +647,7 @@ def form(
             {
                 "section": section,
                 "title": fields[section].title if section in fields else None,
+                "shown": shown_of(fields[section] if section in fields else FieldInfo()),
                 "layer": layer.get(section),
                 "file": file,
             }

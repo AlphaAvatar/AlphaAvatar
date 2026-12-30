@@ -1,142 +1,152 @@
 /**
- * A first Setup's credentials step and the sign-in that fills them (supplement to the review of
- * 2e350a83; design L0 `6552:90008` and LCreds `6553:103858`): the step bound to the production
- * sign-in controller as its route binds it (the method the bundle's credentials name, read at
- * that step), over a stand-in Host and this device's stores. Nothing set up: connect, or type the
- * details; credentials saved: use them, or change the project (its replacing confirmed apart on
- * the sign-in page); being read, a result unknown, a request held, a record unread or something an
- * earlier sign-in left: looked at first, never taken for "not set up"; saved credentials are never
- * said "signed in".
+ * A first Setup's fifth step, its credentials (Setup · 05 Credentials and its states 05H), bound to
+ * the production sign-in controller as its route binds it (the method the bundle's credentials
+ * name, read at that step), over a stand-in Host and this device's stores. The sign-in's service
+ * first, its actions in its group: nothing set up, connect or enter manually; saved, use them,
+ * manage them, or change the project (its replacing confirmed apart on the sign-in page), never
+ * said signed in; then the model services, each by its service and the parts reading it. Being
+ * read, a reading failed, a record unread, a request held, a result unknown or something an
+ * earlier sign-in left, a Host not reached or not verified: looked at first, never taken for "not
+ * set up"; a required model service missing comes before using what is saved.
  */
 import { describe, expect, it, jest } from "@jest/globals";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { useEffect, type ReactElement } from "react";
 
 import { TextProvider } from "../../src/i18n";
-import { BundleSetupScreen, type BundleSetupProps } from "../../src/screens/settings/hosts/host/setup/first/BundleSetupScreen";
+import { CredentialsStep, type CredentialsStepProps } from "../../src/screens/settings/hosts/host/setup/first/CredentialsStep";
 import { SignInPage } from "../../src/screens/settings/hosts/host/setup/credentials/SignInPage";
-import type { SetupFlow } from "../../src/services/hosts/host/setup/edit/drafts";
 import { signInEntry, type CredentialSignIn, type CredentialSignInState } from "../../src/services/hosts/host/setup/credentials/credential-sign-in";
+import type { ConnectionState } from "../../src/services/hosts/host/connection/connection-view";
 import { useSnapshot } from "../../src/services/react";
 import { MOBILE, NOW, connected, savedHost } from "../support/screens";
 import { englishShown } from "../support/no-english";
 import { FILLS, METHOD, SignInDevice, SignInHost, until } from "../support/sign-in-host";
 
+const mockSize = { width: 1440 };
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: () => false }), usePathname: () => "/", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined, useLocalSearchParams: () => ({ id: "host-a" }) }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 jest.mock("../../src/components/shell/layout", () => {
   const actual = jest.requireActual<typeof import("../../src/components/shell/layout")>("../../src/components/shell/layout");
-  return { ...actual, useLayout: () => actual.layoutFor(1440, 1) };
+  return { ...actual, useLayout: () => actual.layoutFor(mockSize.width, 1) };
 });
 
-const FLOW: SetupFlow = { id: "flow-1xxxxxxxxxxxxxxxx", bundle: "studio", origin: "new", stage: "credentials", checked: null, stopped: null, enabling: null, at: NOW };
 const entry = savedHost();
 
 function handlers() {
-  return { onCredentials: jest.fn(), onAdvance: jest.fn(), onConnect: jest.fn(), onChangeProject: jest.fn(), onReviewSignIn: jest.fn(), onBack: jest.fn() };
+  return { onConnect: jest.fn(), onChangeProject: jest.fn(), onReviewSignIn: jest.fn(), onReadAgain: jest.fn(), onCredentials: jest.fn(), onCheck: jest.fn(), onBackToModels: jest.fn(), onReconnect: jest.fn(), onCheckHost: jest.fn(), onLeave: jest.fn() };
 }
 
 /** The credentials step as its route shows it: the sign-in read at that step, its state given. */
-function Step({ signIn, on }: { readonly signIn: CredentialSignIn; readonly on: ReturnType<typeof handlers> }) {
+function Step({ signIn, on, connection }: { readonly signIn: CredentialSignIn; readonly on: ReturnType<typeof handlers>; readonly connection: ConnectionState }) {
   const state = useSnapshot(signIn);
   useEffect(() => {
     signIn.open();
     return () => signIn.leave();
   }, [signIn]);
-  const props = {
-    entry,
-    connection: connected(entry),
-    now: NOW,
-    client: MOBILE,
-    problem: null,
-    onRetry: jest.fn(),
-    state: { creation: { state: "created", name: "studio" }, flow: FLOW, record: "read", unsaved: false, reread: "none", asked: { step: "idle" }, check: null, enabling: { state: "none" }, restart: { state: "reading" } },
-    onCreate: jest.fn(),
-    onRecheck: jest.fn(),
-    onEdit: jest.fn(),
-    onFeatures: jest.fn(),
-    onCheck: jest.fn(),
-    onCheckAsked: jest.fn(),
-    onStopCheck: jest.fn(),
-    onReadAgain: jest.fn(),
-    onNotNow: jest.fn(),
-    onNewCheck: jest.fn(),
-    onReconnect: jest.fn(),
-    onEnable: jest.fn(),
-    onSaveRefusal: jest.fn(),
-    onKeepDefault: jest.fn(),
-    onReadDefault: jest.fn(),
-    onStopEnable: jest.fn(),
-    onContinueEnabled: jest.fn(),
-    onSaveEnabled: jest.fn(),
-    onRecover: jest.fn(),
-    onKeepMoved: jest.fn(),
-    onReviewCheck: jest.fn(),
-    onReviewEnable: jest.fn(),
-    onReviewCreate: jest.fn(),
-    canDrop: false,
-    onReopen: jest.fn(),
-    onReadRestart: jest.fn(),
-    onRestart: jest.fn(),
-    onStart: jest.fn(),
-    onDrop: jest.fn(async () => true),
-    ...on,
-    signIn: state,
-  } as unknown as BundleSetupProps;
-  return <BundleSetupScreen {...props} />;
+  const props: CredentialsStepProps = { entry, connection, now: NOW, client: MOBILE, problem: null, onRetry: jest.fn(), bundle: "studio", signIn: state, ...on };
+  return <CredentialsStep {...props} />;
 }
 
-const saved = (host: SignInHost) => (host.needs = host.needs.map((one) => (Object.values(FILLS).includes(one.name) ? { ...one, state: "set", stored: true } : one)));
-const field = (label: string, value: string) => expect(screen.getByLabelText(`${label}, ${value}`)).toBeTruthy();
+/** The sign-in's credentials saved; the model service's too, unless `model` is false. */
+const saved = (host: SignInHost, model = true) => (host.needs = host.needs.map((one) => (Object.values(FILLS).includes(one.name) || model ? { ...one, state: "set", stored: true } : one)));
+const row = (label: string, value: string) => expect(screen.getByLabelText(`${label}, ${value}`)).toBeTruthy();
 const buttons = () => screen.queryAllByRole("button").map((one) => one.props.accessibilityLabel as string);
 const press = (name: string) => act(async () => fireEvent.press(screen.getByRole("button", { name })));
 
-async function step(host: SignInHost, device: SignInDevice, wrap: (element: ReactElement) => ReactElement = (element) => element) {
+async function step(host: SignInHost, device: SignInDevice, { wrap = (element) => element, connection = connected(entry) }: { readonly wrap?: (element: ReactElement) => ReactElement; readonly connection?: ConnectionState } = {}) {
   const signIn = device.page(host, null);
   const on = handlers();
-  await render(wrap(<Step signIn={signIn} on={on} />));
+  await render(wrap(<Step signIn={signIn} on={on} connection={connection} />));
   await waitFor(() => expect(signIn.snapshot().offer.state).not.toBe("reading"));
   return { signIn, on };
 }
 
-describe("a first Setup's credentials step and its sign-in", () => {
-  it("nothing set up: connecting LiveKit Cloud first, typing the details beside it; the method the bundle's credentials name", async () => {
+describe("a first Setup's credentials step", () => {
+  it("nothing set up: its service's group first, connect or enter manually in it; then the model services, each by what reads it", async () => {
     const host = new SignInHost();
     const { signIn, on } = await step(host, new SignInDevice());
     expect(signIn.method).toBe("livekit_cloud"); // Read from the bundle's needs
-    await waitFor(() => field("LiveKit Cloud", "Not set up · Choose a project after connecting"));
-    field("Where keys are saved", `${entry.name} · Existing keys stay hidden`);
-    expect(buttons()).toEqual(expect.arrayContaining(["Connect LiveKit Cloud", "Enter details"]));
-    expect(buttons()).not.toContain("Use existing credentials");
+    await waitFor(() => expect(screen.getByRole("header", { name: "LiveKit Cloud · Not set up" })).toBeTruthy());
+    expect(screen.getByRole("header", { name: "05  Credentials" })).toBeTruthy();
+    expect(screen.getByText("Step 5 of 5 · studio")).toBeTruthy();
+    row(`Save on ${entry.name}`, "Required for calls. Connect or enter the details below.");
+    // The model services after it: the service as its module names it, what reads it as its part does.
+    row("OpenAI", "Missing · Required for conversation");
+    const order = buttons();
+    expect(order.indexOf("Connect LiveKit Cloud")).toBeLessThan(order.indexOf("Enter manually"));
+    expect(order.indexOf("Enter manually")).toBeLessThan(order.indexOf("Back to models"));
+    expect(order).not.toContain("Use existing credentials");
     await press("Connect LiveKit Cloud");
     expect(on.onConnect).toHaveBeenCalledTimes(1);
-    await press("Enter details");
+    await press("Enter manually");
     expect(on.onCredentials).toHaveBeenCalledTimes(1);
+    await act(async () => fireEvent.press(screen.getByLabelText("Manage credentials, View or change credentials for studio")));
+    expect(on.onCredentials).toHaveBeenCalledTimes(2);
+    await press("Back to models");
+    expect(on.onBackToModels).toHaveBeenCalledTimes(1);
     expect(host.asked).toEqual([]); // Connecting is asked on the sign-in page, explained first
   });
 
-  it("credentials saved: used as they are, or another project chosen (its replacing confirmed apart), never said signed in", async () => {
+  it("credentials saved: each value configured, never shown; used as they are, managed, or another project chosen; never said signed in", async () => {
     const host = new SignInHost();
     saved(host);
     const { on } = await step(host, new SignInDevice());
-    await waitFor(() => screen.getByLabelText(`Change project, Saved on ${entry.name} · Values hidden`));
+    await waitFor(() => expect(screen.getByRole("header", { name: "LiveKit Cloud · Configured" })).toBeTruthy());
+    row("Server address", "Configured");
+    row("API key", "Configured");
+    row("API secret", "Configured");
+    row("OpenAI", "Configured · conversation");
     expect(buttons()).not.toContain("Connect LiveKit Cloud");
     expect(screen.queryByText(/signed in/i)).toBeNull();
     await press("Use existing credentials");
-    expect(on.onAdvance).toHaveBeenCalledWith("check");
+    expect(on.onCheck).toHaveBeenCalledTimes(1);
     await press("Manage credentials");
     expect(on.onCredentials).toHaveBeenCalledTimes(1);
-    await fireEvent.press(screen.getByLabelText(`Change project, Saved on ${entry.name} · Values hidden`));
+    await act(async () => fireEvent.press(screen.getByLabelText(`Change project, Saved on ${entry.name}. You may be signed out.`)));
     expect(on.onChangeProject).toHaveBeenCalledTimes(1);
     expect(host.asked).toEqual([]);
   });
 
-  const looked: [string, (host: SignInHost, device: SignInDevice) => Promise<void>][] = [
-    ["a record unread", async (_, device) => device.corruptHistory()],
-    ["a result kept unknown", async (_, device) => device.drafts.stopped("entry-1", "remembered").put("sign_in", { names: Object.values(FILLS), at: NOW })],
-    ["an earlier sign-in's leftovers", async (host) => void (host.offered = { ...host.offered, pending: [{ operation: "0123456789abcdef", readable: true, method: "livekit_cloud", project: "Family", left: { key: "unknown", session: "held" } }] })],
+  it("a required model service missing comes before using what is saved (KeyRequired)", async () => {
+    const host = new SignInHost();
+    saved(host, false);
+    const { on } = await step(host, new SignInDevice());
+    await waitFor(() => expect(screen.getByText("Add the required OpenAI key to continue.")).toBeTruthy());
+    row(`Saved on ${entry.name}`, "No changes needed for calls.");
+    expect(buttons()).not.toContain("Use existing credentials");
+    await press("Add OpenAI key");
+    expect(on.onCredentials).toHaveBeenCalledTimes(1);
+    expect(on.onCheck).not.toHaveBeenCalled();
+  });
+
+  it("no sign-in fills the bundle's credentials: the model services alone, and on to the check (KeyNoCloud); not offered on this Host: entered manually (KeyManual)", async () => {
+    const host = new SignInHost();
+    host.offered = { ...host.offered, methods: [] };
+    host.needs = host.needs.filter((one) => one.sign_in === null).map((one) => ({ ...one, state: "set" }));
+    const { on } = await step(host, new SignInDevice());
+    await waitFor(() => expect(screen.getByRole("header", { name: "Model services" })).toBeTruthy());
+    expect(screen.queryByRole("header", { name: /LiveKit Cloud/ })).toBeNull();
+    await press("Continue");
+    expect(on.onCheck).toHaveBeenCalledTimes(1);
+
+    const manual = new SignInHost();
+    manual.offered = { ...manual.offered, methods: [{ ...METHOD, available: false, reason: "no build" }] };
+    await step(manual, new SignInDevice());
+    await waitFor(() => row(`Save on ${entry.name}`, "This Host can’t open a browser sign-in. Enter the project details manually."));
+    expect(buttons()).toContain("Enter manually");
+    expect(buttons()).not.toContain("Connect LiveKit Cloud");
+  });
+
+  const looked: [string, string, string, (host: SignInHost, device: SignInDevice) => Promise<void>][] = [
+    ["a reading failed", "Couldn’t read your credentials", "Try again", async (host) => void (host.stopping = true)],
+    ["a record unread", "Couldn’t read earlier requests", "Read record", async (_, device) => device.corruptHistory()],
+    ["a result kept unknown", "Earlier connection", "Check sign-in", async (_, device) => device.drafts.stopped("entry-1", "remembered").put("sign_in", { names: Object.values(FILLS), at: NOW })],
+    ["an earlier sign-in's leftovers", "Earlier connection", "Check sign-in", async (host) => void (host.offered = { ...host.offered, pending: [{ operation: "0123456789abcdef", readable: true, method: "livekit_cloud", project: "Family", left: { key: "unknown", session: "held" } }] })],
     [
       "a request held",
+      "A credential change is still in progress",
+      "View change",
       async (host, device) => {
         const other = device.page(host);
         other.open();
@@ -146,28 +156,55 @@ describe("a first Setup's credentials step and its sign-in", () => {
         other.leave();
       },
     ],
-    ["a reading failed", async (host) => void (host.stopping = true)],
   ];
-  it.each(looked)("looked at first, never taken for not set up, its credentials saved or not: %s", async (what, make) => {
+  it.each(looked)("looked at first, never taken for not set up, its credentials saved or not: %s", async (what, title, action, make) => {
     const host = new SignInHost();
     const device = new SignInDevice();
     saved(host);
     await make(host, device);
     const { signIn, on } = await step(host, device);
-    await waitFor(() => expect(signInEntry(signIn.snapshot())).toBe("attention"), { timeout: 3000 });
-    const service = what === "a reading failed" ? "Calls" : "LiveKit Cloud";
-    field(service, "An earlier sign-in needs a check first");
-    for (const offered of ["Connect LiveKit Cloud", "Enter details", "Use existing credentials", "Manage credentials"]) expect(buttons()).not.toContain(offered);
+    await waitFor(() => expect(screen.getByText(title)).toBeTruthy(), { timeout: 3000 });
+    for (const offered of ["Connect LiveKit Cloud", "Enter manually", "Use existing credentials", "Manage credentials", "Continue"]) expect(buttons()).not.toContain(offered);
     expect(screen.queryByLabelText(/^Change project/)).toBeNull();
-    await press(`Check ${service}`);
-    expect(on.onReviewSignIn).toHaveBeenCalledTimes(1);
+    await press(action);
+    const called = action === "Try again" || action === "Read record" ? on.onReadAgain : on.onReviewSignIn;
+    expect(called).toHaveBeenCalledTimes(1);
     await act(async () => signIn.start()); // Past the step: nothing asked either
     expect(host.asked.filter((one) => one.endpoint === "credentials.sign_in")).toHaveLength(what === "a request held" ? 1 : 0);
   });
 
+  it("a Host not reached, or not verified, comes first: nothing read from it is offered (KeyOffline, KeyIdentity)", async () => {
+    const host = new SignInHost();
+    saved(host);
+    const base = connected(entry);
+    const offline: ConnectionState = { ...base, link: { ...base.link, state: "unreachable", reason: "timeout" } };
+    const { on } = await step(host, new SignInDevice(), { connection: offline });
+    expect(screen.getByText(`${entry.name} is unreachable`)).toBeTruthy();
+    expect(buttons()).not.toContain("Use existing credentials");
+    await press("Reconnect");
+    expect(on.onReconnect).toHaveBeenCalledTimes(1);
+
+    const changed: ConnectionState = { ...base, identity: { ...base.identity, freshness: "current", value: { ...(base.identity as { value: object }).value, state: "changed" } } as ConnectionState["identity"] };
+    const other = await step(new SignInHost(), new SignInDevice(), { connection: changed });
+    expect(screen.getByText(`Is this ${entry.name}?`)).toBeTruthy();
+    await press("Check Host");
+    expect(other.on.onCheckHost).toHaveBeenCalledTimes(1);
+  });
+
+  it("on a phone, its group's actions one under another, each the width; wider, side by side", async () => {
+    mockSize.width = 390;
+    await step(new SignInHost(), new SignInDevice());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Connect LiveKit Cloud" })).toBeTruthy());
+    expect(screen.getByTestId("group-actions").props.style).toEqual(expect.objectContaining({ flexDirection: "column", alignItems: "stretch" }));
+    mockSize.width = 1440;
+    await step(new SignInHost(), new SignInDevice());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Connect LiveKit Cloud" })).toBeTruthy());
+    expect(screen.getByTestId("group-actions").props.style).toEqual(expect.objectContaining({ flexDirection: "row", flexWrap: "wrap" }));
+  });
+
   it("classifies only an idle sign-in with nothing earlier to look at as connectable, being read as checking", () => {
     const base: CredentialSignInState = {
-      offer: { state: "read", method: METHOD, fills: FILLS, saved: false, pending: [] },
+      offer: { state: "read", method: METHOD, fills: FILLS, saved: false, pending: [], needs: [], parts: [] },
       asked: { step: "idle" },
       step: { state: "none" },
       picked: null,
@@ -182,6 +219,8 @@ describe("a first Setup's credentials step and its sign-in", () => {
     expect(signInEntry({ ...base, history: { state: "reading" } })).toBe("checking");
     expect(signInEntry({ ...base, asked: { step: "reading", change: "sign_in" } })).toBe("checking");
     expect(signInEntry({ ...base, kept: false })).toBe("attention");
+    expect(signInEntry({ ...base, offer: { state: "failed", code: "unreachable", message: "" } })).toBe("unread");
+    expect(signInEntry({ ...base, history: { state: "failed" } })).toBe("unread");
     expect(signInEntry({ ...base, offer: { ...base.offer, method: { ...METHOD, available: false, reason: "no build" } } as CredentialSignInState["offer"] })).toBe("manual");
     expect(signInEntry({ ...base, offer: { ...base.offer, method: null, fills: null } as CredentialSignInState["offer"] })).toBe("absent");
   });
@@ -215,8 +254,8 @@ describe("a first Setup's credentials step and its sign-in", () => {
     );
     const host = new SignInHost();
     make(host);
-    const { signIn } = await step(host, new SignInDevice(), zh);
+    const { signIn } = await step(host, new SignInDevice(), { wrap: zh });
     await waitFor(() => expect(signInEntry(signIn.snapshot())).not.toBe("checking"));
-    expect(englishShown([entry.name, "studio", "LiveKit Cloud", "Host"])).toEqual([]);
+    expect(englishShown([entry.name, "studio", "LiveKit Cloud", "OpenAI", "Host", "API Key", "API Secret"])).toEqual([]);
   });
 });

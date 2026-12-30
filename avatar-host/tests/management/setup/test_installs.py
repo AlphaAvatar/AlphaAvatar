@@ -156,7 +156,12 @@ async def test_an_installation_is_planned_before_it_is_asked_and_nothing_is_writ
     assert planned["packages"] == 2 and planned["needs_bytes"] == 400
     asked = json.loads((child / "request.json").read_text())
     assert asked["plan"] is True and asked["artifacts"] == "/srv/wheels" and asked["save"]
+    assert asked["stage"] == "whole"
     assert setup._operations.recent() == [] and _configs(paths) == before
+
+    # The parts alone, as a first Setup's first stage asks them: the child is told so.
+    await setup.plan(OWNER, "alpha", _asked(paths, Change(LANGUAGE, "en")), "parts")
+    assert json.loads((child / "request.json").read_text())["stage"] == "parts"
 
     (child / "mode").write_text("fails")
     with pytest.raises(ManagementError) as refused:
@@ -186,7 +191,7 @@ async def test_an_installation_reports_each_package_and_saves_nothing(
     operation = await setup.install(OWNER, "alpha", asked, request=request)
     assert (operation.kind, operation.target, operation.cancellable) == (
         "setup.install",
-        {"bundle": "alpha"},
+        {"bundle": "alpha", "stage": "whole"},
         True,
     )
     assert await setup.install(OWNER, "alpha", asked, request=request) is operation

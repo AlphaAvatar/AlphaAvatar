@@ -58,7 +58,7 @@ const op = (state: OperationView["state"], more: Partial<OperationView> = {}): O
   target: { run: "r1", target: "home" },
   state,
   phase: state,
-  progress: null,
+  progress: null, checks: null,
   cancellable: false,
   error: null,
   key: "k",

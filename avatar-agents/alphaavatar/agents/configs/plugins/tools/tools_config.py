@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from alphaavatar.agents.configs.setup_marks import SELECTS, credentials
+from alphaavatar.agents.configs.setup_marks import SELECTS, credentials, shown
 from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
 from alphaavatar.agents.runtime.plugin import AvatarModule, AvatarModulePlugin
 from alphaavatar.agents.tools import ToolBase
@@ -102,9 +102,27 @@ class ToolsConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    deepresearch: ToolPluginConfig = Field(default_factory=ToolPluginConfig, title="DeepResearch")
-    rag: ToolPluginConfig = Field(default_factory=ToolPluginConfig, title="RAG")
-    mcp: MCPConfig = Field(default_factory=MCPConfig, title="MCP")
+    deepresearch: ToolPluginConfig = Field(
+        default_factory=ToolPluginConfig,
+        title="DeepResearch",
+        json_schema_extra=shown(
+            title={"en": "Web research", "zh": "网页研究"},
+            use={"en": "web search", "zh": "网页搜索"},
+        ),
+    )
+    rag: ToolPluginConfig = Field(
+        default_factory=ToolPluginConfig,
+        title="RAG",
+        json_schema_extra=shown(
+            title={"en": "Knowledge search", "zh": "知识库检索"},
+            use={"en": "knowledge search", "zh": "知识库检索"},
+        ),
+    )
+    mcp: MCPConfig = Field(
+        default_factory=MCPConfig,
+        title="MCP",
+        json_schema_extra=shown(title={"en": "MCP tools", "zh": "MCP 工具"}),
+    )
 
     def get_tools(self, runtime: AvatarRuntime) -> tuple[ToolBase, ...]:
         tools = []

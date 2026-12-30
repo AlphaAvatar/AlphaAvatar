@@ -15,7 +15,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from alphaavatar.agents.configs.setup_marks import marked, profile
+from alphaavatar.agents.configs.enums import SetupMark
+from alphaavatar.agents.configs.setup_marks import marked, profile, shown
 from alphaavatar.host.log.log_config import LogConfig
 from alphaavatar.host.service.application.health_config import HealthConfig
 from alphaavatar.host.service.execution.execution_config import ExecutionPolicy
@@ -30,7 +31,13 @@ class HostConfig(BaseModel):
         extra="forbid", allow_inf_nan=False, json_schema_extra=profile("host")
     )
 
-    rtc: SessionConfig = Field(default_factory=SessionConfig, title="Session transport")
+    rtc: SessionConfig = Field(
+        default_factory=SessionConfig,
+        title="Session transport",
+        json_schema_extra=shown(
+            title={"en": "Session transport", "zh": "会话传输"}, use={"en": "calls", "zh": "通话"}
+        ),
+    )
     processes: ProcessConfig = Field(default_factory=ProcessConfig)
     execution: ExecutionPolicy = Field(default_factory=ExecutionPolicy)
     health: HealthConfig = Field(default_factory=HealthConfig)
@@ -45,5 +52,5 @@ class HostConfig(BaseModel):
         ``host.rtc``."""
         return {
             location: location.rpartition(".")[0]
-            for location, _ in marked(HostConfig, "selects", "host")
+            for location, _ in marked(HostConfig, SetupMark.SELECTS, "host")
         }

@@ -24,7 +24,8 @@ describe("credentials filled by signing in on the Host", () => {
     expect(fillsOf([need("LIVEKIT_URL", "url"), need("LIVEKIT_API_KEY", "api_key")], METHOD)).toBeNull();
     const host = new Host();
     const page = await opened(new Device(), host);
-    expect(page.snapshot().offer).toEqual({ state: "read", method: METHOD, fills: FILLS, saved: false, pending: [] });
+    expect(page.snapshot().offer).toMatchObject({ state: "read", method: METHOD, fills: FILLS, saved: false, pending: [] });
+    expect(page.snapshot().offer).toHaveProperty("needs", host.needs);
 
     host.offered = { methods: [{ ...METHOD, available: false, reason: "no build here" }], pending: [{ operation: "0123456789abcdef", readable: true, method: "livekit_cloud", project: "demo", left: { key: "unknown", session: "confirmed" } }] };
     await page.read();

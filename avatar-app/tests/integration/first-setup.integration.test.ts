@@ -19,7 +19,7 @@ import { RestartNeedReader } from "../../src/services/hosts/host/host-restart";
 import { HeldOperations } from "../../src/services/hosts/host/operations/held-operations";
 import { HostOperations, type OperationsPort } from "../../src/services/hosts/host/operations/host-operations";
 import { SetupDrafts } from "../../src/services/hosts/host/setup/edit/drafts";
-import { BundleSetup } from "../../src/services/hosts/host/setup/first/bundle-setup";
+import { BundleSetup, checkRun } from "../../src/services/hosts/host/setup/first/bundle-setup";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { startHost, type RunningHost } from "./support/host";
 
@@ -79,7 +79,7 @@ describe("a configuration set up from the App on a real Host", () => {
     const setup = setupOf(null);
     setup.open();
     await setup.create("studio", "studio");
-    expect(setup.snapshot()).toMatchObject({ creation: { state: "created", name: "studio" }, flow: { bundle: "studio", origin: "new", stage: "settings" } });
+    expect(setup.snapshot()).toMatchObject({ creation: { state: "created", name: "studio" }, flow: { bundle: "studio", origin: "new", stage: "parts" } });
     expect((await paired.configs()).default_bundle).toBeNull();
 
     expect((await host.local("POST", "/api/configs/bundles", { name: "home", avatar_id: "home" })).status).toBe(201);
@@ -104,10 +104,36 @@ describe("a configuration set up from the App on a real Host", () => {
     expect(setup.snapshot()).toMatchObject({ asked: { step: "idle" }, check: null, enabling: { state: "none" } });
     expect((await paired.configs()).default_bundle).toBe("home");
 
-    // Its own check, passed on this Host: kept, enabling it the person's choice (MChecked).
+    // Its own check, item by item: every one reported with its stable ID, the credentials its
+    // parts need holding no value yet the one that needs attention, repaired at its step.
+    await setup.check();
+    await until(() => setup.snapshot().check !== null);
+    expect(setup.snapshot().check?.state).toBe("refused");
+    const first = checkRun(setup.snapshot().asked);
+    expect(first.ended).toBe(true);
+    expect(first.total).toBe(first.items.length);
+    expect(first.items.map((item) => item.id)).toEqual(expect.arrayContaining(["configuration", "storage", "part:host.rtc.backend", "part:loop.plugin", "models", "credentials"]));
+    expect(new Set(first.items.map((item) => item.sequence)).size).toBe(first.items.length);
+    const credentials = first.items.find((item) => item.id === "credentials")!;
+    expect(credentials).toMatchObject({ state: "failed", remedy: "credentials", reason: "missing_credentials", kind: "validation" });
+    expect(first.items.filter((item) => item.id !== "credentials").every((item) => item.state === "passed")).toBe(true);
+    expect((await paired.configs()).default_bundle).toBe("home");
+
+    // Stored as a person stores them at the credentials step: placeholders, no service reached.
+    const form = await paired.setupForm("studio");
+    const values = Object.fromEntries(form.needs.filter((need) => need.required && need.state !== "set").map((need) => [need.name, need.secret ? "placeholder-not-a-key" : "wss://placeholder.invalid"]));
+    expect(Object.keys(values)).toEqual(expect.arrayContaining(credentials.locations));
+    const write = operationsOf();
+    const stored = await write.ask(hostId, { endpoint: "credentials.write", body: { set: values, remove: [] } }, (await paired.operations()).journal, new AbortController().signal);
+    expect(stored.kind).toBe("accepted");
+    let written = false;
+    while (!written) written = (await paired.operations("credentials.write")).operations.every((one) => one.ended_at !== null);
+
+    // Checked again, passed on this Host: kept, enabling it the person's choice (MChecked).
     const isKept = () => (setup.snapshot().flow?.checked ?? null) !== null && setup.snapshot().asked.step === "idle";
     await setup.check();
     await until(isKept);
+    expect(setup.snapshot().rechecking).toBe(true);
     await new Promise((settle) => setTimeout(settle, 200));
     expect(setup.snapshot().enabling.state).toBe("none");
     expect((await paired.configs()).default_bundle).toBe("home");
@@ -118,8 +144,8 @@ describe("a configuration set up from the App on a real Host", () => {
     const read = (await host.local("GET", path)).json as { text: string; revision: string };
     const saved = await host.local("PUT", path, { text: `${read.text}\n# Saved after the check\n`, base_revision: read.revision });
     expect(saved.status).toBe(202);
-    let written = false;
-    while (!written) written = (await paired.configs()).bundles.find((one) => one.name === "studio")?.revision !== read.revision;
+    let saved_ = false;
+    while (!saved_) saved_ = (await paired.configs()).bundles.find((one) => one.name === "studio")?.revision !== read.revision;
     await setup.enable();
     expect(setup.snapshot()).toMatchObject({ enabling: { state: "changed" }, flow: { checked: null, enabling: null } });
     expect((await paired.configs()).default_bundle).toBe("home");
@@ -133,8 +159,8 @@ describe("a configuration set up from the App on a real Host", () => {
     expect(["restart", "start"]).toContain(setup.snapshot().flow?.stage);
     expect((await paired.configs()).default_bundle).toBe("studio");
     const studio = (await paired.operations("config.check")).operations.filter((one) => (one.target as { target?: string }).target === "studio");
-    expect(studio).toHaveLength(2);
-    expect(new Set(studio.map((one) => one.key)).size).toBe(2);
+    expect(studio).toHaveLength(3);
+    expect(new Set(studio.map((one) => one.key)).size).toBe(3);
 
     // Repair's check of home is still held on this device, never let go by the Setup.
     const held = await new HeldOperations({ records, secrets, lock: runtimeLock("first-it-read"), sha256: hash }).scope("entry", "remembered").list();

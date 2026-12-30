@@ -658,7 +658,7 @@ hash of all of it.
 | `GET`, `PUT /api/configs/{bundles\|profiles}/{name}` | manage | A file as written, or its text saved over the `base_revision` it was read at, as an operation; a profile's `{name}` is its whole path, such as `my-avatar/plugins/foundation/voice/main` |
 | `POST /api/configs/bundles` | manage | Create a bundle and its profiles, as `config init` does: the default where none is set; with `create_only`, never the default (`default_bundle` null where none is set), enabling it asked apart |
 | `PUT /api/configs/default` | manage | Choose the default bundle. Given `reviewed` (each file's revision as a check read it: its result's `files`), only while the files the bundle reads now are those: compared under the configuration lock every write takes, so none lands between; a name no bundle may have is refused first (`invalid_name`, 400); a file changed or added since refuses it (`configuration_changed`, 409, `details.files`), the default as it was. Without it, chosen as `config` chooses one |
-| `POST /api/configs/check` | manage | `config check` of a configuration, as an operation |
+| `POST /api/configs/check` | manage | `config check` of a configuration, as an operation, item by item (`config check --report`): while it runs, its operation's `checks` hold each check as it stands (`items`, by a stable `id`, in the order first reported, each with its `sequence`), their `total` once the configuration loaded and its parts are known, and the count of changes (`sequence`); ended, they are its result's (`check.checks`) and `checks` is null. Given `credentials`, the credentials the configuration needs are checked too, as start reads them (`--credentials`); an answer is never valid with a check failed or not run. Lists and the Host's status leave `checks` out |
 | `GET /api/setup/parts` | manage | Each setting that selects an implementation, with what it can select here: each implementation, whether it is installed and the package that installs it; and the environment the Host runs, with a restart pending to use another |
 | `GET /api/setup/upgrade` | manage | How the last upgrade of the Host's installation ended (Repair after an upgrade, below) |
 | `GET /api/setup/bundles/{name}` | manage | A bundle as Setup's form shows it (Setup's form, below) |
@@ -765,7 +765,13 @@ hash of all of it.
   interpolation reads empty while a placeholder, filled, reads the .env file's, is listed once
   for each source and state, its `purpose` naming the reads that found it), and what the
   selections need installed, with what this environment misses of it
-  (`dependencies`). A selection no installed package serves, an Avatar part's or the session transport's, such as
+  (`dependencies`). Sections, parts, switches and models are named to a person as their modules
+  name them (`shown`: a `title`, a short `purpose` and, for a part, its `use`, each by language,
+  such as `{"en": "Memory", "zh": "记忆"}`; empty where the module gives none, for an interface to
+  name it by its schema's title or its role); a model is named as the nearest setting holding it
+  is, such as the processor whose task it is. Each credential also names the one service its parts
+  read it for (`service`, null where none or several) and those parts, by the setting selecting
+  each (`readers`). A selection no installed package serves, an Avatar part's or the session transport's, such as
   one edited by hand to an implementation not installed yet, does not refuse the form, though start refuses it: it is named
   (`unavailable`: the setting, the capability type and implementation, the package that would
   serve it, and whether this Host's Setup installs that package), and its own settings are listed
@@ -903,11 +909,16 @@ hash of all of it.
   (`restart_required`, with the `environment` installed and the `packages` and bytes it added), as
   `GET /api/setup/parts`' `environment` does (`runs`, `current`). A Host that runs from no
   installed package with its catalog refuses it (`install_unavailable`, 422); one built as no
-  release finds its own wheels where `alphaavatar host start --artifacts` says. Before asking,
+  release finds its own wheels where `alphaavatar host start --artifacts` says. Its body may name
+  a stage (`stage`): `parts`, the parts alone, checked for each selection served, what the
+  capabilities' local inference needs left to the next; `whole` (the default), as above. Its
+  operation's target names the stage. Before asking,
   `.../plan` (the same body) reads what it would do, nothing installed: whether the current
-  environment holds what the parts need already (`holds`), the first stage's `packages` and
-  `download_bytes`, then the most the capabilities' local inference may add
-  (`local_inference_packages`, `local_inference_up_to_bytes`), the room the installation needs and
+  environment holds what the stage installs already (`holds`), the parts' `packages` and
+  `download_bytes`, then what the capabilities' local inference adds: for `whole`, exactly for
+  the capabilities as chosen where the current environment holds the parts
+  (`local_inference_exact`), else the most it may add (`local_inference_packages`,
+  `local_inference_up_to_bytes`), the room the installation needs and
   has (`needs_bytes`, 0 where its environment is there; `room_bytes`), what this machine lacks
   (`machine`), and whether this build's own packages are published nowhere (`unpublished`).
   What an installation switched to is read at once: Setup's forms, their checks, `config check`

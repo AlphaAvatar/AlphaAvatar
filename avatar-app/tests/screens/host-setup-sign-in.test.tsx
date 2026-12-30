@@ -35,14 +35,14 @@ const zh = (element: ReactElement) => (
 );
 const FILLS = { url: "LIVEKIT_URL", api_key: "LIVEKIT_API_KEY", api_secret: "LIVEKIT_API_SECRET" };
 const METHOD = { method: "livekit_cloud", name: "LiveKit Cloud", fills: FILLS, key_kind: "personal" as const, version: "3.0.2", available: true, reason: null };
-const OFFER = { state: "read" as const, method: METHOD, fills: FILLS, saved: false, pending: [] };
+const OFFER = { state: "read" as const, method: METHOD, fills: FILLS, saved: false, pending: [], needs: [], parts: [] };
 const PROJECTS = [
   { id: "p1", name: "Family", url: "wss://family.example.org" },
   { id: "p2", name: "Studio", url: "wss://studio.example.org" },
 ];
 
 function operation(change: Partial<OperationView> = {}): OperationView {
-  return { id: "op1", kind: "credentials.sign_in", target: {}, state: "running", phase: "preparing", progress: null, cancellable: true, error: null, key: "k", requested_by: { kind: "device", device: "d" }, created_at: "", started_at: null, ended_at: null, revision: 1, result: null, ...change } as OperationView;
+  return { id: "op1", kind: "credentials.sign_in", target: {}, state: "running", phase: "preparing", progress: null, checks: null, cancellable: true, error: null, key: "k", requested_by: { kind: "device", device: "d" }, created_at: "", started_at: null, ended_at: null, revision: 1, result: null, ...change } as OperationView;
 }
 const accepted = (change: Partial<OperationView> = {}) => ({ step: "accepted" as const, change: "sign_in" as const, operation: operation(change), stale: false });
 const ended = (change: Partial<OperationView>) => ({ step: "ended" as const, change: "sign_in" as const, operation: operation({ state: "succeeded", phase: "done", ...change }), summary: null });

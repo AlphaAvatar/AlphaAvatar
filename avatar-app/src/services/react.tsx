@@ -25,8 +25,10 @@ export { basisOf, writtenOf } from "./hosts/host/setup/credentials/host-credenti
 export { signInEnded, signInEntry } from "./hosts/host/setup/credentials/credential-sign-in";
 export type { CredentialSignInState, SignInEntry } from "./hosts/host/setup/credentials/credential-sign-in";
 export type { CredentialEdit, CredentialNeed, HostCredentialsState } from "./hosts/host/setup/credentials/host-credentials";
+export { restartShown } from "./hosts/host/host-restart";
 export type { HostRestartState, RestartNeed } from "./hosts/host/host-restart";
-export type { BundleSetupState } from "./hosts/host/setup/first/bundle-setup";
+export { checkRun, startChanged } from "./hosts/host/setup/first/bundle-setup";
+export type { AvatarRead, BundleSetupState, CheckRun } from "./hosts/host/setup/first/bundle-setup";
 export type { FlowStage, SetupFlow } from "./hosts/host/setup/edit/drafts";
 export type { Reconnected } from "./hosts/host/connection/reconnect";
 

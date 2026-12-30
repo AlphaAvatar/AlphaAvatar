@@ -287,10 +287,11 @@ def _switched(model: BaseModel) -> dict[str, bool]:
     """Each capability ``model``'s schema marks as switched on or off (``Switch``), as ``model``
     has it, by the keys of the settings holding it: ``conversation`` for
     ``conversation.enabled``; its own name where ``model`` holds it itself."""
+    from alphaavatar.agents.configs.enums import SetupMark
     from alphaavatar.agents.configs.setup_marks import marked
 
     found = {}
-    for location, _ in marked(type(model), "switch"):
+    for location, _ in marked(type(model), SetupMark.SWITCH):
         *keys, name = location.split(".")
         value: Any = model
         for key in location.split("."):

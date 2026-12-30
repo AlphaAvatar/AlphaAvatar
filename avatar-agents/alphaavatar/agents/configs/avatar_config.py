@@ -17,8 +17,9 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from alphaavatar.agents.configs.enums import SetupMark
 from alphaavatar.agents.configs.runtime_config import RuntimeConfig
-from alphaavatar.agents.configs.setup_marks import marked, profile
+from alphaavatar.agents.configs.setup_marks import marked, profile, shown
 from alphaavatar.agents.runtime.plugin import AvatarModule
 
 from .avatar_info_config import AvatarInfoConfig
@@ -33,15 +34,17 @@ from .plugins.perception import (
 from .plugins.tools import ToolsConfig
 
 # The layer each section's profile is written in.
-AGENT, FOUNDATION = profile("agent"), profile("plugins/foundation")
-PERCEPTION, TOOLS = profile("plugins/perception"), profile("plugins/tools")
+AGENT = profile("agent")
+FOUNDATION = profile("plugins/foundation")
+PERCEPTION = profile("plugins/perception")
+TOOLS = profile("plugins/tools")
 
 
 @cache
 def _selections() -> tuple[tuple[str, AvatarModule], ...]:
     return tuple(
         (location, AvatarModule(location.rpartition(".")[0]))
-        for location, _ in marked(AvatarConfig, "selects")
+        for location, _ in marked(AvatarConfig, SetupMark.SELECTS)
     )
 
 
@@ -53,37 +56,69 @@ class AvatarConfig(BaseModel):
 
     # Avatar information, which stays in the bundle, and runtime configuration.
     avatar: AvatarInfoConfig
-    runtime: RuntimeConfig = Field(default_factory=RuntimeConfig, json_schema_extra=AGENT)
+    runtime: RuntimeConfig = Field(
+        default_factory=RuntimeConfig,
+        json_schema_extra=AGENT | shown(title={"en": "Runtime", "zh": "运行时"}),
+    )
 
     # Foundation plugins.
     context: ContextConfig = Field(
-        default_factory=ContextConfig, title="Context", json_schema_extra=FOUNDATION
+        default_factory=ContextConfig,
+        title="Context",
+        json_schema_extra=FOUNDATION | shown(title={"en": "Context", "zh": "上下文"}),
     )
     loop: LoopConfig = Field(
-        default_factory=LoopConfig, title="Conversation loop", json_schema_extra=FOUNDATION
+        default_factory=LoopConfig,
+        title="Conversation loop",
+        json_schema_extra=FOUNDATION
+        | shown(
+            title={"en": "Conversation loop", "zh": "对话循环"},
+            use={"en": "conversation", "zh": "对话"},
+        ),
     )
-    voice: VoiceConfig = Field(default_factory=VoiceConfig, json_schema_extra=FOUNDATION)
-    vision: VisionConfig = Field(default_factory=VisionConfig, json_schema_extra=FOUNDATION)
+    voice: VoiceConfig = Field(
+        default_factory=VoiceConfig,
+        json_schema_extra=FOUNDATION | shown(title={"en": "Voice", "zh": "语音"}),
+    )
+    vision: VisionConfig = Field(
+        default_factory=VisionConfig,
+        json_schema_extra=FOUNDATION | shown(title={"en": "Vision", "zh": "视觉"}),
+    )
 
     # Agent-owned plugins.
     status: StatusConfig = Field(
-        default_factory=StatusConfig, title="Status events", json_schema_extra=PERCEPTION
+        default_factory=StatusConfig,
+        title="Status events",
+        json_schema_extra=PERCEPTION | shown(title={"en": "Status events", "zh": "状态事件"}),
     )
     router: RouterConfig = Field(
-        default_factory=RouterConfig, title="Interaction router", json_schema_extra=PERCEPTION
+        default_factory=RouterConfig,
+        title="Interaction router",
+        json_schema_extra=PERCEPTION | shown(title={"en": "Interaction router", "zh": "交互路由"}),
     )
     character: VirtualCharacterConfig = Field(
         default_factory=VirtualCharacterConfig,
         title="Virtual character",
-        json_schema_extra=PERCEPTION,
+        json_schema_extra=PERCEPTION | shown(title={"en": "Virtual character", "zh": "虚拟角色"}),
     )
     memory: MemoryConfig = Field(
-        default_factory=MemoryConfig, title="Memory", json_schema_extra=PERCEPTION
+        default_factory=MemoryConfig,
+        title="Memory",
+        json_schema_extra=PERCEPTION
+        | shown(title={"en": "Memory", "zh": "记忆"}, use={"en": "memory", "zh": "记忆"}),
     )
     persona: PersonaConfig = Field(
-        default_factory=PersonaConfig, title="Persona", json_schema_extra=PERCEPTION
+        default_factory=PersonaConfig,
+        title="Persona",
+        json_schema_extra=PERCEPTION
+        | shown(
+            title={"en": "Persona", "zh": "用户画像"}, use={"en": "user profiles", "zh": "用户画像"}
+        ),
     )
-    tools: ToolsConfig = Field(default_factory=ToolsConfig, json_schema_extra=TOOLS)
+    tools: ToolsConfig = Field(
+        default_factory=ToolsConfig,
+        json_schema_extra=TOOLS | shown(title={"en": "Tools", "zh": "工具"}),
+    )
 
     @model_validator(mode="before")
     @classmethod

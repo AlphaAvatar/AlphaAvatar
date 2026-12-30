@@ -46,7 +46,7 @@
       },
       {
         "name": "demo/plugins/perception/persona/main",
-        "revision": "sha256:4a408e8dff05524ddb6ac02be4e5224ae73ceb3191392151ac1b72d9c9201d23"
+        "revision": "sha256:33deecbb055da9b076092b258b7be4d9a95075c04ba8360146b5f929287a5e0f"
       },
       {
         "name": "demo/plugins/perception/router/main",

@@ -21,10 +21,15 @@ class CredentialNeed:
     """A variable a configured part reads a credential from, as its settings name it (their own
     ``api_key_env``, else its default): what reads it, the service it is for where one is
     (``source``, such as OpenAI), whether its value is secret, and whether the part works
-    without it. Needing it is not holding a valid one."""
+    without it. Merged (``merged_needs``), the purposes say their services, and ``service`` is
+    the one service every need naming one names, as people know it; ``readers``, the parts
+    reading it, each by the setting selecting it (``loop.plugin``). Needing it is not holding a
+    valid one."""
 
     name: str
     purpose: str
     secret: bool = True
     required: bool = True
     source: str | None = None
+    service: str | None = None
+    readers: tuple[str, ...] = ()

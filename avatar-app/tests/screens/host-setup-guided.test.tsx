@@ -1,0 +1,298 @@
+/**
+ * A first Setup's first four steps, each a page of its own (Setup · 01 Parts, 02 Install, 03
+ * Capabilities, 04 Models), over a form the Host answered (recorded) and a draft: their headings
+ * "Step n of 5"; the profiles by layer and section; what installing the parts needs and their
+ * installation as the Host reports it; the capabilities as their modules name them, the local
+ * inference they need recalculated for the choices, then installed; the models by part, as their
+ * modules name them (a role where none does), then saved. Nothing advances on its own: each step
+ * moves on as the person asks (`onAdvance`) or once its request ended. At the four sizes and 320
+ * points at 200%, and in Chinese with no English left.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { fireEvent, render, screen } from "@testing-library/react-native";
+import type { ReactElement } from "react";
+
+import { TextProvider } from "../../src/i18n";
+import type { InstallPlan, OperationView, SetupForm } from "../../src/protocol";
+import { GuidedSteps, type GuidedStage, type GuidedStepsProps } from "../../src/screens/settings/hosts/host/setup/first/GuidedSteps";
+import { newDraft, setValue, type Draft } from "../../src/services/hosts/host/setup/edit/draft";
+import type { SetupEditorState } from "../../src/services/hosts/host/setup/edit/setup-editor";
+import { MOBILE, NOW, connected, savedHost } from "../support/screens";
+import { englishShown } from "../support/no-english";
+
+const mockSize = { width: 1440, scale: 1 };
+jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: () => false }), usePathname: () => "/", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined, useLocalSearchParams: () => ({ id: "host-a" }) }));
+jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
+jest.mock("../../src/components/shell/layout", () => {
+  const actual = jest.requireActual<typeof import("../../src/components/shell/layout")>("../../src/components/shell/layout");
+  return { ...actual, useLayout: () => actual.layoutFor(mockSize.width, mockSize.scale) };
+});
+
+beforeEach(() => {
+  mockSize.width = 1440;
+  mockSize.scale = 1;
+});
+
+// As a real Host answers it, from a source checkout (whose Setup installs nothing): as an installed
+// Host's, which installs, unless a test says otherwise.
+const RECORDED = (JSON.parse(readFileSync(join(__dirname, "../contract/fixtures/setup-form.json"), "utf8")) as { readonly body: SetupForm }).body;
+const FORM: SetupForm = { ...RECORDED, installs: true };
+const entry = savedHost();
+const buttons = () => screen.getAllByRole("button").map((one) => one.props.accessibilityLabel as string);
+const zh = (element: ReactElement) => (
+  <TextProvider language="zh-Hans" system="en">
+    {element}
+  </TextProvider>
+);
+
+const PLAN: InstallPlan = { holds: false, packages: 213, download_bytes: 773_000_000, local_inference_packages: 13, local_inference_up_to_bytes: 49_000_000, local_inference_exact: false, room_bytes: 8_600_000_000, needs_bytes: 3_300_000_000, machine: [], unpublished: false };
+
+function state(change: Partial<SetupEditorState> = {}, draft: Draft = newDraft(FORM, NOW)): SetupEditorState {
+  return { form: { state: "read", form: FORM, at: NOW }, draft, kept: "kept", review: { state: "none" }, asked: { step: "idle" }, parts: null, plan: { state: "none" }, ...change };
+}
+
+function install(state_: OperationView["state"], more: Partial<OperationView> = {}): OperationView {
+  return { id: "op1", kind: "setup.install", target: { bundle: "alpha", stage: "parts" }, state: state_, phase: "downloading", progress: null, checks: null, cancellable: true, error: null, key: null, requested_by: null, created_at: "", started_at: null, ended_at: state_ === "running" ? null : "", revision: 2, result: null, ...more };
+}
+
+function steps(stage: GuidedStage, editor: SetupEditorState, more: Partial<GuidedStepsProps> = {}) {
+  const props: GuidedStepsProps = {
+    entry,
+    connection: connected(entry),
+    now: NOW,
+    client: MOBILE,
+    problem: null,
+    onRetry: jest.fn(),
+    bundle: "alpha",
+    stage,
+    editor,
+    onChoose: jest.fn(),
+    onDecideProfile: jest.fn(),
+    onSet: jest.fn(),
+    onRead: jest.fn(),
+    onPlan: jest.fn(),
+    onInstall: jest.fn(),
+    onCancel: jest.fn(),
+    onCheckAsked: jest.fn(),
+    onDone: jest.fn(),
+    onInstalled: jest.fn(),
+    onSave: jest.fn(),
+    onAdvance: jest.fn(),
+    onLeave: jest.fn(),
+    ...more,
+  };
+  return { props, element: <GuidedSteps {...props} /> };
+}
+
+describe("a first Setup's steps, each a page of its own", () => {
+  it("01 Parts: the bundle and its Avatar ID; where each layer is written, chosen section by section; on to install, or back to Setup", async () => {
+    const shown = steps("parts", state());
+    const page = await render(shown.element);
+    expect(screen.getByRole("header", { name: "01  Parts" })).toBeTruthy();
+    expect(screen.getByText("Step 1 of 5 · alpha")).toBeTruthy();
+    expect(screen.getByText("Avatar ID · alpha")).toBeTruthy();
+    for (const layer of ["Host configuration", "Agent configuration", "Plugin configuration"]) expect(screen.getByLabelText(new RegExp(`^${layer}, `))).toBeTruthy();
+    // A layer's sections as their modules name them, never their keys.
+    expect(screen.getByLabelText(/^Plugin configuration, .*Conversation loop.*Memory/)).toBeTruthy();
+    expect(buttons().indexOf("Continue to install")).toBeLessThan(buttons().indexOf("Back to Setup"));
+
+    await fireEvent.press(screen.getByLabelText(/^Plugin configuration, /));
+    await fireEvent.press(screen.getByLabelText(/^Memory, /));
+    expect(screen.getAllByRole("radio").length).toBeGreaterThan(0);
+    await fireEvent.press(screen.getAllByRole("radio").at(-1)!); // Written in the bundle
+    expect(shown.props.onChoose).toHaveBeenCalledWith("memory", null);
+    expect(shown.props.onAdvance).not.toHaveBeenCalled(); // Choosing moves nothing on
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" })); // Back to the layer
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" })); // Back to the step
+
+    await fireEvent.press(screen.getByRole("button", { name: "Continue to install" }));
+    expect(shown.props.onAdvance).toHaveBeenCalledWith("install");
+    await fireEvent.press(screen.getByRole("button", { name: "Back to Setup" }));
+    expect(shown.props.onLeave).toHaveBeenCalled();
+    expect(page).toBeTruthy();
+  });
+
+  it("02 Install: what the parts need read first, nothing installed until asked; then installing as the Host reports it, cancelable; held already, nothing downloaded", async () => {
+    const draft = newDraft(FORM, NOW);
+    const planning = steps("install", state({ plan: { state: "planning", stage: "parts" } }, draft));
+    const page = await render(planning.element);
+    expect(screen.getByRole("header", { name: "02  Install" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reading what installing needs" }).props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+
+    const planned = steps("install", state({ plan: { state: "planned", stage: "parts", plan: PLAN, draft } }, draft));
+    await page.rerender(planned.element);
+    expect(screen.getByText("213 packages now, then up to 13 local inference packages")).toBeTruthy();
+    expect(screen.getByText("3.3 GB needed · 8.6 GB available".replace("3.3 GB", "3300 MB").replace("8.6 GB", "8600 MB"))).toBeTruthy();
+    expect(screen.getByText(/Model weights are separate/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Install and continue" }));
+    expect(planned.props.onInstall).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByRole("button", { name: "Change parts" }));
+    expect(planned.props.onAdvance).toHaveBeenCalledWith("parts");
+
+    // Too little room: said, and not installed.
+    await page.rerender(steps("install", state({ plan: { state: "planned", stage: "parts", plan: { ...PLAN, room_bytes: 1_000_000 }, draft } }, draft)).element);
+    expect(screen.getByText("Not enough free space on the Host for this installation.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Install and continue" }).props.accessibilityState.disabled).toBe(true);
+
+    // Installing: its phase and bytes as reported, a bar only for a total the Host gave.
+    const running = install("running", { progress: { completed: 464_000_000, total: 773_000_000, unit: "bytes", item: "livekit-1.0.whl" } });
+    const installing = steps("install", state({ asked: { step: "accepted", change: "install", operation: running, stale: false } }, draft));
+    await page.rerender(installing.element);
+    expect(screen.getByRole("header", { name: "Installing parts" })).toBeTruthy();
+    expect(screen.getByText("464 MB / 773 MB · 60%")).toBeTruthy();
+    expect(screen.getByText("livekit-1.0.whl")).toBeTruthy();
+    expect(screen.getByRole("progressbar")).toBeTruthy();
+    expect(screen.getByText("Leaving stops the wait. Installation may continue.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel installation" }));
+    expect(installing.props.onCancel).toHaveBeenCalled();
+    await page.rerender(steps("install", state({ asked: { step: "accepted", change: "install", operation: install("running"), stale: false } }, draft)).element);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+
+    // Failed: said, then planned again; held already: on without a download.
+    const failed = steps("install", state({ asked: { step: "ended", change: "install", operation: install("failed", { error: { code: "install_failed", message: "glibc too old" } }), summary: null } }, draft));
+    await page.rerender(failed.element);
+    expect(screen.getByText("glibc too old")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(failed.props.onDone).toHaveBeenCalled();
+    expect(failed.props.onPlan).toHaveBeenCalledWith("parts");
+    const held = steps("install", state({ plan: { state: "planned", stage: "parts", plan: { ...PLAN, holds: true }, draft } }, draft));
+    await page.rerender(held.element);
+    expect(screen.getByText("The Host already has the packages these parts need. Nothing is downloaded.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(held.props.onAdvance).toHaveBeenCalledWith("capabilities");
+
+    // Review: a plan refused on a Host that installs is read again; only one that installs nothing goes on.
+    const refused = steps("install", state({ plan: { state: "refused", stage: "parts", code: "install_unavailable", message: "Setup ended with exit code 1", draft } }, draft));
+    await page.rerender(refused.element);
+    expect(screen.queryByRole("header", { name: "This Host installs no packages" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(refused.props.onPlan).toHaveBeenCalledWith("parts");
+    const source = steps("install", { ...state({ plan: { state: "refused", stage: "parts", code: "install_unavailable", message: "Runs from source", draft } }, draft), form: { state: "read", form: { ...FORM, installs: false }, at: NOW } });
+    await page.rerender(source.element);
+    expect(screen.getByRole("header", { name: "This Host installs no packages" })).toBeTruthy();
+  });
+
+  it("03 Capabilities: each switch as its module names it, by section; the local inference recalculated for the choices; installed, then the models", async () => {
+    const draft = newDraft(FORM, NOW);
+    const exact: InstallPlan = { ...PLAN, local_inference_packages: 6, local_inference_up_to_bytes: 42_000_000, local_inference_exact: true, needs_bytes: 168_000_000 };
+    const shown = steps("capabilities", state({ plan: { state: "planned", stage: "whole", plan: exact, draft } }, draft));
+    const page = await render(shown.element);
+    expect(screen.getByRole("header", { name: "03  Capabilities" })).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Memory" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Conversation memory" })).toBeTruthy();
+    // A switch whose runners run on this machine says so; another, its purpose.
+    expect(screen.getByRole("switch", { name: "Speaker recognition" }).props.accessibilityHint).toBe(`Runs on ${entry.name}`);
+    expect(screen.getByRole("switch", { name: "Image input" }).props.accessibilityHint).toBe("Share images with the conversation model");
+    expect(screen.getByText("6 packages · 42 MB · 168 MB free space needed")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("switch", { name: "Tool memory" }));
+    expect(shown.props.onSet).toHaveBeenCalledWith(["memory", "init_config", "tool", "enabled"], false);
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(shown.props.onInstall).toHaveBeenCalledTimes(1);
+
+    // The draft changed since: recalculating, nothing installed over the old plan.
+    const changed = setValue(draft, FORM, ["memory", "init_config", "tool", "enabled"], false, NOW);
+    await page.rerender(steps("capabilities", state({ plan: { state: "planned", stage: "whole", plan: exact, draft } }, changed)).element);
+    expect(screen.getByLabelText("Local inference packages, Recalculating for your choices")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Recalculating for your choices" }).props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+
+    // Nothing to install: on to the models.
+    const none = steps("capabilities", state({ plan: { state: "planned", stage: "whole", plan: { ...exact, local_inference_packages: 0 }, draft } }, draft));
+    await page.rerender(none.element);
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(none.props.onAdvance).toHaveBeenCalledWith("models");
+    expect(none.props.onInstall).not.toHaveBeenCalled();
+
+    // Review: a plan refused on a Host that installs is read again, never skipped as installing nothing.
+    const refused = steps("capabilities", state({ plan: { state: "refused", stage: "whole", code: "install_unavailable", message: "The packages installed do not serve memory", draft } }, draft));
+    await page.rerender(refused.element);
+    expect(screen.getByLabelText("Local inference packages, The plan couldn’t be read: The packages installed do not serve memory")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(refused.props.onPlan).toHaveBeenCalledWith("whole");
+    expect(refused.props.onAdvance).not.toHaveBeenCalled();
+
+    // A Host whose Setup installs nothing (it runs from source): on to the models.
+    const source = { ...FORM, installs: false };
+    const unavailable = steps("capabilities", { ...state({ plan: { state: "refused", stage: "whole", code: "install_unavailable", message: "Runs from source", draft } }, draft), form: { state: "read", form: source, at: NOW } });
+    await page.rerender(unavailable.element);
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(unavailable.props.onAdvance).toHaveBeenCalledWith("models");
+
+    const installed = steps("capabilities", state({ asked: { step: "ended", change: "install", operation: install("succeeded", { result: { packages: ["a", "b", "c", "d", "e", "f"], download_bytes: 42_000_000 } }), summary: null } }, draft));
+    await page.rerender(installed.element);
+    expect(screen.getByLabelText("Local inference packages installed, Local inference packages: 6 packages, 42 MB")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Choose models" }));
+    expect(installed.props.onInstalled).toHaveBeenCalled();
+  });
+
+  it("04 Models: by part as their modules name them, a role where none does; each chosen on its own view; saved only with a change, then on", async () => {
+    const draft = newDraft(FORM, NOW);
+    const shown = steps("models", state({}, draft));
+    const page = await render(shown.element);
+    expect(screen.getByRole("header", { name: "04  Models" })).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Conversation loop" })).toBeTruthy();
+    expect(screen.getByLabelText(/^Model, OpenAI · /)).toBeTruthy();
+    expect(screen.getByLabelText(/^Conversation, OpenAI · gpt-4o/)).toBeTruthy();
+    expect(screen.getAllByLabelText(/^Embedding, OpenAI · text-embedding-3-small/).length).toBe(2);
+    expect(screen.getByRole("header", { name: "Speech recognition" })).toBeTruthy();
+    expect(screen.getByLabelText(/^Recognition model, /)).toBeTruthy();
+    // Never a raw path.
+    expect(screen.queryByText(/init_config|conversation_delta/)).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(shown.props.onAdvance).toHaveBeenCalledWith("credentials"); // Nothing changed: nothing saved
+    expect(shown.props.onSave).not.toHaveBeenCalled();
+
+    const changed = steps("models", state({}, setValue(draft, FORM, ["voice", "stt", "init_config", "model"], "whisper-1", NOW)));
+    await page.rerender(changed.element);
+    await fireEvent.press(screen.getByLabelText(/^Recognition model, whisper-1/));
+    expect(screen.getAllByRole("radio").length).toBeGreaterThan(0);
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(changed.props.onSave).toHaveBeenCalledTimes(1);
+
+    await page.rerender(steps("models", state({ review: { state: "checking" } }, draft)).element);
+    expect(screen.getByRole("header", { name: "Saving your choices" })).toBeTruthy();
+  });
+
+  it.each([
+    [1920, 1],
+    [1440, 1],
+    [1024, 1],
+    [390, 1],
+    [320, 2],
+  ] as const)("at %i points, text ×%i: each step's heading and actions, none cut", async (width, scale) => {
+    mockSize.width = width;
+    mockSize.scale = scale;
+    const draft = newDraft(FORM, NOW);
+    const page = await render(steps("parts", state({}, draft)).element);
+    for (const [stage, editor] of [
+      ["parts", state({}, draft)],
+      ["install", state({ plan: { state: "planned", stage: "parts", plan: PLAN, draft } }, draft)],
+      ["capabilities", state({ plan: { state: "planned", stage: "whole", plan: { ...PLAN, local_inference_exact: true }, draft } }, draft)],
+      ["models", state({}, draft)],
+    ] as const) {
+      await page.rerender(steps(stage, editor).element);
+      expect(screen.getByText(`Step ${["parts", "install", "capabilities", "models"].indexOf(stage) + 1} of 5 · alpha`)).toBeTruthy();
+      for (const one of screen.getAllByRole("button")) expect(one.props.accessibilityLabel).toBeTruthy();
+    }
+    const actions = screen.getByTestId("page-actions");
+    expect(actions.props.style).toEqual(expect.objectContaining({ flexDirection: width <= 390 ? "column" : "row" }));
+  });
+
+  it("in Chinese, with no English left, the modules' own names in Chinese", async () => {
+    const draft = newDraft(FORM, NOW);
+    const page = await render(zh(steps("parts", state({}, draft)).element));
+    expect(englishShown([entry.name, "alpha", "Host", "Agent", "Avatar ID"])).toEqual([]);
+    await page.rerender(zh(steps("install", state({ plan: { state: "planned", stage: "parts", plan: PLAN, draft } }, draft)).element));
+    expect(englishShown([entry.name, "alpha", "MB", "GB"])).toEqual([]);
+    await page.rerender(zh(steps("capabilities", state({ plan: { state: "planned", stage: "whole", plan: { ...PLAN, local_inference_exact: true }, draft } }, draft)).element));
+    expect(screen.getByRole("switch", { name: "对话记忆" })).toBeTruthy();
+    expect(englishShown([entry.name, "alpha", "MB"])).toEqual([]);
+    await page.rerender(zh(steps("models", state({}, draft)).element));
+    expect(screen.getByRole("header", { name: "对话循环" })).toBeTruthy();
+    // Model and provider names are names, in any language.
+    expect(englishShown([entry.name, "alpha", "OpenAI", "Google", "gpt-5.6-luna", "gpt-4o", "gemini-2.5-flash", "text-embedding-3-small", "gpt-4o-transcribe", "gpt-4o-mini-tts", "ash"])).toEqual([]);
+  });
+});

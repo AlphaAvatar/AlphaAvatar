@@ -3,6 +3,7 @@ import { remote } from "./access/remote/en";
 import { add } from "./add/en";
 import { avatar } from "./host/avatar/en";
 import { editing, first, keys, restart, signIn } from "./host/setup/en";
+import { guided } from "./host/setup/guided/en";
 import { connection, host, saveMode, stopping } from "./host/en";
 import { hostWindow } from "./window/en";
 
@@ -19,6 +20,7 @@ export const en = {
   avatar,
   editing,
   first,
+  guided,
   keys,
   restart,
   signIn,

@@ -94,14 +94,20 @@ def unmet(requirement: Requirement, seen: set[tuple[str, str]]) -> list[str]:
     return problems
 
 
-def missing_requirements(capabilities: Capabilities) -> dict[Need, list[str]]:
-    """Each need's missing or mismatched packages; Host requirements count as reported."""
+def missing_for(needs: Sequence[Need]) -> dict[Need, list[str]]:
+    """Each of ``needs`` with its missing or mismatched packages, those with none left out;
+    Host requirements count as reported."""
     from packaging.requirements import Requirement
 
     seen: set[tuple[str, str]] = set()
     unmet(Requirement(HOST), seen)
-    found = {need: unmet(Requirement(need.requirement), seen) for need in capabilities.needs}
+    found = {need: unmet(Requirement(need.requirement), seen) for need in needs}
     return {need: problems for need, problems in found.items() if problems}
+
+
+def missing_requirements(capabilities: Capabilities) -> dict[Need, list[str]]:
+    """Each need's missing or mismatched packages; Host requirements count as reported."""
+    return missing_for(capabilities.needs)
 
 
 def with_extra(distribution: str, name: str) -> str:

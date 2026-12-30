@@ -78,11 +78,6 @@ if TYPE_CHECKING:
     Route = Callable[[Call], Awaitable[Any]]
 
 
-def _summary(operation: Operation) -> dict[str, Any]:
-    """An operation without its result, as lists show it: a report can be large."""
-    return {key: value for key, value in operation.to_dict().items() if key != "result"}
-
-
 def _operation(operation: Operation) -> dict[str, Any]:
     return {"operation": operation.to_dict()}
 
@@ -150,7 +145,7 @@ class ManagementAPI:
         operations = self._service.operations
         listed = operations.listed(call.principal, call.query.kind)
         journal = operations.journal.to_dict()
-        return {"operations": [_summary(operation) for operation in listed], "journal": journal}
+        return {"operations": [operation.summary() for operation in listed], "journal": journal}
 
     async def _get_operation(self, call: Call) -> Any:
         operations = self._service.operations
@@ -215,7 +210,11 @@ class ManagementAPI:
         given, request = call.body, _requested(call, "configs.check")
         configuration = self._service.configuration
         checked = configuration.check(
-            call.principal, given.target, given.overrides, request=request
+            call.principal,
+            given.target,
+            given.overrides,
+            credentials=given.credentials,
+            request=request,
         )
         return _operation(await checked)
 
@@ -242,12 +241,16 @@ class ManagementAPI:
 
     async def _plan_form(self, call: Call) -> Any:
         given = _form_save(call.body)
-        return await self._service.setup.plan(call.principal, call.params["name"], given)
+        stage = call.body.stage
+        return await self._service.setup.plan(call.principal, call.params["name"], given, stage)
 
     async def _install_form(self, call: Call) -> Any:
         setup, request = self._service.setup, _requested(call, "setup.install")
         given = _form_save(call.body)
-        installed = setup.install(call.principal, call.params["name"], given, request=request)
+        stage = call.body.stage
+        installed = setup.install(
+            call.principal, call.params["name"], given, stage, request=request
+        )
         return _operation(await installed)
 
     """Credentials"""

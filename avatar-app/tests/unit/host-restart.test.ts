@@ -14,7 +14,7 @@ import type { HostClient, OperationAsk } from "../../src/services/hosts/host/con
 import type { ConnectionView } from "../../src/services/hosts/host/connection/connection-view";
 import { HeldOperations } from "../../src/services/hosts/host/operations/held-operations";
 import { HostOperations } from "../../src/services/hosts/host/operations/host-operations";
-import { HostRestart, RECOVERY_MS, REFRESH_MS } from "../../src/services/hosts/host/host-restart";
+import { HostRestart, RECOVERY_MS, REFRESH_MS, restartShown, type HostRestartState } from "../../src/services/hosts/host/host-restart";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
 const HOST = "a".repeat(32);
@@ -25,7 +25,7 @@ const AFTER = "2026-12-28T10:05:02.500000+00:00";
 const sha256 = async (text: string) => createHash("sha256").update(text).digest("hex");
 
 function restart(state: OperationView["state"], more: Partial<OperationView> = {}): OperationView {
-  return { id: "op1", kind: "host.restart", target: {}, state, phase: state, progress: null, cancellable: false, error: null, key: null, requested_by: { kind: "device", device: "phone" }, created_at: "", started_at: null, ended_at: state === "succeeded" ? ENDED : null, revision: 1, result: null, ...more };
+  return { id: "op1", kind: "host.restart", target: {}, state, phase: state, progress: null, checks: null, cancellable: false, error: null, key: null, requested_by: { kind: "device", device: "phone" }, created_at: "", started_at: null, ended_at: state === "succeeded" ? ENDED : null, revision: 1, result: null, ...more };
 }
 
 /** The Host's connection as the App holds it: when the Host it reads started, and the Host's
@@ -103,10 +103,24 @@ describe("a Host restarted from the App", () => {
 
     connection.read(null); // Closed: nothing read
     expect(restarting.snapshot().back?.state).toBe("waiting");
+    expect(restartShown(restarting.snapshot())).toBe("restarting"); // A page showing the Host says so
     connection.read(AFTER);
     expect(restarting.snapshot().back).toEqual({ endedAt: ENDED, state: "back", ready: "checking" });
+    expect(restartShown(restarting.snapshot())).toBe("checking"); // Back, what it runs not read yet
     await until(() => restarting.snapshot().back?.ready === "ready");
+    expect(restartShown(restarting.snapshot())).toBeNull(); // Confirmed back: its readings stand
     restarting.leave();
+  });
+
+  it("is said restarting or checking to the pages showing the Host until confirmed back, never once it did not happen", () => {
+    const ended = (state: "succeeded" | "failed"): HostRestartState["asked"] => ({ step: "ended", change: "restart", operation: restart(state), summary: null });
+    expect(restartShown({ asked: { step: "idle" }, back: null })).toBeNull();
+    expect(restartShown({ asked: { step: "sending", change: "restart" }, back: null })).toBe("restarting");
+    expect(restartShown({ asked: { step: "unknown", change: "restart", why: "no_answer", final: false }, back: null })).toBe("checking");
+    expect(restartShown({ asked: ended("succeeded"), back: { endedAt: ENDED, state: "late", ready: null } })).toBe("checking");
+    expect(restartShown({ asked: ended("succeeded"), back: { endedAt: ENDED, state: "back", ready: "stale" } })).toBe("checking");
+    expect(restartShown({ asked: ended("failed"), back: null })).toBeNull();
+    expect(restartShown({ asked: { step: "refused", change: "restart", code: "avatar_running", details: null }, back: null })).toBeNull();
   });
 
   it("back, but still reporting a restart needed, is not ready; read again on asking", async () => {

@@ -142,7 +142,7 @@ configs/profiles/my-avatar/
 校验配置，不启动任何东西。这一步是可选的：`start` 和 `dev` 在启动前会执行相同的校验。
 
 ```bash
-alphaavatar config check [<bundle> | <file>] [KEY=VALUE ...] [--json]
+alphaavatar config check [<bundle> | <file>] [KEY=VALUE ...] [--json | --report] [--credentials]
 ```
 
 它执行与 `start` 相同的加载步骤：`.env` 和已存储的[凭据](#凭据)、配置选择、profile、覆盖项、默认值、路径解析、schema 校验、只读的工作区检查，以及内置插件各自的设置 schema（realtime loop、context、router、memory、persona；例如缺少 `model` 的 loop 会在 `loop.init_config.model` 处失败）。但它不启动 Host、runner 或模型，不连接任何服务，不创建目录或设置，也不需要本地日志 socket。
@@ -246,6 +246,8 @@ installs it (alpha-avatar-plugins-loop) ``。对于配置文件（setup 不接�
 
 - 错误输出到 stderr，stdout 保持为空；错误指出失败的字段、bundle、profile 或变量，绝不显示被拒绝的值、文件内容、校验消息或异常自身的文本。终端放得下时，错误行完整输出；在较窄的终端上，每个出错的设置及其问题、包和安装方式各占一行。
 - `--json` 输出 `{"valid": true, "config", "avatar_id", "home", "workspace", "plugins", "inference", "health"}`（`config` 为 `{"bundle", "default", "file"}`；`plugins` 将每个部分按其所在段（如 `voice.stt`）映射为 `{"plugin"}`，适用时另有 `"vdb"`（其存储的后端）、`"switches"`（其 schema 标记的每个能力的开关）和 `"idle"`（暂不创建的原因），只有开关的段（如 `vision`）映射为 `{"switches"}`；`inference` 将每个 runner 方法映射到其 worker）或 `{"valid": false, "error": {"type", "fields", "diagnostic", "problems", "action", "configuration", "origins"}}`：`fields` 是出错的设置，`problems` 列出每个出错设置及其 `line`、`location`、`problem`、`package`、`action` 和 `variable`，`action` 是下一步操作，与 [`doctor`](doctor.md) 的 `config.load` 给出的一致；`configuration` 表示出错的是否是配置本身写的内容（而不是安装的内容），`origins` 按读取位置列出每个出错的设置：`location`、`problem`、`section`、`part`、`file`（相对于应用主目录；覆盖项为 null）、`key`、`line`、`written`、`reference` 和 `bundles`；凭据和控制字符已被移除。
+- `--report` 按 App 中 Setup 检查读取的方式逐项检查：每次变化在产生时各输出一行 JSON（`{"check": {...}}`）；配置加载完成、各部分确定后输出总数（`{"checks": {"total": n}}`）；最后输出结果（`{"result": {...}}`，内容同 `--json`，另在 `checks` 中列出每项结束时的状态）。检查项包括：配置本身、存储位置、每个部分（实现已安装且能加载、它自己的设置、它和它的 runner 所需的包）、各部分共同使用的模型与依赖，以及加 `--credentials` 时，配置所需的每项凭据都有值（按 `start` 的读取方式）。每项都有稳定的 `id`、所覆盖的范围和所依赖的检查项，以及 `state`（`waiting`、`running`、`passed`、`failed`，或因依赖项未通过而 `skipped`）、失败原因（`reason`）、修复方式（`remedy`：`settings`、`install` 或 `credentials`）和出错的设置（`locations`；凭据项为变量名），还有 `sequence`，即该项最后一次变化时的变化计数。通过只说明已写入、已安装和已保存的配置有效：不连接任何服务，也不发起通话。退出码与不加此参数时相同。
+- `--credentials` 另外按 `start` 的读取方式检查配置所需的每项凭据都有值：没有值的会使检查失败，并按变量名指出，从不给出值。`--json` 与 `--report` 不能同时使用。
 - 文本遵循[各命令共用的布局](README.md#output)：终端一行放不下的值，续行与该值的起始位置对齐。每个部分以其所在段的最后一级为名，列在其 profile 所属的层中，关闭的部分显示为 `none`。在终端中，分组以粗体信号青显示；管道、`NO_COLOR` 和 `TERM=dumb` 得到相同的文本，但不带样式。
 
 ## 退出码

@@ -4568,3 +4568,76 @@ macOS native 未触发。修复后的新 SHA 的 CI 要在用户提交后按那�
 **剩余边界。** 不在本轮：OpenRouter、OpenAI 的登录，升级与 Doctor。原件中首次设置的 L0 是一页单独的“设置 LiveKit”，App 把入口并入凭据一步（07A 第 31 条允许 L0 并入凭据分组）；与原件的其余差异见交接文件。主仓库未提交，提交后的 CI 按新 SHA 记录。
 
 **证据。** `/home/ecs-user/alphaavatar-ci-evidence/2026-12-30-review-2e350a83/`（README 逐项说明）。
+
+### 19.26 按最新原件对齐首次设置五步、逐项检查进度、检查 → 启用 → 重启 → 启动，两项原型 P3（2026-12-31）
+
+**来由。** 用户要求恢复实现，按 Figma 保存版本 2438794512695688451 与之后的最终原件完成截至目前的设计与代码对齐：Host 管理与完整 Setup 的五步（部件、安装、能力、模型、凭据），真实、动态、逐项的检查进度，检查、独立启用、必要时重启与唯一一次启动确认的接线，以及两项原型 P3；先完成修复、必要验证和独立复审，停在 review，不开始真实账号授权。基础：`dev/v0.7.0`，HEAD = origin = `dfc971e62710304a250ee6420375dae00897f2b5`，本轮全部改动未提交。
+
+**dfc971e6 的 CI（按完整 SHA）。** Quality 52741235714（lint 13 步、build 11 步、scope 5 步、app 14 步、install 15 步，全部通过）、Linux package 52741235773、macOS bundle 52741235725、Docs site 52741236716 通过；iOS App 52741235775 未执行：simulator 作业没有拿到 runner，0 步，被取消，结论记为 failure，不能算通过。
+
+**Host（契约 `SEMANTIC_REVISION` 24；协议最初为 `d261db27eb160d63`，两轮复审后为 `ea45d5efa5db3404`）。**
+- 逐项检查：`config check --report` 按 JSON 行报告每一项（`{"check": …}`）、配置加载后给出总数（`{"checks": {"total": n}}`），最后给出答复（`{"result": …}`）；原有文本与 `--json` 输出不变。项目按配置实际生成：`configuration`、`storage`、每个 `part:<位置>`、`models`、`credentials`（只在报告模式下检查，按 start 的读取方式）。依赖：存储、部件、模型依赖配置；凭据依赖配置与全部部件；依赖未通过时为 `skipped`（`blocked`）。每项带 `kind`（目前只有 `validation`：只校验配置，不连接服务、不运行、不发起调用）、`reason`、`remedy`（`settings`／`install`／`credentials`）和 `sequence`。答复的错误仍取整体检查（配置、存储、模型、凭据）的第一个失败，CLI 的原有错误不变。
+- 操作：`config.check` 运行时 `checks` 给出 `{total, sequence, items}`，按 `sequence` 忽略较旧的报告并保持首次顺序；结束后为空，检查项保留在结果的 `check.checks`。列表与 Host 状态用 `Operation.summary()`，不含 `result` 与 `checks`。
+- 安装分阶段：`setup.plan`／`setup.install` 的正文带 `stage`（`parts`：只安装部件，不按能力的本机推理检查依赖；`whole`，默认：同原来）；操作目标带阶段；`whole` 的计划在当前环境已有部件时给出确切的本机推理依赖（`local_inference_exact`）。
+- 展示名称：新增 `shown(title, purpose, use)` 标记（按语言），表单的部分、部件、能力开关和模型都带 `shown`；模型取路径上最近一层的名称。凭据需求新增 `service`（读取它的部件共同对应的唯一服务）和 `readers`（读取它的部件位置）；`merged_needs` 重复合并保持幂等（原来再次合并会重复“from OpenAI”）。
+- 按用户要求：setup 标记的值改为枚举 `SetupMark`（`configs/enums/setup_mark.py`），模块常量一行一个赋值；两条规则写入 `docs/coding-conventions(-zh).md`，AGENTS(-zh) 相应行更新。按用户纠正：Persona 整体才是用户画像，profiler 只记录基础信息；profiler 的说明与展示名称改为“A user's personal details from the conversation…”／“基础信息”，Persona 的中文名称为“用户画像”。改名过程中发现 Host 的输出遮蔽会把 “Basic <词>” 当作授权信息遮蔽，名称因此避开 basic／bearer；遮蔽规则本身未改，作为现有行为报告。
+
+**App。**
+- 首次设置（`setup/new?bundle=<名称>`）按原件五步各成一页：01 部件（按层分组，逐部分选择 profile）、02 安装（先读计划，按 Host 报告的阶段、字节和当前项显示进度，可取消；Host 已有时直接继续）、03 能力（按模块名称显示开关，第二段依赖随选择重新计算，直接安装）、04 模型（只显示所选部件与已开启能力的模型，有改动时检查并保存）、05 凭据（05H 的 12 种状态，LiveKit 分组在前、组内操作，已有凭据显示“已配置”与可点的“更换项目”，从不写成已登录）。检查与启用不编号。进度按 Host 和配置保存在本机，离开、App 或 Host 重启后从同一步继续，进行中的安装或保存被重新接管。`from` 只接受 `credentials`（从凭据页或登录页返回后立即检查一次）。
+- 检查页：清单与进度只来自操作的 `checks`（运行中）或结果的 `check.checks`（结束后）；Host 给出总数后才显示“已完成 n / N 项”和进度条，否则只显示当前阶段；没有任何计时器推进进度。再次检查时说明为什么全部重新检查；失败时列出需处理的项，按 `remedy` 回到对应步骤；通过时说明只是配置校验。
+- 启动（05I）：启用之后从同一台 Host 读取运行环境与 Avatar 状态（RReading），需要重启时先重启，只确认一次启动（RStart，按检查读取的文件修订发出），按请求 ID 跟踪；结果未知时每次进入都先恢复原请求；停止跟踪须本人确认，先在本机保存 `startStopped`，保存失败则继续跟踪；停止后保留未知记录，重新读取同一台 Host，只有读到 Avatar 未运行且环境就绪才提供新的启动；读到正在运行时直接显示运行状态。
+- P3-1：本机发起的重启尚未确认恢复时，Host 概览显示“正在重启”或“重启后正在核对”，Avatar 显示“Host 重启期间尚未确认”，不显示“已连接”或“Avatar 运行中 · 刚刚检查”；连接和 Avatar 运行分别核实（`restartShown`）。P3-2：检查页没有任何点按会隐藏或改变进度，显示只由检查数据决定。
+- 本轮触及的测试中删去只固定常量或实现方式的测试；首次设置的 41 个不再使用的文案键删除。
+
+**独立复审与修复。** 由一个新的 agent 只看代码复审（不提供我的结论），报告 2 项 P1、5 项 P2 和 13 项 P3，都由本轮改动引入；逐项对照代码核实后修复：
+- P1-1：启动成功后先移除本机记录，页面在 `flow === null` 处显示“未能保存 · 重试”，重试会开始一次新的设置。改为先判断 `started`，直接显示 Avatar 运行状态。
+- P1-2：失败检查的修复按钮只改阶段，检查仍被跟踪，页面停在失败页。`advance()` 先放下自己未通过（或通过但文件已变）的检查，再进入对应步骤。
+- P2-1：Avatar 读到 `failed` 时页面提供启动，`start()` 却只接受 `stopped`。Host 只拒绝运行中的 Avatar，两处统一为 `stopped`／`failed`。
+- P2-2：启动成功但移除记录失败时，页面按旧读数再次提供启动。改为无论保存结果都标记 `started`，`start()` 也拒绝已启动的设置；未能保存时显示提示和 [重试保存]。
+- P2-3：启动因检查后文件被保存（`configuration_changed`）失败时只能“重新读取”，循环失败。改为回到检查、清除检查结果，按本人要求重新检查。
+- P2-4：Avatar 页的跟踪器会接管设置自己发出的启动（可能替它放下结果未知的请求）。改为与 Repair 一样，不接管带 `purpose` 的请求；Host 会拒绝进行中的另一次启动，Avatar 页按 Host 读到的状态显示。
+- P2-5：第 3 步把任何计划失败都当作“这台 Host 不安装依赖”并允许跳过。改为按表单的 `installs` 判断，其他拒绝提供 [重试]；第 2 步同样处理；被拒绝的计划随草稿变化重新计算。
+- P3：安装与计划的空间核对一致（`_counted`）；有检查项失败或未运行时答复不再为有效；`configs.check` 只在请求带 `credentials` 时检查凭据（CLI `--credentials`）。否则升级后的修复页会把只缺凭据的配置包报为配置出错，与 CLI 的升级检查不一致。设置的检查带上 `credentials`。另外：`--json` 与 `--report` 互斥；摘要失败仍作为答复错误输出；补齐中英文本（`running` 阶段、拒绝代码、结束状态，“Credentials needed”）；`view.py` 改用 `SetupMark`；会话凭据的读取位置由 `HostConfig.selections()` 得出；触及文件中的元组赋值拆成一行一个；检查请求发出前显示“正在请求 Host 检查”；安装类修复按检查项范围回到第 2 步或第 3 步。
+- 未改：概览接管重启请求时，追踪器会补发经 Host 核实从未收到的请求，这是“先记录再发送”的既有设计，完成的是本人已确认的那次发送。概览在 Host 已恢复但未运行 `current` 时保持“重启后正在核对”，Avatar 一行不显示旧状态。登录完成后直接检查、跳过第 5 步其余部分，列为设计问题（交接第 14 项）。
+- 契约仍为 `SEMANTIC_REVISION` 24（本轮未提交，凭据开关并入 24 的说明），协议当时改为 `773dd709dff75e92`（第二轮后为 `ea45d5efa5db3404`，见下），`generated.ts` 重新生成，样本按新协议重新录制。
+
+**第二轮独立复审。** 由新的 agent 只看代码复核上一轮的问题：P1、P2 全部已修复，没有阻断问题；另报告 1 项 P2、6 项 P3，核实后处理：
+- P2-A：缺依赖包导致的检查失败（`MissingCapabilities`）不算配置错误，`checkOf` 把它归为“未说明结果”，用户到不了逐项失败页和“安装依赖”按钮。首次设置改为按答复中的检查项判断：答复列出检查项且无效时，按需要处理的检查显示，由修复方式回到对应步骤。“未说明结果”的页面增加 [返回凭据]。
+- P3-1：启动成功后，持有的请求未能放下时（本机写入失败）也会移除设置记录，留下无人接管的请求。改为先标记已启动，只有请求已放下才移除记录；再次进入时重新接管并完成。停止跟踪时同样先显示“无读数”，再放下请求。
+- P3-2：读到 Avatar 未运行、发出新的启动时，清除先前“结果未知”的记录（与 `drafts.ts` 的说明一致）。
+- P3-3：检查 Host 部件时按 `HostConfig.selections()` 得出它的能力类型与入口组，不再假定是会话后端。
+- P3-4：按刚写进编码规范的规则，安装阶段改为 `InstallStage`（`tools/setup/enums/`），检查原因改为 `CheckReason`（`configs/enums/check.py`）。API 中两者为枚举，协议改为 `ea45d5efa5db3404`，`SEMANTIC_REVISION` 仍为 24；App 改用协议中的 `InstallStage` 类型。
+- 未改：概览接管经核实从未送达的重启请求时会补发（P3-5，追踪器“先记录再发送”的既有规则，重启页同样如此，列入交接）；本机旧格式的设置记录（阶段 `settings`）读不出时只能重新读取或稍后（P3-6，App 未发布，不做兼容）。
+
+**检查（本地，针对未提交的改动；不是任何 SHA 的 CI）。**
+- 复审前：改动过的 Python 包（Host、Agents、Memory、Persona、Voice、Loop、Tools）2000 项通过（19 分 22 秒）；真实 Host 集成录制与普通运行各 11 组 101 项通过。
+- 第一轮复审修复后：Host 与 Agents 1752 项通过（18 分 56 秒）。
+- 第二轮复审修复后（最终）：
+  - Host 全量 1607 项通过；1 项失败，原因是 CI 路径测试发现新增的 `tools/setup/enums/` 不在 macOS bundle 与 iOS App 工作流的路径中。补上后该测试文件 61 项通过。两轮修复都没有改 Agents 和插件。
+  - App：`pnpm protocol --check`、类型检查、lint 通过；单元与页面测试 89 组 1705 项通过；Web 构建成功（第一轮后构建，输出在临时目录，已删除）。
+  - 协议 `ea45d5efa5db3404` 下，真实 Host 集成录制 11 组 101 项通过，之后普通运行 11 组 101 项通过；样本中不再有被遮蔽的展示文字。
+- 静态检查：`uv lock --check`、check_workspace、ruff、format（1051 个文件）、`git diff --check`、`version.py check`、协议导出核对、check_docs（108/0）都通过。
+- 文档站：从临时克隆构建（未提交的改动只在克隆中提交），76 项测试通过，check-export 检查 858 个地址；克隆已删除。构建之后只改了内部的 agent 日志，不发布到站点。
+- 变异检查：Host 14 项、App 25 项全部拦下，源码每次按哈希复原。第一轮各有两项没拦下，都是测试缺口：
+  - Host 侧：部件失败时答复用哪个错误；`--credentials` 的传递。
+  - App 侧：Avatar 页的测试在接管前就断言；`checkAndSave` 中与 `save()` 重复的条件。该重复条件已删除，变异改为针对 `save()` 的条件。
+  补上测试后重跑，全部拦下。
+- 检出状态：`git status --porcelain --ignored` 仍是原有的 11 项忽略项，`.venv*` 与 `node_modules` 之外没有 `.pyc`。
+
+**状态区分。**
+- 已实现：上述 Host、App 改动与复审修复，以及文档（CLI config／host、App hosts／navigation、插件指南的 `shown`、编码规范、Roadmap CFG-01）。
+- 自动化通过：上面的本地检查。
+- 待真实验收：远程 Host 上的完整产品流程，即首次设置、LiveKit Cloud 登录与用户设备浏览器确认、回到原 App 选项目并保存、退出临时登录、继续设置、检查、独立启用、必要时重启、启动并完成实际通话；iOS 与 macOS 上的页面。
+- 主仓库未提交；提交后的 CI 按新的完整 SHA 记录，未执行的作业不算通过。
+
+**工程注记。** 新增 `tools/setup/enums/` 已加入 macOS bundle 与 iOS App 工作流的路径。概览接管重启请求时，会按追踪器规则补发 Host 确认从未收到的请求（第二轮 P3-5）。
+
+**设计差异与新的设计问题。** 交接文件 `design/differences-zh.md` 共 17 条，包括复审带出的 4 条：登录完成后是否直接检查、检查后文件被改导致启动失败、启动成功但本机记录未移除、Avatar 页与设置中的启动。另有 3 项工程缺口：安装进度中的已安装包数、服务可达性检查、只重查受影响的检查项。
+
+**剩余边界。** 已报告、未在本轮修改的现有问题：
+- `docs/cli/config.md` 仍称没有模型的 loop 会在 `loop.init_config.model` 失败，但该字段已有默认值；
+- Host 的输出遮蔽会遮住含 “Basic／Bearer <词>” 的展示文字；
+- 契约 22、23 没有修订说明；
+- 生产代码中仍有未触及文件的元组赋值。
+
+**证据。** `/home/ecs-user/alphaavatar-ci-evidence/2026-12-31-guided-setup/`（README 逐项说明；`local/` 为本地检查日志、最终差异与未跟踪文件，`ci/` 为 dfc971e6 的作业记录，`design/` 为交接文件，`scripts/` 为变异脚本）。

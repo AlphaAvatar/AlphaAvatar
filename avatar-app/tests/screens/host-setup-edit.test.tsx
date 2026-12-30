@@ -58,7 +58,7 @@ const zh = (page: ReactElement) => (
 );
 
 function operation(kind: OperationView["kind"], state: OperationView["state"], more: Partial<OperationView> = {}): OperationView {
-  return { id: "op1", kind, target: { bundle: "alpha" }, state, phase: state, progress: null, cancellable: false, error: null, key: "k", requested_by: { kind: "device", device: "d" }, created_at: "2026-12-28T00:00:00Z", started_at: null, ended_at: null, revision: 1, result: null, ...more };
+  return { id: "op1", kind, target: { bundle: "alpha" }, state, phase: state, progress: null, checks: null, cancellable: false, error: null, key: "k", requested_by: { kind: "device", device: "d" }, created_at: "2026-12-28T00:00:00Z", started_at: null, ended_at: null, revision: 1, result: null, ...more };
 }
 
 function state(change: Partial<SetupEditorState> = {}, draft: Draft = newDraft(FORM, NOW)): SetupEditorState {
@@ -208,15 +208,15 @@ describe("a saved bundle's editor", () => {
     expect(screen.getByText(/Nothing else needs to change/)).toBeTruthy();
 
     const draft = newDraft(form, NOW);
-    const plan = { holds: false, packages: 4, download_bytes: 32_000_000, local_inference_packages: 1, local_inference_up_to_bytes: 70_000_000, room_bytes: 100_000_000, needs_bytes: 400_000_000, machine: [], unpublished: false };
+    const plan = { holds: false, packages: 4, download_bytes: 32_000_000, local_inference_packages: 1, local_inference_up_to_bytes: 70_000_000, local_inference_exact: false, room_bytes: 100_000_000, needs_bytes: 400_000_000, machine: [], unpublished: false };
     const { editor: _old, connection: _was, ...handlers } = shown.props;
-    await page.rerender(editor(entry, state({ ...read, plan: { state: "planned", plan, draft } }, draft), connected(entry), handlers).element);
+    await page.rerender(editor(entry, state({ ...read, plan: { state: "planned", stage: "whole", plan, draft } }, draft), connected(entry), handlers).element);
     expect(screen.getByText("4 · 32 MB to download")).toBeTruthy();
     expect(screen.getByText("400 MB needed · 100 MB available")).toBeTruthy();
     expect(screen.getByText(/More space needed/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Install packages" }).props.accessibilityState.disabled).toBe(true);
 
-    await page.rerender(editor(entry, state({ ...read, plan: { state: "planned", plan: { ...plan, room_bytes: 8_600_000_000 }, draft } }, draft), connected(entry), handlers).element);
+    await page.rerender(editor(entry, state({ ...read, plan: { state: "planned", stage: "whole", plan: { ...plan, room_bytes: 8_600_000_000 }, draft } }, draft), connected(entry), handlers).element);
     await fireEvent.press(screen.getByRole("button", { name: "Install packages" }));
     expect(shown.props.onInstall).toHaveBeenCalledTimes(1);
   });

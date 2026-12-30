@@ -21,6 +21,7 @@ from alphaavatar.agents.configs.plugins.foundation.provider_config import (
     ProviderTaskConfig,
     ProviderTraceConfig,
 )
+from alphaavatar.agents.configs.setup_marks import shown
 
 
 class ToolPolicy(BaseModel):
@@ -85,7 +86,8 @@ class RealtimeLoopConfig(BaseModel):
     model: ProviderTaskConfig = Field(
         default_factory=lambda: ProviderTaskConfig(
             backend="openai", provider="openai", model="gpt-5.6-luna", temperature=None
-        )
+        ),
+        json_schema_extra=shown(title={"en": "Model", "zh": "模型"}),
     )
     trace: ProviderTraceConfig = Field(default_factory=ProviderTraceConfig)
     reasoning: ReasoningConfig = Field(default_factory=ReasoningConfig)

@@ -19,6 +19,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator
 
+from .avatar import Configuration
 from .base import Answer, Body
 
 ConfigKind = Literal["bundles", "profiles"]
@@ -92,6 +93,13 @@ class ChooseDefault(Body):
         ):
             raise ValueError("reviewed names each file a check read with its revision")
         return reviewed
+
+
+class CheckConfiguration(Configuration):
+    """A configuration checked as `config check` checks it, item by item; ``credentials``: that
+    each credential it needs holds a value checked too, as start reads them."""
+
+    credentials: bool = False
 
 
 class DefaultBundle(Answer):

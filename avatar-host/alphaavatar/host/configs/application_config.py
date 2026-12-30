@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from pydantic.fields import FieldInfo
+
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.workspace import WorkspacePaths
     from alphaavatar.host.workspace import ApplicationPaths
@@ -42,3 +44,21 @@ class ApplicationConfig:
     previous_workspace_roots: tuple[Path, ...] = ()
     # The bundle or file it was loaded from, which reports name; None when built from data.
     source: ConfigSource | None = None
+
+
+def selection_fields(location: str) -> tuple[FieldInfo, FieldInfo | None]:
+    """The field a bundle's setting is in the schemas a bundle composes (``host.rtc.backend``,
+    ``voice.stt.plugin``), and the field holding its section (None for a top-level one)."""
+    from alphaavatar.agents.configs import AvatarConfig
+
+    from .host_config import HostConfig
+
+    keys = location.split(".")
+    hosted = keys[0] == "host"
+    model = HostConfig if hosted else AvatarConfig
+    keys = keys[1:] if hosted else keys
+    holder = None
+    for key in keys[:-1]:
+        holder = model.model_fields[key]
+        model = holder.annotation
+    return model.model_fields[keys[-1]], holder

@@ -13,14 +13,19 @@
 # limitations under the License.
 from pydantic import BaseModel, ConfigDict, Field
 
-from alphaavatar.agents.configs.setup_marks import Switch
+from alphaavatar.agents.configs.setup_marks import Switch, shown
 
 
 class FaceConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: Switch = Field(
-        default=True, description="People recognized by their face, on this machine."
+        default=True,
+        description="People recognized by their face, on this machine.",
+        json_schema_extra=shown(
+            title={"en": "Face recognition", "zh": "人脸识别"},
+            purpose={"en": "Recognize people by their face", "zh": "通过人脸识别人"},
+        ),
     )
 
     # Seconds between the frames of one source that face analysis samples.

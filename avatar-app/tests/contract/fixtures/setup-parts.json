@@ -8,6 +8,17 @@
       {
         "location": "host.rtc.backend",
         "title": "Session transport",
+        "shown": {
+          "title": {
+            "en": "Session transport",
+            "zh": "会话传输"
+          },
+          "purpose": {},
+          "use": {
+            "en": "calls",
+            "zh": "通话"
+          }
+        },
         "module": "host.rtc",
         "default": "livekit",
         "optional": false,
@@ -22,6 +33,14 @@
       {
         "location": "context.plugin",
         "title": "Context",
+        "shown": {
+          "title": {
+            "en": "Context",
+            "zh": "上下文"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "module": "context",
         "default": "default",
         "optional": false,
@@ -36,6 +55,17 @@
       {
         "location": "loop.plugin",
         "title": "Conversation loop",
+        "shown": {
+          "title": {
+            "en": "Conversation loop",
+            "zh": "对话循环"
+          },
+          "purpose": {},
+          "use": {
+            "en": "conversation",
+            "zh": "对话"
+          }
+        },
         "module": "loop",
         "default": "realtime",
         "optional": false,
@@ -50,6 +80,17 @@
       {
         "location": "voice.stt.plugin",
         "title": "Speech recognition",
+        "shown": {
+          "title": {
+            "en": "Speech recognition",
+            "zh": "语音识别"
+          },
+          "purpose": {},
+          "use": {
+            "en": "speech recognition",
+            "zh": "语音识别"
+          }
+        },
         "module": "voice.stt",
         "default": "openai_segment",
         "optional": true,
@@ -69,6 +110,17 @@
       {
         "location": "voice.tts.plugin",
         "title": "Speech synthesis",
+        "shown": {
+          "title": {
+            "en": "Speech synthesis",
+            "zh": "语音合成"
+          },
+          "purpose": {},
+          "use": {
+            "en": "speech synthesis",
+            "zh": "语音合成"
+          }
+        },
         "module": "voice.tts",
         "default": "openai",
         "optional": true,
@@ -88,6 +140,14 @@
       {
         "location": "voice.vad.plugin",
         "title": "Voice activity detection",
+        "shown": {
+          "title": {
+            "en": "Voice activity detection",
+            "zh": "语音活动检测"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "module": "voice.vad",
         "default": "silero",
         "optional": true,
@@ -102,6 +162,14 @@
       {
         "location": "status.plugin",
         "title": "Status events",
+        "shown": {
+          "title": {
+            "en": "Status events",
+            "zh": "状态事件"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "module": "status",
         "default": "default",
         "optional": false,
@@ -116,6 +184,14 @@
       {
         "location": "router.plugin",
         "title": "Interaction router",
+        "shown": {
+          "title": {
+            "en": "Interaction router",
+            "zh": "交互路由"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "module": "router",
         "default": "default",
         "optional": false,
@@ -130,6 +206,14 @@
       {
         "location": "character.plugin",
         "title": "Virtual character",
+        "shown": {
+          "title": {
+            "en": "Virtual character",
+            "zh": "虚拟角色"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "module": "character",
         "default": null,
         "optional": true,
@@ -144,6 +228,17 @@
       {
         "location": "memory.plugin",
         "title": "Memory",
+        "shown": {
+          "title": {
+            "en": "Memory",
+            "zh": "记忆"
+          },
+          "purpose": {},
+          "use": {
+            "en": "memory",
+            "zh": "记忆"
+          }
+        },
         "module": "memory",
         "default": "default",
         "optional": false,
@@ -158,6 +253,17 @@
       {
         "location": "persona.plugin",
         "title": "Persona",
+        "shown": {
+          "title": {
+            "en": "Persona",
+            "zh": "用户画像"
+          },
+          "purpose": {},
+          "use": {
+            "en": "user profiles",
+            "zh": "用户画像"
+          }
+        },
         "module": "persona",
         "default": "default",
         "optional": false,
@@ -172,6 +278,17 @@
       {
         "location": "tools.deepresearch.plugin",
         "title": "DeepResearch",
+        "shown": {
+          "title": {
+            "en": "Web research",
+            "zh": "网页研究"
+          },
+          "purpose": {},
+          "use": {
+            "en": "web search",
+            "zh": "网页搜索"
+          }
+        },
         "module": "tools.deepresearch",
         "default": "default",
         "optional": true,
@@ -186,6 +303,17 @@
       {
         "location": "tools.rag.plugin",
         "title": "RAG",
+        "shown": {
+          "title": {
+            "en": "Knowledge search",
+            "zh": "知识库检索"
+          },
+          "purpose": {},
+          "use": {
+            "en": "knowledge search",
+            "zh": "知识库检索"
+          }
+        },
         "module": "tools.rag",
         "default": "default",
         "optional": true,
@@ -200,6 +328,14 @@
       {
         "location": "tools.mcp.plugin",
         "title": "MCP",
+        "shown": {
+          "title": {
+            "en": "MCP tools",
+            "zh": "MCP 工具"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "module": "tools.mcp",
         "default": "default",
         "optional": true,

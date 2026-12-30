@@ -17,7 +17,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from alphaavatar.agents.avatar.voice import STTBase, TTSBase, VADBase, VoiceBundle
-from alphaavatar.agents.configs.setup_marks import SELECTS
+from alphaavatar.agents.configs.setup_marks import SELECTS, shown
 from alphaavatar.agents.runtime.inference import InferenceExecutor
 from alphaavatar.agents.runtime.plugin import AvatarModule, AvatarModulePlugin
 
@@ -95,9 +95,27 @@ class VoiceConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    stt: STTConfig = Field(default_factory=STTConfig, title="Speech recognition")
-    tts: TTSConfig = Field(default_factory=TTSConfig, title="Speech synthesis")
-    vad: VADConfig = Field(default_factory=VADConfig, title="Voice activity detection")
+    stt: STTConfig = Field(
+        default_factory=STTConfig,
+        title="Speech recognition",
+        json_schema_extra=shown(
+            title={"en": "Speech recognition", "zh": "语音识别"},
+            use={"en": "speech recognition", "zh": "语音识别"},
+        ),
+    )
+    tts: TTSConfig = Field(
+        default_factory=TTSConfig,
+        title="Speech synthesis",
+        json_schema_extra=shown(
+            title={"en": "Speech synthesis", "zh": "语音合成"},
+            use={"en": "speech synthesis", "zh": "语音合成"},
+        ),
+    )
+    vad: VADConfig = Field(
+        default_factory=VADConfig,
+        title="Voice activity detection",
+        json_schema_extra=shown(title={"en": "Voice activity detection", "zh": "语音活动检测"}),
+    )
 
     async def get_plugin(self, *, inference_executor: InferenceExecutor) -> VoiceBundle:
         async with AsyncExitStack() as resources:

@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 from .capabilities import Capabilities, Need, Unserved
+from .check_item import CheckItem
 from .problem import Problem
 from .settings import Settings
 from .sign_in import SignInAccount, SignInMade, SignInProject
@@ -20,6 +21,7 @@ from .template import CreatedBundle
 
 __all__ = [
     "Capabilities",
+    "CheckItem",
     "ConfigSource",
     "CreatedBundle",
     "Need",

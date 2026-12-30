@@ -1,41 +1,47 @@
 /**
- * A configuration set up from the App, step by step (Setup · first use: B0, BName, BSteps,
- * BCheck, BUnknown, BCheckFailed, BSummary, BRefused, BChanged, BEnd, BStopped, BStoreFail,
- * BRead, BReadFail, BNew, BStorage, MChecked, BDefault, BNoDefault, BEnablePending,
- * BEnableReadFail, REnabled, RReading, RUnread, RReady; a request refused as the Host stops:
- * HStopping, HConnecting, HReconnectFail, HReturn, shared with the Host's other pages; an enable
- * not known: AUnavailable, AEnd, AStopFail, AStopped, ARead, AReadFail, AActive, ACurrent,
- * AConfirm; enabled, its progress not kept: ASaveFail, ARecover, ARecoverFail, AChanged; stopping
- * this setup: BDrop, BDropFail; an enable refused, that result not kept here, saved again only): created with its name and Avatar ID, installing, enabling and starting
- * nothing; its features and models and its credentials on their own pages, each returning here;
- * then checked as saved and, once its own check passed, enabled as the person chooses, the Host
- * comparing the files that check read; the Host restarted where what was installed needs it, its
- * environment read before the start is offered; and the start reviewed on the Avatar page. Where
- * it stands is kept on this device: left, or the App or the Host restarted, it goes on at the same
- * step; a record this device cannot read is said so and read again, and a save it could not make
- * stops the step that needed it. A result not known is read before anything is asked again;
- * nothing is repeated on its own. A request refused as the Host stopped is reviewed again where it
- * is confirmed only once a check of the Host that ended after the person asked to reconnect
- * verified the same Host.
+ * A configuration set up from the App (Setup · first use): created with its name and Avatar ID,
+ * installing, enabling and starting nothing (BName); its five steps each the route's own page
+ * (`renderStep`: 01 Parts to 05 Credentials, "Step n of 5"); then its check, each item as the
+ * Host reports it, a count and a bar only once the total is known, nothing advanced by time; every
+ * end of that check with a way on, an item that needs attention repaired at the step holding it
+ * (BCheck, BUnknown, BCheckFailed, BSummary, BRefused, BChanged, BEnd, BStoreFail, BStopped, BRead,
+ * BReadFail, BNew, BStorage); enabled as the person chooses once its own check passed, the Host
+ * comparing the files that check read (MChecked, BDefault, BNoDefault, BEnablePending,
+ * BEnableReadFail; an enable not known: AUnavailable, AEnd, AStopFail, AStopped, ARead, AReadFail,
+ * AActive, ACurrent, AConfirm; enabled, its progress not kept: ASaveFail, ARecover, ARecoverFail,
+ * AChanged; an enable refused, that result not kept here, saved again only); the Host's
+ * environment and the Avatar read before the start (RReading), the Host restarted where it needs
+ * one, the start confirmed once (RStart) and followed as the Host answers it (RStartWait,
+ * RStartEnd, RStartStopped, RStartStopFail, RStartRead, RStartReadFail); found running, shown as it
+ * runs. Where it stands is kept on this device: left, or the App or the Host restarted, it goes on
+ * at the same step; a record this device cannot read is said so and read again, and a save it
+ * could not make stops the step that needed it. A result not known is read before anything is
+ * asked again; nothing is repeated on its own. A request refused as the Host stopped is reviewed
+ * again where it is confirmed only once a check of the Host that ended after the person asked to
+ * reconnect verified the same Host (HStopping, HConnecting, HReconnectFail, HReturn). Stopping
+ * this setup is confirmed first (BDrop, BDropFail).
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { Body, FactCard, Notice, PageHeading } from "../../../../../../components/content/blocks";
 import { Field, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useText } from "../../../../../../i18n";
-import { signInEntry, useReconnect, type BundleSetupState, type CredentialSignInState, type FlowStage } from "../../../../../../services/react";
+import type { CheckItem } from "../../../../../../protocol";
+import type { FlowStage } from "../../../../../../services/hosts/host/setup/edit/drafts";
+import { checkRun, endedAs, startChanged, useReconnect, type BundleSetupState } from "../../../../../../services/react";
 import { space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import type { HostPageProps } from "../../page";
 import { stoppedPage } from "../../stopped";
+import { CheckRunBody } from "./CheckRun";
 
 /** A bundle's name as the Host takes one. */
 const NAME = /^[a-z0-9][a-z0-9_-]*$/;
 
-/** The steps of a Setup, in order. */
-const STEPS: readonly FlowStage[] = ["settings", "credentials", "check", "restart", "start"];
+/** The five steps, each a page of its own (the route's). */
+const STEPS: readonly FlowStage[] = ["parts", "install", "capabilities", "models", "credentials"];
 
 export interface BundleSetupProps extends HostPageProps {
   readonly state: BundleSetupState;
@@ -43,18 +49,10 @@ export interface BundleSetupProps extends HostPageProps {
   readonly onRecheck: () => void;
   /** Open a bundle's saved settings, outside this Setup (a name taken). */
   readonly onEdit: (bundle: string) => void;
-  /** Its features and models, returning here once saved. */
-  readonly onFeatures: () => void;
-  /** Its credentials, returning here. */
-  readonly onCredentials: () => void;
-  /** The sign-in that can fill its credentials, as it stands (null: none read for it). */
-  readonly signIn?: CredentialSignInState | null;
-  /** Connect at once: the sign-in page, what it does said first, returning here. */
-  readonly onConnect?: () => void;
-  /** Another project: the sign-in page, its replacing the saved credentials confirmed apart. */
-  readonly onChangeProject?: () => void;
-  /** What an earlier sign-in left, or a result unknown, looked at first (the sign-in page). */
-  readonly onReviewSignIn?: () => void;
+  /** A step's own page (01 to 05), the route's to draw. */
+  readonly renderStep: (stage: FlowStage) => ReactNode;
+  /** A check that needs attention, repaired where it is: the step that holds it. */
+  readonly onRemedy: (item: CheckItem) => void;
   readonly onAdvance: (stage: FlowStage) => void;
   readonly onCheck: () => void;
   readonly onCheckAsked: () => void;
@@ -91,8 +89,16 @@ export interface BundleSetupProps extends HostPageProps {
   readonly onReconnect: () => void;
   readonly onReadRestart: () => void;
   readonly onRestart: () => void;
-  /** Finished: the Avatar's start reviewed on the Avatar page. */
-  readonly onStart: () => void;
+  /** Read the Host again before the start (its environment, the Avatar's state). */
+  readonly onReadBeforeStart: () => void;
+  /** Start the Avatar, as confirmed once. */
+  readonly onStartAvatar: () => void;
+  /** Stop tracking a start no reading can tell (its unknown result kept first). */
+  readonly onStopStart: () => void;
+  /** A start that ended without succeeding, shown: let go, the Host read again. */
+  readonly onStartShown: () => void;
+  /** The Avatar as it runs, on its page (the Setup finished, or found running). */
+  readonly onOpenAvatar: () => void;
   /** Stop this setup, as confirmed: true once its record on this device is gone. */
   readonly onDrop: () => Promise<boolean>;
   readonly onBack: () => void;
@@ -101,6 +107,7 @@ export interface BundleSetupProps extends HostPageProps {
 export function BundleSetupScreen(props: BundleSetupProps) {
   const text = useText();
   const t = text.first;
+  const g = text.guided;
   const { entry, state } = props;
   const host = entry.name;
   const [name, setName] = useState("");
@@ -140,6 +147,22 @@ export function BundleSetupScreen(props: BundleSetupProps) {
           </RowGroup>
         </SettingsGroup>
         <Body>{shown.note}</Body>
+      </View>,
+      actions,
+    );
+  // A page drawn as rows of what was read, in one card under the Host, what to know under it.
+  const rows = (pairs: readonly (readonly [string, string])[], note: string, title: string, actions: readonly ButtonProps[]) =>
+    shell(
+      title,
+      <View style={styles.stack}>
+        <SettingsGroup title={host}>
+          <RowGroup>
+            {pairs.map(([label, value]) => (
+              <SettingRow key={label} label={label} detail={value} />
+            ))}
+          </RowGroup>
+        </SettingsGroup>
+        <Body>{note}</Body>
       </View>,
       actions,
     );
@@ -187,15 +210,30 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   const flow = state.flow;
   const bundle = creation.name;
   if (state.record === "failed") return page(t.storageTitle, t.storageLines, [{ label: t.readAgain, primary: true, onPress: props.onReopen }, later]);
+  // Started as the Host confirmed: the Setup finished, the Avatar shown as it runs (its record on
+  // this device not let go, said so, to let go again).
+  if (state.started) {
+    const actions: ButtonProps[] = [{ label: g.openAvatar, primary: true, onPress: props.onOpenAvatar }, ...(state.unsaved ? [{ label: t.retrySaving, onPress: drop }] : [])];
+    return rows([[g.avatar, g.avatarStates.running!], [g.configuration, g.enabled(bundle)]], g.runningLine(bundle), g.runningTitle, actions);
+  }
   if (flow === null) {
     // Not begun: being read, or a new Setup this device could not keep (nothing asked under it).
     if (state.record === "reading") return page(t.continueTitle(bundle), [t.readingRecord], [back]);
     return page(t.continueTitle(bundle), [t.notKept], [{ label: t.tryAgain, primary: true, onPress: props.onReopen }, back]);
   }
 
-  // Its own check, as the Host answers it, before anything new.
+  // A step of its own: its page, the route's, unless what this Setup asked is under way or held.
   const asked = state.asked;
-  if (asked.step === "sending" || asked.step === "reading" || asked.step === "accepted") return page(t.checkingTitle, t.checkingLines(bundle), [{ label: t.checkResult, primary: true, onPress: props.onCheckAsked }, later]);
+  if (STEPS.includes(flow.stage) && asked.step === "idle") return <>{props.renderStep(flow.stage)}</>;
+
+  // Its own start, as the Host answers it (the start stage's).
+  if (asked.step !== "idle" && asked.change === "start") return startPage();
+
+  // Its own check, as the Host answers it, before anything new: each check as it is reported.
+  const run = checkRun(asked);
+  if (asked.step === "sending" || asked.step === "reading" || asked.step === "accepted") {
+    return shell(g.checkingTitle(bundle), <CheckRunBody run={run} rechecking={state.rechecking} bundle={bundle} />, [{ label: g.leaveForNow, onPress: props.onBack }]);
+  }
   if (asked.step === "storage") return page(t.storeTitle, [t.storeLine], [{ label: t.readAgain, primary: true, onPress: props.onCheckAsked }, back]);
   if (asked.step === "unknown") {
     if (asked.final && state.unsaved) return page(t.storeFailTitle, t.storeFailLines, [{ label: t.stopTracking, primary: true, onPress: props.onStopCheck }, later]);
@@ -217,8 +255,25 @@ export function BundleSetupScreen(props: BundleSetupProps) {
 
   // What its check that ended said.
   const check = state.check;
-  if (check !== null && check.state === "refused") return page(t.failedTitle, [...t.failedLines, ...(check.detail === null ? [] : [check.detail])], [{ label: t.reviewSettings, primary: true, onPress: props.onFeatures }, { label: t.checkAgain, onPress: props.onCheck }]);
-  if (check !== null && check.state === "untold") return page(t.untoldTitle, [t.untoldLine(check.detail ?? "")], [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, back]);
+  if (check !== null && check.state === "refused") {
+    // Each check that needs attention, with what repairs it: the step that holds it.
+    const failed = run.items.filter((item) => item.state === "failed");
+    const first = failed.find((item) => item.remedy !== null) ?? null;
+    const repair: ButtonProps[] = first === null ? [] : [{ label: g.remedies[first.remedy!] ?? g.remedies.settings!, primary: true, onPress: () => props.onRemedy(first) }];
+    const body =
+      failed.length > 0 ? (
+        <View style={styles.stack}>
+          <Body>{g.failedLine(failed.length)}</Body>
+          <CheckRunBody run={run} items={run.items.filter((item) => item.state === "failed" || item.state === "skipped")} rechecking={false} bundle={bundle} />
+          <Body>{g.validationOnly}</Body>
+        </View>
+      ) : (
+        fact(t.failedTitle, [...t.failedLines, ...(check.detail === null ? [] : [check.detail])])
+      );
+    return shell(failed.length > 0 ? g.failedTitle : t.failedTitle, body, [...repair, { label: g.checkAgain, primary: repair.length === 0, onPress: props.onCheck }, later]);
+  }
+  // Ended without saying whether it passed: checked again, or back to the steps to look.
+  if (check !== null && check.state === "untold") return page(t.untoldTitle, [t.untoldLine(check.detail ?? "")], [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, { label: g.backToCredentials, onPress: () => props.onAdvance("credentials") }, back]);
   if (check !== null && check.state === "summary") return page(t.summaryTitle, t.summaryLines(host, bundle, check.ended), [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, back]);
   if (check !== null && check.state === "passed" && flow.checked === null && asked.step === "ended") {
     // Passed, its result not kept on this device: kept on trying again, the check not sent again.
@@ -242,7 +297,7 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   if (enabling.state === "recovering") return page(t.recoverTitle, t.recoverLines(host, bundle), [{ label: t.readAgain, primary: true, onPress: props.onRecover }, later]);
   if (enabling.state === "recoverFailed") return page(t.recoverFailTitle, t.recoverFailLines(host, bundle), [{ label: t.readAgain, primary: true, onPress: props.onRecover }, later]);
   if (enabling.state === "moved") return page(t.movedTitle, t.movedLines(host, bundle, enabling.current), [{ label: t.keepCurrent, primary: true, onPress: props.onKeepMoved }, { label: t.readAgain, onPress: props.onRecover }]);
-  if (enabling.state === "changed") return page(t.changedTitle, t.changedLines(bundle), [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, { label: t.viewSettings, onPress: props.onFeatures }]);
+  if (enabling.state === "changed") return page(t.changedTitle, t.changedLines(bundle), [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, { label: t.viewSettings, onPress: () => props.onAdvance("models") }]);
   if (enabling.state === "failed") {
     if (enabling.before === null) return page(t.defaultFailedTitle(bundle), t.noDefaultLines(bundle), [{ label: t.retryEnabling, primary: true, onPress: props.onEnable }, { label: t.continueSetup, onPress: props.onKeepDefault }]);
     return page(t.defaultFailedTitle(bundle), t.defaultFailedLines, [{ label: t.setDefault, primary: true, onPress: props.onEnable }, { label: t.keepDefault, onPress: props.onKeepDefault }]);
@@ -300,84 +355,76 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   if (flow.stage === "check" && flow.checked !== null) {
     // Its own check passed, kept: enabling it, or keeping the default unchanged, is the person's
     // choice (MChecked), as it finished and as it is taken up again.
-    return page(t.passedTitle(bundle), t.passedLines(bundle), [{ label: t.enable(bundle), primary: true, onPress: props.onEnable }, { label: t.keepUnchanged, onPress: props.onKeepDefault }]);
+    return shell(
+      t.passedTitle(bundle),
+      <View style={styles.stack}>
+        {fact(t.passedTitle(bundle), t.passedLines(bundle))}
+        <Body>{g.validationOnly}</Body>
+      </View>,
+      [{ label: t.enable(bundle), primary: true, onPress: props.onEnable }, { label: t.keepUnchanged, onPress: props.onKeepDefault }],
+    );
   }
 
-  // Enabled: the Host's restart where it needs one, its environment read before the start.
+  // Enabled: the Host's restart where it needs one, its environment and the Avatar read before the
+  // start (RReading), then its one confirmation (RStart); found running, the Avatar as it runs.
   const restart = state.restart;
-  if (flow.stage === "restart" || flow.stage === "start") {
-    if (restart.state === "reading") return page(t.envReadingTitle, t.envReadingLines(host, bundle), [{ label: t.readAgain, primary: true, onPress: props.onReadRestart }, back]);
-    if (restart.state === "failed") return page(t.envUnreadTitle, t.envUnreadLines(bundle), [{ label: t.readAgain, primary: true, onPress: props.onReadRestart }, back]);
-    if (restart.needed) return page(t.enabledTitle(bundle), [t.enabledLine, t.restartFirst], [{ label: t.reviewRestart, primary: true, onPress: props.onRestart }, { label: t.later, onPress: props.onBack }]);
-    return page(t.envReadyTitle, t.envReadyLines(bundle), [{ label: t.reviewStart, primary: true, onPress: props.onStart }, back]);
-  }
+  if (flow.stage === "restart" || flow.stage === "start") return startPage();
 
-  // Its steps (BSteps): each the person's to take, in order; stopping it confirmed first.
+  // Checking, nothing asked yet (left before it began): checked as the person asks; stopping this
+  // setup confirmed first.
   if (dropping !== "no" && (props.canDrop || dropping === "failed")) return dropPage(bundle);
-  const at = STEPS.indexOf(flow.stage);
-  const status = (step: FlowStage) => {
-    if (STEPS.indexOf(step) < at) return t.stepDone;
-    if (step === flow.stage) return t.stepCurrent(t.stepActions[step] ?? step);
-    if (step === "restart") return t.stepIfNeeded;
-    return step === "start" ? t.stepConfirmLater : t.stepLater;
-  };
-  // The credentials step's sign-in (L0, LCreds): connecting offered only where nothing earlier is
-  // to be looked at first and nothing is saved; saved credentials used or their project changed;
-  // being read, a result unknown or something an earlier sign-in left: looked at first.
-  const signIn = flow.stage === "credentials" && props.signIn ? props.signIn : null;
-  const entryKind = signIn === null ? "absent" : signInEntry(signIn);
-  const service = signIn !== null && signIn.offer.state === "read" && signIn.offer.method !== null ? signIn.offer.method.name : t.callsLabel;
-  const connecting: { readonly value: string; readonly note: string; readonly actions: ButtonProps[] } | null =
-    entryKind === "checking"
-      ? { value: t.signInChecking, note: t.signInCheckingNote, actions: [later] }
-      : entryKind === "attention"
-        ? { value: t.signInAttention, note: t.signInAttentionNote, actions: [{ label: t.checkService(service), primary: true, onPress: () => props.onReviewSignIn?.() }, later] }
-        : entryKind === "none"
-          ? { value: t.signInNone, note: t.signInNoneNote, actions: [{ label: t.connectService(service), primary: true, onPress: () => props.onConnect?.() }, { label: t.enterDetails, onPress: props.onCredentials }] }
-          : entryKind === "saved"
-            ? { value: t.signInSaved(host), note: t.signInSavedNote(service), actions: [{ label: t.useExisting, primary: true, onPress: () => props.onAdvance("check") }, { label: t.manageCredentials, onPress: props.onCredentials }] }
-            : entryKind === "manual"
-              ? { value: t.signInManual, note: t.signInManualNote(host), actions: signIn?.offer.state === "read" && signIn.offer.saved ? [{ label: t.useExisting, primary: true, onPress: () => props.onAdvance("check") }, { label: t.enterDetails, onPress: props.onCredentials }] : [{ label: t.enterDetails, primary: true, onPress: props.onCredentials }, { label: t.continueStep, onPress: () => props.onAdvance("check") }] }
-              : null;
-  const actions: ButtonProps[] =
-    flow.stage === "settings"
-      ? [{ label: t.chooseFeatures, primary: true, onPress: props.onFeatures }, { label: t.continueStep, onPress: () => props.onAdvance("credentials") }]
-      : connecting !== null
-        ? connecting.actions
-        : flow.stage === "credentials"
-          ? [{ label: t.credentials, primary: true, onPress: props.onCredentials }, { label: t.continueStep, onPress: () => props.onAdvance("check") }]
-          : [{ label: t.checkSettings, primary: true, onPress: props.onCheck }];
-  return shell(
-    flow.origin === "new" && flow.stage === "settings" ? t.createdTitle : t.continueTitle(bundle),
-    <View style={styles.stack}>
-      <SettingsGroup title={t.steps}>
-        <RowGroup>
-          {STEPS.map((step) => (
-            <InfoRow key={step} label={t.stepNames[step] ?? step} value={status(step)} />
-          ))}
-        </RowGroup>
-      </SettingsGroup>
-      {connecting !== null ? (
-        <SettingsGroup title={t.credentials}>
-          <RowGroup>
-            {entryKind === "saved" ? (
-              // LCreds: the project changed from its own row, its replacing confirmed apart.
-              <SettingRow label={t.changeProject} detail={connecting.value} onPress={() => props.onChangeProject?.()} />
-            ) : (
-              <>
-                <SettingRow label={service} detail={connecting.value} />
-                <SettingRow label={t.keysSavedLabel} detail={t.keysSavedOn(host)} />
-              </>
-            )}
-          </RowGroup>
-          <Body>{connecting.note}</Body>
-        </SettingsGroup>
-      ) : null}
-      <Notice>{t.stepsNote(bundle)}</Notice>
-    </View>,
-    [...actions, ...(props.canDrop ? [{ label: t.dropSetup, onPress: () => setDropping("asked") }] : [])],
-  );
+  return page(t.continueTitle(bundle), [g.validationOnly], [{ label: t.checkSettings, primary: true, onPress: props.onCheck }, { label: g.backToCredentials, onPress: () => props.onAdvance("credentials") }, ...(props.canDrop ? [{ label: t.dropSetup, onPress: () => setDropping("asked") }] : [])]);
 
+  /** The start stage: the Host's restart where it needs one; the environment and the Avatar read
+   * (RReading); one confirmation (RStart); the start as the Host answers it (RStartWait,
+   * RStartEnd, RStartStopFail); a start no longer tracked (RStartStopped, RStartRead,
+   * RStartReadFail); the Avatar found running. */
+  function startPage(): ReactNode {
+    const avatar = state.avatar;
+    const leaveNow: ButtonProps = { label: g.leaveForNow, onPress: props.onBack };
+    const earlier: readonly (readonly [string, string])[] = flow!.startStopped !== null ? [[g.previousStart, g.unknownStopped]] : [];
+
+    // The start this Setup asked, as the Host answers it.
+    if (asked.step !== "idle" && asked.change === "start") {
+      if (asked.step === "storage") return page(t.storeTitle, [t.storeLine], [{ label: t.readAgain, primary: true, onPress: props.onCheckAsked }, leaveNow]);
+      if (asked.step === "unknown" && asked.final) {
+        if (state.unsaved) return rows([[g.onThisDevice, g.saveFailed], [g.previousStart, g.resultUnknown], [g.avatar, g.mayBeRunning]], g.startStopFailNote, g.startStopFailTitle, [{ label: g.retrySaving, primary: true, onPress: props.onStopStart }, leaveNow]);
+        return rows([[g.startRequest, g.noLongerAvailable], [g.avatar, g.mayBeRunning], [g.onThisDevice, g.staysUnknown]], g.startEndNote(host), g.startEndTitle, [{ label: g.stopTracking, primary: true, onPress: props.onStopStart }, leaveNow]);
+      }
+      if (asked.step === "refused" && asked.code === "host_stopping") return stopped(t.requestStart(bundle), t.keptDefault, t.nextStart, props.onStartShown);
+      // A file saved after its check: checked again before any start, never started over it.
+      if (startChanged(asked)) return rows([[g.startRequest, g.configurationChanged]], g.startChangedNote, g.startFailedTitle, [{ label: g.checkAgain, primary: true, onPress: props.onStartShown }, leaveNow]);
+      if (asked.step === "refused") return rows([[g.startRequest, g.startRefused(asked.code)]], g.startFailedNote, g.startFailedTitle, [{ label: g.readAgain, primary: true, onPress: props.onStartShown }, leaveNow]);
+      if (asked.step === "ended" && endedAs(asked) !== "succeeded") {
+        const ended = endedAs(asked);
+        const message = asked.operation?.error?.message ?? asked.summary?.error?.message ?? (ended === null ? "" : (g.startEnded[ended] ?? ended));
+        return rows([[g.startRequest, message]], g.startFailedNote, g.startFailedTitle, [{ label: g.readAgain, primary: true, onPress: props.onStartShown }, leaveNow]);
+      }
+      // Sent, read back, under way, or not known yet: the same request checked again, never sent anew.
+      return rows([[g.startRequest, g.waitingFor(host)], [g.avatar, g.notConfirmed], [g.configuration, bundle]], g.startWaitNote, g.startWaitTitle, [{ label: g.checkAgain, primary: true, onPress: props.onCheckAsked }, leaveNow]);
+    }
+
+    // A start no longer tracked: the Host read only as asked; the earlier result stays unknown.
+    if (flow!.startStopped !== null && avatar.state === "none") {
+      return rows([[g.previousStart, g.resultUnknown], [g.avatar, g.checkCurrentState], [g.configuration, bundle]], g.startStoppedNote(host), g.startStoppedTitle, [{ label: g.checkCurrent, primary: true, onPress: props.onReadBeforeStart }, leaveNow]);
+    }
+    if (avatar.state === "reading" || avatar.state === "none" || restart.state === "reading") {
+      if (flow!.startStopped !== null) return rows([...earlier, [g.host, g.verifying], [g.avatar, g.readingState]], g.startReadNote(bundle), g.startReadTitle(host), [leaveNow]);
+      return rows([[g.configuration, g.enabled(bundle)], [g.host, g.readingEnvironment], [g.avatar, g.readingAvatar]], g.beforeNote, g.readingHost(host), [{ label: g.backToSetup, onPress: props.onBack }]);
+    }
+    if (avatar.state === "failed" || restart.state === "failed") {
+      if (flow!.startStopped !== null) return rows([...earlier, [g.host, g.checkThisHost(host)], [g.avatar, g.avatarUnread]], g.startReadFailNote, g.startReadFailTitle, [{ label: g.readAgain, primary: true, onPress: props.onReadBeforeStart }, leaveNow]);
+      return rows([[g.configuration, g.enabled(bundle)], [g.host, restart.state === "failed" ? g.environmentUnread : g.environmentReady], [g.avatar, avatar.state === "failed" ? g.avatarUnread : g.readingAvatar]], g.startReadFailNote, g.startReadFailTitle, [{ label: g.readAgain, primary: true, onPress: props.onReadBeforeStart }, leaveNow]);
+    }
+    const running = avatar.state === "read" ? avatar.avatar.state : null;
+    if (running === null || restart.state !== "read") return rows([[g.configuration, g.enabled(bundle)], [g.host, g.readingEnvironment], [g.avatar, g.readingAvatar]], g.beforeNote, g.readingHost(host), [{ label: g.backToSetup, onPress: props.onBack }]);
+    if (running !== "stopped" && running !== "failed") {
+      return rows([...earlier, [g.avatar, g.avatarStates[running] ?? running], [g.configuration, g.enabled(bundle)]], g.runningLine(bundle), running === "running" ? g.runningTitle : g.readingHost(host), [{ label: g.openAvatar, primary: true, onPress: props.onOpenAvatar }, { label: g.readAgain, onPress: props.onReadBeforeStart }]);
+    }
+    if (restart.needed) return page(t.enabledTitle(bundle), [t.enabledLine, t.restartFirst], [{ label: t.reviewRestart, primary: true, onPress: props.onRestart }, { label: t.later, onPress: props.onBack }]);
+    // Ready, and stopped: its one confirmation (RStart).
+    return rows([...earlier, [g.configuration, g.enabled(bundle)], [g.host, g.environmentReady], [g.avatar, g.avatarStates[running] ?? running]], g.startNote(host), g.startTitle(bundle), [{ label: g.startAvatar, primary: true, onPress: props.onStartAvatar }, { label: g.notNow, onPress: props.onBack }]);
+  }
 }
 
 const styles = StyleSheet.create({

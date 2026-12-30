@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "2115eef742c9b457";
-export const SEMANTIC_REVISION = 23;
+export const PROTOCOL = "ea45d5efa5db3404";
+export const SEMANTIC_REVISION = 24;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -41,6 +41,13 @@ export const approvedSchema = z.strictObject({
 });
 export type Approved = z.infer<typeof approvedSchema>;
 
+export const shownSchema = z.strictObject({
+  purpose: z.record(z.string(), z.string()),
+  title: z.record(z.string(), z.string()),
+  use: z.record(z.string(), z.string()),
+});
+export type Shown = z.infer<typeof shownSchema>;
+
 export const askedSettingSchema = z.strictObject({
   custom: z.boolean(),
   default: z.string().nullable(),
@@ -49,6 +56,7 @@ export const askedSettingSchema = z.strictObject({
   optional: z.boolean(),
   options: z.array(z.string()),
   path: z.array(z.string()),
+  shown: shownSchema,
   value: z.string().nullable(),
 });
 export type AskedSetting = z.infer<typeof askedSettingSchema>;
@@ -131,6 +139,51 @@ export const changeRemoteSchema = z.strictObject({
   request_id: z.string().regex(new RegExp("^[A-Za-z0-9_-]{22}$", "u")),
 });
 export type ChangeRemote = z.infer<typeof changeRemoteSchema>;
+
+export const checkConfigurationSchema = z.strictObject({
+  credentials: z.boolean().optional(),
+  overrides: z.array(z.string()).optional(),
+  target: z.string().min(1).nullable().optional(),
+});
+export type CheckConfiguration = z.infer<typeof checkConfigurationSchema>;
+
+export const checkKindSchema = z.enum(["validation"]);
+export type CheckKind = z.infer<typeof checkKindSchema>;
+
+export const checkReasonSchema = z.enum(["missing_credentials", "not_installed", "refused", "failed", "blocked"]);
+export type CheckReason = z.infer<typeof checkReasonSchema>;
+
+export const checkRemedySchema = z.enum(["settings", "install", "credentials"]);
+export type CheckRemedy = z.infer<typeof checkRemedySchema>;
+
+export const checkScopeSchema = z.enum(["configuration", "part", "models", "credentials", "storage"]);
+export type CheckScope = z.infer<typeof checkScopeSchema>;
+
+export const checkStateSchema = z.enum(["waiting", "running", "passed", "failed", "skipped"]);
+export type CheckState = z.infer<typeof checkStateSchema>;
+
+export const checkItemSchema = z.strictObject({
+  depends: z.array(z.string()),
+  detail: z.string().nullable(),
+  id: z.string(),
+  kind: checkKindSchema,
+  locations: z.array(z.string()),
+  part: z.string().nullable(),
+  reason: checkReasonSchema.nullable(),
+  remedy: checkRemedySchema.nullable(),
+  scope: checkScopeSchema,
+  sequence: z.number().int(),
+  shown: shownSchema.nullable(),
+  state: checkStateSchema,
+});
+export type CheckItem = z.infer<typeof checkItemSchema>;
+
+export const checkProgressSchema = z.strictObject({
+  items: z.array(checkItemSchema),
+  sequence: z.number().int(),
+  total: z.number().int().nullable(),
+});
+export type CheckProgress = z.infer<typeof checkProgressSchema>;
 
 export const chooseDefaultSchema = z.strictObject({
   bundle: z.string().min(1),
@@ -222,12 +275,6 @@ export const configTextSchema = z.strictObject({
   text: z.string(),
 });
 export type ConfigText = z.infer<typeof configTextSchema>;
-
-export const configurationSchema = z.strictObject({
-  overrides: z.array(z.string()).optional(),
-  target: z.string().min(1).nullable().optional(),
-});
-export type Configuration = z.infer<typeof configurationSchema>;
 
 export const createBundleSchema = z.strictObject({
   avatar_id: z.string().min(1),
@@ -383,6 +430,7 @@ export const formPartSchema = z.strictObject({
   module: z.string(),
   offered: z.array(implementationSchema),
   optional: z.boolean(),
+  shown: shownSchema,
   title: z.string(),
   value: z.string().nullable(),
 });
@@ -392,6 +440,7 @@ export const formSectionSchema = z.strictObject({
   file: z.string(),
   layer: z.string().nullable(),
   section: z.string(),
+  shown: shownSchema,
   title: z.string().nullable(),
 });
 export type FormSection = z.infer<typeof formSectionSchema>;
@@ -479,9 +528,22 @@ export const hostStatusSchema = z.strictObject({
 });
 export type HostStatus = z.infer<typeof hostStatusSchema>;
 
+export const installStageSchema = z.enum(["parts", "whole"]);
+export type InstallStage = z.infer<typeof installStageSchema>;
+
+export const installFormSchema = z.strictObject({
+  changes: z.array(formChangeSchema).optional(),
+  profiles: z.record(z.string(), z.string().nullable()).optional(),
+  reaches: z.array(z.string()).optional(),
+  revisions: z.record(z.string(), z.string()),
+  stage: installStageSchema.optional(),
+});
+export type InstallForm = z.infer<typeof installFormSchema>;
+
 export const installPlanSchema = z.strictObject({
   download_bytes: z.number().int(),
   holds: z.boolean(),
+  local_inference_exact: z.boolean(),
   local_inference_packages: z.number().int(),
   local_inference_up_to_bytes: z.number().int(),
   machine: z.array(z.string()),
@@ -608,8 +670,10 @@ export type SignInRole = z.infer<typeof signInRoleSchema>;
 export const neededCredentialSchema = z.strictObject({
   name: z.string(),
   purpose: z.string(),
+  readers: z.array(z.string()),
   required: z.boolean(),
   secret: z.boolean(),
+  service: z.string().nullable(),
   sign_in: signInRoleSchema.nullable().optional(),
   source: z.enum(["environment", "env_file", "stored"]).nullable(),
   state: z.enum(["set", "blank", "unset"]),
@@ -631,6 +695,7 @@ export type OpenedLocal = z.infer<typeof openedLocalSchema>;
 
 export const operationViewSchema = z.strictObject({
   cancellable: z.boolean(),
+  checks: checkProgressSchema.nullable(),
   created_at: z.string(),
   ended_at: z.string().nullable(),
   error: operationErrorSchema.nullable(),
@@ -951,6 +1016,7 @@ export const serverSettingSchema = z.strictObject({
   of: z.string().nullable(),
   path: z.array(z.string()),
   remote_https: z.boolean(),
+  shown: shownSchema,
   value: z.string().nullable(),
 });
 export type ServerSetting = z.infer<typeof serverSettingSchema>;
@@ -974,6 +1040,7 @@ export const setupSwitchSchema = z.strictObject({
   local: z.array(z.string()),
   models: z.array(switchModelSchema),
   path: z.array(z.string()),
+  shown: shownSchema,
   value: z.boolean(),
 });
 export type SetupSwitch = z.infer<typeof setupSwitchSchema>;
@@ -995,6 +1062,7 @@ export const taskModelSchema = z.strictObject({
   providers: z.array(taskProviderSchema),
   server: z.string().nullable(),
   server_path: z.array(z.string()),
+  shown: shownSchema,
 });
 export type TaskModel = z.infer<typeof taskModelSchema>;
 
@@ -1032,6 +1100,7 @@ export const setupPartSchema = z.strictObject({
   module: z.string(),
   offered: z.array(implementationSchema),
   optional: z.boolean(),
+  shown: shownSchema,
   title: z.string(),
 });
 export type SetupPart = z.infer<typeof setupPartSchema>;
@@ -3473,7 +3542,7 @@ export const BODIES = {
   "configs.list": null,
   "configs.create_bundle": createBundleSchema,
   "configs.set_default": chooseDefaultSchema,
-  "configs.check": configurationSchema,
+  "configs.check": checkConfigurationSchema,
   "configs.read": null,
   "configs.write": saveConfigSchema,
   "setup.parts": null,
@@ -3481,8 +3550,8 @@ export const BODIES = {
   "setup.form": null,
   "setup.review": saveFormSchema,
   "setup.save": saveFormSchema,
-  "setup.plan": saveFormSchema,
-  "setup.install": saveFormSchema,
+  "setup.plan": installFormSchema,
+  "setup.install": installFormSchema,
   "credentials.get": null,
   "credentials.write": writeCredentialsSchema,
   "credentials.sign_ins": null,

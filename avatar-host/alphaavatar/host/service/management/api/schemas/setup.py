@@ -17,9 +17,22 @@ from typing import Any, Literal
 
 from pydantic import Field
 
+from alphaavatar.host.tools.setup.enums import InstallStage
+
 from .base import Answer, Body
 
 """Parts"""
+
+
+class Shown(Answer):
+    """How an interface names what it shows to a person, as its module gives it, each by
+    language (``en``, ``zh``): its title, a short purpose, and, for a part, a short name for
+    what it does; each empty where the module gives none, and an interface then names it by
+    its schema's title or by what it is."""
+
+    title: dict[str, str]
+    purpose: dict[str, str]
+    use: dict[str, str]
 
 
 class Implementation(Answer):
@@ -32,11 +45,13 @@ class Implementation(Answer):
 
 
 class SetupPart(Answer):
-    """A setting that selects an implementation, as its schema declares it: its part's title,
-    the capability type, the one its schema gives (null: off) and whether it can be off."""
+    """A setting that selects an implementation, as its schema declares it: its part's title
+    and how its module names it, the capability type, the one its schema gives (null: off) and
+    whether it can be off."""
 
     location: str
     title: str
+    shown: Shown
     module: str
     default: str | None
     optional: bool
@@ -122,11 +137,12 @@ class UpgradeAnswer(Answer):
 
 class FormSection(Answer):
     """Where a section is written: the bundle, or the profile its ``profiles`` places there, by
-    its name in the home (``bundles/<name>``, ``profiles/<name>``); its title and the layer its
-    profile is written in, as its schema declares them."""
+    its name in the home (``bundles/<name>``, ``profiles/<name>``); its title, how its module
+    names it and the layer its profile is written in, as its schema declares them."""
 
     section: str
     title: str | None
+    shown: Shown
     layer: str | None
     file: str
 
@@ -209,12 +225,14 @@ class SwitchCredential(Answer):
 
 
 class SetupSwitch(Answer):
-    """A capability switched on or off, with what it uses while on: the models of its tasks,
-    the credentials they read and the local inference runners its being off leaves out."""
+    """A capability switched on or off, as its module names it, with what it uses while on: the
+    models of its tasks, the credentials they read and the local inference runners its being
+    off leaves out."""
 
     path: list[str]
     value: bool
     description: str | None
+    shown: Shown
     models: list[SwitchModel]
     credentials: list[SwitchCredential]
     local: list[str]
@@ -231,10 +249,12 @@ class TaskModel(Answer):
     """A provider task's model: its provider and model as written, its server of one's own
     (null: the provider's), where that server and the variable of its key are written, as the
     task's module declares them (``server_path``, ``key_path``), and the providers its backend
-    serves with the models each offers."""
+    serves with the models each offers; named as the nearest setting holding it names itself
+    (``shown``), its ``kind`` its role where none does."""
 
     path: list[str]
     kind: Literal["llm", "embedding"]
+    shown: Shown
     provider: str
     model: str
     server: str | None
@@ -256,6 +276,7 @@ class AskedSetting(Answer):
     custom: bool
     optional: bool
     description: str | None
+    shown: Shown
 
 
 class ServerSetting(Answer):
@@ -269,6 +290,7 @@ class ServerSetting(Answer):
     key_path: list[str]
     of: str | None
     remote_https: bool
+    shown: Shown
 
 
 class SignInRole(Answer):
@@ -292,10 +314,14 @@ class NeededCredential(Answer):
     whether it is stored; ``sign_in``, how signing in can fill it (null: typed only). A variable
     is listed once for each source and state its reads find, ``purpose`` naming those reads:
     twice where an ordinary interpolation reads it empty and a placeholder, filled, the .env
-    file's value."""
+    file's value. ``service``: the one service its parts read it for, as people know it (null:
+    none, or more than one); ``readers``: those parts, each by the setting selecting it, which
+    the form's ``parts`` name."""
 
     name: str
     purpose: str
+    service: str | None
+    readers: list[str]
     secret: bool
     required: bool
     source: Literal["environment", "env_file", "stored"] | None
@@ -424,6 +450,14 @@ class SaveForm(Body):
     reaches: list[str] = []
 
 
+class InstallForm(SaveForm):
+    """What installing for a bundle's form asks: the form as a save would write it, and the stage
+    installed: its parts alone (``parts``), or with the packages for the local inference of the
+    capabilities on (``whole``), as setup installs a bundle."""
+
+    stage: InstallStage = InstallStage.WHOLE
+
+
 class PlannedFile(Answer):
     """A file a save writes: as the form names it, the file written by its name in the home (a
     link's target: what shares it goes on sharing it), the revision it is written over and the
@@ -437,9 +471,11 @@ class PlannedFile(Answer):
 
 
 class InstallPlan(Answer):
-    """What installing for a bundle's form, saved, would do, before anything is: whether the
-    current environment holds what its parts need already (``holds``); the first stage's
-    packages and download, then the most its capabilities' local inference may add; the room
+    """What installing for a bundle's form, saved, would do at its stage, before anything is:
+    whether the current environment holds what the stage installs already (``holds``); the
+    parts' packages and download, then what the local inference of its capabilities adds,
+    exactly where the current environment holds the parts and the whole is asked
+    (``local_inference_exact``: the capabilities as chosen), else the most it may add; the room
     the installation needs (0: its environment is there) and the room the installation has;
     what this machine lacks for it; and whether this build's own packages are published
     nowhere, so it cannot install (``unpublished``)."""
@@ -449,6 +485,7 @@ class InstallPlan(Answer):
     download_bytes: int
     local_inference_packages: int
     local_inference_up_to_bytes: int
+    local_inference_exact: bool
     room_bytes: int
     needs_bytes: int
     machine: list[str]

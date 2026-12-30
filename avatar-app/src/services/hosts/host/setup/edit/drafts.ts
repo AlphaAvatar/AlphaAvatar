@@ -46,10 +46,11 @@ const flowSchema = z.strictObject({
   id: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
   bundle: z.string(),
   origin: z.enum(["new", "existing"]),
-  stage: z.enum(["settings", "credentials", "check", "restart", "start"]),
+  stage: z.enum(["parts", "install", "capabilities", "models", "credentials", "check", "restart", "start"]),
   checked: z.strictObject({ key: z.string(), files: z.record(z.string(), z.string()) }).nullable(),
   stopped: z.strictObject({ at: z.number() }).nullable(),
   enabling: z.enum(["asked", "unknown", "stopped"]).nullable().default(null),
+  startStopped: z.strictObject({ at: z.number() }).nullable().default(null),
   at: z.number(),
 });
 const flowStored = z.strictObject({ version: z.literal(1), flow: flowSchema });
@@ -96,10 +97,17 @@ export interface ScopedStopped {
   put(what: string, stopped: StoppedChange | null): Promise<void>;
 }
 
-/** Where a Setup under way stands: its next step (`settings`: features and models, then
- * `credentials`, the `check` that enables it, the Host's `restart` its installation needs, then
- * the Avatar's `start`). */
-export type FlowStage = "settings" | "credentials" | "check" | "restart" | "start";
+/** Where a Setup under way stands: one of its five steps (its `parts`, their `install`, its
+ * `capabilities` and the local inference they need, its `models`, its `credentials`), then the
+ * `check` that enables it, the Host's `restart` its installation needs, and the Avatar's
+ * `start`. */
+export type FlowStage = "parts" | "install" | "capabilities" | "models" | "credentials" | "check" | "restart" | "start";
+
+/** The five steps of a Setup, in order: what a step's page counts ("Step 2 of 5"). */
+export const SETUP_STEPS: readonly FlowStage[] = ["parts", "install", "capabilities", "models", "credentials"];
+
+/** Every stage of a Setup, in order. */
+export const FLOW_STAGES: readonly FlowStage[] = [...SETUP_STEPS, "check", "restart", "start"];
 
 /** A Setup under way on this device, one per saved Host and bundle, kept until it is finished
  * or the person drops it: a page left, the App restarted or the Host restarted, it goes on where
@@ -119,6 +127,9 @@ export interface SetupFlow {
   readonly checked: { readonly key: string; readonly files: Readonly<Record<string, string>> } | null;
   readonly stopped: { readonly at: number } | null;
   readonly enabling: "asked" | "unknown" | "stopped" | null;
+  /** The Avatar's start this Setup asked, its tracking stopped as the person confirmed with its
+   * result unknown: kept, and said, until a new start is asked over a Host read not running it. */
+  readonly startStopped: { readonly at: number } | null;
   readonly at: number;
 }
 

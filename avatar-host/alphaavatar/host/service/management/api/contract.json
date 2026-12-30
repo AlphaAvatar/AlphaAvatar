@@ -680,7 +680,7 @@
         "$ref": "#/schemas/OperationAnswer"
       },
       "body": {
-        "$ref": "#/schemas/Configuration"
+        "$ref": "#/schemas/CheckConfiguration"
       },
       "cancellation": {
         "ended": "operation_ended",
@@ -1145,7 +1145,7 @@
         "$ref": "#/schemas/InstallPlan"
       },
       "body": {
-        "$ref": "#/schemas/SaveForm"
+        "$ref": "#/schemas/InstallForm"
       },
       "cancellation": null,
       "errors": [
@@ -1199,7 +1199,7 @@
         "$ref": "#/schemas/OperationAnswer"
       },
       "body": {
-        "$ref": "#/schemas/SaveForm"
+        "$ref": "#/schemas/InstallForm"
       },
       "cancellation": {
         "ended": "operation_ended",
@@ -2870,7 +2870,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "2115eef742c9b457",
+  "protocol": "ea45d5efa5db3404",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -2967,6 +2967,9 @@
           },
           "type": "array"
         },
+        "shown": {
+          "$ref": "#/schemas/Shown"
+        },
         "value": {
           "anyOf": [
             {
@@ -2986,7 +2989,8 @@
         "options",
         "custom",
         "optional",
-        "description"
+        "description",
+        "shown"
       ],
       "type": "object"
     },
@@ -3352,6 +3356,206 @@
       ],
       "type": "object"
     },
+    "CheckConfiguration": {
+      "additionalProperties": false,
+      "properties": {
+        "credentials": {
+          "default": false,
+          "type": "boolean"
+        },
+        "overrides": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "CheckItem": {
+      "additionalProperties": false,
+      "properties": {
+        "depends": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/schemas/CheckKind"
+        },
+        "locations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "part": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/CheckReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remedy": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/CheckRemedy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "$ref": "#/schemas/CheckScope"
+        },
+        "sequence": {
+          "type": "integer"
+        },
+        "shown": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/Shown"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/schemas/CheckState"
+        }
+      },
+      "required": [
+        "id",
+        "scope",
+        "depends",
+        "part",
+        "shown",
+        "kind",
+        "state",
+        "reason",
+        "remedy",
+        "locations",
+        "detail",
+        "sequence"
+      ],
+      "type": "object"
+    },
+    "CheckKind": {
+      "enum": [
+        "validation"
+      ],
+      "type": "string"
+    },
+    "CheckProgress": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/schemas/CheckItem"
+          },
+          "type": "array"
+        },
+        "sequence": {
+          "type": "integer"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "total",
+        "sequence",
+        "items"
+      ],
+      "type": "object"
+    },
+    "CheckReason": {
+      "enum": [
+        "missing_credentials",
+        "not_installed",
+        "refused",
+        "failed",
+        "blocked"
+      ],
+      "type": "string"
+    },
+    "CheckRemedy": {
+      "enum": [
+        "settings",
+        "install",
+        "credentials"
+      ],
+      "type": "string"
+    },
+    "CheckScope": {
+      "enum": [
+        "configuration",
+        "part",
+        "models",
+        "credentials",
+        "storage"
+      ],
+      "type": "string"
+    },
+    "CheckState": {
+      "enum": [
+        "waiting",
+        "running",
+        "passed",
+        "failed",
+        "skipped"
+      ],
+      "type": "string"
+    },
     "ChooseDefault": {
       "additionalProperties": false,
       "properties": {
@@ -3594,31 +3798,6 @@
         "editable",
         "problem"
       ],
-      "type": "object"
-    },
-    "Configuration": {
-      "additionalProperties": false,
-      "properties": {
-        "overrides": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "target": {
-          "anyOf": [
-            {
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        }
-      },
       "type": "object"
     },
     "CreateBundle": {
@@ -4157,6 +4336,9 @@
         "optional": {
           "type": "boolean"
         },
+        "shown": {
+          "$ref": "#/schemas/Shown"
+        },
         "title": {
           "type": "string"
         },
@@ -4174,6 +4356,7 @@
       "required": [
         "location",
         "title",
+        "shown",
         "module",
         "default",
         "optional",
@@ -4201,6 +4384,9 @@
         "section": {
           "type": "string"
         },
+        "shown": {
+          "$ref": "#/schemas/Shown"
+        },
         "title": {
           "anyOf": [
             {
@@ -4215,6 +4401,7 @@
       "required": [
         "section",
         "title",
+        "shown",
         "layer",
         "file"
       ],
@@ -4434,6 +4621,53 @@
       ],
       "type": "object"
     },
+    "InstallForm": {
+      "additionalProperties": false,
+      "properties": {
+        "changes": {
+          "default": [],
+          "items": {
+            "$ref": "#/schemas/FormChange"
+          },
+          "type": "array"
+        },
+        "profiles": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "default": {},
+          "type": "object"
+        },
+        "reaches": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "revisions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "stage": {
+          "$ref": "#/schemas/InstallStage",
+          "default": "whole"
+        }
+      },
+      "required": [
+        "revisions"
+      ],
+      "type": "object"
+    },
     "InstallPlan": {
       "additionalProperties": false,
       "properties": {
@@ -4441,6 +4675,9 @@
           "type": "integer"
         },
         "holds": {
+          "type": "boolean"
+        },
+        "local_inference_exact": {
           "type": "boolean"
         },
         "local_inference_packages": {
@@ -4474,12 +4711,20 @@
         "download_bytes",
         "local_inference_packages",
         "local_inference_up_to_bytes",
+        "local_inference_exact",
         "room_bytes",
         "needs_bytes",
         "machine",
         "unpublished"
       ],
       "type": "object"
+    },
+    "InstallStage": {
+      "enum": [
+        "parts",
+        "whole"
+      ],
+      "type": "string"
     },
     "InvitationRoute": {
       "additionalProperties": false,
@@ -5032,11 +5277,27 @@
         "purpose": {
           "type": "string"
         },
+        "readers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "required": {
           "type": "boolean"
         },
         "secret": {
           "type": "boolean"
+        },
+        "service": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "sign_in": {
           "anyOf": [
@@ -5079,6 +5340,8 @@
       "required": [
         "name",
         "purpose",
+        "service",
+        "readers",
         "secret",
         "required",
         "source",
@@ -5371,6 +5634,16 @@
         "cancellable": {
           "type": "boolean"
         },
+        "checks": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/CheckProgress"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "created_at": {
           "type": "string"
         },
@@ -5483,6 +5756,7 @@
         "started_at",
         "ended_at",
         "revision",
+        "checks",
         "result"
       ],
       "type": "object"
@@ -6919,6 +7193,9 @@
         "remote_https": {
           "type": "boolean"
         },
+        "shown": {
+          "$ref": "#/schemas/Shown"
+        },
         "value": {
           "anyOf": [
             {
@@ -6936,7 +7213,8 @@
         "value",
         "key_path",
         "of",
-        "remote_https"
+        "remote_https",
+        "shown"
       ],
       "type": "object"
     },
@@ -7095,6 +7373,9 @@
         "optional": {
           "type": "boolean"
         },
+        "shown": {
+          "$ref": "#/schemas/Shown"
+        },
         "title": {
           "type": "string"
         }
@@ -7102,6 +7383,7 @@
       "required": [
         "location",
         "title",
+        "shown",
         "module",
         "default",
         "optional",
@@ -7176,6 +7458,9 @@
           },
           "type": "array"
         },
+        "shown": {
+          "$ref": "#/schemas/Shown"
+        },
         "value": {
           "type": "boolean"
         }
@@ -7184,9 +7469,39 @@
         "path",
         "value",
         "description",
+        "shown",
         "models",
         "credentials",
         "local"
+      ],
+      "type": "object"
+    },
+    "Shown": {
+      "additionalProperties": false,
+      "properties": {
+        "purpose": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "title": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "use": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "title",
+        "purpose",
+        "use"
       ],
       "type": "object"
     },
@@ -7668,11 +7983,15 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "shown": {
+          "$ref": "#/schemas/Shown"
         }
       },
       "required": [
         "path",
         "kind",
+        "shown",
         "provider",
         "model",
         "server",
@@ -7959,7 +8278,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 23,
+  "semantic_revision": 24,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

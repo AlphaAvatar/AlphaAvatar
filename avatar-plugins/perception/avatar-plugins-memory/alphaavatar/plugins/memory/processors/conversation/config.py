@@ -17,7 +17,7 @@ from alphaavatar.agents.configs.plugins.foundation.provider_config import (
     ProvidersConfig,
     ProviderTaskConfig,
 )
-from alphaavatar.agents.configs.setup_marks import Switch
+from alphaavatar.agents.configs.setup_marks import Switch, shown
 
 from .consolidation import ConsolidationConfig
 
@@ -75,7 +75,12 @@ class ConversationConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: Switch = Field(
-        default=True, description="Memories extracted from the conversation by a model."
+        default=True,
+        description="Memories extracted from the conversation by a model.",
+        json_schema_extra=shown(
+            title={"en": "Conversation memory", "zh": "对话记忆"},
+            purpose={"en": "Remember details from conversations", "zh": "从对话中提取记忆"},
+        ),
     )
     provider: ConversationProviderConfig = Field(default_factory=ConversationProviderConfig)
     pipeline: ConversationPipelineConfig = Field(default_factory=ConversationPipelineConfig)

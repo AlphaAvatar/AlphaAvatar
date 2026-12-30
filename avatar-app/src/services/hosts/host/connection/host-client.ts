@@ -5,12 +5,12 @@ import {
   ANSWERS,
   APP_VERSIONS,
   type AvatarView,
+  type CheckConfiguration,
   type ChooseDefault,
   type CleanUpSignIns,
   type CodeOperation,
   type ConfigList,
   type ConfigText,
-  type Configuration,
   type CreatedBundle,
   type Credentials,
   type DefaultBundle,
@@ -46,6 +46,7 @@ import {
   type RestartHost,
   type RunDoctor,
   type SaveConfig,
+  type InstallForm,
   type SaveForm,
   type SaveReview,
   type Scope,
@@ -101,10 +102,10 @@ export interface CallOptions {
 export type OperationAsk =
   | { readonly endpoint: "avatar.start"; readonly body: StartAvatar }
   | { readonly endpoint: "avatar.stop"; readonly body: StopAvatar }
-  | { readonly endpoint: "configs.check"; readonly body: Configuration }
+  | { readonly endpoint: "configs.check"; readonly body: CheckConfiguration }
   | { readonly endpoint: "configs.write"; readonly params: { readonly kind: ConfigText["kind"]; readonly name: string }; readonly body: SaveConfig }
   | { readonly endpoint: "setup.save"; readonly params: { readonly name: string }; readonly body: SaveForm }
-  | { readonly endpoint: "setup.install"; readonly params: { readonly name: string }; readonly body: SaveForm }
+  | { readonly endpoint: "setup.install"; readonly params: { readonly name: string }; readonly body: InstallForm }
   | { readonly endpoint: "credentials.write"; readonly body: WriteCredentials }
   | { readonly endpoint: "credentials.sign_in"; readonly body: StartSignIn }
   | { readonly endpoint: "credentials.sign_in_cleanup"; readonly body: CleanUpSignIns }
@@ -578,7 +579,7 @@ export class HostClient {
 
   /** `POST /api/setup/bundles/{name}/plan` (scope `manage`): what installing for the form's
    * configuration would do, before it is asked; planned in a process of its own. */
-  setupPlan(name: string, body: SaveForm, options: CallOptions = {}): Promise<InstallPlan> {
+  setupPlan(name: string, body: InstallForm, options: CallOptions = {}): Promise<InstallPlan> {
     return this.#call("setup.plan", this.#timeouts.form, { ...options, auth: true, params: { name }, body });
   }
 

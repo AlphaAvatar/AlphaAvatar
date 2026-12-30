@@ -50,6 +50,20 @@ function endedAt(asked: TrackedState<"restart">): string | null {
   return asked.operation?.ended_at ?? asked.summary?.ended_at ?? null;
 }
 
+/** Where a restart asked from this device stands while it is not confirmed back, for a page that
+ * shows the Host (null: none, or confirmed back, or it never happened): asked, under way, or
+ * ended with the Host not read started again (`restarting`); its result not known, the Host not
+ * back in time, or back with what it runs not read as current (`checking`). */
+export function restartShown(state: HostRestartState): "restarting" | "checking" | null {
+  const { asked, back } = state;
+  if (asked.step === "sending" || asked.step === "reading" || asked.step === "accepted") return "restarting";
+  if (asked.step === "unknown" || asked.step === "storage") return "checking";
+  if (asked.step !== "ended" || endedAs(asked) !== "succeeded") return null;
+  if (back === null || back.state === "waiting") return "restarting";
+  if (back.state === "late" || back.ready !== "ready") return "checking";
+  return null;
+}
+
 export class HostRestart {
   readonly #tracker: OperationTracker<"restart">;
   readonly #supervisor: () => Supervisor;

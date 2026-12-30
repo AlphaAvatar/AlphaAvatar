@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Union, get_args, get_origin
 
 from pydantic import Field
 
+from .enums import SetupMark
 from .schemas import CredentialNeed
 
 if TYPE_CHECKING:
@@ -35,15 +36,15 @@ if TYPE_CHECKING:
 # that is its section's path (``voice.stt.plugin``: ``voice.stt``), offered those this
 # release's catalog installs of it, else those installed, never typed; null, where the setting
 # takes null, is Off. A string.
-SELECTS = {"setup": "selects"}
+SELECTS = {"setup": SetupMark.SELECTS}
 # A capability switched on or off; off, its models and credentials are not asked.
-SWITCH = {"setup": "switch"}
+SWITCH = {"setup": SetupMark.SWITCH}
 # A switch's field: a bool, its default one as well, as it is marked.
 Switch = Annotated[bool, Field(strict=True, validate_default=True, json_schema_extra=SWITCH)]
 # A setting whose values are credentials, or may hold them, whatever their keys are called, such
 # as a server's headers: wherever a configuration is shown, each text it holds is masked, its
 # structure and keys kept.
-SECRET = {"setup": "secret"}
+SECRET = {"setup": SetupMark.SECRET}
 
 
 def asked(options: Sequence[str] = (), *, custom: bool = False) -> dict[str, Any]:
@@ -54,7 +55,7 @@ def asked(options: Sequence[str] = (), *, custom: bool = False) -> dict[str, Any
         raise ValueError("An asked setting needs options, or custom input, or both")
     if not all(isinstance(value, str) and value.strip() for value in listed):
         raise ValueError("An asked setting's options are nonempty strings")
-    return {"setup": "asked", "options": listed, "custom": custom}
+    return {"setup": SetupMark.ASKED, "options": listed, "custom": custom}
 
 
 def server(*, key: str, remote_https: bool = False) -> dict[str, Any]:
@@ -63,7 +64,7 @@ def server(*, key: str, remote_https: bool = False) -> dict[str, Any]:
     ``remote_https``: one on another machine is reached over HTTPS only."""
     if not isinstance(key, str) or not key.strip():
         raise ValueError("A server mark names the field its key's variable is written in")
-    return {"setup": "server", "remote_https": remote_https, "key": key}
+    return {"setup": SetupMark.SERVER, "remote_https": remote_https, "key": key}
 
 
 def profile(layer: str) -> dict[str, Any]:
@@ -72,7 +73,7 @@ def profile(layer: str) -> dict[str, Any]:
     `config check` groups what it reports."""
     if not isinstance(layer, str) or not layer.strip():
         raise ValueError("A profile mark names its layer")
-    return {"setup": "profile", "layer": layer}
+    return {"setup": SetupMark.PROFILE, "layer": layer}
 
 
 def credentials(*keys: str) -> dict[str, Any]:
@@ -82,19 +83,60 @@ def credentials(*keys: str) -> dict[str, Any]:
     asked with the part's others, where the part holding it is selected."""
     if not all(isinstance(key, str) and key.strip() for key in keys):
         raise ValueError("A credentials mark names its keys by nonempty strings")
-    return {"setup": "credentials", "keys": list(keys)}
+    return {"setup": SetupMark.CREDENTIALS, "keys": list(keys)}
+
+
+def shown(
+    *,
+    title: Mapping[str, str] | None = None,
+    purpose: Mapping[str, str] | None = None,
+    use: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """How an interface names what a field holds to a person, each by language (``en``,
+    ``zh``): its ``title``, a short ``purpose``, and, for a part, a short name for what it does
+    (``use``), as the uses of a credential its parts read are listed. Given beside a field's
+    setup mark where it has one (``asked(...) | shown(...)``); where a field gives none, an
+    interface names it by its schema's title or by what it is, never by a guess."""
+    found: dict[str, dict[str, str]] = {}
+    for key, given in (("title", title), ("purpose", purpose), ("use", use)):
+        if given is None:
+            continue
+        if not given or not all(
+            isinstance(language, str) and language and isinstance(text, str) and text.strip()
+            for language, text in given.items()
+        ):
+            raise ValueError(f"A shown {key} maps languages to nonempty texts")
+        found[key] = dict(given)
+    if not found:
+        raise ValueError("shown() gives a title, a purpose or a use")
+    return {"shown": found}
+
+
+def shown_of(field: FieldInfo) -> dict[str, dict[str, str]]:
+    """What ``shown`` a field gives: its title, purpose and use by language, each empty where it
+    gives none."""
+    extra = field.json_schema_extra
+    found = extra.get("shown") if isinstance(extra, dict) else None
+    found = found if isinstance(found, dict) else {}
+    return {key: dict(found.get(key, {})) for key in ("title", "purpose", "use")}
 
 
 def merged_needs(needs: Iterable[CredentialNeed]) -> tuple[CredentialNeed, ...]:
     """Each variable once, in the order first needed: every purpose that reads it, those for
     one service together (``memory, persona, from OpenAI``), secret and required where any
-    need says so."""
+    need says so; its service where every need naming one names the same, and every part
+    reading it, in the order first read."""
     found: dict[str, CredentialNeed] = {}
     purposes: dict[str, dict[str | None, list[str]]] = {}
+    services: dict[str, dict[str, None]] = {}
+    readers: dict[str, dict[str, None]] = {}
     for need in needs:
         uses = purposes.setdefault(need.name, {}).setdefault(need.source, [])
         if need.purpose not in uses:
             uses.append(need.purpose)
+        named = services.setdefault(need.name, {})
+        named.update(dict.fromkeys(filter(None, (need.service or need.source,))))
+        readers.setdefault(need.name, {}).update(dict.fromkeys(need.readers))
 
         known = found.get(need.name)
         secret = need.secret or (known is not None and known.secret)
@@ -108,8 +150,19 @@ def merged_needs(needs: Iterable[CredentialNeed]) -> tuple[CredentialNeed, ...]:
         ]
         return "; ".join(said)
 
+    def service(name: str) -> str | None:
+        named = list(services[name])
+        return named[0] if len(named) == 1 else None
+
     return tuple(
-        CredentialNeed(name, purpose(purposes[name]), need.secret, need.required)
+        CredentialNeed(
+            name,
+            purpose(purposes[name]),
+            need.secret,
+            need.required,
+            service=service(name),
+            readers=tuple(readers[name]),
+        )
         for name, need in found.items()
     )
 
@@ -126,7 +179,7 @@ def _types(annotation: Any) -> tuple[Any, ...]:
     return (annotation,)
 
 
-def marked(model: type[BaseModel], kind: str, path: str = "") -> Iterator[tuple[str, dict]]:
+def marked(model: type[BaseModel], kind: SetupMark, path: str = "") -> Iterator[tuple[str, dict]]:
     """Each field of ``model``, or of the settings it holds, marked ``kind``, by its keys."""
     from pydantic import BaseModel
 
@@ -144,13 +197,13 @@ def _problem(field: FieldInfo, found: Mapping[str, Any]) -> str | None:
     from pydantic_core import PydanticUndefined
 
     types, default = _types(field.annotation), field.get_default(call_default_factory=False)
-    if found["setup"] == "selects":
+    if found["setup"] == SetupMark.SELECTS:
         if not set(types) <= {str, NoneType} or str not in types:
             return "a selection is a string, or a string or null (Off)"
-    elif found["setup"] == "switch":
+    elif found["setup"] == SetupMark.SWITCH:
         if types != (bool,) or not isinstance(default, bool):
             return "a switch is a bool with a bool default"
-    elif found["setup"] == "asked":
+    elif found["setup"] == SetupMark.ASKED:
         if not set(types) <= {str, NoneType} or str not in types:
             return "an asked setting is a string, or a string or null"
         values = found.get("options")
@@ -158,17 +211,17 @@ def _problem(field: FieldInfo, found: Mapping[str, Any]) -> str | None:
             return "an asked setting's mark is made by asked()"
         if default not in (None, PydanticUndefined) and default not in values:
             return f"its default {default!r} is not one of its options"
-    elif found["setup"] == "profile":
+    elif found["setup"] == SetupMark.PROFILE:
         if not isinstance(layer := found.get("layer"), str) or not layer:
             return "a profile mark is made by profile()"
-    elif found["setup"] == "credentials":
+    elif found["setup"] == SetupMark.CREDENTIALS:
         if not isinstance(keys := found.get("keys"), list) or not all(
             isinstance(key, str) and key for key in keys
         ):
             return "a credentials mark is made by credentials()"
-    elif found["setup"] == "secret":
+    elif found["setup"] == SetupMark.SECRET:
         pass  # Any value: only its texts are masked.
-    elif found["setup"] == "server":
+    elif found["setup"] == SetupMark.SERVER:
         if set(types) != {str, NoneType} or default is not None:
             return "a server is a string or null, null by default (the provider's own)"
         if not isinstance(found.get("remote_https"), bool) or not isinstance(found.get("key"), str):
@@ -191,7 +244,7 @@ def check_marks(model: type[BaseModel], path: str = "") -> list[str]:
             problems.append(f"{at}: {problem}")
         elif (
             found is not None
-            and found["setup"] == "server"
+            and found["setup"] == SetupMark.SERVER
             and found["key"] not in model.model_fields
         ):
             problems.append(

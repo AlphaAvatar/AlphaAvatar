@@ -112,74 +112,83 @@ def _bare_package() -> bool:
     return sys.prefix == sys.base_prefix
 
 
-def check(target: str | None, overrides: Sequence[str], *, as_json: bool) -> int:
-    from alphaavatar.host.configs import (
-        ConfigProblems,
-        check_application_paths,
-        check_capabilities,
-        describe_error,
-        describe_summary,
-        format_failure,
-        load_application,
-        select_configuration,
-        validate_plugin_settings,
-    )
-    from alphaavatar.host.configs.credentials.sources import load_environment
+def _reported(target: str | None, overrides: Sequence[str], credentials: bool) -> int:
+    """The check of ``config check --report``: each change on its own JSON line as it comes,
+    then the answer (``{"result": ...}``), alone on stdout, whatever a plugin it loads prints
+    going to stderr; the credentials the configuration needs checked too where asked."""
+    from alphaavatar.host.configs.diagnosis.checks import ConfigCheck
 
-    source = None  # What a failure's next step names, once selected.
-    try:
-        # The same .env and stored credentials start reads, for interpolated values, and the
-        # default bundle from the same read of the settings.
-        settings = load_environment(overrides)
-        source = select_configuration(target, overrides, settings)
-        config = load_application(source, overrides, settings)
-        check_application_paths(config)
-        validate_plugin_settings(config)
-        check_capabilities(config)
-        summary = describe_summary(config, source)
-    except Exception as error:
-        described = describe_error(error, source, overrides)
+    answers = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8")
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+
+    def said(line: dict[str, Any]) -> None:
+        answers.write(json.dumps(line, ensure_ascii=False) + "\n")
+        answers.flush()
+
+    answer = ConfigCheck(target, overrides, report=said, credentials=credentials).run()
+    said({"result": answer})
+    return 0 if answer["valid"] else 2
+
+
+def check(
+    target: str | None,
+    overrides: Sequence[str],
+    *,
+    as_json: bool,
+    report: bool = False,
+    credentials: bool = False,
+) -> int:
+    from alphaavatar.host.configs import ConfigProblems, format_failure
+    from alphaavatar.host.configs.diagnosis.checks import ConfigCheck
+
+    if report:
+        return _reported(target, overrides, credentials)
+
+    checked = ConfigCheck(target, overrides, credentials=credentials)
+    answer = checked.run()
+    if (error := checked.error) is not None:
         if as_json:
-            print(json.dumps({"valid": False, "error": described}, indent=2))
+            print(json.dumps({"valid": False, "error": answer["error"]}, indent=2))
             return 2
 
-        report = Report(sys.stderr)
-        report.title("Config check")
-        report.status(ReportStatus.ERROR, f"{SCOPE} failed")
-        report.write()
+        out = Report(sys.stderr)
+        out.title("Config check")
+        out.status(ReportStatus.ERROR, f"{SCOPE} failed")
+        out.write()
         if isinstance(error, ConfigProblems) and error.items:
             # Each setting at fault on its line, its parts apart on a narrow terminal.
             heading, message = format_failure(error).splitlines()[:2]
-            report.verbatim(heading)
-            report.wrapped(message.strip(), indent=4)
-            report.missing(error.items, indent=6)
+            out.verbatim(heading)
+            out.wrapped(message.strip(), indent=4)
+            out.missing(error.items, indent=6)
         else:
-            report.verbatim(format_failure(error))  # The failing fields stay whole.
-        if described["origins"]:  # The configuration as written: where to repair it.
+            out.verbatim(format_failure(error))  # The failing fields stay whole.
+        if origins := answer["error"]["origins"]:  # The configuration as written: repair there.
             from alphaavatar.host.version import __version__
 
-            report.write()
-            report.repairs(described["origins"], version=f"AlphaAvatar {__version__}", indent=2)
-        report.write()
+            out.write()
+            out.repairs(origins, version=f"AlphaAvatar {__version__}", indent=2)
+        out.write()
         return 2
 
+    summary = {key: value for key, value in answer.items() if key not in ("valid", "checks")}
     if as_json:
         print(json.dumps({"valid": True, **summary}, indent=2, ensure_ascii=False))
         return 0
 
     layers = _lines(summary)  # Complete before printing anything.
-    report = Report()
-    report.title("Config check")
-    report.status(ReportStatus.OK, f"{SCOPE} passed")
+    out = Report()
+    out.title("Config check")
+    out.status(ReportStatus.OK, f"{SCOPE} passed")
 
     # Values share one column; the selection, then the facts of each profile layer. A long
     # value goes on under its start, as the router's switches do.
-    column = report.column([key for facts in layers.values() for key in facts])
+    column = out.column([key for facts in layers.values() for key in facts])
     for layer, facts in layers.items():
-        report.group(layer or "Configuration")
+        out.group(layer or "Configuration")
         for key, value in facts.items():
-            report.field(key, value, column=column)
-    report.write()
+            out.field(key, value, column=column)
+    out.write()
     return 0
 
 

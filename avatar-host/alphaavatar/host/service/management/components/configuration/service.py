@@ -87,13 +87,14 @@ class ConfigurationService:
         return result | await read()
 
     async def _checked(
-        self, target: str | None, overrides: Sequence[str], progress: Progress
+        self, target: str | None, overrides: Sequence[str], credentials: bool, progress: Progress
     ) -> dict[str, Any]:
         scrub = await self.scrubber()
         check = partial(
             commands.check_configuration,
             target,
             overrides,
+            credentials=credentials,
             environ=self._environ,
             scrub=scrub,
             progress=progress,
@@ -185,13 +186,19 @@ class ConfigurationService:
         target: str | None,
         overrides: Sequence[str],
         *,
+        credentials: bool = False,
         request: OperationRequest | None = None,
     ) -> Operation:
-        """``config check`` of a configuration, as an operation: its answer is the result. The
-        same request again answers its operation."""
+        """``config check`` of a configuration, as an operation: its answer is the result, the
+        credentials it needs checked too where asked (``credentials``). The same request again
+        answers its operation."""
         permit(principal, Action.CONFIGS_CHECK)
-        work = partial(self._checked, target, list(overrides))
-        asked = {"target": target, "override_keys": [o.partition("=")[0] for o in overrides]}
+        work = partial(self._checked, target, list(overrides), credentials)
+        asked = {
+            "target": target,
+            "override_keys": [o.partition("=")[0] for o in overrides],
+            "credentials": credentials,
+        }
         return await self._operations.start("config.check", work, target=asked, request=request)
 
     """Credentials"""

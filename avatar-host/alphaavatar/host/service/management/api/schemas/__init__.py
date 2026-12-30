@@ -23,6 +23,7 @@ from .avatar import (
 from .base import Answer, Body, Bootstrap, Query
 from .call import Call
 from .configs import (
+    CheckConfiguration,
     ChooseDefault,
     ConfigFile,
     ConfigKind,
@@ -117,6 +118,7 @@ from .remote import (
 )
 from .setup import (
     FormChange,
+    InstallForm,
     InstallPlan,
     PlannedFile,
     SaveForm,
@@ -140,6 +142,7 @@ __all__ = [
     "Challenge",
     "ChallengeRequest",
     "ChangeRemote",
+    "CheckConfiguration",
     "ChooseDefault",
     "ChooseProject",
     "CleanUpSignIns",
@@ -216,6 +219,7 @@ __all__ = [
     "RestartHost",
     "RunDoctor",
     "SaveConfig",
+    "InstallForm",
     "SaveForm",
     "SaveReview",
     "SetupForm",

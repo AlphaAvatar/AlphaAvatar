@@ -131,6 +131,10 @@ class EndedOperation:
         )
 
 
+# What an operation's summary leaves out of it.
+SUMMARY_LEAVES = ("result", "checks")
+
+
 @dataclass(slots=True)
 class Operation:
     """One long operation's record, as the management API shows it."""
@@ -146,8 +150,11 @@ class Operation:
     state: OperationState = OperationState.QUEUED
     phase: str = "queued"
     # Counted work: ``completed`` of ``total`` (None when unknown) in ``unit``; None when the
-    # work cannot count at all, which is indeterminate progress, not none.
+    # work cannot count at all, which is indeterminate progress, not none. Work that runs checks
+    # reports each as it stands (``checks``: ``total`` once known, ``sequence`` the count of
+    # their changes, ``items`` in the order first reported); None for work that runs none.
     progress: dict[str, Any] | None = None
+    checks: dict[str, Any] | None = None
     result: Any = None
     error: dict[str, str] | None = None
 
@@ -171,6 +178,7 @@ class Operation:
             "state": self.state.value,
             "phase": self.phase,
             "progress": self.progress,
+            "checks": None if self.terminal else self.checks,
             "cancellable": self.cancellable and not self.terminal,
             "result": self.result,
             "error": self.error,
@@ -181,6 +189,10 @@ class Operation:
             "ended_at": stamp(self.ended_at),
             "revision": self.revision,
         }
+
+    def summary(self) -> dict[str, Any]:
+        """As lists show it: without its result or its checks, either of which may be large."""
+        return {key: value for key, value in self.to_dict().items() if key not in SUMMARY_LEAVES}
 
     def ended(self) -> EndedOperation:
         """This operation, ended, without its result."""
@@ -196,7 +208,8 @@ class Operation:
         )
 
     def stored(self) -> dict[str, Any]:
-        """As the Host's record keeps it: everything but its live phase and progress."""
+        """As the Host's record keeps it: everything but its live phase, progress and checks
+        (what checks a result holds stays with it)."""
         return {
             "id": self.id,
             "kind": self.kind,

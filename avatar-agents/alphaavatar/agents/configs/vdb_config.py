@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 
 from alphaavatar.agents.avatar.provider.enums import ProviderKind
 from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
+from alphaavatar.agents.configs.setup_marks import shown
 from alphaavatar.agents.utils.env_utils import credential, from_snapshot
 from alphaavatar.agents.utils.vdb.backend import (
     LOCAL_BACKEND,
@@ -57,6 +58,7 @@ class VectorStoreConfig(BaseModel):
     embedding: VectorEmbeddingConfig = Field(
         default_factory=VectorEmbeddingConfig,
         description="The embeddings its vectors are made with; a store holds one model's.",
+        json_schema_extra=shown(title={"en": "Embedding", "zh": "嵌入模型"}),
     )
     client_path: str | None = Field(
         default=None,

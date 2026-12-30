@@ -19,6 +19,8 @@ import json
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from alphaavatar.host.tools.setup.enums import InstallStage
+
 from ...errors import ManagementError
 from ...security.access import permit
 from ...security.enums import Action
@@ -125,10 +127,12 @@ class SetupService:
         progress.phase("writing")
         return await to_its_end(saving.write_save, self._paths, plan)
 
-    async def _installed(self, name: str, plan: SavePlan, progress: Progress) -> dict[str, Any]:
-        """What the configuration ``plan`` would save needs installed, installed in a child
-        process (``tools.setup.additional``), its phases and the bytes it fetches reported as
-        they come. Canceled, the child is stopped, undoing what it made, unless current
+    async def _installed(
+        self, name: str, plan: SavePlan, stage: InstallStage, progress: Progress
+    ) -> dict[str, Any]:
+        """What the configuration ``plan`` would save needs installed at ``stage``, installed in a
+        child process (``tools.setup.additional``), its phases and the bytes it fetches reported
+        as they come. Canceled, the child is stopped, undoing what it made, unless current
         switched first: then its result stands, the cancellation too late."""
 
         def reported(line: dict[str, Any]) -> None:
@@ -138,7 +142,7 @@ class SetupService:
                 progress.count(count["completed"], count["total"], "bytes", count.get("item"))
 
         texts = {str(planned.path): planned.text for planned in plan.files}
-        request = {"home": str(self._paths.root), "bundle": name, "save": texts}
+        request = {"home": str(self._paths.root), "bundle": name, "save": texts, "stage": stage}
         finished = await run_command(
             _setup("additional"),
             environ=self._environ,
@@ -273,12 +277,19 @@ class SetupService:
         permit(principal, Action.CONFIGS_WRITE)
         return (await self._planned(name, given)).to_dict()
 
-    async def plan(self, principal: Principal, name: str, given: FormSave) -> dict[str, Any]:
-        """What installing for the bundle ``name``'s form, saved, would do, before anything is:
-        checked as ``review`` checks the save, then planned in a child process as
-        ``install`` would plan it (``tools.setup.additional``'s plan), nothing installed.
-        Refused where this Host's Setup installs nothing (``install_unavailable``), and where it
-        cannot be planned (``install_unavailable``, why in its message)."""
+    async def plan(
+        self,
+        principal: Principal,
+        name: str,
+        given: FormSave,
+        stage: InstallStage = InstallStage.WHOLE,
+    ) -> dict[str, Any]:
+        """What installing for the bundle ``name``'s form, saved, would do at ``stage`` (``parts``
+        or ``whole``), before anything is: checked as ``review`` checks the save, then planned in
+        a child process as ``install`` would plan it (``tools.setup.additional``'s plan),
+        nothing installed. Refused where this Host's Setup installs nothing
+        (``install_unavailable``), and where it cannot be planned (``install_unavailable``, why
+        in its message)."""
         from alphaavatar.host.configs.diagnosis.capabilities import offered
 
         permit(principal, Action.SETUP_INSTALL)
@@ -292,6 +303,7 @@ class SetupService:
         plan = await self._planned(name, given)
         texts = {str(planned.path): planned.text for planned in plan.files}
         request = {"home": str(self._paths.root), "bundle": name, "save": texts, "plan": True}
+        request["stage"] = stage
         finished = await run_command(
             _setup("additional"),
             environ=self._environ,
@@ -310,13 +322,16 @@ class SetupService:
         principal: Principal,
         name: str,
         given: FormSave,
+        stage: InstallStage = InstallStage.WHOLE,
         *,
         request: OperationRequest | None = None,
     ) -> Operation:
-        """Install what the bundle ``name``'s form, saved, would need and this installation
-        lacks: checked as ``review`` checks the save, nothing saved, then an operation
-        (``setup.install``) that installs it as setup installs a bundle and switches current to
-        it, never writing the configuration. Refused where this Host's Setup installs nothing
+        """Install what the bundle ``name``'s form, saved, would need at ``stage`` and this
+        installation lacks (``parts``: its parts alone; ``whole``: with the packages for the
+        local inference of the capabilities on): checked as ``review`` checks the save, nothing
+        saved, then an operation (``setup.install``, its target the bundle and the stage) that
+        installs it as setup installs a bundle and switches current to it, never writing the
+        configuration. Refused where this Host's Setup installs nothing
         (``install_unavailable``: no installed package with its catalog), and while another
         installation of this Host's runs. The Host goes on running what it began with until it
         starts again (the result's ``restart_required``); cancelable until current switches."""
@@ -333,11 +348,11 @@ class SetupService:
             )
 
         plan = await self._planned(name, given)
-        work = partial(self._installed, name, plan)
+        work = partial(self._installed, name, plan, stage)
         return await self._operations.start(
             "setup.install",
             work,
-            target={"bundle": name},
+            target={"bundle": name, "stage": stage},
             request=request,
             cancellable=True,
             check=self._one_install,

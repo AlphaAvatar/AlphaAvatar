@@ -17,7 +17,7 @@ from alphaavatar.agents.configs.plugins.foundation.provider_config import (
     ProvidersConfig,
     ProviderTaskConfig,
 )
-from alphaavatar.agents.configs.setup_marks import Switch
+from alphaavatar.agents.configs.setup_marks import Switch, shown
 
 
 class EnvironmentProviderConfig(BaseModel):
@@ -54,7 +54,15 @@ class EnvironmentConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: Switch = Field(
-        default=True, description="Memories drawn from the session's audio and video by a model."
+        default=True,
+        description="Memories drawn from the session's audio and video by a model.",
+        json_schema_extra=shown(
+            title={"en": "Session audio and video", "zh": "会话音视频记忆"},
+            purpose={
+                "en": "Remember what was seen and heard, with a model that takes audio and video",
+                "zh": "用支持音视频的模型记住看到和听到的内容",
+            },
+        ),
     )
     include_audio: bool = True
     provider: EnvironmentProviderConfig = Field(default_factory=EnvironmentProviderConfig)

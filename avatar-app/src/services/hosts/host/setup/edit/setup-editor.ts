@@ -18,7 +18,7 @@
  * - **Saved is not running.** No save restarts the Avatar; its page says whether what runs read
  *   a file saved since.
  */
-import { HostError, type InstallPlan, type OperationView, type SaveReview, type SetupForm, type SetupParts } from "../../../../../protocol";
+import { HostError, type InstallPlan, type InstallStage, type OperationView, type SaveReview, type SetupForm, type SetupParts } from "../../../../../protocol";
 import type { OperationAsk } from "../../connection/host-client";
 import type { HeldOperation } from "../../operations/held-operations";
 import type { HostOperations, OperationsPort } from "../../operations/host-operations";
@@ -31,6 +31,10 @@ import type { ScopedDrafts } from "./drafts";
 import type { Path } from "./form-model";
 
 export type SetupChange = "save" | "install";
+
+/** What an installation installs: a bundle's parts alone (a first Setup's first stage), or with
+ * the packages for the local inference of the capabilities on (`whole`). */
+export type { InstallStage };
 
 /** The form as last read: being read, read, or why not (`code`: the Host's, `details` what it
  * says of it, such as a refused configuration's settings at fault; `unreachable`: no answer). */
@@ -46,14 +50,14 @@ export type ReviewState =
   | { readonly state: "checked"; readonly review: SaveReview; readonly draft: Draft }
   | { readonly state: "refused"; readonly code: string; readonly details: unknown; readonly message: string };
 
-/** What installing for the draft would do, read before it is asked: none read, being read, read
- * (`plan`, over the draft as it then was), or refused (`code`, `message`: such as a Host that
- * installs nothing). */
+/** What installing for the draft would do at a stage, read before it is asked: none read, being
+ * read, read (`plan`, over the draft as it then was), or refused (`code`, `message`: such as a
+ * Host that installs nothing). */
 export type PlanRead =
   | { readonly state: "none" }
-  | { readonly state: "planning" }
-  | { readonly state: "planned"; readonly plan: InstallPlan; readonly draft: Draft }
-  | { readonly state: "refused"; readonly code: string; readonly message: string };
+  | { readonly state: "planning"; readonly stage: InstallStage }
+  | { readonly state: "planned"; readonly stage: InstallStage; readonly plan: InstallPlan; readonly draft: Draft }
+  | { readonly state: "refused"; readonly stage: InstallStage; readonly code: string; readonly message: string; readonly draft: Draft };
 
 /** What this device keeps of the draft: as written, or what failed (nothing is lost: the page
  * says so, and the draft shown is the one in memory). */
@@ -321,30 +325,39 @@ export class SetupEditor {
     return this.#tracker.ask("save", () => ({ endpoint: "setup.save", params: { name: this.#bundle }, body }));
   }
 
-  /** Read what installing for the draft would do (a draft with no change: for the saved settings,
-   * as a hand-edited file selected a part not installed), nothing installed: its packages and
-   * download, the room it needs and has, what refuses it. */
-  async plan(): Promise<void> {
+  /** Check the draft, then save it as that check answered it (a first Setup's models step, its
+   * profiles chosen on its parts step, what they replace chosen there): as `save` does, a check
+   * refused is shown, nothing saved, and a draft changed meanwhile is not saved over the check. */
+  async checkAndSave(): Promise<void> {
+    await this.check();
+    await this.save({ replacing: true });
+  }
+
+  /** Read what installing for the draft would do at `stage` (a draft with no change: for the
+   * saved settings, as a hand-edited file selected a part not installed), nothing installed: its
+   * packages and download, the room it needs and has, what refuses it. */
+  async plan(stage: InstallStage = "whole"): Promise<void> {
     const draft = this.#state.draft;
     const signal = this.#leaving.signal;
     if (draft === null) return;
-    this.#set({ plan: { state: "planning" } });
+    this.#set({ plan: { state: "planning", stage } });
     try {
-      const plan = await this.#port.operate((client, own) => client.setupPlan(this.#bundle, saveOf(draft), { signal: own }), signal);
-      if (!signal.aborted) this.#set({ plan: { state: "planned", plan, draft } });
+      const plan = await this.#port.operate((client, own) => client.setupPlan(this.#bundle, { ...saveOf(draft), stage }, { signal: own }), signal);
+      if (!signal.aborted) this.#set({ plan: { state: "planned", stage, plan, draft } });
     } catch (error) {
-      if (!signal.aborted) this.#set({ plan: { state: "refused", code: refusalOf(error).code, message: refusalOf(error).message } });
+      const { code, message } = refusalOf(error);
+      if (!signal.aborted) this.#set({ plan: { state: "refused", stage, code, message, draft } });
     }
   }
 
-  /** Install what the draft needs and this Host lacks (never saving it), only as the plan read
-   * for this draft says, the person having reviewed it: asked once, written down first;
-   * cancelable, a cancellation the Host's to carry out. */
+  /** Install what the draft needs at the stage its plan was read for and this Host lacks (never
+   * saving it), only as that plan, read for this draft, says, the person having reviewed it:
+   * asked once, written down first; cancelable, a cancellation the Host's to carry out. */
   install(): Promise<void> {
     const draft = this.#state.draft;
     const plan = this.#state.plan;
     if (draft === null || plan.state !== "planned" || plan.draft !== draft) return Promise.resolve();
-    const body = saveOf(draft);
+    const body = { ...saveOf(draft), stage: plan.stage };
     return this.#tracker.ask("install", () => ({ endpoint: "setup.install", params: { name: this.#bundle }, body }));
   }
 

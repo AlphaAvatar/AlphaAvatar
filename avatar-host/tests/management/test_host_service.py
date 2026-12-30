@@ -1019,7 +1019,10 @@ async def test_a_check_says_its_files_changed_when_a_profile_changes_as_it_runs(
     )
     assert operation.result["files_changed"] is True and operation.result["files"] is None
 
-    async def unchanged(target, overrides, **_):
+    asked: list[bool] = []
+
+    async def unchanged(target, overrides, *, credentials, **_):
+        asked.append(credentials)
         return {"exit_code": 0, "check": {"valid": True}}
 
     monkeypatch.setattr(commands, "check_configuration", unchanged)
@@ -1027,10 +1030,37 @@ async def test_a_check_says_its_files_changed_when_a_profile_changes_as_it_runs(
         await service.configuration.check(OWNER, str(file), [])
     )
     assert operation.result["files_changed"] is False
+    # Its credentials checked only where asked, as its target says.
+    assert asked == [False] and operation.target["credentials"] is False
+    checked = await service.configuration.check(OWNER, str(file), [], credentials=True)
+    assert (await service.operations.settled(checked)).target["credentials"] is True
+    assert asked == [False, True]
     assert set(operation.result["files"]) == {
         str(file),
         "profiles/demo/plugins/foundation/voice/main",
     }
+
+
+async def test_a_check_runs_config_check_by_report_its_credentials_only_where_asked(monkeypatch):
+    from types import SimpleNamespace
+
+    from alphaavatar.host.service.management.components.configuration import commands
+    from alphaavatar.host.service.management.components.configuration.schemas import Finished
+
+    run: list[tuple[str, ...]] = []
+
+    async def ran(argv, **_):
+        run.append(tuple(argv))
+        return Finished(0, {"result": {"valid": True}}, ())
+
+    monkeypatch.setattr(commands, "run_command", ran)
+    progress = SimpleNamespace(phase=lambda phase: None)
+    for credentials in (False, True):
+        await commands.check_configuration(
+            "demo", [], credentials=credentials, environ={}, scrub=str, progress=progress
+        )
+    assert [argv[-1] for argv in run] == ["--report", "--credentials"]
+    assert "--credentials" not in run[0]
 
 
 async def test_a_check_refusing_a_profile_linked_outside_answers_no_revision_of_it(paths, tmp_path):
@@ -1080,7 +1110,7 @@ async def test_while_a_check_runs_the_api_answers_and_stopping_the_host_reaps_it
         f"import os, time\nopen({str(pid_file)!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)\n"
     )
 
-    async def checked(target, overrides, *, environ, scrub, progress):
+    async def checked(target, overrides, *, credentials, environ, scrub, progress):
         finished = await commands.run_command(
             [sys.executable, "-c", script], environ=environ, scrub=scrub, progress=progress, grace=5
         )

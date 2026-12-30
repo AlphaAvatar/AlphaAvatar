@@ -1,35 +1,59 @@
 /**
  * A configuration set up on a saved Host from the App, step by step: created (no `bundle`), or
  * a Setup under way of `bundle` taken up where it stands (one begun for it where none is kept).
- * Its features and models, credentials and the Host's restart are their own pages, each opened in
- * this one's place and returning to it; its start is reviewed on the Avatar page. At its
- * credentials step, the sign-in that fills the bundle's credentials is read here (as the sign-in
- * page reads it) to offer connecting, using what is saved or changing the project, or to look
- * first at what an earlier sign-in left.
+ * Its five steps are its own pages here: its parts, their installation, its capabilities and the
+ * local inference they need, its models (over the bundle's form and the draft this device keeps:
+ * `SetupEditor`), and its credentials (the sign-in that fills them read here, as the sign-in page
+ * reads it). Then its check, its enabling, the Host's restart where it needs one (a page of its
+ * own, returning here), and the Avatar's start, confirmed once. A step moves on only once what it
+ * asked of the Host ended as it should; what it asked and left is taken up again when the page is
+ * shown again, never asked anew.
  */
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { paths, useNavigate } from "../../../../../components/shell/navigation";
 import { BundleSetupScreen } from "../../../../../screens/settings/hosts/host/setup/first/BundleSetupScreen";
+import { CredentialsStep } from "../../../../../screens/settings/hosts/host/setup/first/CredentialsStep";
+import { GuidedSteps, type GuidedStage } from "../../../../../screens/settings/hosts/host/setup/first/GuidedSteps";
 import { HostMissing } from "../../../../../screens/settings/hosts/host/HostMissing";
 import { useManagedHost } from "../../../../../screens/settings/hosts/host/managed";
 import { useNow } from "../../../../../screens/settings/hosts/host/now";
-import { useServices, useSnapshot } from "../../../../../services/react";
+import type { CheckItem } from "../../../../../protocol";
+import { endedAs, useServices, useSnapshot } from "../../../../../services/react";
 import { credentialSignIn, type CredentialSignInState } from "../../../../../services/hosts/host/setup/credentials/credential-sign-in";
+import type { FlowStage } from "../../../../../services/hosts/host/setup/edit/drafts";
+import { setupEditor, type SetupEditorState } from "../../../../../services/hosts/host/setup/edit/setup-editor";
 import { bundleSetup } from "../../../../../services/hosts/host/setup/first/bundle-setup";
 
-/** No sign-in read (no bundle yet). */
-const NONE = { subscribe: () => () => undefined, snapshot: (): CredentialSignInState | null => null };
+/** No sign-in or editor read (no bundle yet). */
+const NONE_SIGN_IN = { subscribe: () => () => undefined, snapshot: (): CredentialSignInState | null => null };
+const NONE_EDITOR = { subscribe: () => () => undefined, snapshot: (): SetupEditorState | null => null };
+
+const GUIDED: readonly FlowStage[] = ["parts", "install", "capabilities", "models"];
 
 export default function HostSetupNew() {
   const { id, bundle, from } = useLocalSearchParams<{ id: string; bundle?: string; from?: string }>();
   const managed = useManagedHost(id);
-  const finished = from === "settings" || from === "credentials" ? from : null;
+  const finished = from === "credentials" ? from : null;
   return managed.entry === null || managed.connection === null ? <HostMissing list={managed.list} /> : <Shown managed={managed} bundle={bundle || null} from={finished} />;
 }
 
-function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string | null; readonly from: "settings" | "credentials" | null }) {
+/** The step a check that needs attention is repaired at: where the form holds what it names. */
+function stepOf(item: CheckItem, editor: SetupEditorState | null): FlowStage {
+  // A part the configuration selects not installed is the parts' install; what a part loaded
+  // still lacks, the packages its capabilities' local inference needs among it, the whole's.
+  if (item.remedy === "install") return item.scope === "configuration" ? "install" : "capabilities";
+  if (item.remedy === "credentials") return "credentials";
+  const form = editor?.form.state === "read" ? editor.form.form : null;
+  const at = item.locations[0] ?? item.part ?? "";
+  const under = (path: readonly string[]) => at === path.join(".") || at.startsWith(`${path.join(".")}.`);
+  if (form?.switches.some((one) => under(one.path)) === true) return "capabilities";
+  if (form?.models.some((one) => under(one.path)) === true) return "models";
+  return "parts";
+}
+
+function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string | null; readonly from: "credentials" | null }) {
   const entry = managed.entry!;
   const services = useServices();
   const navigate = useNavigate();
@@ -43,16 +67,66 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
     return () => setup.leave();
   }, [setup, from]);
   const name = state.flow?.bundle ?? (state.creation.state === "created" ? state.creation.name : null);
+  const stage = state.flow?.stage ?? null;
+
+  // Its form and draft, for its steps, and for repairing a check that needs attention.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the credential's generation stands for the entry
+  const editor = useMemo(() => (name === null ? null : setupEditor(entry, name, services)), [entry.id, entry.credential.generation, name, services]);
+  const edited = useSnapshot(editor ?? NONE_EDITOR);
+  const needsForm = stage !== null && (GUIDED.includes(stage) || (stage === "check" && state.check?.state === "refused"));
+  useEffect(() => {
+    if (editor === null || !needsForm) return;
+    editor.open();
+    return () => editor.leave();
+  }, [editor, needsForm]);
+
   // The sign-in its credentials step offers, the method the bundle's credentials name.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the credential's generation stands for the entry
   const signIn = useMemo(() => (name === null ? null : credentialSignIn(entry, name, null, services)), [entry.id, entry.credential.generation, name, services]);
-  const signInState = useSnapshot(signIn ?? NONE);
-  const atCredentials = state.flow?.stage === "credentials";
+  const signInState = useSnapshot(signIn ?? NONE_SIGN_IN);
+  const atCredentials = stage === "credentials";
   useEffect(() => {
     if (signIn === null || !atCredentials) return;
     signIn.open();
     return () => signIn.leave();
   }, [signIn, atCredentials]);
+
+  // What installing needs, read for the draft as it is at the install and capabilities steps
+  // (the second stage recalculated as the capabilities change, a refusal too); once at a time.
+  const draft = edited?.draft ?? null;
+  const plan = edited?.plan ?? null;
+  const asked = edited?.asked ?? null;
+  const planStage = stage === "install" ? "parts" : stage === "capabilities" ? "whole" : null;
+  useEffect(() => {
+    if (editor === null || planStage === null || draft === null || asked === null || plan === null) return;
+    if (asked.step !== "idle") return;
+    if (plan.state === "planning") return;
+    if (plan.state !== "none" && plan.stage === planStage && plan.draft === draft) return;
+    void editor.plan(planStage);
+  }, [editor, planStage, draft, asked, plan]);
+
+  // The parts installed: on to the capabilities, once the end shown is let go.
+  const installed = asked !== null && asked.step === "ended" && asked.change === "install" && endedAs(asked) === "succeeded";
+  useEffect(() => {
+    if (editor === null || stage !== "install" || !installed) return;
+    void editor.done().then(() => setup.advance("capabilities"));
+  }, [editor, setup, stage, installed]);
+
+  // The models saved: on to the credentials.
+  const saved = asked !== null && asked.step === "ended" && asked.change === "save" && endedAs(asked) === "succeeded";
+  useEffect(() => {
+    if (editor === null || stage !== "models" || !saved) return;
+    void editor.done().then(() => setup.advance("credentials"));
+  }, [editor, setup, stage, saved]);
+
+  // Back from the credentials page or the sign-in, done with them: checked at once, as asked there.
+  const checked = useRef(false);
+  useEffect(() => {
+    if (from !== "credentials" || checked.current || stage !== "check" || state.asked.step !== "idle" || state.check !== null || state.flow?.checked !== null) return;
+    checked.current = true;
+    void setup.check();
+  }, [from, stage, state.asked.step, state.check, state.flow, setup]);
+
   // To the sign-in page, returning here (`start`: what connecting does said first); its method
   // not read yet, the credentials page, which lists it.
   const toSignIn = (start: boolean) => {
@@ -60,26 +134,64 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
     const method = signIn?.method ?? "";
     navigate.replace(method === "" ? paths.hostSetupCredentials(entry.id, name, true) : paths.hostSetupSignIn(entry.id, name, method, true, start));
   };
+  const leave = () => navigate.replace(paths.hostSetup(entry.id));
+  const page = { entry, connection: managed.connection!, now, client: services.client, problem: managed.problem, onRetry: managed.retry, onDevicesAndAccess: () => void services.localHost.devicesAndAccess() };
+
+  const renderStep = (at: FlowStage) => {
+    if (name === null) return null;
+    if (at === "credentials") {
+      return (
+        <CredentialsStep
+          {...page}
+          bundle={name}
+          signIn={signInState}
+          onConnect={() => toSignIn(true)}
+          onChangeProject={() => toSignIn(true)}
+          onReviewSignIn={() => toSignIn(false)}
+          onReadAgain={() => signIn?.open()}
+          onCredentials={() => navigate.replace(paths.hostSetupCredentials(entry.id, name, true))}
+          onCheck={() => void setup.check()}
+          onBackToModels={() => void setup.advance("models")}
+          onReconnect={() => services.connections.of(entry.id).refresh()}
+          onCheckHost={() => navigate.go(paths.hostConnection(entry.id))}
+          onLeave={leave}
+        />
+      );
+    }
+    if (editor === null || edited === null) return null;
+    return (
+      <GuidedSteps
+        {...page}
+        bundle={name}
+        stage={at as GuidedStage}
+        editor={edited}
+        onChoose={(section, chosen) => editor.choose(section, chosen)}
+        onDecideProfile={(section, keep) => editor.decideProfile(section, keep)}
+        onSet={(path, value) => editor.set(path, value)}
+        onRead={() => void editor.read()}
+        onPlan={(planned) => void editor.plan(planned)}
+        onInstall={() => void editor.install()}
+        onCancel={() => void editor.cancel()}
+        onCheckAsked={() => void editor.checkAsked()}
+        onDone={() => void editor.done()}
+        onInstalled={() => void editor.done().then(() => setup.advance("models"))}
+        onSave={() => void editor.checkAndSave()}
+        onAdvance={(next) => void setup.advance(next)}
+        onLeave={leave}
+      />
+    );
+  };
+
   return (
     <BundleSetupScreen
-      entry={entry}
-      connection={managed.connection!}
-      now={now}
-      client={services.client}
-      problem={managed.problem}
-      onRetry={managed.retry}
-      onDevicesAndAccess={() => void services.localHost.devicesAndAccess()}
+      {...page}
       state={state}
       onCreate={(created, avatarId) => void setup.create(created, avatarId)}
       onRecheck={() => void setup.recheck()}
       onEdit={(saved) => navigate.go(paths.hostSetupEdit(entry.id, saved))}
-      onFeatures={() => name !== null && navigate.replace(paths.hostSetupEdit(entry.id, name, undefined, true))}
-      onCredentials={() => name !== null && navigate.replace(paths.hostSetupCredentials(entry.id, name, true))}
-      signIn={atCredentials ? signInState : null}
-      onConnect={() => toSignIn(true)}
-      onChangeProject={() => toSignIn(true)}
-      onReviewSignIn={() => toSignIn(false)}
-      onAdvance={(stage) => void setup.advance(stage)}
+      renderStep={renderStep}
+      onRemedy={(item) => void setup.advance(stepOf(item, edited))}
+      onAdvance={(next) => void setup.advance(next)}
       onCheck={() => void setup.check()}
       onCheckAsked={() => void setup.checkAsked()}
       onStopCheck={() => void setup.stopCheck()}
@@ -103,14 +215,18 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
       canDrop={setup.canFinish()}
       onReadRestart={() => void setup.readRestart()}
       onRestart={() => name !== null && navigate.replace(paths.hostRestart(entry.id, name))}
-      onStart={() => void setup.finish().then((done) => done && navigate.replace(paths.hostAvatarStart(entry.id)))}
+      onReadBeforeStart={() => void setup.readBeforeStart()}
+      onStartAvatar={() => void setup.start()}
+      onStopStart={() => void setup.stopStart()}
+      onStartShown={() => void setup.startShown()}
+      onOpenAvatar={() => void setup.finish().then(() => navigate.replace(paths.hostAvatar(entry.id)))}
       onDrop={() =>
         setup.finish().then((done) => {
           if (done) navigate.replace(paths.hostSetup(entry.id));
           return done;
         })
       }
-      onBack={() => navigate.replace(paths.hostSetup(entry.id))}
+      onBack={leave}
     />
   );
 }

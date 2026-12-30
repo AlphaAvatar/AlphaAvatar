@@ -66,15 +66,20 @@ def configuration_needs(config: ApplicationConfig) -> tuple[CredentialNeed, ...]
     """The credentials a configuration's parts read, as each installed implementation says
     (``credential_needs``), and its session backend's: each variable once. A backend no
     installed package serves, as a part not installed, reads nothing known."""
+    from dataclasses import replace
+
     from alphaavatar.agents.configs.setup_marks import merged_needs
     from alphaavatar.agents.runtime.plugin import PluginError, credential_needs
     from alphaavatar.host.service.sessions.factory import session_credentials
+    from alphaavatar.host.service.sessions.session_config import SESSION_BACKENDS
 
     try:
         session = session_credentials(config.host.rtc.backend)
     except PluginError:
         session = ()
-    return merged_needs([*credential_needs(config.avatar), *session])
+    (location,) = (at for at, kind in config.host.selections().items() if kind == SESSION_BACKENDS)
+    hosted = [replace(need, readers=(location,)) for need in session]
+    return merged_needs([*credential_needs(config.avatar), *hosted])
 
 
 def check_credentials(config: ApplicationConfig) -> None:
@@ -113,11 +118,12 @@ def _credential_settings() -> tuple[tuple[tuple[str, ...], frozenset[str]], ...]
     """Each setting the Avatar's schemas mark as reading credentials (``credentials``), by its
     keys, with the keys under it whose texts read them, casefolded."""
     from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.configs.enums import SetupMark
     from alphaavatar.agents.configs.setup_marks import marked
 
     return tuple(
         (tuple(location.split(".")), frozenset(key.casefold() for key in found["keys"]))
-        for location, found in marked(AvatarConfig, "credentials")
+        for location, found in marked(AvatarConfig, SetupMark.CREDENTIALS)
     )
 
 

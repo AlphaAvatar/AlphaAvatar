@@ -52,7 +52,9 @@ export class HostAvatar {
   /** `hostId`: the identity of the Host its connection verified (null while not known); `refresh`:
    * read the Avatar again (once a start or stop ended). */
   constructor(operations: HostOperations, { hostId, refresh }: { readonly hostId: () => string | null; readonly refresh: () => void }) {
-    this.#tracker = new OperationTracker(operations, { hostId, changeOf: (held) => ENDPOINTS[held.endpoint], ended: refresh });
+    // A Setup's own start (`purpose`) is that Setup's to follow and let go, never this page's: the
+    // Avatar is read from the Host here as it runs, and the Host refuses another start under way.
+    this.#tracker = new OperationTracker(operations, { hostId, changeOf: (held) => (held.purpose === undefined ? ENDPOINTS[held.endpoint] : null), ended: refresh });
   }
 
   readonly subscribe = (listener: () => void): (() => void) => this.#tracker.subscribe(listener);

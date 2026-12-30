@@ -21,3 +21,10 @@ export function systemLanguage(tags: readonly string[]): Language {
 export function languageOf(choice: LanguageChoice, tags: readonly string[]): Language {
   return choice === "system" ? systemLanguage(tags) : choice;
 }
+
+/** What a module gives in several languages (`{ en: "Memory", zh: "记忆" }`, by BCP 47 tag), in
+ * `language`: its own tag, else its primary language's (`zh` for `zh-Hans`), else English; null
+ * where the module gives none of them, for the caller to name it otherwise. */
+export function localized(texts: Readonly<Record<string, string>>, language: Language): string | null {
+  return texts[language] ?? texts[language.split("-")[0]!] ?? texts.en ?? null;
+}

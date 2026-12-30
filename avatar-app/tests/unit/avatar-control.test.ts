@@ -28,7 +28,7 @@ function operation(state: OperationView["state"], revision: number, more: Partia
     target: { run: "r1", target: "home" },
     state,
     phase: state,
-    progress: null,
+    progress: null, checks: null,
     cancellable: state === "running",
     error: null,
     key: null,
@@ -116,6 +116,22 @@ describe("an Avatar started and stopped from its page", () => {
     await control.done();
     expect(control.snapshot()).toEqual({ step: "idle" });
     expect(await operations.held()).toEqual([]);
+  });
+
+  it("review: leaves a Setup's own start to that Setup: never taken up, followed or let go here", async () => {
+    const records = new MemoryRecords();
+    const host = new Host();
+    host.waits = [operation("succeeded", 2), operation("succeeded", 2)];
+    const { control, operations } = page(records, host);
+    const start: OperationAsk = { endpoint: "avatar.start", body: { target: "studio", overrides: [], reviewed: { "bundles/studio": REVIEWED } } };
+    await operations.ask(HOST, start, READING, new AbortController().signal, "setup.s1");
+    control.start();
+    // Taken up, it would be read back and shown ended; left to the Setup, nothing is.
+    for (let tries = 0; tries < 50; tries += 1) await new Promise((done) => setTimeout(done, 0));
+    expect(control.snapshot()).toEqual({ step: "idle" });
+    expect(host.waits).toHaveLength(2);
+    await control.done();
+    expect(await operations.held()).toHaveLength(1);
   });
 
   it("says a lost answer is not known; shown again, the page reads it back and follows it; leaving cancels nothing", async () => {

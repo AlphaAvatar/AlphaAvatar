@@ -97,3 +97,43 @@ def test_every_installed_schema_answers_its_marks() -> None:
                 if isinstance(model, type) and issubclass(model, BaseModel):
                     found += check_marks(model, f"{name}.{key}")
     assert found == []
+
+
+def test_merged_needs_keep_their_one_service_and_every_reader_merged_again_unchanged() -> None:
+    from alphaavatar.agents.configs.schemas import CredentialNeed
+    from alphaavatar.agents.configs.setup_marks import merged_needs
+
+    first = merged_needs(
+        [
+            CredentialNeed("OPENAI_API_KEY", "loop", source="OpenAI", readers=("loop.plugin",)),
+            CredentialNeed("OPENAI_API_KEY", "memory", source="OpenAI", readers=("memory.plugin",)),
+            CredentialNeed("OPENAI_API_KEY", "own server", readers=("voice.stt.plugin",)),
+            CredentialNeed("MIXED", "a", source="OpenAI"),
+            CredentialNeed("MIXED", "b", source="Google"),
+        ]
+    )
+    openai, mixed = first
+    assert openai.service == "OpenAI" and openai.source is None
+    assert openai.readers == ("loop.plugin", "memory.plugin", "voice.stt.plugin")
+    assert openai.purpose == "loop, memory, from OpenAI; own server"
+    assert mixed.service is None  # Two services: none named
+    # A merged need merged again (as a configuration's needs and its session's are) says the same.
+    assert merged_needs(first) == first
+
+
+def test_shown_names_by_language_and_refuses_what_says_nothing() -> None:
+    from alphaavatar.agents.configs.setup_marks import shown, shown_of
+
+    marked = shown(title={"en": "Memory", "zh": "记忆"}, use={"en": "memory"})
+    assert marked == {"shown": {"title": {"en": "Memory", "zh": "记忆"}, "use": {"en": "memory"}}}
+    field = Field(json_schema_extra={"setup": "switch"} | marked)
+    assert shown_of(field) == {
+        "title": {"en": "Memory", "zh": "记忆"},
+        "purpose": {},
+        "use": {"en": "memory"},
+    }
+    assert shown_of(Field()) == {"title": {}, "purpose": {}, "use": {}}
+    with pytest.raises(ValueError, match="shown"):
+        shown()
+    with pytest.raises(ValueError, match="nonempty"):
+        shown(title={"en": " "})

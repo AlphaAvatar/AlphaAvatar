@@ -302,7 +302,7 @@ AlphaAvatar / Setup
       4  on   Memories drawn from the session's audio and video by a model
               (memory.init_config.environment.enabled)
               model memory.env_delta: google gemini-2.5-flash · key GOOGLE_API_KEY if set
-      5  on   User profiles extracted from the conversation by a model
+      5  on   A user's personal details from the conversation, extracted by a model
               (persona.init_config.profiler.enabled)
               model persona.profile_delta: openai gpt-4o · key OPENAI_API_KEY
       6  on   Speakers recognized by their voice, on this machine

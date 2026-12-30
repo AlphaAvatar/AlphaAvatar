@@ -15,6 +15,10 @@ export const host = {
   thisComputer: "This computer",
   /** The Overview's groups and rows (Figma C05). */
   connectionGroup: "Connection",
+  // A restart asked from this device while it is not confirmed back: no earlier reading said as now.
+  restarting: "Restarting",
+  restartChecking: "Checking after the restart",
+  avatarDuringRestart: "Not confirmed while the Host restarts",
   onThisHost: "On this Host",
   avatar: "Avatar",
   devicesAndAccess: "Devices & access",

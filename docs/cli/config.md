@@ -247,7 +247,7 @@ Validate a configuration without starting anything. Optional: `start` and `dev` 
 validation before they start.
 
 ```bash
-alphaavatar config check [<bundle> | <file>] [KEY=VALUE ...] [--json]
+alphaavatar config check [<bundle> | <file>] [KEY=VALUE ...] [--json | --report] [--credentials]
 ```
 
 It runs the same loading steps as `start` — `.env` and the stored [credentials](#credentials),
@@ -403,6 +403,22 @@ it says `setup installs it for a bundle, not a file`, and gives no command.
   and `origins` each setting at fault where it was read: its `location`, `problem`, `section`,
   `part`, `file` (relative to the application home; null for an override), `key`, `line`,
   `written`, `reference` and `bundles`; credentials and control characters removed.
+- `--report` checks as Setup's check in the App reads it: item by item, each change on its own
+  JSON line as it comes (`{"check": {...}}`), the total once the configuration loaded and its
+  parts are known (`{"checks": {"total": n}}`), then the answer (`{"result": {...}}`, as
+  `--json` gives it, with every check as it ended under `checks`). The checks are the
+  configuration, its storage, each part (its implementation installed and loading, its own
+  settings, the packages it and its runners need), the models and packages the parts use
+  together, and, with `--credentials`, that each credential the configuration needs holds a
+  value, as `start` reads them; each has a stable `id`, what it covers and depends on, its `state` (`waiting`,
+  `running`, `passed`, `failed`, or `skipped` where what it depends on did not pass), why it
+  failed (`reason`), what repairs it (`remedy`: `settings`, `install` or `credentials`) and the
+  settings at fault (`locations`; for credentials, their variables), and a `sequence`, the count
+  of changes at its last one. Passing validates the configuration as written, installed and
+  stored: no service is reached and no call made. The exit code is as without it.
+- `--credentials` also checks that each credential the configuration needs holds a value, as
+  `start` reads them: one without fails the check, named by its variable, never by its value.
+  `--json` and `--report` are not given together.
 - The text follows the [commands' shared layout](README.md#output): a value too long for the
   terminal goes on under its own start. Each part is listed by the last key of its section, in
   its profile's layer: a part off is `none`. On a terminal, the groups are bold signal cyan;

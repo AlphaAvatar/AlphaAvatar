@@ -17,7 +17,7 @@ from alphaavatar.agents.configs.plugins.foundation.provider_config import (
     ProvidersConfig,
     ProviderTaskConfig,
 )
-from alphaavatar.agents.configs.setup_marks import Switch
+from alphaavatar.agents.configs.setup_marks import Switch, shown
 
 
 class ToolProviderConfig(BaseModel):
@@ -35,6 +35,11 @@ class ToolConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: Switch = Field(
-        default=True, description="Memories of the tools used, extracted by a model."
+        default=True,
+        description="Memories of the tools used, extracted by a model.",
+        json_schema_extra=shown(
+            title={"en": "Tool memory", "zh": "工具记忆"},
+            purpose={"en": "Remember how tools were used", "zh": "记住工具的使用情况"},
+        ),
     )
     provider: ToolProviderConfig = Field(default_factory=ToolProviderConfig)

@@ -23,7 +23,7 @@
  *   sign-in is asked; one kept is followed by the Host's current credentials, read, before a new
  *   action is confirmed.
  */
-import { HostError, type SetupForm, type SignInMethod, type SignInStep, type SignIns } from "../../../../../protocol";
+import { HostError, type FormPart, type NeededCredential, type SetupForm, type SignInMethod, type SignInStep, type SignIns } from "../../../../../protocol";
 import type { AppServices } from "../../../../runtime";
 import type { HostEntry } from "../../../host-registry";
 import { supervisorPort } from "../../avatar/avatar-control";
@@ -38,7 +38,17 @@ export type SignInChange = "sign_in" | "cleanup";
  * would fill (by role, from the bundle's needs), and what earlier sign-ins left. */
 export type SignInOffer =
   | { readonly state: "reading" }
-  | { readonly state: "read"; readonly method: SignInMethod | null; readonly fills: Readonly<Record<string, string>> | null; readonly saved: boolean; readonly pending: SignIns["pending"] }
+  | {
+      readonly state: "read";
+      readonly method: SignInMethod | null;
+      readonly fills: Readonly<Record<string, string>> | null;
+      readonly saved: boolean;
+      readonly pending: SignIns["pending"];
+      /** The bundle's credentials as the Host read them with it, and its parts, which name the
+       * parts reading each (a first Setup's step lists them). */
+      readonly needs: readonly NeededCredential[];
+      readonly parts: readonly FormPart[];
+    }
   | { readonly state: "failed"; readonly code: string; readonly message: string };
 
 /** The step of the sign-in asked from here, as last read. */
@@ -264,7 +274,7 @@ export class CredentialSignIn {
       if (fills !== null) this.#names = Object.values(fills);
       // Saved already: every variable it fills holds a value, as start reads it.
       const saved = fills !== null && Object.values(fills).every((name) => form.needs.some((need) => need.name === name && need.state === "set"));
-      this.#set({ offer: { state: "read", method, fills, saved, pending: offered.pending } });
+      this.#set({ offer: { state: "read", method, fills, saved, pending: offered.pending, needs: form.needs, parts: form.parts } });
     } catch (error) {
       if (signal.aborted) return;
       const known = error instanceof HostError;
@@ -429,20 +439,22 @@ export class CredentialSignIn {
   }
 }
 
-/** How signing in stands for a Setup's credentials step: being read (`checking`); something to
- * look at first (`attention`: a request held, this device's record unread or keeping a result
- * unknown, a reading failed, an earlier sign-in left something); offered, nothing saved yet
+/** How signing in stands for a Setup's credentials step: being read (`checking`); what the Host
+ * offers or this device's record not read (`unread`: read again, or leave); something to look at
+ * first (`attention`: a request held, this device's record keeping a result unknown or not kept,
+ * an earlier sign-in left something); offered, nothing saved yet
  * (`none`) or credentials saved already (`saved`: saved, never "signed in"); not offered on this
  * Host, the details typed only (`manual`); or no sign-in fills this bundle's credentials
  * (`absent`). Only `none` and `saved` offer connecting: nothing else is taken for "not set up". */
-export type SignInEntry = "checking" | "attention" | "none" | "saved" | "manual" | "absent";
+export type SignInEntry = "checking" | "unread" | "attention" | "none" | "saved" | "manual" | "absent";
 
 export function signInEntry(state: CredentialSignInState): SignInEntry {
   const { asked, offer, history } = state;
   if (asked.step === "reading") return "checking";
   if (asked.step !== "idle") return "attention";
   if (offer.state === "reading" || history.state === "reading") return "checking";
-  if (offer.state === "failed" || history.state !== "read" || history.stopped !== null || !state.kept) return "attention";
+  if (offer.state === "failed" || history.state === "failed") return "unread";
+  if (history.state !== "read" || history.stopped !== null || !state.kept) return "attention";
   if (offer.pending.length > 0) return "attention";
   if (offer.method === null) return "absent";
   if (!offer.method.available || offer.fills === null) return "manual";

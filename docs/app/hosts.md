@@ -487,15 +487,23 @@ own:
   installing, enabling and starting nothing, never made the default even where none is set. A
   name taken says so and offers a free one; a creation whose answer was lost is read from the
   Host's configurations, never asked again.
-- **A Setup under way** goes step by step: features and models (the editor), credentials, the
-  check that enables it, the Host's restart where what was installed needs one, then the Avatar's
-  start, reviewed on the Avatar page. Where it stands is kept on this device for each Host and
-  configuration: leaving a page, the App or the Host restarting, it goes on at the same step, and
-  Setup's home lists each one under way on this device (going on with one on another device is
-  separate work). The editor and the credentials page opened from it, and a restart asked from
-  it, return to it, the Setup moving itself on past the step they finished; a restart from a
-  Setup goes back to its step with Continue setup, and the start is still confirmed on its own
-  once ready.
+- **A Setup under way** goes through its five steps, each a page of its own ("Step n of 5"): its
+  parts (where each layer's sections are written, by profile), their installation (what it needs
+  read first, then installed as the Host reports it, cancelable; nothing downloaded where the
+  Host has it), its capabilities (each switch as its module names it, the packages their local
+  inference needs recalculated as they change, then installed), its models (those of the parts
+  selected and the capabilities on, each named as its module names it, else by its role; the
+  choices saved on going on) and its credentials (below). Then the check that enables it, each
+  item as the Host reports it, the Host's restart where what was installed needs one, and the
+  Avatar's start, confirmed once here. Names and short purposes come from the Host's form, as the
+  modules give them in each language; raw setting paths are never the names shown. Where it
+  stands is kept on this device for each Host and configuration: leaving a page, the App or the
+  Host restarting, it goes on at the same step, an installation or save under way taken up again,
+  and Setup's home lists each one under way on this device (going on with one on another device is
+  separate work). The credentials page and the sign-in opened from it, and a restart asked from
+  it, return to it, the Setup moving itself on past the step they finished (back from the
+  credentials, the check runs at once); a restart from a Setup goes back to its step with Continue
+  setup.
   An installation from the editor goes on to its Setup. What this device keeps comes first: a
   record it cannot read is said so and read again, never replaced by a new Setup (its check
   stays its own); a save it cannot make stops the step that needed it (no check is asked under
@@ -591,11 +599,30 @@ own:
   others still says them unknown; the Host's current credentials are then read, in one press,
   before a new action. A check answered with no record says only that none is pending now.
   Typing them by hand stays offered throughout.
+- **Its check** shows each item as the Host reports it (the configuration, its storage, each
+  part, the models and packages, the credentials it needs), how many have ended with a bar only
+  once the Host gives their total, else the stage it is at; nothing advances with time, and a
+  press elsewhere changes nothing it shows. Asked again after one ended, it says why every item
+  runs again. An item that needs attention is repaired at the step that holds it (its settings,
+  its installation, its credentials), and passing is said for what it is: the configuration as
+  written, installed and stored, no service reached and no call made.
+- **Its start**: once enabled, the Host's environment and the Avatar's state are read from the
+  same Host; a restart needed comes first; the start is then confirmed once, bound to each file
+  its check read, and followed as the Host answers it. An answer lost is read back, never sent
+  again; where no reading can tell, tracking stops only as the person confirms, the unknown result
+  kept on this device first (not kept, it stays tracked, to save again); the Host is then read
+  again, and a new start is offered only with the Avatar read not running and the environment
+  ready, the earlier result still said unknown. Found running, the Avatar is shown as it runs. A
+  start failed because a file was saved after its check goes back to the check; the Avatar page
+  leaves a Setup's own start to that Setup, reading the Avatar from the Host as it runs.
 - **A first Setup's credentials step** (`setup/new?bundle=<name>`) reads the sign-in that fills
-  the bundle's credentials, as the sign-in page does: nothing set up, it offers connecting
-  (opening the sign-in page at what connecting does) beside typing the details; credentials saved,
-  using them, managing them, or changing the project (its replacing confirmed apart; nothing
-  cleared before);
+  the bundle's credentials, as the sign-in page does, its service first, in a group of its own
+  with its own actions, then the model services the parts read, each by its service and the
+  parts reading it: nothing set up, it offers connecting
+  (opening the sign-in page at what connecting does) beside entering the details; credentials saved,
+  each value said configured and never shown, using them, managing them, or changing the project
+  (its replacing confirmed apart; nothing cleared before); a required model service missing comes
+  first; a Host not reached or not verified, too;
   while that is read, or a result is unknown, a request held, a record unread or something an
   earlier sign-in left, only looking at it first. Saved credentials are never said signed in. The
   sign-in or the typed details done, the same Setup goes on to its check with its Host, bundle,
@@ -609,6 +636,9 @@ own:
   that operation ended, and ready only once it runs what `current` holds; asked from a Setup, it
   returns to that Setup. Not back within two minutes, it is said not recovered and still watched;
   nothing is asked again while its result is not known.
+  Until it is confirmed back, the Host's overview says it is restarting, or checking after the
+  restart, and its Avatar not confirmed while it restarts: never the connection or the Avatar as
+  read before it, said as now; the connection and the Avatar's run are each read again.
 - **A file's text edited and not saved** is kept on this device (as a secret, as a draft is) and
   found again after the App restarts, merged with the file as read then.
 

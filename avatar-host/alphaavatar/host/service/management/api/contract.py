@@ -55,6 +55,7 @@ from .schemas import (
     Challenge,
     ChallengeRequest,
     ChangeRemote,
+    CheckConfiguration,
     ChooseDefault,
     ChooseProject,
     CleanUpSignIns,
@@ -62,7 +63,6 @@ from .schemas import (
     CodeOperation,
     ConfigList,
     ConfigText,
-    Configuration,
     CreateBundle,
     CreatedBundle,
     Credentials,
@@ -75,6 +75,7 @@ from .schemas import (
     Hello,
     HostDocument,
     HostStatus,
+    InstallForm,
     InstallPlan,
     IssuedCode,
     LocalOperation,
@@ -218,10 +219,21 @@ if TYPE_CHECKING:
 #     (``credentials.sign_ins``' ``pending``) and cleaned up as the Host starts or as asked
 #     (``credentials.sign_in_cleanup``), let go only as the person decides. A credentials write
 #     waits for a sign-in as for another write.
-SEMANTIC_REVISION = 23
+# 24: a check reports each of its checks as it changes (an operation's ``checks``: each by a
+#     stable ID, what it covers and depends on, how it stands, why and what repairs it, the
+#     count of changes it is at; the total once known; null once ended, its result holding
+#     them), the credentials the configuration needs among them where asked (``credentials``);
+#     an answer is never valid with a check failed or not run. A form names its sections,
+#     parts, switches and models as their modules do (``shown``, by language) and each needed
+#     credential's service and the parts reading it (``service``, ``readers``). Installing for a
+#     form is asked by stage (``stage``: the parts alone, or the whole), its plan exact for the
+#     local inference of the capabilities chosen where the current environment holds the parts.
+SEMANTIC_REVISION = 24
 
-HELLO, PREFIX = "/hello", "/api/"
-VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"
+HELLO = "/hello"
+PREFIX = "/api/"
+VERSION_HEADER = "AlphaAvatar-Version"
+PROTOCOL_HEADER = "AlphaAvatar-Protocol"
 HOST_HEADER = "AlphaAvatar-Host"
 JOURNAL_HEADER = "AlphaAvatar-Journal"
 FILE = Path(__file__).with_name("contract.json")
@@ -509,7 +521,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         Action.CONFIGS_CHECK,
         OperationAnswer,
         status=202,
-        body=Configuration,
+        body=CheckConfiguration,
         headers=(_KEY, _READING),
         errors=(
             "request_conflict",
@@ -600,7 +612,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         "/api/setup/bundles/{name}/plan",
         Action.SETUP_INSTALL,
         InstallPlan,
-        body=SaveForm,
+        body=InstallForm,
         errors=(*_SAVE_REFUSALS, "install_unavailable"),
     ),
     Endpoint(
@@ -610,7 +622,7 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         Action.SETUP_INSTALL,
         OperationAnswer,
         status=202,
-        body=SaveForm,
+        body=InstallForm,
         headers=(_KEY, _READING),
         errors=(
             *_SAVE_REFUSALS,

@@ -9,78 +9,185 @@
       {
         "section": "avatar",
         "title": null,
+        "shown": {
+          "title": {},
+          "purpose": {},
+          "use": {}
+        },
         "layer": null,
         "file": "bundles/alpha"
       },
       {
         "section": "host",
         "title": null,
+        "shown": {
+          "title": {},
+          "purpose": {},
+          "use": {}
+        },
         "layer": "host",
         "file": "profiles/alpha/host/host/main"
       },
       {
         "section": "runtime",
         "title": null,
+        "shown": {
+          "title": {
+            "en": "Runtime",
+            "zh": "运行时"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "layer": "agent",
         "file": "profiles/alpha/agent/runtime/main"
       },
       {
         "section": "context",
         "title": "Context",
+        "shown": {
+          "title": {
+            "en": "Context",
+            "zh": "上下文"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "layer": "plugins/foundation",
         "file": "profiles/alpha/plugins/foundation/context/main"
       },
       {
         "section": "loop",
         "title": "Conversation loop",
+        "shown": {
+          "title": {
+            "en": "Conversation loop",
+            "zh": "对话循环"
+          },
+          "purpose": {},
+          "use": {
+            "en": "conversation",
+            "zh": "对话"
+          }
+        },
         "layer": "plugins/foundation",
         "file": "profiles/alpha/plugins/foundation/loop/main"
       },
       {
         "section": "voice",
         "title": null,
+        "shown": {
+          "title": {
+            "en": "Voice",
+            "zh": "语音"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "layer": "plugins/foundation",
         "file": "profiles/alpha/plugins/foundation/voice/main"
       },
       {
         "section": "vision",
         "title": null,
+        "shown": {
+          "title": {
+            "en": "Vision",
+            "zh": "视觉"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "layer": "plugins/foundation",
         "file": "profiles/alpha/plugins/foundation/vision/main"
       },
       {
         "section": "status",
         "title": "Status events",
+        "shown": {
+          "title": {
+            "en": "Status events",
+            "zh": "状态事件"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "layer": "plugins/perception",
         "file": "profiles/alpha/plugins/perception/status/main"
       },
       {
         "section": "router",
         "title": "Interaction router",
+        "shown": {
+          "title": {
+            "en": "Interaction router",
+            "zh": "交互路由"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "layer": "plugins/perception",
         "file": "profiles/alpha/plugins/perception/router/main"
       },
       {
         "section": "character",
         "title": "Virtual character",
+        "shown": {
+          "title": {
+            "en": "Virtual character",
+            "zh": "虚拟角色"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "layer": "plugins/perception",
         "file": "profiles/alpha/plugins/perception/character/main"
       },
       {
         "section": "memory",
         "title": "Memory",
+        "shown": {
+          "title": {
+            "en": "Memory",
+            "zh": "记忆"
+          },
+          "purpose": {},
+          "use": {
+            "en": "memory",
+            "zh": "记忆"
+          }
+        },
         "layer": "plugins/perception",
         "file": "profiles/alpha/plugins/perception/memory/main"
       },
       {
         "section": "persona",
         "title": "Persona",
+        "shown": {
+          "title": {
+            "en": "Persona",
+            "zh": "用户画像"
+          },
+          "purpose": {},
+          "use": {
+            "en": "user profiles",
+            "zh": "用户画像"
+          }
+        },
         "layer": "plugins/perception",
         "file": "profiles/alpha/plugins/perception/persona/main"
       },
       {
         "section": "tools",
         "title": null,
+        "shown": {
+          "title": {
+            "en": "Tools",
+            "zh": "工具"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "layer": "plugins/tools",
         "file": "profiles/alpha/plugins/tools/tools/main"
       }
@@ -176,7 +283,7 @@
       },
       {
         "name": "profiles/alpha/plugins/perception/persona/main",
-        "revision": "sha256:7fe643a160c13e68024f41ae2dcf48c4655609a6046e788af0416c52c7839769",
+        "revision": "sha256:f4434c6c91059a05ed5b412a23c6120aa975e7c7b30de02ef66589446b927503",
         "bundles": [
           "alpha"
         ],
@@ -196,6 +303,17 @@
       {
         "location": "host.rtc.backend",
         "title": "Session transport",
+        "shown": {
+          "title": {
+            "en": "Session transport",
+            "zh": "会话传输"
+          },
+          "purpose": {},
+          "use": {
+            "en": "calls",
+            "zh": "通话"
+          }
+        },
         "module": "host.rtc",
         "default": "livekit",
         "optional": false,
@@ -211,6 +329,14 @@
       {
         "location": "context.plugin",
         "title": "Context",
+        "shown": {
+          "title": {
+            "en": "Context",
+            "zh": "上下文"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "module": "context",
         "default": "default",
         "optional": false,
@@ -226,6 +352,17 @@
       {
         "location": "loop.plugin",
         "title": "Conversation loop",
+        "shown": {
+          "title": {
+            "en": "Conversation loop",
+            "zh": "对话循环"
+          },
+          "purpose": {},
+          "use": {
+            "en": "conversation",
+            "zh": "对话"
+          }
+        },
         "module": "loop",
         "default": "realtime",
         "optional": false,
@@ -241,6 +378,17 @@
       {
         "location": "voice.stt.plugin",
         "title": "Speech recognition",
+        "shown": {
+          "title": {
+            "en": "Speech recognition",
+            "zh": "语音识别"
+          },
+          "purpose": {},
+          "use": {
+            "en": "speech recognition",
+            "zh": "语音识别"
+          }
+        },
         "module": "voice.stt",
         "default": "openai_segment",
         "optional": true,
@@ -261,6 +409,17 @@
       {
         "location": "voice.tts.plugin",
         "title": "Speech synthesis",
+        "shown": {
+          "title": {
+            "en": "Speech synthesis",
+            "zh": "语音合成"
+          },
+          "purpose": {},
+          "use": {
+            "en": "speech synthesis",
+            "zh": "语音合成"
+          }
+        },
         "module": "voice.tts",
         "default": "openai",
         "optional": true,
@@ -281,6 +440,14 @@
       {
         "location": "voice.vad.plugin",
         "title": "Voice activity detection",
+        "shown": {
+          "title": {
+            "en": "Voice activity detection",
+            "zh": "语音活动检测"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "module": "voice.vad",
         "default": "silero",
         "optional": true,
@@ -296,6 +463,14 @@
       {
         "location": "status.plugin",
         "title": "Status events",
+        "shown": {
+          "title": {
+            "en": "Status events",
+            "zh": "状态事件"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "module": "status",
         "default": "default",
         "optional": false,
@@ -311,6 +486,14 @@
       {
         "location": "router.plugin",
         "title": "Interaction router",
+        "shown": {
+          "title": {
+            "en": "Interaction router",
+            "zh": "交互路由"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "module": "router",
         "default": "default",
         "optional": false,
@@ -326,6 +509,14 @@
       {
         "location": "character.plugin",
         "title": "Virtual character",
+        "shown": {
+          "title": {
+            "en": "Virtual character",
+            "zh": "虚拟角色"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "module": "character",
         "default": null,
         "optional": true,
@@ -341,6 +532,17 @@
       {
         "location": "memory.plugin",
         "title": "Memory",
+        "shown": {
+          "title": {
+            "en": "Memory",
+            "zh": "记忆"
+          },
+          "purpose": {},
+          "use": {
+            "en": "memory",
+            "zh": "记忆"
+          }
+        },
         "module": "memory",
         "default": "default",
         "optional": false,
@@ -356,6 +558,17 @@
       {
         "location": "persona.plugin",
         "title": "Persona",
+        "shown": {
+          "title": {
+            "en": "Persona",
+            "zh": "用户画像"
+          },
+          "purpose": {},
+          "use": {
+            "en": "user profiles",
+            "zh": "用户画像"
+          }
+        },
         "module": "persona",
         "default": "default",
         "optional": false,
@@ -371,6 +584,17 @@
       {
         "location": "tools.deepresearch.plugin",
         "title": "DeepResearch",
+        "shown": {
+          "title": {
+            "en": "Web research",
+            "zh": "网页研究"
+          },
+          "purpose": {},
+          "use": {
+            "en": "web search",
+            "zh": "网页搜索"
+          }
+        },
         "module": "tools.deepresearch",
         "default": "default",
         "optional": true,
@@ -386,6 +610,17 @@
       {
         "location": "tools.rag.plugin",
         "title": "RAG",
+        "shown": {
+          "title": {
+            "en": "Knowledge search",
+            "zh": "知识库检索"
+          },
+          "purpose": {},
+          "use": {
+            "en": "knowledge search",
+            "zh": "知识库检索"
+          }
+        },
         "module": "tools.rag",
         "default": "default",
         "optional": true,
@@ -401,6 +636,14 @@
       {
         "location": "tools.mcp.plugin",
         "title": "MCP",
+        "shown": {
+          "title": {
+            "en": "MCP tools",
+            "zh": "MCP 工具"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "module": "tools.mcp",
         "default": "default",
         "optional": true,
@@ -1318,6 +1561,16 @@
         "properties": {
           "rtc": {
             "$ref": "#/$defs/SessionConfig",
+            "shown": {
+              "title": {
+                "en": "Session transport",
+                "zh": "会话传输"
+              },
+              "use": {
+                "en": "calls",
+                "zh": "通话"
+              }
+            },
             "title": "Session transport"
           },
           "processes": {
@@ -1704,7 +1957,13 @@
             "properties": {
               "embedding": {
                 "$ref": "#/$defs/VectorEmbeddingConfig",
-                "description": "The embeddings its vectors are made with; a store holds one model's."
+                "description": "The embeddings its vectors are made with; a store holds one model's.",
+                "shown": {
+                  "title": {
+                    "en": "Embedding",
+                    "zh": "嵌入模型"
+                  }
+                }
               },
               "client_path": {
                 "anyOf": [
@@ -1830,7 +2089,13 @@
             "properties": {
               "embedding": {
                 "$ref": "#/$defs/VectorEmbeddingConfig",
-                "description": "The embeddings its vectors are made with; a store holds one model's."
+                "description": "The embeddings its vectors are made with; a store holds one model's.",
+                "shown": {
+                  "title": {
+                    "en": "Embedding",
+                    "zh": "嵌入模型"
+                  }
+                }
               },
               "client_path": {
                 "anyOf": [
@@ -2008,7 +2273,13 @@
             "properties": {
               "embedding": {
                 "$ref": "#/$defs/VectorEmbeddingConfig",
-                "description": "The embeddings its vectors are made with; a store holds one model's."
+                "description": "The embeddings its vectors are made with; a store holds one model's.",
+                "shown": {
+                  "title": {
+                    "en": "Embedding",
+                    "zh": "嵌入模型"
+                  }
+                }
               },
               "client_path": {
                 "anyOf": [
@@ -2357,14 +2628,40 @@
             "properties": {
               "deepresearch": {
                 "$ref": "#/$defs/ToolPluginConfig",
+                "shown": {
+                  "title": {
+                    "en": "Web research",
+                    "zh": "网页研究"
+                  },
+                  "use": {
+                    "en": "web search",
+                    "zh": "网页搜索"
+                  }
+                },
                 "title": "DeepResearch"
               },
               "rag": {
                 "$ref": "#/$defs/ToolPluginConfig",
+                "shown": {
+                  "title": {
+                    "en": "Knowledge search",
+                    "zh": "知识库检索"
+                  },
+                  "use": {
+                    "en": "knowledge search",
+                    "zh": "知识库检索"
+                  }
+                },
                 "title": "RAG"
               },
               "mcp": {
                 "$ref": "#/$defs/MCPConfig",
+                "shown": {
+                  "title": {
+                    "en": "MCP tools",
+                    "zh": "MCP 工具"
+                  }
+                },
                 "title": "MCP"
               }
             },
@@ -2542,6 +2839,16 @@
                 "default": true,
                 "description": "Camera frames reach the model.",
                 "setup": "switch",
+                "shown": {
+                  "purpose": {
+                    "en": "Share images with the conversation model",
+                    "zh": "向对话模型提供图像"
+                  },
+                  "title": {
+                    "en": "Image input",
+                    "zh": "图像输入"
+                  }
+                },
                 "title": "Enabled",
                 "type": "boolean"
               },
@@ -2573,14 +2880,40 @@
             "properties": {
               "stt": {
                 "$ref": "#/$defs/STTConfig",
+                "shown": {
+                  "title": {
+                    "en": "Speech recognition",
+                    "zh": "语音识别"
+                  },
+                  "use": {
+                    "en": "speech recognition",
+                    "zh": "语音识别"
+                  }
+                },
                 "title": "Speech recognition"
               },
               "tts": {
                 "$ref": "#/$defs/TTSConfig",
+                "shown": {
+                  "title": {
+                    "en": "Speech synthesis",
+                    "zh": "语音合成"
+                  },
+                  "use": {
+                    "en": "speech synthesis",
+                    "zh": "语音合成"
+                  }
+                },
                 "title": "Speech synthesis"
               },
               "vad": {
                 "$ref": "#/$defs/VADConfig",
+                "shown": {
+                  "title": {
+                    "en": "Voice activity detection",
+                    "zh": "语音活动检测"
+                  }
+                },
                 "title": "Voice activity detection"
               }
             },
@@ -2597,64 +2930,142 @@
           "runtime": {
             "$ref": "#/$defs/RuntimeConfig",
             "layer": "agent",
-            "setup": "profile"
+            "setup": "profile",
+            "shown": {
+              "title": {
+                "en": "Runtime",
+                "zh": "运行时"
+              }
+            }
           },
           "context": {
             "$ref": "#/$defs/ContextConfig",
             "layer": "plugins/foundation",
             "setup": "profile",
+            "shown": {
+              "title": {
+                "en": "Context",
+                "zh": "上下文"
+              }
+            },
             "title": "Context"
           },
           "loop": {
             "$ref": "#/$defs/LoopConfig",
             "layer": "plugins/foundation",
             "setup": "profile",
+            "shown": {
+              "title": {
+                "en": "Conversation loop",
+                "zh": "对话循环"
+              },
+              "use": {
+                "en": "conversation",
+                "zh": "对话"
+              }
+            },
             "title": "Conversation loop"
           },
           "voice": {
             "$ref": "#/$defs/VoiceConfig",
             "layer": "plugins/foundation",
-            "setup": "profile"
+            "setup": "profile",
+            "shown": {
+              "title": {
+                "en": "Voice",
+                "zh": "语音"
+              }
+            }
           },
           "vision": {
             "$ref": "#/$defs/VisionConfig",
             "layer": "plugins/foundation",
-            "setup": "profile"
+            "setup": "profile",
+            "shown": {
+              "title": {
+                "en": "Vision",
+                "zh": "视觉"
+              }
+            }
           },
           "status": {
             "$ref": "#/$defs/StatusConfig",
             "layer": "plugins/perception",
             "setup": "profile",
+            "shown": {
+              "title": {
+                "en": "Status events",
+                "zh": "状态事件"
+              }
+            },
             "title": "Status events"
           },
           "router": {
             "$ref": "#/$defs/RouterConfig",
             "layer": "plugins/perception",
             "setup": "profile",
+            "shown": {
+              "title": {
+                "en": "Interaction router",
+                "zh": "交互路由"
+              }
+            },
             "title": "Interaction router"
           },
           "character": {
             "$ref": "#/$defs/VirtualCharacterConfig",
             "layer": "plugins/perception",
             "setup": "profile",
+            "shown": {
+              "title": {
+                "en": "Virtual character",
+                "zh": "虚拟角色"
+              }
+            },
             "title": "Virtual character"
           },
           "memory": {
             "$ref": "#/$defs/MemoryConfig",
             "layer": "plugins/perception",
             "setup": "profile",
+            "shown": {
+              "title": {
+                "en": "Memory",
+                "zh": "记忆"
+              },
+              "use": {
+                "en": "memory",
+                "zh": "记忆"
+              }
+            },
             "title": "Memory"
           },
           "persona": {
             "$ref": "#/$defs/PersonaConfig",
             "layer": "plugins/perception",
             "setup": "profile",
+            "shown": {
+              "title": {
+                "en": "Persona",
+                "zh": "用户画像"
+              },
+              "use": {
+                "en": "user profiles",
+                "zh": "用户画像"
+              }
+            },
             "title": "Persona"
           },
           "tools": {
             "$ref": "#/$defs/ToolsConfig",
             "layer": "plugins/tools",
-            "setup": "profile"
+            "setup": "profile",
+            "shown": {
+              "title": {
+                "en": "Tools",
+                "zh": "工具"
+              }
+            }
           }
         },
         "required": [
@@ -3058,7 +3469,13 @@
           "additionalProperties": false,
           "properties": {
             "model": {
-              "$ref": "#/$defs/ProviderTaskConfig"
+              "$ref": "#/$defs/ProviderTaskConfig",
+              "shown": {
+                "title": {
+                  "en": "Model",
+                  "zh": "模型"
+                }
+              }
             },
             "trace": {
               "$ref": "#/$defs/ProviderTraceConfig"
@@ -3132,6 +3549,12 @@
               "key": "api_key_env",
               "remote_https": true,
               "setup": "server",
+              "shown": {
+                "title": {
+                  "en": "Use your own server",
+                  "zh": "使用自有服务器"
+                }
+              },
               "title": "Base Url"
             },
             "api_key_env": {
@@ -3159,6 +3582,12 @@
               ],
               "pattern": "\\S",
               "setup": "asked",
+              "shown": {
+                "title": {
+                  "en": "Recognition model",
+                  "zh": "识别模型"
+                }
+              },
               "title": "Model",
               "type": "string"
             },
@@ -3216,6 +3645,12 @@
               "key": "api_key_env",
               "remote_https": true,
               "setup": "server",
+              "shown": {
+                "title": {
+                  "en": "Use your own server",
+                  "zh": "使用自有服务器"
+                }
+              },
               "title": "Base Url"
             },
             "api_key_env": {
@@ -3332,6 +3767,12 @@
               ],
               "pattern": "\\S",
               "setup": "asked",
+              "shown": {
+                "title": {
+                  "en": "Speech model",
+                  "zh": "语音模型"
+                }
+              },
               "title": "Model",
               "type": "string"
             },
@@ -3354,6 +3795,12 @@
               ],
               "pattern": "\\S",
               "setup": "asked",
+              "shown": {
+                "title": {
+                  "en": "Voice",
+                  "zh": "声音"
+                }
+              },
               "title": "Speaker",
               "type": "string"
             },
@@ -4003,6 +4450,16 @@
                   "default": true,
                   "description": "Memories extracted from the conversation by a model.",
                   "setup": "switch",
+                  "shown": {
+                    "purpose": {
+                      "en": "Remember details from conversations",
+                      "zh": "从对话中提取记忆"
+                    },
+                    "title": {
+                      "en": "Conversation memory",
+                      "zh": "对话记忆"
+                    }
+                  },
                   "title": "Enabled",
                   "type": "boolean"
                 },
@@ -4051,6 +4508,16 @@
                   "default": true,
                   "description": "Memories drawn from the session's audio and video by a model.",
                   "setup": "switch",
+                  "shown": {
+                    "purpose": {
+                      "en": "Remember what was seen and heard, with a model that takes audio and video",
+                      "zh": "用支持音视频的模型记住看到和听到的内容"
+                    },
+                    "title": {
+                      "en": "Session audio and video",
+                      "zh": "会话音视频记忆"
+                    }
+                  },
                   "title": "Enabled",
                   "type": "boolean"
                 },
@@ -4410,6 +4877,16 @@
                   "default": true,
                   "description": "Memories of the tools used, extracted by a model.",
                   "setup": "switch",
+                  "shown": {
+                    "purpose": {
+                      "en": "Remember how tools were used",
+                      "zh": "记住工具的使用情况"
+                    },
+                    "title": {
+                      "en": "Tool memory",
+                      "zh": "工具记忆"
+                    }
+                  },
                   "title": "Enabled",
                   "type": "boolean"
                 },
@@ -4442,13 +4919,31 @@
               "$ref": "#/$defs/RetrievalConfig"
             },
             "conversation": {
-              "$ref": "#/$defs/ConversationConfig"
+              "$ref": "#/$defs/ConversationConfig",
+              "shown": {
+                "title": {
+                  "en": "Conversation",
+                  "zh": "对话"
+                }
+              }
             },
             "tool": {
-              "$ref": "#/$defs/ToolConfig"
+              "$ref": "#/$defs/ToolConfig",
+              "shown": {
+                "title": {
+                  "en": "Tool",
+                  "zh": "工具"
+                }
+              }
             },
             "environment": {
-              "$ref": "#/$defs/EnvironmentConfig"
+              "$ref": "#/$defs/EnvironmentConfig",
+              "shown": {
+                "title": {
+                  "en": "Environment",
+                  "zh": "环境"
+                }
+              }
             }
           },
           "title": "DefaultMemoryConfig",
@@ -4472,6 +4967,16 @@
                   "default": true,
                   "description": "People recognized by their face, on this machine.",
                   "setup": "switch",
+                  "shown": {
+                    "purpose": {
+                      "en": "Recognize people by their face",
+                      "zh": "通过人脸识别人"
+                    },
+                    "title": {
+                      "en": "Face recognition",
+                      "zh": "人脸识别"
+                    }
+                  },
                   "title": "Enabled",
                   "type": "boolean"
                 },
@@ -4531,8 +5036,18 @@
               "properties": {
                 "enabled": {
                   "default": true,
-                  "description": "User profiles extracted from the conversation by a model.",
+                  "description": "A user's personal details from the conversation, extracted by a model.",
                   "setup": "switch",
+                  "shown": {
+                    "purpose": {
+                      "en": "Note details people share in conversation, such as their name and preferences",
+                      "zh": "记录用户在对话中提到的信息，如称呼和偏好"
+                    },
+                    "title": {
+                      "en": "Personal details",
+                      "zh": "基础信息"
+                    }
+                  },
                   "title": "Enabled",
                   "type": "boolean"
                 },
@@ -4731,6 +5246,16 @@
                   "default": true,
                   "description": "Speakers recognized by their voice, on this machine.",
                   "setup": "switch",
+                  "shown": {
+                    "purpose": {
+                      "en": "Recognize people by their voice",
+                      "zh": "通过声音识别说话的人"
+                    },
+                    "title": {
+                      "en": "Speaker recognition",
+                      "zh": "说话人识别"
+                    }
+                  },
                   "title": "Enabled",
                   "type": "boolean"
                 },
@@ -4808,7 +5333,13 @@
           "additionalProperties": false,
           "properties": {
             "profiler": {
-              "$ref": "#/$defs/ProfilerConfig"
+              "$ref": "#/$defs/ProfilerConfig",
+              "shown": {
+                "title": {
+                  "en": "Personal details",
+                  "zh": "基础信息"
+                }
+              }
             },
             "speaker": {
               "$ref": "#/$defs/SpeakerConfig"
@@ -9958,6 +10489,17 @@
         ],
         "value": true,
         "description": "Camera frames reach the model.",
+        "shown": {
+          "title": {
+            "en": "Image input",
+            "zh": "图像输入"
+          },
+          "purpose": {
+            "en": "Share images with the conversation model",
+            "zh": "向对话模型提供图像"
+          },
+          "use": {}
+        },
         "models": [],
         "credentials": [],
         "local": []
@@ -9971,6 +10513,17 @@
         ],
         "value": true,
         "description": "Memories extracted from the conversation by a model.",
+        "shown": {
+          "title": {
+            "en": "Conversation memory",
+            "zh": "对话记忆"
+          },
+          "purpose": {
+            "en": "Remember details from conversations",
+            "zh": "从对话中提取记忆"
+          },
+          "use": {}
+        },
         "models": [
           {
             "task": "memory.conversation_delta",
@@ -9995,6 +10548,17 @@
         ],
         "value": true,
         "description": "Memories of the tools used, extracted by a model.",
+        "shown": {
+          "title": {
+            "en": "Tool memory",
+            "zh": "工具记忆"
+          },
+          "purpose": {
+            "en": "Remember how tools were used",
+            "zh": "记住工具的使用情况"
+          },
+          "use": {}
+        },
         "models": [
           {
             "task": "memory.tool_delta",
@@ -10019,6 +10583,17 @@
         ],
         "value": true,
         "description": "Memories drawn from the session's audio and video by a model.",
+        "shown": {
+          "title": {
+            "en": "Session audio and video",
+            "zh": "会话音视频记忆"
+          },
+          "purpose": {
+            "en": "Remember what was seen and heard, with a model that takes audio and video",
+            "zh": "用支持音视频的模型记住看到和听到的内容"
+          },
+          "use": {}
+        },
         "models": [
           {
             "task": "memory.env_delta",
@@ -10042,7 +10617,18 @@
           "enabled"
         ],
         "value": true,
-        "description": "User profiles extracted from the conversation by a model.",
+        "description": "A user's personal details from the conversation, extracted by a model.",
+        "shown": {
+          "title": {
+            "en": "Personal details",
+            "zh": "基础信息"
+          },
+          "purpose": {
+            "en": "Note details people share in conversation, such as their name and preferences",
+            "zh": "记录用户在对话中提到的信息，如称呼和偏好"
+          },
+          "use": {}
+        },
         "models": [
           {
             "task": "persona.profile_delta",
@@ -10067,6 +10653,17 @@
         ],
         "value": true,
         "description": "Speakers recognized by their voice, on this machine.",
+        "shown": {
+          "title": {
+            "en": "Speaker recognition",
+            "zh": "说话人识别"
+          },
+          "purpose": {
+            "en": "Recognize people by their voice",
+            "zh": "通过声音识别说话的人"
+          },
+          "use": {}
+        },
         "models": [],
         "credentials": [],
         "local": [
@@ -10083,6 +10680,17 @@
         ],
         "value": true,
         "description": "People recognized by their face, on this machine.",
+        "shown": {
+          "title": {
+            "en": "Face recognition",
+            "zh": "人脸识别"
+          },
+          "purpose": {
+            "en": "Recognize people by their face",
+            "zh": "通过人脸识别人"
+          },
+          "use": {}
+        },
         "models": [],
         "credentials": [],
         "local": [
@@ -10098,6 +10706,14 @@
           "model"
         ],
         "kind": "llm",
+        "shown": {
+          "title": {
+            "en": "Model",
+            "zh": "模型"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "provider": "openai",
         "model": "gpt-5.6-luna",
         "server": null,
@@ -10139,6 +10755,14 @@
           "memory.conversation_delta"
         ],
         "kind": "llm",
+        "shown": {
+          "title": {
+            "en": "Conversation",
+            "zh": "对话"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "provider": "openai",
         "model": "gpt-4o",
         "server": null,
@@ -10213,6 +10837,14 @@
           "memory.tool_delta"
         ],
         "kind": "llm",
+        "shown": {
+          "title": {
+            "en": "Tool",
+            "zh": "工具"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "provider": "openai",
         "model": "gpt-4o",
         "server": null,
@@ -10287,6 +10919,14 @@
           "memory.env_delta"
         ],
         "kind": "llm",
+        "shown": {
+          "title": {
+            "en": "Environment",
+            "zh": "环境"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "provider": "google",
         "model": "gemini-2.5-flash",
         "server": null,
@@ -10335,6 +10975,14 @@
           "persona.profile_delta"
         ],
         "kind": "llm",
+        "shown": {
+          "title": {
+            "en": "Personal details",
+            "zh": "基础信息"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "provider": "openai",
         "model": "gpt-4o",
         "server": null,
@@ -10405,6 +11053,14 @@
           "embedding"
         ],
         "kind": "embedding",
+        "shown": {
+          "title": {
+            "en": "Embedding",
+            "zh": "嵌入模型"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "provider": "openai",
         "model": "text-embedding-3-small",
         "server": null,
@@ -10449,6 +11105,14 @@
           "embedding"
         ],
         "kind": "embedding",
+        "shown": {
+          "title": {
+            "en": "Embedding",
+            "zh": "嵌入模型"
+          },
+          "purpose": {},
+          "use": {}
+        },
         "provider": "openai",
         "model": "text-embedding-3-small",
         "server": null,
@@ -10503,7 +11167,15 @@
         ],
         "custom": true,
         "optional": false,
-        "description": "The transcription model."
+        "description": "The transcription model.",
+        "shown": {
+          "title": {
+            "en": "Recognition model",
+            "zh": "识别模型"
+          },
+          "purpose": {},
+          "use": {}
+        }
       },
       {
         "path": [
@@ -10521,7 +11193,15 @@
           "api_key_env"
         ],
         "of": "openai_segment",
-        "remote_https": true
+        "remote_https": true,
+        "shown": {
+          "title": {
+            "en": "Use your own server",
+            "zh": "使用自有服务器"
+          },
+          "purpose": {},
+          "use": {}
+        }
       },
       {
         "path": [
@@ -10540,7 +11220,15 @@
         ],
         "custom": true,
         "optional": false,
-        "description": "The speech model."
+        "description": "The speech model.",
+        "shown": {
+          "title": {
+            "en": "Speech model",
+            "zh": "语音模型"
+          },
+          "purpose": {},
+          "use": {}
+        }
       },
       {
         "path": [
@@ -10567,7 +11255,15 @@
         ],
         "custom": true,
         "optional": false,
-        "description": "The voice it speaks with."
+        "description": "The voice it speaks with.",
+        "shown": {
+          "title": {
+            "en": "Voice",
+            "zh": "声音"
+          },
+          "purpose": {},
+          "use": {}
+        }
       },
       {
         "path": [
@@ -10585,13 +11281,30 @@
           "api_key_env"
         ],
         "of": "openai",
-        "remote_https": true
+        "remote_https": true,
+        "shown": {
+          "title": {
+            "en": "Use your own server",
+            "zh": "使用自有服务器"
+          },
+          "purpose": {},
+          "use": {}
+        }
       }
     ],
     "needs": [
       {
         "name": "OPENAI_API_KEY",
         "purpose": "speech recognition, speech synthesis, RAG, loop, memory.conversation_delta, memory.tool_delta, persona.profile_delta, memory embeddings, persona embeddings, from OpenAI",
+        "service": "OpenAI",
+        "readers": [
+          "voice.stt.plugin",
+          "voice.tts.plugin",
+          "tools.rag.plugin",
+          "loop.plugin",
+          "memory.plugin",
+          "persona.plugin"
+        ],
         "secret": true,
         "required": true,
         "source": null,
@@ -10602,6 +11315,10 @@
       {
         "name": "TAVILY_API_KEY",
         "purpose": "web search, from Tavily",
+        "service": "Tavily",
+        "readers": [
+          "tools.deepresearch.plugin"
+        ],
         "secret": true,
         "required": true,
         "source": null,
@@ -10612,6 +11329,10 @@
       {
         "name": "GOOGLE_API_KEY",
         "purpose": "memory.env_delta, from Google",
+        "service": "Google",
+        "readers": [
+          "memory.plugin"
+        ],
         "secret": true,
         "required": false,
         "source": null,
@@ -10622,6 +11343,10 @@
       {
         "name": "LIVEKIT_URL",
         "purpose": "the LiveKit server sessions use",
+        "service": null,
+        "readers": [
+          "host.rtc.backend"
+        ],
         "secret": false,
         "required": true,
         "source": null,
@@ -10636,6 +11361,10 @@
       {
         "name": "LIVEKIT_API_KEY",
         "purpose": "sessions, from LiveKit",
+        "service": "LiveKit",
+        "readers": [
+          "host.rtc.backend"
+        ],
         "secret": true,
         "required": true,
         "source": null,
@@ -10650,6 +11379,10 @@
       {
         "name": "LIVEKIT_API_SECRET",
         "purpose": "sessions, from LiveKit",
+        "service": "LiveKit",
+        "readers": [
+          "host.rtc.backend"
+        ],
         "secret": true,
         "required": true,
         "source": null,
@@ -11026,7 +11759,7 @@
       },
       {
         "name": "profiles/alpha/plugins/perception/persona/main",
-        "revision": "sha256:7fe643a160c13e68024f41ae2dcf48c4655609a6046e788af0416c52c7839769",
+        "revision": "sha256:f4434c6c91059a05ed5b412a23c6120aa975e7c7b30de02ef66589446b927503",
         "bundles": [
           "alpha"
         ],
@@ -11419,7 +12152,7 @@
       },
       {
         "name": "profiles/beta/plugins/perception/persona/main",
-        "revision": "sha256:1249f8401d70bce39aad8a95d963d7dc3bcfca7ef7a033c1a474d670bc65d098",
+        "revision": "sha256:6d65698758c9d6ac0b2461ede68b0da07682c696edb7c8c352d0ff2a9011abc5",
         "bundles": [
           "beta"
         ],
@@ -11812,7 +12545,7 @@
       },
       {
         "name": "profiles/delta/plugins/perception/persona/main",
-        "revision": "sha256:77f8e3555121c66dc0d4c64283fc2be1e786cabecede9bce50a7aff19bc9de2d",
+        "revision": "sha256:43883b1294bb765ff5e047cd37a0b5d7d48ec777cdfcbb56353a24fecdbb0727",
         "bundles": [
           "delta"
         ],
@@ -12205,7 +12938,7 @@
       },
       {
         "name": "profiles/gamma/plugins/perception/persona/main",
-        "revision": "sha256:4a11d60edcf8abf9a86777fa72e13956fd50b1ae13dab6c4b7f9ed112479a151",
+        "revision": "sha256:ce040e37aae865c9b184f6a64ed03ebcab7b10a066bbcb19aa298d1ac0ad22c5",
         "bundles": [
           "gamma"
         ],

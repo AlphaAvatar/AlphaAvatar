@@ -85,7 +85,9 @@ function services({ desktop = false, step, empty = false, nearby = NO_NEARBY }: 
     services: {
       registry: { ...registry, select: jest.fn(async () => undefined), forget: jest.fn(async () => undefined) },
       supervisor: { ...supervisor, refresh: jest.fn() },
-      connections: connectionsOf({ ...supervisor, refresh: jest.fn() }),
+      connections: connectionsOf({ ...supervisor, refresh: jest.fn(), operate: () => new Promise(() => undefined) }),
+      // A restart asked from this device: none held here.
+      hostOperations: () => ({ held: async () => [] }),
       localHost,
       nearby,
       client: desktop ? DESKTOP : MOBILE, // The App on a device (the tests run as iOS)

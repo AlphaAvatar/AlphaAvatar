@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from importlib.metadata import entry_points
 from typing import TYPE_CHECKING, Any
 
@@ -241,18 +242,28 @@ def credential_needs(config: AvatarConfig) -> tuple[CredentialNeed, ...]:
     selected = config.plugin_factories()  # The parts; their tasks' backends are apart.
     needs: list[CredentialNeed] = []
     for location in (found for found in selected if found in selection.plugins):
-        needs += selection.plugins[location].factory.credentials(config.section(location))
+        found = selection.plugins[location].factory.credentials(config.section(location))
+        needs += (replace(need, readers=(location,)) for need in found)
 
-    def task(found: ProviderTaskConfig, part: str) -> None:
+    def task(found: ProviderTaskConfig, part: str, location: str | None) -> None:
         try:
             backend = resolve_plugin(_backend(found), found.backend).factory
         except PluginError:
             return  # Not installed: what it reads is not known.
-        needs.extend(backend.task_credentials(found, part))
+        read = backend.task_credentials(found, part)
+        needs.extend(replace(need, readers=(location,)) if location else need for need in read)
+
+    def owner(path: tuple[str, ...]) -> str | None:
+        """The selected part whose section holds the keys ``path``."""
+        for location in selected:
+            section = tuple(location.split(".")[:-1])
+            if path[: len(section)] == section:
+                return location
+        return None
 
     for path, found in settings_tasks(selection):
         # For the part it serves: its gateway task's name where it has one, else its section.
-        task(found, path[path.index("tasks") + 1] if "tasks" in path else path[0])
+        task(found, path[path.index("tasks") + 1] if "tasks" in path else path[0], owner(path))
 
     # Each vector store a selected part keeps: its embeddings, and a Qdrant server's key.
     for location in selected:
@@ -260,7 +271,8 @@ def credential_needs(config: AvatarConfig) -> tuple[CredentialNeed, ...]:
         if not isinstance(vdb, VectorStoreConfig):
             continue
         section = location.rsplit(".", 1)[0]
-        task(vdb.embedding, f"{section} embeddings")
+        task(vdb.embedding, f"{section} embeddings", location)
         if vdb.backend == SERVER_BACKEND:
-            needs.append(CredentialNeed(SERVER_KEY, f"{section} vectors", required=False))
+            vectors = f"{section} vectors"
+            needs.append(CredentialNeed(SERVER_KEY, vectors, required=False, readers=(location,)))
     return merged_needs(needs)

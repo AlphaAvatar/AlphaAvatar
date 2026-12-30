@@ -32,7 +32,7 @@ A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has t
 | A saved bundle's editor | `/settings/host/<id>/setup/edit?bundle=<name>` (`&focus=<location>`: the setting a repair opens; `&setup=1`: opened from its Setup under way, Back and Continue return there) | the Host's Setup, or its Setup under way | This Host: Setup |
 | A configuration file's text | `/settings/host/<id>/setup/file?file=<name>` (`&line=<n>`, `&bundle=<name>`: Back returns to that editor) | the editor, or the Host's Setup | This Host: Setup |
 | The repair after an upgrade | `/settings/host/<id>/setup/repair` | the Host's Setup | This Host: Setup |
-| A new configuration, or a Setup under way | `/settings/host/<id>/setup/new` (`?bundle=<name>`: its Setup, taken up where it stands; `&from=settings` or `&from=credentials`: the step its editor or credentials page just finished, which it moves on past, only forward) | the Host's Setup | This Host: Setup |
+| A new configuration, or a Setup under way | `/settings/host/<id>/setup/new` (`?bundle=<name>`: its Setup, taken up where it stands, each of its five steps a page of its own; `&from=credentials`: back from its credentials page or the sign-in, which it moves on past, only forward, and checks) | the Host's Setup | This Host: Setup |
 | A bundle's credentials | `/settings/host/<id>/setup/credentials?bundle=<name>` (`&setup=1`: opened from its Setup under way, Back and Continue return there) | the Host's Setup, or its Setup under way | This Host: Setup |
 | Restarting the Host | `/settings/host/<id>/restart` (`?bundle=<name>`: asked from that Setup, which it returns to) | the Host's Setup, or its Setup under way | This Host: Setup |
 

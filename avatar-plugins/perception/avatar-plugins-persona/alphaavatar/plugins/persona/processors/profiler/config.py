@@ -17,7 +17,7 @@ from alphaavatar.agents.configs.plugins.foundation.provider_config import (
     ProvidersConfig,
     ProviderTaskConfig,
 )
-from alphaavatar.agents.configs.setup_marks import Switch
+from alphaavatar.agents.configs.setup_marks import Switch, shown
 
 
 class ProfilerProviderConfig(BaseModel):
@@ -35,6 +35,14 @@ class ProfilerConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: Switch = Field(
-        default=True, description="User profiles extracted from the conversation by a model."
+        default=True,
+        description="A user's personal details from the conversation, extracted by a model.",
+        json_schema_extra=shown(
+            title={"en": "Personal details", "zh": "基础信息"},
+            purpose={
+                "en": "Note details people share in conversation, such as their name and preferences",
+                "zh": "记录用户在对话中提到的信息，如称呼和偏好",
+            },
+        ),
     )
     provider: ProfilerProviderConfig = Field(default_factory=ProfilerProviderConfig)

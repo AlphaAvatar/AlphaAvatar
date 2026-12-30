@@ -137,9 +137,20 @@ def _add_config(commands: argparse._SubParsersAction) -> None:
     init = actions.add_parser("init", help="Create a minimal bundle and its profiles")
     init.add_argument("name", help="Bundle name: lowercase letters, digits, '-' or '_'")
     init.add_argument("--avatar-id", required=True, help="Stable Avatar identifier")
-    _configured(
-        actions.add_parser("check", help="Validate a configuration without starting anything"),
-        json_output=True,
+    check = actions.add_parser("check", help="Validate a configuration without starting anything")
+    _configured(check, json_output=False)
+    output = check.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="Print JSON for tools")
+    output.add_argument(
+        "--report",
+        action="store_true",
+        help="Print each check as it changes, one JSON line each, then the answer",
+    )
+    check.add_argument(
+        "--credentials",
+        action="store_true",
+        help="Also check that each credential the configuration needs holds a value, as start "
+        "reads them",
     )
 
 
@@ -354,7 +365,13 @@ def _run(args: argparse.Namespace) -> int:
     from .commands import config as configuration
 
     if args.action == "check":
-        return configuration.check(args.config, args.overrides, as_json=args.json)
+        return configuration.check(
+            args.config,
+            args.overrides,
+            as_json=args.json,
+            report=args.report,
+            credentials=args.credentials,
+        )
     return configuration.init(args.name, avatar_id=args.avatar_id)
 
 

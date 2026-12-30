@@ -621,7 +621,7 @@ Keep this table and its Chinese counterpart synchronized when documents are adde
 | [manifest.yaml](docs/manifest.yaml) | Which documents the docs site may publish, with ID, path, title, type, language, route, navigation, visibility and applicable version. |
 | [DEPLOY.md](docs/DEPLOY.md) | Linux/source deployment, service configuration, credentials and operating procedures. |
 | [quickstart.md](docs/quickstart.md) | From nothing to a running Host: requirements, install, setup, Doctor, start, a client, and the source path. |
-| [coding-conventions.md](docs/coding-conventions.md) | Module/class ordering, functional section strings, method naming, where data types, enums and configuration go, constructor field groups and function-body blocks. |
+| [coding-conventions.md](docs/coding-conventions.md) | Module/class ordering, one name per assignment, functional section strings, method naming, where data types, enums and configuration go, constructor field groups and function-body blocks. |
 | [identifiers-zh.md](docs/identifiers-zh.md) | Identifier meanings, owners, uniqueness/lifetimes, initialization and correlation rules. |
 | [layouts/application-home.md](docs/layouts/application-home.md) | The three roots (application home, application cache, Avatar workspace): how each is chosen, what the home holds, what is created on demand or reserved. |
 | [layouts/avatar-workspace.md](docs/layouts/avatar-workspace.md) | An Avatar workspace's layout, personal data, logs and backup boundaries. |

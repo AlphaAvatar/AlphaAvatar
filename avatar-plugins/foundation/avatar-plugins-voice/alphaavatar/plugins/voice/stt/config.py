@@ -17,8 +17,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from alphaavatar.agents.configs.setup_marks import asked, server
+from alphaavatar.agents.configs.setup_marks import asked, server, shown
 from alphaavatar.agents.utils.env_utils import check_server_key
+
+# How an interface names what setup asks here.
+MODEL = shown(title={"en": "Recognition model", "zh": "识别模型"})
+SERVER = shown(title={"en": "Use your own server", "zh": "使用自有服务器"})
 
 
 class OpenAISTTConfig(BaseModel):
@@ -38,7 +42,7 @@ class OpenAISTTConfig(BaseModel):
     base_url: str | None = Field(
         default=None,
         description="A server of your own with OpenAI's API in place of OpenAI's; null: OpenAI.",
-        json_schema_extra=server(key="api_key_env", remote_https=True),
+        json_schema_extra=server(key="api_key_env", remote_https=True) | SERVER,
     )
     api_key_env: str | None = Field(
         default=None,
@@ -66,7 +70,8 @@ class OpenAISegmentSTTConfig(OpenAISTTConfig):
         description="The transcription model.",
         json_schema_extra=asked(
             ("gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"), custom=True
-        ),
+        )
+        | MODEL,
     )
     prompt: str | None = Field(
         default=None,
@@ -88,7 +93,8 @@ class OpenAIRealtimeSTTConfig(OpenAISTTConfig):
         description="The transcription model.",
         json_schema_extra=asked(
             ("gpt-4o-transcribe", "gpt-4o-mini-transcribe", "gpt-realtime-whisper"), custom=True
-        ),
+        )
+        | MODEL,
     )
     delay: Literal["minimal", "low", "medium", "high", "xhigh"] = Field(
         default="low", description="Realtime transcription latency/quality preference."

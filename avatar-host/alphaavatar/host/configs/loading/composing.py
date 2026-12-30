@@ -36,13 +36,14 @@ def layers() -> dict[str, str]:
     Host's section first, then the Avatar's in their order; the Avatar identity, which declares
     none, stays in the bundle."""
     from alphaavatar.agents.configs import AvatarConfig
+    from alphaavatar.agents.configs.enums import SetupMark
     from alphaavatar.agents.configs.setup_marks import mark
 
     from ..host_config import HostConfig
 
     found = {"host": HostConfig.model_config["json_schema_extra"]["layer"]}
     for name, field in AvatarConfig.model_fields.items():
-        if (declared := mark(field)) is not None and declared["setup"] == "profile":
+        if (declared := mark(field)) is not None and declared["setup"] == SetupMark.PROFILE:
             found[name] = declared["layer"]
     return found
 

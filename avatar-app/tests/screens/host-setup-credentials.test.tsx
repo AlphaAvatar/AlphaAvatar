@@ -95,7 +95,7 @@ function page(entry: ReturnType<typeof savedHost>, state: HostCredentialsState, 
 }
 
 function write(state: OperationView["state"], target: Record<string, unknown>): OperationView {
-  return { id: "op1", kind: "credentials.write", target, state, phase: state, progress: null, cancellable: false, error: null, key: null, requested_by: { kind: "device", device: "d" }, created_at: "", started_at: null, ended_at: null, revision: 1, result: null };
+  return { id: "op1", kind: "credentials.write", target, state, phase: state, progress: null, checks: null, cancellable: false, error: null, key: null, requested_by: { kind: "device", device: "d" }, created_at: "", started_at: null, ended_at: null, revision: 1, result: null };
 }
 
 const zh = (element: ReactElement) => (

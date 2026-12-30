@@ -314,6 +314,50 @@ def test_a_form_masks_credentials_and_marks_what_loading_resolves(tmp_path: Path
     assert form["values"]["voice"]["stt"]["init_config"]["prompt"] == "Names: Ada"
 
 
+def test_a_form_names_sections_parts_switches_and_models_as_their_modules_do(
+    tmp_path: Path,
+) -> None:
+    """What an interface shows a person comes from the modules (``shown``, by language), a model's
+    name from the nearest setting holding it; each credential with its service and the parts
+    reading it, never their values."""
+    from alphaavatar.host.configs.template import create_bundle
+    from alphaavatar.host.tools.setup.describe import describe
+
+    paths = ApplicationPaths.from_root(tmp_path / "home")
+    create_bundle(paths, "alpha", avatar_id="alpha")
+    form = describe({"home": str(paths.root), "bundle": "alpha", "form": True})
+
+    sections = {found["section"]: found["shown"] for found in form["sections"]}
+    assert sections["memory"]["title"] == {"en": "Memory", "zh": "记忆"}
+    assert sections["persona"]["title"]["zh"] == "用户画像"
+    assert sections["avatar"] == {"title": {}, "purpose": {}, "use": {}}  # None given: none said
+    parts = {found["location"]: found["shown"] for found in form["parts"]}
+    assert parts["voice.stt.plugin"]["use"] == {"en": "speech recognition", "zh": "语音识别"}
+    assert parts["host.rtc.backend"]["title"]["en"] == "Session transport"
+
+    switches = {".".join(found["path"]): found["shown"] for found in form["switches"]}
+    assert switches["vision.enabled"]["title"] == {"en": "Image input", "zh": "图像输入"}
+    assert switches["persona.init_config.profiler.enabled"]["title"]["en"] == "Personal details"
+
+    models = {".".join(found["path"]): found for found in form["models"]}
+    # A task in a dict, named by the processor holding it; a field asked, by itself.
+    task = "memory.init_config.conversation.provider.gateway.tasks.memory.conversation_delta"
+    assert models[task]["shown"]["title"] == {"en": "Conversation", "zh": "对话"}
+    assert models["memory.vdb_config.embedding"]["shown"]["title"]["en"] == "Embedding"
+    assert models["voice.tts.init_config.speaker"]["shown"]["title"] == {
+        "en": "Voice",
+        "zh": "声音",
+    }
+    assert models["loop.init_config.model"]["shown"]["title"]["en"] == "Model"
+
+    needs = {found["name"]: found for found in form["needs"]}
+    openai = needs["OPENAI_API_KEY"]
+    assert openai["service"] == "OpenAI"
+    assert {"loop.plugin", "voice.stt.plugin", "memory.plugin"} <= set(openai["readers"])
+    assert needs["LIVEKIT_API_KEY"]["readers"] == ["host.rtc.backend"]
+    assert needs["TAVILY_API_KEY"]["service"] == "Tavily"
+
+
 def test_a_form_reads_the_session_backends_own_settings_by_their_schema(tmp_path: Path) -> None:
     """The Host's session backend's settings as its installed package declares them: each
     value as written, by its schema, never hidden as an untyped mapping's; its credentials,

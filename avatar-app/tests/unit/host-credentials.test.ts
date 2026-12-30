@@ -29,7 +29,7 @@ const VALUE = "synthetic-credential-0042";
 const sha256 = async (text: string) => createHash("sha256").update(text).digest("hex");
 
 function write(state: OperationView["state"], more: Partial<OperationView> = {}): OperationView {
-  return { id: "op1", kind: "credentials.write", target: { set: [NAME], remove: [] }, state, phase: state, progress: null, cancellable: false, error: null, key: null, requested_by: { kind: "device", device: "phone" }, created_at: "", started_at: null, ended_at: null, revision: 1, result: null, ...more };
+  return { id: "op1", kind: "credentials.write", target: { set: [NAME], remove: [] }, state, phase: state, progress: null, checks: null, cancellable: false, error: null, key: null, requested_by: { kind: "device", device: "phone" }, created_at: "", started_at: null, ended_at: null, revision: 1, result: null, ...more };
 }
 
 class Host {

@@ -178,7 +178,7 @@ class Host {
       setupForm: async () => this.form,
       setupPlan: async (_name: string, body: SaveForm) => {
         this.plans.push(body);
-        return { holds: false, packages: 4, download_bytes: 32_000_000, local_inference_packages: 0, local_inference_up_to_bytes: 0, room_bytes: 8_600_000_000, needs_bytes: 128_000_000, machine: [], unpublished: false };
+        return { holds: false, packages: 4, download_bytes: 32_000_000, local_inference_packages: 0, local_inference_up_to_bytes: 0, local_inference_exact: false, room_bytes: 8_600_000_000, needs_bytes: 128_000_000, machine: [], unpublished: false };
       },
       setupParts: async () => ({ installs: true, parts: [], environment: null }),
       reviewSetup: async (_name: string, body: SaveForm) => {
@@ -211,7 +211,7 @@ function operation(kind: OperationView["kind"], state: OperationView["state"], r
     target: { bundle: "alpha" },
     state,
     phase: state,
-    progress: null,
+    progress: null, checks: null,
     cancellable: kind === "setup.install" && state === "running",
     error: null,
     key: null,
@@ -360,9 +360,49 @@ describe("editing a saved bundle", () => {
     editor.open();
     await until(() => editor.snapshot().form.state === "read");
     await editor.plan();
-    expect(host.plans).toEqual([expect.objectContaining({ changes: [], profiles: {} })]);
-    expect(editor.snapshot().plan).toMatchObject({ state: "planned", plan: { packages: 4 }, draft: editor.snapshot().draft });
+    expect(host.plans).toEqual([expect.objectContaining({ changes: [], profiles: {}, stage: "whole" })]);
+    expect(editor.snapshot().plan).toMatchObject({ state: "planned", stage: "whole", plan: { packages: 4 }, draft: editor.snapshot().draft });
     expect(host.asked).toEqual([]); // Nothing installed by reading it
+  });
+
+  it("plans and installs a first Setup's parts alone, the installation asked at the stage its plan was read for", async () => {
+    const host = new Host();
+    host.waits = [operation("setup.install", "succeeded", 2)];
+    const { editor } = editorOf(new MemoryRecords(), host);
+    editor.open();
+    await until(() => editor.snapshot().form.state === "read");
+    await editor.plan("parts");
+    expect(host.plans.at(-1)).toMatchObject({ stage: "parts" });
+    await editor.install();
+    expect(host.asked.at(-1)!.ask).toMatchObject({ endpoint: "setup.install", params: { name: "alpha" }, body: { stage: "parts" } });
+  });
+
+  it("checks then saves in one go, only as that check answered, and never over a draft changed meanwhile or a check refused", async () => {
+    const host = new Host();
+    host.waits = [operation("setup.save", "succeeded", 2, { result: { files: [] } })];
+    const { editor } = editorOf(new MemoryRecords(), host);
+    editor.open();
+    await until(() => editor.snapshot().form.state === "read");
+    editor.set(LANGUAGE, "en");
+    await until(() => editor.snapshot().draft?.changes.length === 1);
+    const checked = editor.snapshot().draft!;
+    await editor.checkAndSave();
+    expect(host.reviews).toHaveLength(1);
+    expect(host.asked).toEqual([{ key: expect.any(String), ask: { endpoint: "setup.save", params: { name: "alpha" }, body: saveOf(checked, ["alpha"]) } }]);
+
+    // Refused: shown, nothing saved.
+    const refused = new Host();
+    refused.review = async () => {
+      throw new HostError("conflict", "would not load", { status: 422, code: "config_refused" });
+    };
+    const other = editorOf(new MemoryRecords(), refused).editor;
+    other.open();
+    await until(() => other.snapshot().form.state === "read");
+    other.set(LANGUAGE, "en");
+    await until(() => other.snapshot().draft?.changes.length === 1);
+    await other.checkAndSave();
+    expect(other.snapshot().review).toMatchObject({ state: "refused", code: "config_refused" });
+    expect(refused.asked).toEqual([]);
   });
 
   it("installs what the draft needs when asked, never saving it, and asks a cancellation the Host carries out", async () => {

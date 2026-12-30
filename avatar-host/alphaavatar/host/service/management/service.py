@@ -379,9 +379,7 @@ class HostService:
         """This Host, its Avatar and its running operations, for its user and its managers."""
         permit(principal, Action.HOST_STATUS)
         running = [
-            {key: value for key, value in operation.to_dict().items() if key != "result"}
-            for operation in self.operations.recent()
-            if not operation.terminal
+            operation.summary() for operation in self.operations.recent() if not operation.terminal
         ]
         return {
             **self.identity(),

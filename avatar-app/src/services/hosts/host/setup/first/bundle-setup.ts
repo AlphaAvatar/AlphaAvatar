@@ -1,12 +1,14 @@
 /**
  * A configuration set up from the App, one Setup under way per saved Host and bundle (Setup ·
- * first use: B0, BName, BCheck, BUnknown, BDefault; adding later: MStep, MCheck, MChecked; then
- * REnabled and the start): created with its name and Avatar ID (as `config init` makes it, never
- * the default), then its features and models, its credentials, checked as saved, enabled as the
- * person chooses once that check passed, the Host restarted where what was installed needs it,
- * and the Avatar started. Each step is confirmed apart; where the Setup stands is kept on this
- * device (`SetupFlow`), so a page left, the App restarted or the Host restarted goes on at the
- * same step of the same bundle.
+ * first use: BName, its five steps 01 Parts to 05 Credentials, the check, MChecked; then RReading,
+ * RStart and the start's states 05I): created with its name and Avatar ID (as `config init` makes
+ * it, never the default), then its parts, their installation, its capabilities and the local
+ * inference they need, its models and its credentials, each its own page (`FlowStage`); checked as
+ * saved, each check as the Host reports it (`checkRun`); enabled as the person chooses once that
+ * check passed; the Host restarted where what was installed needs it; and the Avatar started here,
+ * confirmed once. Each step is confirmed apart; where the Setup stands is kept on this device
+ * (`SetupFlow`), so a page left, the App restarted or the Host restarted goes on at the same step
+ * of the same bundle.
  *
  * - **Its own check only.** The check that enables it is asked under the Setup's ID (the held
  *   request's `purpose`) and only that one is taken up here. A check that passed is kept with
@@ -52,10 +54,15 @@
  *   Host (BRead), and only then may the person confirm a new check (BNew).
  * - **Created, or not, as the Host shows.** A name taken is said, with one free to use instead; a
  *   creation whose answer was lost is known by the configurations read again.
- * - **Started only once the Host is ready.** Enabled, whether the Host must restart first is read;
- *   until it is read not needed, the Avatar is not started from here.
+ * - **Started only once the Host is ready, confirmed once.** Enabled, whether the Host must restart
+ *   first and the Avatar's state are read from the same Host; the start is asked only with neither
+ *   restart needed nor an Avatar running, bound to each file its check read, under the Setup's ID.
+ *   Its answer lost, it is read back, never sent again; no reading can tell, its tracking stops
+ *   only as the person confirms, its unknown result kept on this device first (`startStopped`;
+ *   not kept, still tracked), and a new start is offered only after the Host is read again, not
+ *   running and ready. Started, the Setup is finished and the Avatar shown as it runs.
  */
-import { HostError, type ConfigList, type OperationView } from "../../../../../protocol";
+import { HostError, type AvatarView, type CheckItem, type ConfigList, type OperationView } from "../../../../../protocol";
 import { randomKey } from "../../../../../platform/crypto/random";
 import type { AppServices } from "../../../../runtime";
 import type { HostEntry } from "../../../host-registry";
@@ -63,11 +70,17 @@ import { supervisorPort } from "../../avatar/avatar-control";
 import { RestartNeedReader, type RestartNeed } from "../../host-restart";
 import type { HostOperations, OperationsPort } from "../../operations/host-operations";
 import { endedAs, OperationTracker, type TrackedState } from "../../operations/operation-tracker";
-import type { FlowStage, ScopedFlows, SetupFlow } from "../edit/drafts";
+import { FLOW_STAGES, type FlowStage, type ScopedFlows, type SetupFlow } from "../edit/drafts";
 import { checkOf, type BundleCheck } from "../repair/repair";
 
 /** A bundle's name as the Host takes one: lowercase letters, digits, hyphens and underscores. */
 export const NAME = /^[a-z0-9][a-z0-9_-]*$/;
+
+/** The Avatar's states a start begins from: not running, stopped or ended failed. */
+const STARTABLE: ReadonlySet<AvatarView["state"]> = new Set(["stopped", "failed"]);
+
+/** The Host's code for a request bound to files one of which was saved since. */
+const CHANGED = "configuration_changed";
 
 /** The creation: none asked, under way, created, the name taken (`free`: one to use instead),
  * refused, or not known (its answer lost and the configurations not read since). */
@@ -108,6 +121,56 @@ export type Enabling =
  * alone (its result not kept, so not known to have passed). */
 export type FlowCheck = BundleCheck | { readonly state: "summary"; readonly ended: string };
 
+/** What the Setup asks the Host itself: its check, and the Avatar's start once it is enabled. */
+export type FlowChange = "check" | "start";
+
+/** The Setup's check as it stands, as its operation reports it: each check in the order first
+ * reported, how many there are where that is known (null: only the current stage is), whether
+ * the Host has taken it (`accepted`: it runs or ended; else it is being asked or read back), and
+ * whether they are its end's (`ended`). Empty while nothing is reported. */
+export interface CheckRun {
+  readonly total: number | null;
+  readonly items: readonly CheckItem[];
+  readonly accepted: boolean;
+  readonly ended: boolean;
+}
+
+/** The Setup's check as `asked`'s operation reports it: while it runs, as the operation's
+ * `checks` (the newest reading); ended, as its result keeps them. */
+export function checkRun(asked: TrackedState<FlowChange>): CheckRun {
+  if (asked.step !== "accepted" && asked.step !== "ended") return { total: null, items: [], accepted: false, ended: false };
+  const operation = asked.operation;
+  if (asked.change !== "check" || operation === null) return { total: null, items: [], accepted: true, ended: asked.step === "ended" };
+  if (operation.checks !== null) return { total: operation.checks.total, items: operation.checks.items, accepted: true, ended: false };
+  const kept = (operation.result as { readonly check?: { readonly checks?: readonly CheckItem[] } } | null)?.check?.checks;
+  return kept === undefined ? { total: null, items: [], accepted: true, ended: asked.step === "ended" } : { total: kept.length, items: kept, accepted: true, ended: true };
+}
+
+/** What the Setup's own check that ended said, as `checkOf` reads a check; where its answer lists
+ * its checks and is not valid, refused whatever failed (a package missing as well as a setting),
+ * each check saying what repairs it. */
+function setupCheckOf(operation: OperationView): BundleCheck {
+  const read = checkOf(operation);
+  if (read.state !== "untold" || operation.state !== "succeeded") return read;
+  const check = (operation.result as { readonly check?: { readonly valid?: boolean; readonly checks?: unknown } } | null)?.check;
+  return check?.valid === false && Array.isArray(check.checks) ? { state: "refused", problems: [], detail: read.detail } : read;
+}
+
+/** Whether `asked`, a start, failed or was refused because a file it was bound to was saved after
+ * its check: what passed is no longer what is saved, so it is checked again before any start. */
+export function startChanged(asked: TrackedState<FlowChange>): boolean {
+  if (asked.step === "refused") return asked.code === CHANGED;
+  if (asked.step !== "ended") return false;
+  return (asked.operation?.error?.code ?? asked.summary?.error?.code) === CHANGED;
+}
+
+/** The Avatar as read before it is started: not read, being read (with what the Host must restart
+ * for), read, or not read (`failed`: nothing starts until it is). */
+export type AvatarRead =
+  | { readonly state: "none" | "reading" }
+  | { readonly state: "read"; readonly avatar: AvatarView }
+  | { readonly state: "failed"; readonly message: string };
+
 export interface BundleSetupState {
   readonly creation: Creation;
   /** Where the Setup stands, as kept (null: none yet, or not read). */
@@ -121,17 +184,21 @@ export interface BundleSetupState {
    * (BStopped → BRead → BNew): not asked, being read, read (a new check may be confirmed), or not
    * read (BReadFail). */
   readonly reread: "none" | "reading" | "read" | "failed";
-  /** The Setup's own check, as the Host answers it. */
-  readonly asked: TrackedState<"check">;
+  /** The Setup's own check, or the Avatar's start it asked, as the Host answers it. */
+  readonly asked: TrackedState<FlowChange>;
+  /** A check asked again after one ended or passed: every check runs again, as each reads the
+   * whole configuration (said, so the person knows why it is not only what changed). */
+  readonly rechecking: boolean;
+  /** The Avatar as read before its start (its state, whether one is running). */
+  readonly avatar: AvatarRead;
+  /** The Avatar started by this Setup: the Setup finished, on to the Avatar as it runs. */
+  readonly started: boolean;
   /** What its check that ended said (null: none ended, or let go). */
   readonly check: FlowCheck | null;
   readonly enabling: Enabling;
   /** Once enabled: whether the Host must restart before the Avatar starts. */
   readonly restart: RestartNeed;
 }
-
-/** The steps of a Setup, in order. */
-const STAGES: readonly FlowStage[] = ["settings", "credentials", "check", "restart", "start"];
 
 /** The first of `name`, `name2`, `name3`… that `taken` does not hold. */
 export function freeName(name: string, taken: readonly string[]): string {
@@ -141,7 +208,7 @@ export function freeName(name: string, taken: readonly string[]): string {
 export class BundleSetup {
   readonly #port: OperationsPort;
   readonly #flows: ScopedFlows;
-  readonly #tracker: OperationTracker<"check">;
+  readonly #tracker: OperationTracker<FlowChange>;
   readonly #restart: RestartNeedReader;
   readonly #newId: () => string;
   readonly #now: () => number;
@@ -178,14 +245,16 @@ export class BundleSetup {
     this.#bundle = bundle;
     this.#newId = newId;
     this.#now = now;
-    // Its own check alone: one asked under its ID, never another's of the same kind.
+    // Its own check and start alone: each asked under its ID, never another's of the same kind.
     const own = (purpose: string | undefined) => this.#state.flow !== null && purpose === `setup.${this.#state.flow.id}`;
-    this.#tracker = new OperationTracker<"check">(operations, {
+    const changes: Partial<Record<string, FlowChange>> = { "configs.check": "check", "avatar.start": "start" };
+    this.#tracker = new OperationTracker<FlowChange>(operations, {
       hostId,
-      changeOf: (held) => (held.endpoint === "configs.check" && own(held.purpose) ? "check" : null),
+      changeOf: (held) => (own(held.purpose) ? (changes[held.endpoint] ?? null) : null),
       ended: () => {
         ended();
-        void this.#checked();
+        const asked = this.#tracker.snapshot();
+        void (asked.step === "ended" && asked.change === "start" ? this.#started() : this.#checked());
       },
     });
     this.#state = {
@@ -195,6 +264,9 @@ export class BundleSetup {
       unsaved: false,
       reread: "none",
       asked: this.#tracker.snapshot(),
+      rechecking: false,
+      avatar: { state: "none" },
+      started: false,
       check: null,
       enabling: { state: "none" },
       restart: restart.snapshot(),
@@ -247,7 +319,7 @@ export class BundleSetup {
   /** The Setup of `bundle` taken up: one kept goes on where it stood; none kept, a new one
    * (`origin`, at `stage`) kept before anything else. One that cannot be read is said so, nothing
    * new begun over it and nothing of it taken up, until it is read. */
-  async #begin(bundle: string, origin: SetupFlow["origin"], stage: FlowStage = "settings"): Promise<void> {
+  async #begin(bundle: string, origin: SetupFlow["origin"], stage: FlowStage = "parts"): Promise<void> {
     this.#set({ record: "reading" });
     let flow: SetupFlow | null;
     try {
@@ -257,7 +329,7 @@ export class BundleSetup {
       return;
     }
     if (flow === null) {
-      const begun: SetupFlow = { id: this.#newId(), bundle, origin, stage, checked: null, stopped: null, enabling: null, at: this.#now() };
+      const begun: SetupFlow = { id: this.#newId(), bundle, origin, stage, checked: null, stopped: null, enabling: null, startStopped: null, at: this.#now() };
       if (!(await this.#save(begun, bundle))) return this.#set({ record: "none" });
     } else this.#set({ flow, record: "read" });
 
@@ -267,7 +339,7 @@ export class BundleSetup {
     const kept = this.#state.flow!;
     if (kept.enabling === "stopped") this.#set({ enabling: { state: "stopped", current: undefined, reading: false, failed: false } });
     else if (kept.enabling !== null) void this.readDefault();
-    if (kept.stage === "restart" || kept.stage === "start") void this.#restart.read();
+    if (kept.stage === "restart" || kept.stage === "start") void this.readBeforeStart();
   }
 
   /** Enabled and read: the stage it leads to, the Host's restart first where it needs one. */
@@ -286,14 +358,14 @@ export class BundleSetup {
   async #checked(): Promise<void> {
     const asked = this.#tracker.snapshot();
     const flow = this.#state.flow;
-    if (asked.step !== "ended" || flow === null) return;
+    if (asked.step !== "ended" || asked.change !== "check" || flow === null) return;
     const operation: OperationView | null = asked.operation;
     if (operation === null) {
       // Its summary alone: how it ended, not what the check said.
       this.#set({ check: { state: "summary", ended: endedAs(asked) ?? "" } });
       return;
     }
-    const check = checkOf(operation);
+    const check = setupCheckOf(operation);
     this.#set({ check });
     if (check.state !== "passed") return;
     const files = (operation.result as { readonly files?: Readonly<Record<string, string>> | null } | null)?.files ?? null;
@@ -308,17 +380,17 @@ export class BundleSetup {
   }
 
   /** The page is shown: the Setup kept for its bundle read and taken up where it stands; one not
-   * kept begun for a bundle that exists. `from`: the step the person just finished on its own page
-   * (its features and models saved, its credentials gone through): the Setup moves on past it,
-   * only forward, once kept. Shown again after a failure, everything is read again. */
-  open(from: "settings" | "credentials" | null = null): void {
+   * kept begun for a bundle that exists, at its parts. `from`: the step the person just finished
+   * on its own page (its credentials gone through): the Setup moves on past it, only forward,
+   * once kept. Shown again after a failure, everything is read again. */
+  open(from: "credentials" | null = null): void {
     if (this.#leaving.signal.aborted) this.#leaving = new AbortController();
     const bundle = this.#state.flow?.bundle ?? this.#bundle;
     if (bundle === null) return;
-    const next = from === null ? "settings" : STAGES[STAGES.indexOf(from) + 1]!;
+    const next = from === null ? "parts" : FLOW_STAGES[FLOW_STAGES.indexOf(from) + 1]!;
     void this.#begin(bundle, "existing", next).then(() => {
       const flow = this.#state.flow;
-      if (from !== null && flow !== null && STAGES.indexOf(next) > STAGES.indexOf(flow.stage)) void this.#change({ stage: next });
+      if (from !== null && flow !== null && FLOW_STAGES.indexOf(next) > FLOW_STAGES.indexOf(flow.stage)) void this.#change({ stage: next });
     });
   }
 
@@ -380,8 +452,13 @@ export class BundleSetup {
     }
   }
 
-  /** The Setup goes on at `stage`, as the person moved on: true once kept. */
-  advance(stage: FlowStage): Promise<boolean> {
+  /** The Setup goes on at `stage`, as the person moved on: true once kept. A check of its own
+   * that ended without a pass kept (one that needs attention, refused, or passed over files saved
+   * since) is let go first, as checking again does: repaired at that step, then checked anew. */
+  async advance(stage: FlowStage): Promise<boolean> {
+    const asked = this.#tracker.snapshot();
+    const passed = this.#state.check?.state === "passed" && this.#state.enabling.state !== "changed";
+    if ((asked.step === "refused" || (asked.step === "ended" && !passed)) && asked.change === "check") await this.#tracker.done();
     return this.#change({ stage });
   }
 
@@ -397,10 +474,12 @@ export class BundleSetup {
     if (this.#tracker.snapshot().step !== "idle") return;
     // An enable no longer tracked stays as such, and shown so: its result is not known still; a
     // check that passes leads to the Host read first and a new enable confirmed (ACurrent, AConfirm).
+    const again = this.#state.check !== null || flow.checked !== null;
     if (!(await this.#change({ stage: "check", checked: null, enabling: flow.enabling }))) return;
-    this.#set({ check: null, enabling: flow.enabling === "stopped" ? { state: "stopped", current: undefined, reading: false, failed: false } : { state: "none" } });
+    this.#set({ check: null, rechecking: again, enabling: flow.enabling === "stopped" ? { state: "stopped", current: undefined, reading: false, failed: false } : { state: "none" } });
     const bundle = flow.bundle;
-    await this.#tracker.ask("check", () => ({ endpoint: "configs.check", body: { target: bundle, overrides: [] } }), `setup.${flow.id}`);
+    // The credentials it needs checked too: they are its last step's.
+    await this.#tracker.ask("check", () => ({ endpoint: "configs.check", body: { target: bundle, overrides: [], credentials: true } }), `setup.${flow.id}`);
   }
 
   /** Its check refused as the Host stopped or restarted, reviewed once the page reconnected to the
@@ -480,7 +559,7 @@ export class BundleSetup {
       if (signal.aborted) return;
       if (error instanceof HostError && error.detail.status !== undefined) {
         const code = error.detail.code ?? error.kind;
-        if (code === "configuration_changed") return this.#refused({ state: "changed" }, { checked: null, enabling: prior });
+        if (code === CHANGED) return this.#refused({ state: "changed" }, { checked: null, enabling: prior });
         return this.#refused(code === "host_stopping" ? { state: "stopping" } : { state: "failed", code, before }, { enabling: prior });
       }
       await this.#change({ enabling: "unknown" });
@@ -497,7 +576,7 @@ export class BundleSetup {
     if (!(await this.#change({ stage: "restart", enabling: null }))) return this.#set({ enabling: { state: "enabled", kept: false } });
     // Kept: on to the step itself, the Host's restart or the start, as its environment is read.
     this.#set({ enabling: { state: "none" } });
-    await this.#restart.read();
+    await this.readBeforeStart();
   }
 
   /** An enable the Host refused, known not to have run: kept on this device first (the request
@@ -621,6 +700,75 @@ export class BundleSetup {
   /** Whether the Host must restart first, read again. */
   readRestart(): Promise<void> {
     return this.#restart.read();
+  }
+
+  /** Before the Avatar is started (RReading): whether the Host must restart first, and the
+   * Avatar's state, each read again from the same Host (the connection verifies it is that
+   * Host); nothing started. */
+  async readBeforeStart(): Promise<void> {
+    this.#set({ avatar: { state: "reading" } });
+    const signal = this.#leaving.signal;
+    const avatar = this.#port.operate((client, own) => client.avatar({ signal: own }), signal).then(
+      (view): AvatarRead => ({ state: "read", avatar: view }),
+      (error: unknown): AvatarRead => ({ state: "failed", message: error instanceof Error ? error.message : String(error) }),
+    );
+    const [read] = await Promise.all([avatar, this.#restart.read()]);
+    if (!signal.aborted) this.#set({ avatar: read });
+  }
+
+  /** Start the Avatar on the enabled bundle, as the person confirmed once (RStart): only with
+   * the Host read not to need a restart and the Avatar read not running, nothing of its own held
+   * and none started from here already;
+   * bound to each file as its check read it, so a file saved since refuses it, nothing run.
+   * Asked under the Setup's ID, written down first, sent once: an answer lost is read back. */
+  async start(): Promise<void> {
+    const flow = this.#state.flow;
+    const { restart, avatar } = this.#state;
+    if (flow === null || flow.stage !== "start" || flow.checked === null || this.#state.started || this.#tracker.snapshot().step !== "idle") return;
+    if (restart.state !== "read" || restart.needed || avatar.state !== "read" || !STARTABLE.has(avatar.avatar.state)) return;
+    // The earlier start no longer tracked is superseded once a new one is asked over the Host read
+    // not running it; not kept, nothing is asked.
+    if (flow.startStopped !== null && !(await this.#change({ startStopped: null }))) return;
+    const reviewed = flow.checked.files;
+    await this.#tracker.ask("start", () => ({ endpoint: "avatar.start", body: { target: flow.bundle, overrides: [], reviewed } }), `setup.${flow.id}`);
+  }
+
+  /** Its start ended: succeeded, the Avatar shown as it runs and the Setup finished (no longer
+   * kept here; not kept, shown so, the start never offered again); else its end shown, for the
+   * person to read the Host again before another. */
+  async #started(): Promise<void> {
+    const asked = this.#tracker.snapshot();
+    if (asked.step !== "ended" || asked.change !== "start") return;
+    if (endedAs(asked) !== "succeeded") return;
+    const flow = this.#state.flow;
+    if (flow === null) return;
+    this.#set({ started: true });
+    await this.#tracker.done();
+    if (this.#tracker.snapshot().step === "idle") await this.#save(null, flow.bundle);
+  }
+
+  /** Stop tracking its start no reading can tell any longer, as the person confirmed (RStartEnd):
+   * nothing canceled or stopped on the Host. Its unknown result is kept on this device first, then
+   * the request let go; not kept, it stays tracked (RStartStopFail), to save again. */
+  async stopStart(): Promise<void> {
+    const asked = this.#tracker.snapshot();
+    if (asked.step !== "unknown" || asked.change !== "start" || !asked.final) return;
+    if (!(await this.#change({ startStopped: { at: this.#now() } }))) return;
+    this.#set({ avatar: { state: "none" } });
+    await this.#tracker.done();
+  }
+
+  /** A start that ended without succeeding, shown: let go, and the Host read again before
+   * another start is offered. Failed as a file was saved after its check, what passed is no longer
+   * what is saved: back to the check, checked anew as the person asked. */
+  async startShown(): Promise<void> {
+    const asked = this.#tracker.snapshot();
+    if (asked.step !== "ended" && asked.step !== "refused") return;
+    if (asked.change !== "start") return;
+    const changed = startChanged(asked);
+    await this.#tracker.done();
+    if (!changed) return this.readBeforeStart();
+    if (await this.#change({ stage: "check", checked: null })) await this.check();
   }
 
   /** The Setup is finished (handed to the Avatar's start) or stopped as the person confirmed: no

@@ -13,6 +13,8 @@
 # limitations under the License.
 from pydantic import BaseModel, ConfigDict, Field
 
+from alphaavatar.agents.configs.setup_marks import shown
+
 from .processors.conversation import ConversationConfig
 from .processors.environment import EnvironmentConfig
 from .processors.retrieval import RetrievalConfig
@@ -23,6 +25,14 @@ class DefaultMemoryConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
-    conversation: ConversationConfig = Field(default_factory=ConversationConfig)
-    tool: ToolConfig = Field(default_factory=ToolConfig)
-    environment: EnvironmentConfig = Field(default_factory=EnvironmentConfig)
+    conversation: ConversationConfig = Field(
+        default_factory=ConversationConfig,
+        json_schema_extra=shown(title={"en": "Conversation", "zh": "对话"}),
+    )
+    tool: ToolConfig = Field(
+        default_factory=ToolConfig, json_schema_extra=shown(title={"en": "Tool", "zh": "工具"})
+    )
+    environment: EnvironmentConfig = Field(
+        default_factory=EnvironmentConfig,
+        json_schema_extra=shown(title={"en": "Environment", "zh": "环境"}),
+    )

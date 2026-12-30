@@ -13,6 +13,8 @@
 # limitations under the License.
 from pydantic import BaseModel, ConfigDict, Field
 
+from alphaavatar.agents.configs.setup_marks import shown
+
 from .processors.face import FaceConfig
 from .processors.profiler import ProfilerConfig
 from .processors.speaker import SpeakerConfig
@@ -21,6 +23,9 @@ from .processors.speaker import SpeakerConfig
 class DefaultPersonaConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    profiler: ProfilerConfig = Field(default_factory=ProfilerConfig)
+    profiler: ProfilerConfig = Field(
+        default_factory=ProfilerConfig,
+        json_schema_extra=shown(title={"en": "Personal details", "zh": "基础信息"}),
+    )
     speaker: SpeakerConfig = Field(default_factory=SpeakerConfig)
     face: FaceConfig = Field(default_factory=FaceConfig)

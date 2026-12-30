@@ -167,7 +167,7 @@ describe("addresses with names (Batch 3, Setup)", () => {
   const TEXT = { kind: "profiles", name: "my avatar/plugins/foundation/voice/main", revision: `sha256:${"a".repeat(64)}`, text: "voice: {}\n", editable: true, problem: null };
 
   it("sends a profile's whole path as its segments, each encoded, never its slashes as %2F", async () => {
-    const written = { id: "w1", kind: "config.write", target: {}, state: "running", phase: "writing", progress: null, cancellable: false, error: null, key: null, requested_by: { kind: "device", device: "phone" }, created_at: "2026-12-27T00:00:00Z", started_at: null, ended_at: null, revision: 1, result: null };
+    const written = { id: "w1", kind: "config.write", target: {}, state: "running", phase: "writing", progress: null, checks: null, cancellable: false, error: null, key: null, requested_by: { kind: "device", device: "phone" }, created_at: "2026-12-27T00:00:00Z", started_at: null, ended_at: null, revision: 1, result: null };
     const { transport, sent } = scripted((request) => (request.method === "GET" ? { status: 200, body: TEXT } : { status: 202, body: { operation: written } }));
     const paired = client(transport, CREDENTIAL);
     expect(await paired.readConfig("profiles", TEXT.name)).toEqual(TEXT);

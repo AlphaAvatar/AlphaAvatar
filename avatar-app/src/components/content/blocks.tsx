@@ -76,6 +76,18 @@ export function StateDot({ tone }: { readonly tone: StateTone }) {
   return <View style={[styles.dot, { backgroundColor: stateColors[tone] }]} accessible={false} />;
 }
 
+/** How far work with a known total has come (Setup's check): a track filled to `completed` of
+ * `total`, said as a progress bar with its value; only for a total that is known, never to show
+ * time passing. */
+export function ProgressBar({ completed, total, label }: { readonly completed: number; readonly total: number; readonly label: string }) {
+  const share = total > 0 ? Math.min(1, Math.max(0, completed / total)) : 0;
+  return (
+    <View accessible accessibilityRole="progressbar" accessibilityLabel={label} accessibilityValue={{ min: 0, max: total, now: completed }} style={styles.progressTrack}>
+      <View style={[styles.progressFill, { width: `${share * 100}%` }]} />
+    </View>
+  );
+}
+
 /** A runtime state: its color and its name, together. */
 export function StateLabel({ tone, label }: { readonly tone: StateTone; readonly label: string }) {
   return (
@@ -163,12 +175,34 @@ export function ComparisonCode({ caption, code, pending = "" }: { readonly capti
   );
 }
 
+/** A group's own actions, under its rows (Setup's credentials step): on a phone one under
+ * another, each the whole width; wider, in a row, the main action at least 160 wide and the others
+ * 128, each growing with its label, wrapping, 12 apart. In the order given. */
+export function GroupActions({ actions }: { readonly actions: readonly ButtonProps[] }) {
+  const { compact } = useLayout();
+  return (
+    <View testID="group-actions" style={compact ? styles.groupColumn : styles.groupRow}>
+      {actions.map((action) =>
+        compact ? (
+          <Button key={action.label} {...action} />
+        ) : (
+          <View key={action.label} style={action.primary === true ? styles.groupMain : styles.groupOther}>
+            <Button {...action} />
+          </View>
+        ),
+      )}
+    </View>
+  );
+}
+
 /** Buttons one above another (Figma Actions): each the column's width, at most 360, 12 apart. */
 export function ButtonColumn({ children }: { readonly children: ReactNode }) {
   return <View style={styles.column}>{children}</View>;
 }
 
 const styles = StyleSheet.create({
+  progressTrack: { height: 6, borderRadius: radius.full, backgroundColor: colors.border, overflow: "hidden" },
+  progressFill: { height: 6, borderRadius: radius.full, backgroundColor: colors.progress },
   heading: { gap: space.sm, marginBottom: space.lg },
   // Figma Verification / code: its own opaque panel, rounded 16, 20 above and below, centred.
   comparison: { backgroundColor: materials.opaque, borderRadius: radius.lg, paddingVertical: 20, paddingHorizontal: space.md, alignItems: "center" },
@@ -221,4 +255,8 @@ const styles = StyleSheet.create({
   },
   buttons: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
   column: { width: "100%", maxWidth: 360, gap: space.sm },
+  groupColumn: { flexDirection: "column", alignItems: "stretch", gap: space.sm },
+  groupRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: space.sm },
+  groupMain: { minWidth: 160, flexShrink: 0, maxWidth: "100%" },
+  groupOther: { minWidth: 128, flexShrink: 0, maxWidth: "100%" },
 });

@@ -20,9 +20,12 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .enums import InstallStage
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from .environment import Installation
     from .schemas import Artifact, Plan
 
 type Report = Callable[[dict[str, Any]], None]
@@ -40,6 +43,11 @@ def _installed(environment: Path | None) -> set[str]:
         return {artifact["name"] for artifact in document["artifacts"]}
     except (OSError, ValueError, KeyError, TypeError):
         return set()
+
+
+def _stage(request: dict[str, Any]) -> InstallStage:
+    """The stage ``request`` asks installed, the whole where it names none."""
+    return InstallStage(request.get("stage", InstallStage.WHOLE))
 
 
 def _unpublished(build: str) -> str:
@@ -83,27 +91,60 @@ def _planned(request: dict[str, Any]) -> tuple[Any, ...]:
     return paths, installation, sources, needed, plan, plan_upper(catalog, plan)
 
 
+def _whole(installation: Installation, request: dict[str, Any], plan: Plan) -> Plan:
+    """The whole plan of the bundle ``request`` names, its parts' ``plan`` as the current
+    environment holds them: what the runners of the capabilities on there require added, as
+    the parts installed read the configuration."""
+    from .environment import SetupError, describe_bundle, plan_whole
+
+    asked = {"home": request["home"], "bundle": request["bundle"], "save": request["save"]}
+    answer = describe_bundle(installation.current(), asked | {"requires": True}, os.environ)
+    if "requires" not in answer:  # A selection the parts installed do not serve.
+        lacking = ", ".join(part["location"] for part in answer["unavailable"])
+        raise SetupError(f"The packages installed do not serve {lacking}")
+    return plan_whole(installation.catalog, plan, answer["requires"])
+
+
+def _counted(
+    installation: Installation, request: dict[str, Any], plan: Plan, upper: Plan
+) -> tuple[Plan, bool]:
+    """The whole as a stage counts it, the room it needs among it: exactly the capabilities
+    chosen where the whole is asked and the current environment holds the parts' ``plan``,
+    else the most they may add (``upper``); and whether it is exact."""
+    from .environment import holds
+
+    if _stage(request) is InstallStage.WHOLE and holds(installation, plan):
+        return _whole(installation, request, plan), True
+    return upper, False
+
+
 def plan_additional(request: dict[str, Any]) -> dict[str, Any]:
-    """What installing for the bundle ``request`` names would do, before anything is: whether
-    the current environment holds what its parts need already (``holds``); the first stage's
-    packages and download, then the most its capabilities' local inference may add; the room
-    the installation needs and the room its prefix has (none needed where its environment is
+    """What installing for the bundle ``request`` names would do, before anything is, at its
+    stage (``stage``: ``parts``, its parts alone; ``whole``, with the packages for the local
+    inference of the capabilities on): whether the current environment holds what the stage
+    installs already (``holds``); the parts' packages and download, then what the local
+    inference adds, exactly where the current environment holds the parts (``whole``: the
+    capabilities as chosen, ``local_inference_exact``), else the most it may add; the room the
+    installation needs and the room its prefix has (none needed where its environment is
     there); and what would refuse it: what this machine lacks, or a build whose own packages
     are published nowhere (``unpublished``)."""
     from .environment import holds, machine_problems
 
-    _, installation, sources, _, plan, upper = _planned(request)
+    _, installation, sources, _, plan, most = _planned(request)
+    upper, exact = _counted(installation, request, plan, most)
+    staged = plan if _stage(request) is InstallStage.PARTS else upper
     free = os.statvfs(installation.prefix)
-    held = holds(installation, plan)
+    held = holds(installation, staged) if exact or staged is plan else False
     return {
         "holds": held,
         "packages": len(plan.artifacts),
         "download_bytes": plan.download_bytes,
         "local_inference_packages": len(upper.artifacts) - len(plan.artifacts),
         "local_inference_up_to_bytes": upper.download_bytes - plan.download_bytes,
+        "local_inference_exact": exact,
         "room_bytes": free.f_bavail * free.f_frsize,
-        "needs_bytes": 0 if installation.reusable(upper) else 4 * upper.download_bytes,
-        "machine": machine_problems(plan.glibc, plan.cpu),
+        "needs_bytes": 0 if installation.reusable(staged) else 4 * staged.download_bytes,
+        "machine": machine_problems(staged.glibc, staged.cpu),
         "unpublished": not sources.own and not held,
     }
 
@@ -111,12 +152,14 @@ def plan_additional(request: dict[str, Any]) -> dict[str, Any]:
 def install_additional(request: dict[str, Any], report: Report) -> dict[str, Any]:
     """What the bundle ``request`` names needs installed and this installation lacks, its files
     read as a save would write them (``save``, by file): planned and installed as setup installs
-    a bundle, the parts first, then what the runners of the capabilities on require for local
-    inference; checked in the new environment as the save would load the bundle; then current
-    switched to it. Nothing is enabled, stored or written in the configuration; model weights
-    are no package, fetched by each runner as it starts. The Host keeps running what it began
-    with (``Installation.runs``) until it starts again: ``restart_required``. ``report`` hears
-    the phase and the bytes of each plan fetched."""
+    a bundle, the parts first, then, unless only they are asked (``stage``: ``parts``), what the
+    runners of the capabilities on require for local inference; checked in the new environment
+    as the save would load the bundle (the parts alone: each selection served, what the
+    capabilities need for local inference left to the next stage); then current switched to
+    it. Nothing is enabled, stored or written in the configuration; model weights are no
+    package, fetched by each runner as it starts. The Host keeps running what it began with
+    (``Installation.runs``) until it starts again: ``restart_required``. ``report`` hears the
+    phase and the bytes of each plan fetched."""
     from .environment import (
         SetupError,
         check_machine,
@@ -131,9 +174,11 @@ def install_additional(request: dict[str, Any], report: Report) -> dict[str, Any
 
     report({"phase": "planning"})
     paths, installation, sources, needed, plan, upper = _planned(request)
-    manifest, catalog = installation.manifest, installation.catalog
+    manifest = installation.manifest
+    catalog = installation.catalog
+    parts = _stage(request) is InstallStage.PARTS
     check_machine(plan)
-    check_room(installation, upper)
+    check_room(installation, plan if parts else _counted(installation, request, plan, upper)[0])
     if not sources.own and not holds(installation, plan):
         raise SetupError(_unpublished(manifest["id"]))
 
@@ -161,7 +206,7 @@ def install_additional(request: dict[str, Any], report: Report) -> dict[str, Any
         answer = describe_bundle(environment, asked, env)
         lacking = [part["location"] for part in answer["unavailable"]] + [
             f"{need['location']} ({', '.join(need['missing'])})"
-            for need in answer["dependencies"]
+            for need in ([] if parts else answer["dependencies"])
             if need["missing"]
         ]
         if lacking:
@@ -188,7 +233,7 @@ def install_additional(request: dict[str, Any], report: Report) -> dict[str, Any
             sources,
             check=check,
             enable=lambda: None,
-            describe=capabilities,
+            describe=None if parts else capabilities,
             replan=replan,
             fetching=fetching,
         )

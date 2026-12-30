@@ -165,8 +165,8 @@ class AvatarModulePlugin(ABC):
         source = None if extra.base_url else served.title
         needs = [CredentialNeed(variable, purpose, required=served.required, source=source)]
         if served.fallback is not None and variable == served.credential:
-            instead = f"{source} where {variable} holds none" if source else None
-            needs.append(CredentialNeed(served.fallback, purpose, required=False, source=instead))
+            instead = f"{purpose} where {variable} holds none"
+            needs.append(CredentialNeed(served.fallback, instead, required=False, source=source))
         return tuple(needs)
 
     @abstractmethod

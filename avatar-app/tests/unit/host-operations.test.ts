@@ -31,7 +31,7 @@ function operation(id: string, state: OperationView["state"], revision = 1, key:
     target: { run: "r1" },
     state,
     phase: state,
-    progress: null,
+    progress: null, checks: null,
     cancellable: state === "running",
     error: null,
     key,

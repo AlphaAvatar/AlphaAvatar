@@ -21,9 +21,20 @@ const sha256 = async (text: string) => createHash("sha256").update(text).digest(
 export const FILLS = { url: "LIVEKIT_URL", api_key: "LIVEKIT_API_KEY", api_secret: "LIVEKIT_API_SECRET" };
 export const METHOD = { method: "livekit_cloud", name: "LiveKit Cloud", fills: FILLS, key_kind: "personal" as const, version: "3.0.2", available: true, reason: null };
 
+/** A credential the bundle reads: one a sign-in fills (`role`), read by its session backend; else a
+ * model service's, read by the conversation loop. */
 export function need(name: string, role: string | null): SetupForm["needs"][number] {
-  return { name, purpose: "sessions", secret: true, required: true, source: null, state: "unset", stored: false, sign_in: role === null ? null : { method: "livekit_cloud", role, name: "LiveKit Cloud" } };
+  const filled = role !== null;
+  const sign_in = filled ? { method: "livekit_cloud", role, name: "LiveKit Cloud" } : null;
+  return { name, purpose: filled ? "sessions" : "loop", service: filled ? "LiveKit" : "OpenAI", readers: [filled ? "host.rtc.backend" : "loop.plugin"], secret: true, required: true, source: null, state: "unset", stored: false, sign_in };
 }
+
+/** The parts reading those credentials, as a form names them. */
+const SHOWN = (en: string, zh: string, use: string, useZh: string) => ({ title: { en, zh }, purpose: {}, use: { en: use, zh: useZh } });
+export const PARTS: SetupForm["parts"] = [
+  { location: "host.rtc.backend", title: "Session transport", shown: SHOWN("Session transport", "会话传输", "calls", "通话"), module: "host.rtc", default: "livekit", optional: false, offered: [], value: "livekit" },
+  { location: "loop.plugin", title: "Conversation loop", shown: SHOWN("Conversation loop", "对话循环", "conversation", "对话"), module: "loop", default: "realtime", optional: false, offered: [], value: "realtime" },
+];
 
 export function view(id: string, change: Partial<OperationView> = {}): OperationView {
   return {
@@ -32,7 +43,7 @@ export function view(id: string, change: Partial<OperationView> = {}): Operation
     target: { method: "livekit_cloud", set: Object.values(FILLS).sort() },
     state: "running",
     phase: "preparing",
-    progress: null,
+    progress: null, checks: null,
     cancellable: true,
     error: null,
     key: null,
@@ -81,7 +92,7 @@ export class SignInHost {
         await this.holdOffer;
         return this.offered;
       },
-      setupForm: async () => ({ needs: this.needs }) as unknown as SetupForm,
+      setupForm: async () => ({ needs: this.needs, parts: PARTS }) as unknown as SetupForm,
       operations: async () => ({ operations: [], journal: READING }),
       startOperation: async (ask: OperationAsk) => {
         this.asked.push(ask);

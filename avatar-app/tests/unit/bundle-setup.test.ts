@@ -15,13 +15,13 @@ import { describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { StorageError } from "../../src/platform/storage/types";
-import { HostError, type ConfigList, type Journal, type OperationRequestAnswer, type OperationView } from "../../src/protocol";
+import { HostError, type AvatarView, type CheckItem, type ConfigList, type Journal, type OperationRequestAnswer, type OperationView } from "../../src/protocol";
 import type { HostClient, OperationAsk } from "../../src/services/hosts/host/connection/host-client";
 import { RestartNeedReader } from "../../src/services/hosts/host/host-restart";
 import { HeldOperations, type HeldOperation } from "../../src/services/hosts/host/operations/held-operations";
 import { HostOperations } from "../../src/services/hosts/host/operations/host-operations";
 import { SetupDrafts, type ScopedFlows, type SetupFlow } from "../../src/services/hosts/host/setup/edit/drafts";
-import { BundleSetup, freeName } from "../../src/services/hosts/host/setup/first/bundle-setup";
+import { BundleSetup, checkRun, freeName } from "../../src/services/hosts/host/setup/first/bundle-setup";
 import { Repair } from "../../src/services/hosts/host/setup/repair/repair";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
@@ -37,7 +37,7 @@ function check(valid: boolean, { target = "studio", files = { "bundles/studio": 
     target: { target, override_keys: [] },
     state: "succeeded",
     phase: "done",
-    progress: null,
+    progress: null, checks: null,
     cancellable: false,
     error: null,
     key: null,
@@ -76,6 +76,8 @@ class Host {
     throw new HostError("unreachable", "no route");
   };
   configsFail = false;
+  /** The Avatar as read before a start (null: the read fails). */
+  avatarState: AvatarView["state"] | null = "stopped";
   /** Stopping or restarting: the connection refuses every call before sending it. */
   stopping = false;
 
@@ -89,6 +91,10 @@ class Host {
       configs: async (): Promise<ConfigList> => {
         if (this.configsFail) throw new TypeError("network");
         return { bundles: [...this.bundles].map(([name, revision]) => ({ name, revision })), profiles: [], default_bundle: this.defaultBundle, settings_problem: null } as unknown as ConfigList;
+      },
+      avatar: async (): Promise<AvatarView> => {
+        if (this.avatarState === null) throw new HostError("unreachable", "no route");
+        return { state: this.avatarState, run: null, operation: null, restart_required: false, changed_files: [], status: null };
       },
       setupParts: async () => {
         if (this.restartRequired === null) throw new HostError("unreachable", "no route");
@@ -205,8 +211,8 @@ describe("a configuration set up from the App", () => {
     await setup.create("studio2", "studio2");
     expect(setup.snapshot().creation).toEqual({ state: "unknown", name: "studio2" });
     await setup.recheck();
-    expect(setup.snapshot()).toMatchObject({ creation: { state: "created", name: "studio2" }, record: "read", flow: { bundle: "studio2", origin: "new", stage: "settings", enabling: null } });
-    expect(await device.flows.get("studio2")).toMatchObject({ stage: "settings", checked: null, stopped: null });
+    expect(setup.snapshot()).toMatchObject({ creation: { state: "created", name: "studio2" }, record: "read", flow: { bundle: "studio2", origin: "new", stage: "parts", enabling: null } });
+    expect(await device.flows.get("studio2")).toMatchObject({ stage: "parts", checked: null, stopped: null, startStopped: null });
     expect(host.defaultBundle).toBeNull(); // Created only: no default made
   });
 
@@ -305,7 +311,7 @@ describe("a configuration set up from the App", () => {
     host.start = async () => check(true);
     await passed(setup);
     expect(host.asked).toHaveLength(3);
-    expect(new Set(host.asked.map((one) => JSON.stringify(one.body)))).toEqual(new Set([JSON.stringify({ target: "studio", overrides: [] })]));
+    expect(new Set(host.asked.map((one) => JSON.stringify(one.body)))).toEqual(new Set([JSON.stringify({ target: "studio", overrides: [], credentials: true })]));
   });
 
   it("stops tracking a check no reading can tell only as asked, keeps it unknown, and checks anew only as confirmed", async () => {
@@ -804,7 +810,7 @@ describe("a configuration set up from the App", () => {
     // Tracking stopped, this bundle read as the default (AActive): on as chosen, nothing sent.
     const third = new Device();
     host.defaultBundle = "studio";
-    const flowOf: SetupFlow = { id: "flow-stopped".padEnd(22, "x"), bundle: "studio", origin: "existing", stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" } }, stopped: null, enabling: "stopped", at: 1 };
+    const flowOf: SetupFlow = { id: "flow-stopped".padEnd(22, "x"), bundle: "studio", origin: "existing", stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" } }, stopped: null, enabling: "stopped", startStopped: null, at: 1 };
     await third.flows.put("studio", flowOf);
     const resumed = await opened(third, host);
     await resumed.readDefault();
@@ -821,7 +827,7 @@ describe("a configuration set up from the App", () => {
     const host = new Host();
     host.bundles = new Map([["home", "r1"], ["studio", "r2"]]); // studio saved since its check (r1)
     host.defaultBundle = "home";
-    await device.flows.put("studio", { id: "flow-stopped".padEnd(22, "x"), bundle: "studio", origin: "existing", stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" } }, stopped: null, enabling: "stopped", at: 1 });
+    await device.flows.put("studio", { id: "flow-stopped".padEnd(22, "x"), bundle: "studio", origin: "existing", stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" } }, stopped: null, enabling: "stopped", startStopped: null, at: 1 });
     const first = await opened(device, host);
     await first.readDefault();
     await first.enable();
@@ -925,11 +931,11 @@ describe("a configuration set up from the App", () => {
     const host = new Host();
     host.bundles = new Map([["studio", "r1"]]);
     const setup = await opened(device, host);
-    setup.open("settings"); // Its features and models saved on the editor
-    await until(() => setup.snapshot().flow?.stage === "credentials");
-    setup.open("credentials");
+    expect(setup.snapshot().flow?.stage).toBe("parts");
+    expect(await setup.advance("credentials")).toBe(true); // Its steps, each its page's
+    setup.open("credentials"); // Its credentials gone through on their own page
     await until(() => setup.snapshot().flow?.stage === "check");
-    setup.open("settings"); // Never back
+    setup.open(null); // Shown again: where it stands, never back
     await settle();
     expect(setup.snapshot().flow?.stage).toBe("check");
 
@@ -981,7 +987,7 @@ describe("a configuration set up from the App", () => {
   it("is kept per Host and bundle: listed newest first, one unreadable left out of the list and said so alone", async () => {
     const secrets = new MemorySecrets();
     const flows = new SetupDrafts({ secrets }).flows("entry-1", "remembered");
-    const flow: SetupFlow = { id: "flow-1xxxxxxxxxxxxxxxx", bundle: "studio", origin: "new", stage: "credentials", checked: null, stopped: null, enabling: null, at: 1 };
+    const flow: SetupFlow = { id: "flow-1xxxxxxxxxxxxxxxx", bundle: "studio", origin: "new", stage: "credentials", checked: null, stopped: null, enabling: null, startStopped: null, at: 1 };
     await flows.put("studio", flow);
     await flows.put("home/x", { ...flow, id: "flow-2xxxxxxxxxxxxxxxx", bundle: "home/x", at: 2 });
     expect((await flows.list()).map((one) => one.bundle)).toEqual(["home/x", "studio"]);
@@ -990,5 +996,247 @@ describe("a configuration set up from the App", () => {
     await secrets.set(name, "{not json", "remembered");
     expect((await flows.list()).map((one) => one.bundle)).toEqual(["studio"]);
     await expect(flows.get("home/x")).rejects.toMatchObject({ failure: "corrupt" });
+  });
+
+  describe("its check, as the Host reports it item by item", () => {
+    const item = (id: string, state: CheckItem["state"], sequence: number): CheckItem => ({ id, scope: id === "configuration" ? "configuration" : "part", depends: [], part: null, shown: null, kind: "validation", state, reason: null, remedy: null, locations: [], detail: null, sequence });
+
+    it("reads each check as the operation reports it while it runs, then as its result keeps them; nothing before", () => {
+      expect(checkRun({ step: "idle" })).toEqual({ total: null, items: [], accepted: false, ended: false });
+      expect(checkRun({ step: "sending", change: "check" })).toEqual({ total: null, items: [], accepted: false, ended: false });
+      const running: OperationView = { ...check(true), state: "running", ended_at: null, checks: { total: null, sequence: 2, items: [item("configuration", "running", 2)] }, result: null };
+      expect(checkRun({ step: "accepted", change: "check", operation: running, stale: false })).toEqual({ total: null, items: [item("configuration", "running", 2)], accepted: true, ended: false });
+      const kept = [item("configuration", "passed", 3), item("part:loop.plugin", "failed", 5)];
+      const ended: OperationView = { ...check(false), result: { check: { valid: false, error: {}, checks: kept } } };
+      expect(checkRun({ step: "ended", change: "check", operation: ended, summary: null })).toEqual({ total: 2, items: kept, accepted: true, ended: true });
+      // Its summary alone: nothing of its checks known, never taken for none passed.
+      expect(checkRun({ step: "ended", change: "check", operation: null, summary: null })).toEqual({ total: null, items: [], accepted: true, ended: true });
+    });
+
+    it("asks the credentials it needs checked too, under the Setup's own purpose", async () => {
+      const device = new Device();
+      const host = new Host();
+      host.bundles = new Map([["studio", "r1"]]);
+      const setup = await opened(device, host);
+      await setup.check();
+      expect(host.asked.filter((one) => one.endpoint === "configs.check")).toEqual([{ endpoint: "configs.check", body: { target: "studio", overrides: [], credentials: true } }]);
+    });
+
+    it("review: a check that failed on a package missing is one that needs attention, as each check says, not one that said nothing", async () => {
+      const device = new Device();
+      const host = new Host();
+      host.bundles = new Map([["studio", "r1"]]);
+      const missing = item("part:memory.plugin", "failed", 4);
+      host.start = async () => ({ ...check(false), result: { check: { valid: false, error: { type: "MissingCapabilities", configuration: false, origins: [], diagnostic: "memory.plugin misses packages" }, checks: [item("configuration", "passed", 2), { ...missing, reason: "not_installed", remedy: "install" }] } } });
+      const setup = await opened(device, host);
+      await setup.check();
+      await until(() => setup.snapshot().check !== null);
+      expect(setup.snapshot().check).toMatchObject({ state: "refused" });
+      // An answer without its checks, or an operation that failed, still said as it is.
+      host.start = async () => ({ ...check(false), result: { check: { valid: false, error: { configuration: false, diagnostic: "no" } } } });
+      await setup.check();
+      await until(() => setup.snapshot().check !== null);
+      expect(setup.snapshot().check).toMatchObject({ state: "untold" });
+    });
+
+    it("review: a check that needs attention is let go as the person goes to the step that repairs it, then checked anew", async () => {
+      const device = new Device();
+      const host = new Host();
+      host.bundles = new Map([["studio", "r1"]]);
+      host.start = async () => check(false);
+      const setup = await opened(device, host);
+      await setup.check();
+      await until(() => setup.snapshot().check?.state === "refused");
+      expect(await setup.advance("credentials")).toBe(true);
+      expect(setup.snapshot().asked.step).toBe("idle");
+      expect(setup.snapshot().flow?.stage).toBe("credentials");
+      expect(await device.heldNow()).toEqual([]);
+      // Back at the check: a new request, said to run every item again.
+      host.start = async () => check(true);
+      await setup.check();
+      expect(setup.snapshot().rechecking).toBe(true);
+      expect(host.asked.filter((one) => one.endpoint === "configs.check")).toHaveLength(2);
+    });
+
+    it("a check asked after one ended says every item runs again", async () => {
+      const device = new Device();
+      const host = new Host();
+      host.bundles = new Map([["studio", "r1"]]);
+      host.start = async () => check(false);
+      const setup = await opened(device, host);
+      await setup.check();
+      await until(() => setup.snapshot().check !== null);
+      expect(setup.snapshot().rechecking).toBe(false);
+      await setup.check();
+      expect(setup.snapshot().rechecking).toBe(true);
+    });
+  });
+
+  describe("the Avatar's start, from the Setup", () => {
+    /** An Avatar start as the Host answers it. */
+    const startOf = (state: OperationView["state"] = "succeeded"): OperationView => ({ ...check(true, { id: "start1" }), kind: "avatar.start", target: { target: "studio" }, state, error: state === "failed" ? { code: "configuration_changed", message: "Saved since it was checked" } : null, result: null });
+
+    /** A Setup at its start: checked, enabled, the Host read not to need a restart, the Avatar read. */
+    async function atStart(device: Device, host: Host): Promise<BundleSetup> {
+      host.bundles = new Map([["studio", "r1"]]);
+      const setup = await opened(device, host);
+      await passed(setup);
+      await setup.enable();
+      await until(() => setup.snapshot().flow?.stage === "start" && setup.snapshot().avatar.state === "read");
+      return setup;
+    }
+
+    it("review: is offered over an Avatar that ended failed, as over one stopped", async () => {
+      const device = new Device();
+      const host = new Host();
+      host.avatarState = "failed";
+      const setup = await atStart(device, host);
+      host.start = async (ask) => (ask.endpoint === "avatar.start" ? startOf() : check(true));
+      await setup.start();
+      await until(() => setup.snapshot().started);
+      expect(host.asked.filter((one) => one.endpoint === "avatar.start")).toHaveLength(1);
+    });
+
+    it("review: succeeded, its finish not kept on this device, is shown started all the same and never offered again", async () => {
+      const device = new Device();
+      const host = new Host();
+      const setup = await atStart(device, host);
+      host.start = async (ask) => (ask.endpoint === "avatar.start" ? startOf() : check(true));
+      device.flows.failWrite = true;
+      await setup.start();
+      await until(() => setup.snapshot().started && setup.snapshot().unsaved);
+      expect(await device.heldNow()).toEqual([]);
+      await setup.start();
+      expect(host.asked.filter((one) => one.endpoint === "avatar.start")).toHaveLength(1);
+    });
+
+    it("review: succeeded, its request not let go on this device, keeps the Setup until it is; shown again, it is let go and the Setup finished", async () => {
+      // How many writes a start takes on this device, its letting go the last.
+      const counting = new Device();
+      const counted = await atStart(counting, new Host());
+      const before = counting.records.writes;
+      await counted.start();
+      await until(() => counted.snapshot().flow === null);
+      const writes = counting.records.writes - before;
+
+      const device = new Device();
+      const host = new Host();
+      const setup = await atStart(device, host);
+      host.start = async (ask) => (ask.endpoint === "avatar.start" ? startOf() : check(true));
+      device.records.faults.fail("set", 1, { skip: writes - 1 });
+      await setup.start();
+      await until(() => setup.snapshot().started && setup.snapshot().asked.step === "storage");
+      expect(await device.flows.get("studio")).not.toBeNull();
+      expect(await device.heldNow()).toHaveLength(1);
+
+      // Shown again: its start read back by its operation, as the Host keeps it.
+      host.operation = async () => startOf();
+      const again = device.setupOf(host, "studio");
+      again.open();
+      await until(() => again.snapshot().started && again.snapshot().flow === null);
+      expect(await device.heldNow()).toEqual([]);
+    });
+
+    it("is asked once as confirmed, bound to each file its check read; succeeded, the Setup is finished and the Avatar shown as it runs", async () => {
+      const device = new Device();
+      const host = new Host();
+      const setup = await atStart(device, host);
+      host.start = async (ask) => (ask.endpoint === "avatar.start" ? startOf() : check(true));
+      await setup.start();
+      await until(() => setup.snapshot().started && setup.snapshot().flow === null);
+      const asked = host.asked.filter((one) => one.endpoint === "avatar.start");
+      expect(asked).toEqual([{ endpoint: "avatar.start", body: { target: "studio", overrides: [], reviewed: { "bundles/studio": "r1" } } }]);
+      expect(await device.flows.get("studio")).toBeNull();
+      expect(await device.heldNow()).toEqual([]);
+    });
+
+    it("is never asked over a Host that must restart, an Avatar running, or the Avatar not read", async () => {
+      const device = new Device();
+      const host = new Host();
+      const setup = await atStart(device, host);
+      host.restartRequired = true;
+      await setup.readBeforeStart();
+      await setup.start();
+      host.restartRequired = false;
+      host.avatarState = "running";
+      await setup.readBeforeStart();
+      await setup.start();
+      host.avatarState = null;
+      await setup.readBeforeStart();
+      expect(setup.snapshot().avatar.state).toBe("failed");
+      await setup.start();
+      expect(host.asked.filter((one) => one.endpoint === "avatar.start")).toEqual([]);
+    });
+
+    it("whose answer was lost is read back, never sent again; no reading can tell: tracking stopped only as confirmed, its unknown result kept first, then the Host read before a new start", async () => {
+      const device = new Device();
+      const host = new Host();
+      const setup = await atStart(device, host);
+      host.start = async () => {
+        throw new TypeError("network"); // Sent, no answer
+      };
+      host.request = async (key) => ({ key, found: "none", operation: null, ended: null, journal: { epoch: "e2", sequence: 9, forgotten_through: 9 } });
+      await setup.start();
+      await until(() => setup.snapshot().asked.step === "unknown");
+      await setup.checkAsked();
+      await until(() => final(setup));
+      await setup.start(); // Held: nothing new asked over it
+      expect(host.asked.filter((one) => one.endpoint === "avatar.start")).toHaveLength(1);
+
+      // Its stop not kept: tracked still, said so; nothing let go.
+      device.flows.failWrite = true;
+      await setup.stopStart();
+      expect(setup.snapshot().unsaved).toBe(true);
+      expect(await device.heldNow()).toHaveLength(1);
+      expect(setup.snapshot().asked.step).toBe("unknown");
+
+      // Kept: the unknown result first, then the request let go; the Host read only as asked.
+      device.flows.failWrite = false;
+      await setup.stopStart();
+      expect((await device.flows.get("studio"))?.startStopped).not.toBeNull();
+      expect(await device.heldNow()).toEqual([]);
+      expect(setup.snapshot().avatar.state).toBe("none");
+      await setup.readBeforeStart();
+      expect(setup.snapshot().avatar.state).toBe("read");
+
+      // Shown again: the unknown result still kept and said; a new start only as confirmed.
+      const again = await opened(device, host);
+      expect(again.snapshot().flow?.startStopped).not.toBeNull();
+      host.start = async (ask) => (ask.endpoint === "avatar.start" ? startOf() : check(true));
+      await until(() => again.snapshot().avatar.state === "read");
+      await again.start();
+      // Asked anew over the Host read not running it: the earlier start no longer said unknown.
+      expect(again.snapshot().flow?.startStopped ?? null).toBeNull();
+      await until(() => again.snapshot().started);
+      expect(host.asked.filter((one) => one.endpoint === "avatar.start")).toHaveLength(2);
+    });
+
+    it("review: failed as a file was saved after its check goes back to the check, checked anew as asked, never started over it", async () => {
+      const device = new Device();
+      const host = new Host();
+      const setup = await atStart(device, host);
+      host.start = async (ask) => (ask.endpoint === "avatar.start" ? startOf("failed") : check(true));
+      await setup.start();
+      await until(() => setup.snapshot().asked.step === "ended");
+      await setup.startShown();
+      await until(() => setup.snapshot().asked.step === "idle" && host.asked.filter((one) => one.endpoint === "configs.check").length === 2);
+      expect((await device.flows.get("studio"))?.stage).toBe("check");
+      expect(host.asked.filter((one) => one.endpoint === "avatar.start")).toHaveLength(1);
+    });
+
+    it("refused or failed: shown, let go, and the Host read again before another; never sent again on its own", async () => {
+      const device = new Device();
+      const host = new Host();
+      const setup = await atStart(device, host);
+      host.start = async (ask) => (ask.endpoint === "avatar.start" ? { ...startOf("failed"), error: { code: "avatar_failed", message: "The runtime did not become ready" } } : check(true));
+      await setup.start();
+      await until(() => setup.snapshot().asked.step === "ended");
+      expect(setup.snapshot().started).toBe(false);
+      expect(await device.flows.get("studio")).not.toBeNull();
+      await setup.startShown();
+      expect(setup.snapshot().asked.step).toBe("idle");
+      expect(setup.snapshot().avatar.state).toBe("read");
+      expect(host.asked.filter((one) => one.endpoint === "avatar.start")).toHaveLength(1);
+    });
   });
 });

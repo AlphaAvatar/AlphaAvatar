@@ -55,7 +55,7 @@ export const paths = {
   hostSetupSignIn: (id: string, bundle: string, method: string, inSetup = false, start = false) =>
     `/settings/host/${encodeURIComponent(id)}/setup/sign-in?bundle=${encodeURIComponent(bundle)}&method=${encodeURIComponent(method)}${inSetup ? "&setup=1" : ""}${start ? "&start=1" : ""}`,
   hostRestart: (id: string, bundle?: string) => `/settings/host/${encodeURIComponent(id)}/restart${bundle === undefined ? "" : `?bundle=${encodeURIComponent(bundle)}`}`,
-  hostSetupNew: (id: string, bundle?: string, from?: "settings" | "credentials") => `/settings/host/${encodeURIComponent(id)}/setup/new${bundle === undefined ? "" : `?bundle=${encodeURIComponent(bundle)}${from === undefined ? "" : `&from=${from}`}`}`,
+  hostSetupNew: (id: string, bundle?: string, from?: "credentials") => `/settings/host/${encodeURIComponent(id)}/setup/new${bundle === undefined ? "" : `?bundle=${encodeURIComponent(bundle)}${from === undefined ? "" : `&from=${from}`}`}`,
   /** A Host's Avatar, and the pages that review starting or stopping it before anything is sent. */
   hostAvatar: (id: string) => `/settings/host/${encodeURIComponent(id)}/avatar`,
   hostAvatarStart: (id: string) => `/settings/host/${encodeURIComponent(id)}/avatar/start`,
