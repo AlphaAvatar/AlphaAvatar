@@ -60,6 +60,7 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
       onNewCheck={() => void setup.newCheck()}
       onReconnect={() => services.connections.of(entry.id).refresh()}
       onEnable={() => void setup.enable()}
+      onSaveRefusal={() => void setup.saveRefusal()}
       onKeepDefault={() => void setup.keepDefault().then((kept) => kept && navigate.replace(paths.hostSetup(entry.id)))}
       onReopen={() => setup.open(from)}
       onReadDefault={() => void setup.readDefault()}

@@ -6,7 +6,7 @@
  * HStopping, HConnecting, HReconnectFail, HReturn, shared with the Host's other pages; an enable
  * not known: AUnavailable, AEnd, AStopFail, AStopped, ARead, AReadFail, AActive, ACurrent,
  * AConfirm; enabled, its progress not kept: ASaveFail, ARecover, ARecoverFail, AChanged; stopping
- * this setup: BDrop, BDropFail): created with its name and Avatar ID, installing, enabling and starting
+ * this setup: BDrop, BDropFail; an enable refused, that result not kept here, saved again only): created with its name and Avatar ID, installing, enabling and starting
  * nothing; its features and models and its credentials on their own pages, each returning here;
  * then checked as saved and, once its own check passed, enabled as the person chooses, the Host
  * comparing the files that check read; the Host restarted where what was installed needs it, its
@@ -56,6 +56,8 @@ export interface BundleSetupProps extends HostPageProps {
   readonly onNotNow: () => void;
   readonly onNewCheck: () => void;
   readonly onEnable: () => void;
+  /** An enable refused, that result not kept on this device: save it again only (nothing sent). */
+  readonly onSaveRefusal: () => void;
   /** Keep the current default (the Setup kept, checked, to enable later). */
   readonly onKeepDefault: () => void;
   readonly onReadDefault: () => void;
@@ -202,6 +204,11 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   // Enabling it, as the person chose.
   const enabling = state.enabling;
   if (enabling.state === "setting") return page(t.enableTitle, [t.enablingLine], [later]);
+  if (enabling.state === "refusalUnsaved") {
+    // Refused, as the Host answered; that not kept here, saving it again comes before anything
+    // the refusal allows (checking, enabling or keeping the default), and sends nothing (ARefuseSave).
+    return page(t.refuseSaveTitle, t.refuseSaveLines(host, bundle), [{ label: t.retrySaving, primary: true, onPress: props.onSaveRefusal }, later]);
+  }
   if (enabling.state === "stopping") return stopped(t.requestEnable(bundle), t.keptDefault, t.nextEnable, props.onReviewEnable);
   if (enabling.state === "enabled") {
     // Enabled as the Host confirmed: never offered again, its next step kept or saved again.
@@ -239,6 +246,9 @@ export function BundleSetupScreen(props: BundleSetupProps) {
     // No longer tracked, its result unknown still: the Host read first, only as asked; then this
     // bundle the default goes on as chosen, or another kept, or a new enable confirmed (compared
     // against the check's files by the Host).
+    // Its check let go since (a file saved after it): checked again first, before any new enable,
+    // the earlier result kept unknown (ARecheck); nothing of the Host needs reading for that.
+    if (flow.checked === null) return page(t.recheckTitle(bundle), t.recheckLines(bundle), [{ label: t.checkSettings, primary: true, onPress: props.onCheck }, { label: t.keepUnchanged, onPress: props.onKeepDefault }]);
     const readAgain: ButtonProps = { label: t.readAgain, primary: true, onPress: props.onReadDefault };
     if (enabling.reading) return page(t.readDefaultTitle, t.readDefaultLines(host, bundle), [readAgain, later]);
     if (enabling.failed) return page(t.readDefaultFailTitle, t.readDefaultFailLines(host, bundle), [readAgain, later]);
@@ -259,7 +269,7 @@ export function BundleSetupScreen(props: BundleSetupProps) {
       ]);
     }
     return page(t.currentTitle, t.currentLines(host, bundle, current), [
-      ...(flow.checked === null ? [] : [{ label: t.reviewActivation, primary: true, onPress: () => setConfirming(true) }]),
+      { label: t.reviewActivation, primary: true, onPress: () => setConfirming(true) },
       { label: t.keepUnchanged, onPress: props.onKeepDefault },
     ]);
   }

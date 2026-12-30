@@ -104,6 +104,7 @@ export function connected(entry: HostEntry, change: Partial<ConnectionView> = {}
     entryId: entry.id,
     address,
     route: { address, kind: "lan", network: "wifi" },
+    checks: { begun: 1, ended: { number: 1, from: at - 100 } },
     link: { ...NO_LINK, state: "reachable", checkedAt: at, lastReachableAt: at },
     transport: current({ state: "pinned", key: "k", listed: true }, at),
     identity: current({ state: "verified", recordedHostId: "hostid-a", observedHostId: "hostid-a", fingerprint: FINGERPRINT, problem: null }, at),
@@ -131,15 +132,26 @@ export function lost(state: ConnectionState, reason: "network" | "timeout" | "of
   });
 }
 
-/** The Host as a check of it that ended at `at` found it: reached and its identity verified then,
- * or not reached; `checking`, another check under way. */
-export function checkedAt(entry: HostEntry, at: number, reached = true, checking = false): ConnectionState {
+/** The connection once check `number` of the Host ended, at `at` (`connected` is after check 1):
+ * reached and verified, or not reached; `checking`, the next one begun since. */
+export function checkEnded(entry: HostEntry, number: number, { at = NOW + number * 1_000, reached = true, checking = false }: { readonly at?: number; readonly reached?: boolean; readonly checking?: boolean } = {}): ConnectionState {
+  const checks = { begun: checking ? number + 1 : number, ended: { number, from: at - 100 } };
   const seen = connected(entry);
   if (!reached) {
     const gone = lost(seen);
-    return { ...gone, checking, link: { ...gone.link, checkedAt: at } };
+    return { ...gone, checking, checks, link: { ...gone.link, checkedAt: at } };
   }
-  return { ...seen, checking, link: { ...seen.link, checkedAt: at, lastReachableAt: at }, identity: seen.identity.freshness === "unknown" ? seen.identity : { ...seen.identity, at } };
+  return { ...seen, checking, checks, link: { ...seen.link, checkedAt: at, lastReachableAt: at }, identity: seen.identity.freshness === "unknown" ? seen.identity : { ...seen.identity, at } };
+}
+
+/** The connection while check `number` of the Host is under way, the one before it ended: having
+ * shown, at `at`, the Host reached and its identity verified (`shown`), but not yet the rest it
+ * reads (the Host's status, its configurations). */
+export function checkUnderWay(entry: HostEntry, number: number, { at = NOW + number * 1_000, shown = true }: { readonly at?: number; readonly shown?: boolean } = {}): ConnectionState {
+  const before = checkEnded(entry, number - 1, { at: at - 500 });
+  const checks = { begun: number, ended: before.checks.ended };
+  if (!shown) return { ...before, checking: true, checks };
+  return { ...before, checking: true, checks, link: { ...before.link, checkedAt: at, lastReachableAt: at }, identity: before.identity.freshness === "unknown" ? before.identity : { ...before.identity, at } };
 }
 
 

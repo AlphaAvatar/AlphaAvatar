@@ -23,6 +23,7 @@ from alphaavatar.host.service.management.api.schemas import UpgradeAnswer
 from alphaavatar.host.service.management.components.configuration import ConfigurationService
 from alphaavatar.host.service.management.components.operations import Operations
 from alphaavatar.host.service.management.components.setup import SetupService
+from alphaavatar.host.service.management.components.sign_in import CHANGES
 from alphaavatar.host.service.management.security.access import OWNER
 from alphaavatar.host.tools.setup.environment import Installation, SetupError
 from alphaavatar.host.tools.upgrade.handover import OUTCOME, outcome, write_outcome
@@ -66,7 +67,7 @@ def prefix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _setup(tmp_path: Path) -> SetupService:
     paths = ApplicationPaths.from_root(tmp_path / "home")
     operations = Operations()
-    configuration = ConfigurationService(paths, operations, environ=ENVIRON)
+    configuration = ConfigurationService(paths, operations, environ=ENVIRON, changes=CHANGES)
     return SetupService(paths, operations, configuration, environ=ENVIRON)
 
 

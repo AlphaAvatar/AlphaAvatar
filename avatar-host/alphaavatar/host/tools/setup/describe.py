@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
-    from alphaavatar.agents.runtime.plugin import CredentialNeed
+    from alphaavatar.agents.configs.schemas import CredentialNeed
     from alphaavatar.host.configs import ConfigSource
     from alphaavatar.host.configs.application_config import ApplicationConfig
     from alphaavatar.host.configs.host_config import HostConfig
@@ -550,9 +550,10 @@ def form(
     from pydantic import TypeAdapter
 
     from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.agents.runtime.plugin import merged_needs
+    from alphaavatar.agents.configs.setup_marks import merged_needs
     from alphaavatar.host.configs import describe_application, layers, resolve_capabilities
     from alphaavatar.host.configs.credentials.needs import configuration_needs
+    from alphaavatar.host.configs.credentials.sign_in import sign_in_roles
     from alphaavatar.host.configs.credentials.sources import credential_source
     from alphaavatar.host.configs.diagnosis.capabilities import (
         missing_requirements,
@@ -582,9 +583,12 @@ def form(
     for need, value in [*loaded, *named]:
         said = credential_source(need.name, value, started, settings)
         readings.setdefault((need.name, *said), []).append(need)
+    # How signing in can fill each, as the installed sign-ins say what they fill.
+    signs_in = sign_in_roles()
     listed = [
         {"name": n.name, "purpose": n.purpose, "secret": n.secret, "required": n.required}
         | {"source": source, "state": state, "stored": n.name in settings.credentials}
+        | {"sign_in": signs_in.get(n.name)}
         for (_, source, state), found in readings.items()
         for n in merged_needs(found)
     ]

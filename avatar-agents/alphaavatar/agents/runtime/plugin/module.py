@@ -21,7 +21,9 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import TypeAdapter
 
-from .schemas import CredentialNeed, ServedProvider
+from alphaavatar.agents.configs.schemas import CredentialNeed
+
+from .schemas import ServedProvider
 
 if TYPE_CHECKING:
     from pydantic import BaseModel

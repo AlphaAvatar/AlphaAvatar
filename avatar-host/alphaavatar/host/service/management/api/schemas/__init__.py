@@ -33,7 +33,20 @@ from .configs import (
     DefaultBundle,
     SaveConfig,
 )
-from .credentials import Credential, Credentials, WriteCredentials
+from .credentials import (
+    ChooseProject,
+    CleanUpSignIns,
+    Credential,
+    Credentials,
+    LeftBehind,
+    SignInAccount,
+    SignInMethod,
+    SignInProject,
+    SignIns,
+    SignInStep,
+    StartSignIn,
+    WriteCredentials,
+)
 from .devices import DeviceAnswer, DeviceList, DeviceView
 from .doctor import DoctorCheck, DoctorChecks, RunDoctor
 from .endpoint import Endpoint, Header
@@ -115,8 +128,8 @@ from .setup import (
 
 __all__ = [
     "Answer",
-    "ApprovePairing",
     "Approved",
+    "ApprovePairing",
     "AvatarFailure",
     "AvatarRun",
     "AvatarView",
@@ -128,6 +141,8 @@ __all__ = [
     "ChallengeRequest",
     "ChangeRemote",
     "ChooseDefault",
+    "ChooseProject",
+    "CleanUpSignIns",
     "ClosedLocal",
     "CodeOperation",
     "ConfigFile",
@@ -160,6 +175,7 @@ __all__ = [
     "InvitationRoute",
     "IssuedCode",
     "Journal",
+    "LeftBehind",
     "LocalOperation",
     "LocalOperationBody",
     "LocalState",
@@ -172,10 +188,10 @@ __all__ = [
     "OperationKind",
     "OperationList",
     "OperationRequestAnswer",
+    "OperationsQuery",
     "OperationSummary",
     "OperationView",
     "OperationWait",
-    "OperationsQuery",
     "PairingAvailability",
     "PairingCode",
     "PairingDecision",
@@ -206,7 +222,13 @@ __all__ = [
     "SetupParts",
     "SignedChallenge",
     "SignedDocument",
+    "SignInAccount",
+    "SignInMethod",
+    "SignInProject",
+    "SignIns",
+    "SignInStep",
     "StartAvatar",
+    "StartSignIn",
     "StopAvatar",
     "Stopping",
     "SubmitLocal",

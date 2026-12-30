@@ -2,7 +2,7 @@ import { access } from "./access/en";
 import { remote } from "./access/remote/en";
 import { add } from "./add/en";
 import { avatar } from "./host/avatar/en";
-import { editing, first, keys, restart } from "./host/setup/en";
+import { editing, first, keys, restart, signIn } from "./host/setup/en";
 import { connection, host, saveMode, stopping } from "./host/en";
 import { hostWindow } from "./window/en";
 
@@ -21,6 +21,7 @@ export const en = {
   first,
   keys,
   restart,
+  signIn,
   connection,
   stopping,
   saveMode,

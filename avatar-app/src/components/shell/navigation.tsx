@@ -51,6 +51,8 @@ export const paths = {
     `/settings/host/${encodeURIComponent(id)}/setup/file?file=${encodeURIComponent(file)}${line === undefined || line === null ? "" : `&line=${line}`}${bundle === undefined ? "" : `&bundle=${encodeURIComponent(bundle)}`}`,
   hostSetupRepair: (id: string) => `/settings/host/${encodeURIComponent(id)}/setup/repair`,
   hostSetupCredentials: (id: string, bundle: string, inSetup = false) => `/settings/host/${encodeURIComponent(id)}/setup/credentials?bundle=${encodeURIComponent(bundle)}${inSetup ? "&setup=1" : ""}`,
+  /** Filling a bundle's credentials by signing in to their service (`method`) on the Host. */
+  hostSetupSignIn: (id: string, bundle: string, method: string, inSetup = false) => `/settings/host/${encodeURIComponent(id)}/setup/sign-in?bundle=${encodeURIComponent(bundle)}&method=${encodeURIComponent(method)}${inSetup ? "&setup=1" : ""}`,
   hostRestart: (id: string, bundle?: string) => `/settings/host/${encodeURIComponent(id)}/restart${bundle === undefined ? "" : `?bundle=${encodeURIComponent(bundle)}`}`,
   hostSetupNew: (id: string, bundle?: string, from?: "settings" | "credentials") => `/settings/host/${encodeURIComponent(id)}/setup/new${bundle === undefined ? "" : `?bundle=${encodeURIComponent(bundle)}${from === undefined ? "" : `&from=${from}`}`}`,
   /** A Host's Avatar, and the pages that review starting or stopping it before anything is sent. */

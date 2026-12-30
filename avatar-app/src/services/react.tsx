@@ -22,6 +22,8 @@ export { changeAt, changedIn, empty, replacing, shownValue, switching, undecided
 export { fieldAtLocation, keyOf, locationOf, masked, sectionNodes, writtenAt } from "./hosts/host/setup/edit/form-model";
 export { endedAs } from "./hosts/host/operations/operation-tracker";
 export { basisOf, writtenOf } from "./hosts/host/setup/credentials/host-credentials";
+export { signInEnded } from "./hosts/host/setup/credentials/credential-sign-in";
+export type { CredentialSignInState } from "./hosts/host/setup/credentials/credential-sign-in";
 export type { CredentialEdit, CredentialNeed, HostCredentialsState } from "./hosts/host/setup/credentials/host-credentials";
 export type { HostRestartState, RestartNeed } from "./hosts/host/host-restart";
 export type { BundleSetupState } from "./hosts/host/setup/first/bundle-setup";
@@ -126,23 +128,20 @@ export function useAccess(access: HostAccess): AccessState {
  * changes. */
 /** Reconnecting after a request the Host refused as it stopped or restarted, while the page shows
  * it (`refused`: which request, null when none; another, or none, starts anew): not asked yet
- * (`idle`), then as the first check of the Host to end after the person asked says
+ * (`idle`), then as the checks of the Host begun after the person asked say, once one ended
  * (`reconnect.ts`). `reconnect` asks again (a check that ended without the Host waits anew);
  * `back` stops waiting, back to the refusal. */
 export function useReconnect(connection: ConnectionView, onReconnect: () => void, refused: string | null): { readonly step: "idle" | Reconnected; readonly reconnect: () => void; readonly back: () => void } {
   const [kept, setKept] = useState<{ readonly refused: string; readonly mark: ReconnectMark } | null>(null);
   const mark = kept !== null && refused !== null && kept.refused === refused ? kept.mark : null;
-  const at = mark === null ? null : reconnectStep(mark, connection);
-  // Adjusted as it renders, from what it shows now: another request (or none) forgets the mark; a
-  // check under way when asked that ended moves it on.
+  // Adjusted as it renders, from what it shows now: another request (or none) forgets the mark.
   if (kept !== null && mark === null) setKept(null);
-  else if (kept !== null && at !== null && at.mark !== mark) setKept({ refused: kept.refused, mark: at.mark });
   const reconnect = useCallback(() => {
     if (refused !== null) setKept({ refused, mark: markReconnect(connection) });
     onReconnect();
   }, [connection, onReconnect, refused]);
   const back = useCallback(() => setKept(null), []);
-  return { step: at === null ? "idle" : at.step, reconnect, back };
+  return { step: mark === null ? "idle" : reconnectStep(mark, connection), reconnect, back };
 }
 
 export function useSnapshot<T>(store: { readonly subscribe: (listener: () => void) => () => void; readonly snapshot: () => T }): T {

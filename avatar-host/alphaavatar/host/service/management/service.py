@@ -64,6 +64,7 @@ from .components.remote.network import reach_of
 from .components.remote.relay import RelayLink
 from .components.remote.schemas import Entry
 from .components.setup import SetupService
+from .components.sign_in import CHANGES, SignInService
 from .errors import ManagementError
 from .security import tls
 from .security.access import OWNER, permit
@@ -140,10 +141,12 @@ class HostService:
         self._bound = bound
 
         # What it is made of: the operations the others run as, its configuration and
-        # credentials and Setup's reading of them, its Avatar, the devices it authorizes and how
-        # new ones pair.
+        # credentials, Setup's reading of them and the sign-ins that fill them, its Avatar, the
+        # devices it authorizes and how new ones pair.
         self.operations = Operations()
-        self.configuration = ConfigurationService(paths, self.operations, environ=self.environ)
+        self.configuration = ConfigurationService(
+            paths, self.operations, environ=self.environ, changes=CHANGES
+        )
         self.setup = SetupService(
             paths,
             self.operations,
@@ -151,6 +154,7 @@ class HostService:
             environ=self.environ,
             artifacts=config.artifacts,
         )
+        self.sign_in = SignInService(paths, self.operations, environ=self.environ)
         self.avatar = AvatarService(
             paths,
             self.operations,
@@ -590,6 +594,7 @@ class HostService:
             await self.prepare()
             await self.devices.load()
             await self.operations.load(self.paths.host.operations_dir)
+            await self.sign_in.load()
             await self.listeners.start(ManagementAPI(self).application, self._served)
             await self.remote.load()
             await asyncio.to_thread(self._write_run_file)

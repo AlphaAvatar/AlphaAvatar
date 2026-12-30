@@ -14,6 +14,7 @@
 from .capabilities import Capabilities, Need, Unserved
 from .problem import Problem
 from .settings import Settings
+from .sign_in import SignInAccount, SignInMade, SignInProject
 from .source import ConfigSource
 from .template import CreatedBundle
 
@@ -24,5 +25,8 @@ __all__ = [
     "Need",
     "Problem",
     "Settings",
+    "SignInAccount",
+    "SignInMade",
+    "SignInProject",
     "Unserved",
 ]

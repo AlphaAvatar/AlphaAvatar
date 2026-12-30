@@ -251,6 +251,9 @@ limits:
 | `POST /api/setup/bundles/{name}/plan` | manage | 发起安装之前，读取为表单的修改安装依赖时会做什么（见下文“安装表单所需的依赖”） |
 | `POST /api/setup/bundles/{name}/install` | manage | 以操作的形式安装表单的修改所需的依赖（见下文“安装表单所需的依赖”） |
 | `GET`、`PATCH /api/credentials` | manage | 每个凭据的来源；以操作的形式（`credentials.write`）在一次提交中保存（`set`）或删除（`remove`）已存凭据 |
+| `GET /api/credentials/sign-in`、`POST /api/credentials/sign-in` | manage | 可以通过登录来填写凭据的服务，以及先前的登录留下了什么；以操作的形式（`credentials.sign_in`，见下文）登录其中一个 |
+| `GET /api/credentials/sign-in/{operation}`、`POST .../choice` | manage，发起者 | 一次登录当前的步骤（要确认的页面、账号、项目、当前已存的内容）；所选的项目，只能选一次 |
+| `POST /api/credentials/sign-in/cleanup` | manage | 以操作的形式（`credentials.sign_in_cleanup`）再次清理先前登录留下的内容，`forget` 中列出的则放下不管 |
 | `GET /api/doctor/checks`、`POST /api/doctor` | manage | Doctor 的检查项；运行 Doctor（`metrics`、`rounds`、`authorize`），作为一个操作 |
 | `GET /api/operations`、`GET /api/operations/{id}`、`POST .../cancel` | manage | 长操作：列出（附 Host 操作记录的当前位置）、读取（`?wait=` 秒数，等待下一次变化）、取消 |
 | `GET /api/operations/requests/{key}` | manage | 以 `key` 命名的请求后来怎样：它的操作、只留结束状态而不留结果，或没有记录，并附记录的当前位置；从不启动任何操作 |
@@ -295,3 +298,13 @@ limits:
 - **升级后的修复**（`GET /api/setup/upgrade`）读取 Host 所在安装的上次升级以什么结果结束，即 [`alphaavatar upgrade`](upgrade-zh.md) 在 `<prefix>/.upgrade.json` 中保存的结果：`upgraded`（`current` 已切换到目标版本；安装后检查了各配置包，列出每个待修复的配置包及其出错设置的位置（按部分、文件和行号），以及检查没有给出结论的配置包；由恢复步骤完成时 `checked` 为假），`pending`（没有改动，目标版本已就绪，但在修复所列配置包、再次运行同一条命令之前，无法确定要安装什么），`failed` 或 `stopped`（`current` 保持原样，并说明失败原因），以及升级前后的构建和目标构建。`upgrade` 为空：没有保存结果，或 Host 不是从安装包运行的；`problem`：保存的不是升级结果（链接、不是它的 JSON、其他格式），从不显示其内容。配置包的配置可用 `POST /api/configs/check` 按现在启动时的加载方式重新检查。
 - **凭据**从不在响应中返回：只给出名称、值的来源（`environment`、`env_file` 或 `stored`，按加载时的读取顺序），以及已存凭据的修改时间。含有凭据值的文件（直接写在 `api_key` 这类键下，或是 Host 已存、从环境中读取的凭据），显示时该值会被遮蔽，且不能通过 API 保存。不是合法 YAML 的文件不会显示，因为无法确定其中凭据的位置：读取时返回 `config_not_yaml`（422），给出出错位置和文件版本号，仍可以在这个版本号之上保存替换的内容。Doctor 调用外部服务需要的同意（`authorize`）由用户在 App 中给出；这里不会有终端提问。
 - **失败**会给出它的阶段（与 start 打印的一致）；对于未能加载的配置，还会给出出错的设置项和下一步，与 `config check --json` 相同。
+
+### 通过登录填写凭据
+
+会话后端可以提供登录它的服务来填写凭据，而不用手动输入；LiveKit 后端就为 LiveKit Cloud（`livekit_cloud`）提供这种方式，填写 `LIVEKIT_URL`、`LIVEKIT_API_KEY` 和 `LIVEKIT_API_SECRET`。Setup 的表单在它填写的每个凭据上注明这种登录（`sign_in`：方式、角色和服务）。登录在 Host 上运行，无论 Host 在哪里，由用户在自己的设备上确认：Host 所在的电脑上不会打开任何东西，不会有终端提问，也不用输入任何代码。
+
+- **发起后**（`POST /api/credentials/sign-in`，`{"method": ...}`，带请求 ID），Host 先记录这次登录，再开始登录，并在它自己的临时目录（`settings/host/sign-in/<operation>/`，见[应用主目录](../layouts/application-home-zh.md)）中运行，从不使用账号自己的设置。它运行的 LiveKit CLI 是这个 Host 经过验证的版本，下载到缓存中，下载时按其公布的哈希核对；没有对应构建的电脑不提供登录（`available` 为 false，并说明原因）。
+- **它的步骤**只能由发起者读取（`GET .../sign-in/{operation}`，只在内存中，从不写入）：`signing_in` 给出要确认的页面；`choosing` 给出账号及其项目和各自的服务器，以及 Host 当前在它要填写的每个变量下保存的内容（来源，从不包含值）；之后是 `creating`、`writing` 和 `signing_out`。用户选择一个项目（`POST .../choice`，`{"project": id}`），只能选一次（再选另一个返回 `sign_in_chosen`，列表出现之前或之后选择返回 `sign_in_not_choosing`）；15 分钟内没有确认或选择，登录即结束（`sign_in_expired`）。
+- **在所选项目中创建的 key** 是已登录账号的 API key（CLI 默认的类型，不是服务账号），描述为 `AlphaAvatar Host · <operation>`。它的服务器、key 和 secret 与 `credentials.write` 一样在一次提交中写入已存凭据，替换这些名称下已存的内容；环境或 `.env` 文件给出的值仍然优先。secret 从不在响应中返回，也不会被记录或写入日志。凭据一次只改一项：写入或登录不排队，另一项在运行时会被拒绝（`operation_in_progress`）。
+- **无论怎样结束**，临时登录都会退出，它的目录也会删除。它创建但未保存的 key 会被删除（已存凭据中有的 key 就算已保存，即使写入在提交之后报错；写入期间收到取消，也先让写入完成）；不确定是否已创建的 key 按描述查找，找到即删除；它从不创建第二个 key，也从不删除不是它创建的 key。结果说明它保留了什么、留下了什么（`cleanup`：`key`、`session`、`home`，各为 `not_needed`、`confirmed`、`kept` 或 `unknown`），选定项目后还给出该项目。错误包括：`sign_in_denied`、`sign_in_expired`、`sign_in_failed`、`no_projects`、`permission_denied`、`cli_unavailable`、`key_unknown`、`credentials_unsaved`、`recovery_unsaved`（它无法记录之后需要清理的内容，因此没有继续）、`canceled`。
+- **留下的内容**（未确认的退出或删除，Host 在登录中途停止）会被列出（`pending`，含项目和留下的内容，或者说明记录无法读取），并在 Host 启动时或按请求（`POST .../cleanup`）再次清理。只有用户在 `forget` 中列出某条记录时才会放下它；之后它留下的内容由用户自己到服务中查看。

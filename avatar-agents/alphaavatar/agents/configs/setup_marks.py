@@ -19,8 +19,10 @@ from typing import TYPE_CHECKING, Annotated, Any, Union, get_args, get_origin
 
 from pydantic import Field
 
+from .schemas import CredentialNeed
+
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
 
     from pydantic import BaseModel
     from pydantic.fields import FieldInfo
@@ -81,6 +83,35 @@ def credentials(*keys: str) -> dict[str, Any]:
     if not all(isinstance(key, str) and key.strip() for key in keys):
         raise ValueError("A credentials mark names its keys by nonempty strings")
     return {"setup": "credentials", "keys": list(keys)}
+
+
+def merged_needs(needs: Iterable[CredentialNeed]) -> tuple[CredentialNeed, ...]:
+    """Each variable once, in the order first needed: every purpose that reads it, those for
+    one service together (``memory, persona, from OpenAI``), secret and required where any
+    need says so."""
+    found: dict[str, CredentialNeed] = {}
+    purposes: dict[str, dict[str | None, list[str]]] = {}
+    for need in needs:
+        uses = purposes.setdefault(need.name, {}).setdefault(need.source, [])
+        if need.purpose not in uses:
+            uses.append(need.purpose)
+
+        known = found.get(need.name)
+        secret = need.secret or (known is not None and known.secret)
+        required = need.required or (known is not None and known.required)
+        found[need.name] = CredentialNeed(need.name, "", secret, required)
+
+    def purpose(by_source: dict[str | None, list[str]]) -> str:
+        said = [
+            ", ".join(uses) + (f", from {source}" if source else "")
+            for source, uses in by_source.items()
+        ]
+        return "; ".join(said)
+
+    return tuple(
+        CredentialNeed(name, purpose(purposes[name]), need.secret, need.required)
+        for name, need in found.items()
+    )
 
 
 def mark(field: FieldInfo) -> dict[str, Any] | None:

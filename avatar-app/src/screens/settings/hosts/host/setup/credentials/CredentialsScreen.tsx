@@ -36,6 +36,8 @@ export interface CredentialsProps extends HostPageProps {
   readonly onReconnect: () => void;
   /** Keep the key as the Host holds it now, after a change stopped unknown. */
   readonly onKeep: () => void;
+  /** Fill the keys a sign-in method fills by signing in to its service instead (its page). */
+  readonly onSignIn: (method: string) => void;
   /** Go on with Setup: the Setup under way's next step, its check (`inSetup`); else this bundle's
    * check. */
   readonly onCheckSettings: () => void;
@@ -263,6 +265,9 @@ export function CredentialsScreen(props: CredentialsProps) {
   };
   const first = missing[0] ?? null;
   const saved = needs.find((one) => one.stored) ?? null;
+  // The sign-ins the Host offers for these keys, each with its service's name and the keys it fills.
+  const signIns = new Map<string, { readonly name: string; readonly names: string[] }>();
+  for (const one of needs) if (one.sign_in) signIns.set(one.sign_in.method, { name: one.sign_in.name, names: [...(signIns.get(one.sign_in.method)?.names ?? []), one.name] });
   return shell(
     t.title,
     <View style={styles.stack}>
@@ -275,6 +280,15 @@ export function CredentialsScreen(props: CredentialsProps) {
           ))}
         </RowGroup>
       </SettingsGroup>
+      {signIns.size > 0 ? (
+        <SettingsGroup title={t.signInGroup}>
+          <RowGroup>
+            {[...signIns].map(([method, { name, names }]) => (
+              <SettingRow key={method} label={name} detail={t.signInDetail(names.join(", "))} onPress={() => props.onSignIn(method)} />
+            ))}
+          </RowGroup>
+        </SettingsGroup>
+      ) : null}
       <Notice>{t.lead}</Notice>
     </View>,
     [

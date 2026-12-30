@@ -14,7 +14,8 @@
 import inspect
 from typing import Any
 
-from alphaavatar.agents.runtime.plugin import AvatarModulePlugin, CredentialNeed
+from alphaavatar.agents.configs.schemas import CredentialNeed
+from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
 
 from ..log import logger
 from ..version import __version__

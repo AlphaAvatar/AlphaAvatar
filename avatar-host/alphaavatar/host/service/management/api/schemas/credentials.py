@@ -42,3 +42,80 @@ class WriteCredentials(Body):
 
     values: dict[str, str] = Field(default_factory=dict, alias="set")
     remove: list[str] = []
+
+
+Left = Literal["not_needed", "confirmed", "kept", "unreadable", "unknown", "forgotten"]
+
+
+class SignInMethod(Answer):
+    """A sign-in this Host offers (``credentials.sign_in``): its method, the service's name as
+    shown, the variable each role it gives fills, the version of what it runs, and whether it can
+    run here (``reason`` where not)."""
+
+    method: str
+    name: str
+    fills: dict[str, str]
+    version: str
+    available: bool
+    reason: str | None
+
+
+class LeftBehind(Answer):
+    """A sign-in that ended with something left (a Host stopped under it, a sign-out or a
+    deletion that failed): what it still leaves, item by item (``left``: ``key``, ``session``),
+    as its last cleanup found it; ``readable`` false where its record cannot be read."""
+
+    operation: str
+    readable: bool
+    method: str | None = None
+    project: str | None = None
+    left: dict[str, Left] | None = None
+
+
+class SignIns(Answer):
+    methods: list[SignInMethod]
+    pending: list[LeftBehind]
+
+
+class StartSignIn(Body):
+    """Sign in by ``method``, filling the variables it says it fills (``SignInMethod.fills``)."""
+
+    method: str
+
+
+class SignInProject(Answer):
+    id: str
+    name: str
+    url: str
+
+
+class SignInAccount(Answer):
+    name: str | None
+    email: str | None
+
+
+class SignInStep(Answer):
+    """Where a sign-in stands, for the one who asked for it alone, never written: the page to
+    approve it at (``link``, while it waits for that), who signed in, the projects to choose from
+    and what the Host holds now under the variables it fills (``existing``: where each is read
+    from, whether stored; while it waits for the choice), and the project chosen. Once it ended,
+    or the Host restarted, all but its operation and phase are null."""
+
+    operation: str
+    phase: str
+    link: str | None
+    account: SignInAccount | None
+    projects: list[SignInProject] | None
+    existing: list[Credential] | None
+    chosen: str | None
+
+
+class ChooseProject(Body):
+    project: str
+
+
+class CleanUpSignIns(Body):
+    """Clean up again what sign-ins left; let go of what cannot be done for those in ``forget``,
+    as the person decided."""
+
+    forget: list[str] = []

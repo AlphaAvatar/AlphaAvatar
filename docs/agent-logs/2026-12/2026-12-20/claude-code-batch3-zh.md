@@ -4416,7 +4416,73 @@ macOS native 未触发。修复后的新 SHA 的 CI 要在用户提交后按那�
     - Mac 上实际运行的第二版保存为 `livekit-cli-check-v2.tar.gz`，差异见 `livekit/v2-to-v3.diff`。
   - 第三版在 Mac 上的自测与预检：Mac 上的 Claude 核对了包和包内 6 个文件的哈希（与 `SHA256SUMS` 一致），`lk` 仍是固定的那一份；复查了 a、b、d 与新增的一处，没有疑点。自测不带参数运行，测试目录在 `/var/folders` 下，与 `selftest.log` 逐行一致，没有失败项，退出码 0；预检 `PREFLIGHT OK`，退出码 0。前后都没有 `~/.livekit`，也没有状态文件。没有运行 `run`，也没有登录：第三版只改了失败与收尾路径，第二版已跑通的成功路径不需要重跑。
   - 它另记了一处不阻塞的小问题，我核对源码属实，记下但不改：状态文件里保留的临时主目录如果已经认不出来（例如 macOS 定期清理了临时目录），而 key 已确认删除，`cleanup` 就不退出登录，结果记为 `session: null`、`cleanup_confirmed: true`，没有说明“原本有一个保留的主目录，但没认出来”。安全上没有影响：令牌只在那个目录里，目录不在，令牌也就不在，会话 30 天后自动过期。如需在结果中加一步记录“保留的主目录是否被认出”，要出第四版，并在 Mac 上再跑一次自测。证据见 `livekit/mac-selftest-v3/`。
+- 官网的 OAuth 客户端元数据文档已删除（2026-12-30，用户同意删除并推送）。这份文档只为公开 OAuth 路线服务，而这条路线测试不可用；App 手动填写，CLI 验证也不用它，官网仓库里没有其他文件引用它。它还在的话，任何人都能用这个客户端 ID 发起授权，让 LiveKit 的确认页显示“AlphaAvatar”，所以删除。
+  - 删除前，当时那次实测取得的令牌已全部吊销：刷新令牌吊销后再刷新返回 `invalid_grant`，访问令牌吊销后返回 401。
+  - alphaavatar-web 提交 `799caf76c29de7cbab0d6ca04b0809affb6f1454`，只删除 `public/oauth/livekit-client.json`，已推送到 `main`，Vercel 状态为 success。
+  - 线上地址删除前返回 200，推送约 50 秒后返回 404；首页和 `/demo` 仍返回 200。
+  - Roadmap 中英两版的那一句改为“已从官网删除”。以后如果需要重新验证 OAuth，加回这一个文件即可。
 
 **剩余边界。** 没有桌面与真机核验；LiveKit CLI 只验证了 Mac 单机第一阶段（第二版包实际运行，第三版在 Mac 上自测与预检通过），远程 Host 发起、另一台设备浏览器确认、回到 App 的完整路径没有验证；进行中设置的进度仍只保存在本设备（跨设备续接另立需求）；升级与 Doctor 单元未开始；主仓库本轮未提交，提交后的 CI 按新 SHA 记录。
 
 **证据。** `/home/ecs-user/alphaavatar-ci-evidence/2026-12-29-review-1bae6f9d/`（README 逐项说明）。
+
+### 19.23 33f674ef 复审：启用成功后的去向、停止跟踪后重新检查、拒绝结果未能保存、重连按核验编号，LiveKit CLI 验证包第四版，LiveKit Cloud 登录接入 Setup（2026-12-30）
+
+**来由。** 用户把 §19.22 提交为 33f674ef，基于它复审：修复四项 App 问题（P2 三项：启用成功后停在“已启用”不进入下一步；`enabling: stopped, checked: null` 没有重新检查的出口；已知拒绝未能保存时显示普通重试页；P3：把 `checkedAt` 当作检查完成，旧检查已发布身份、尚未读完状态时按下重连会提前判定）；CLI 验证包出第四版（区分无需、已确认、无法读取、未知，原子写入，恢复信息先于副作用保存，状态文件损坏不当作没有，加入修复前失败、修复后通过的离线故障回归）；实现完整的 LiveKit CLI 授权并接入 Setup（App 发起、所选 Host 运行、用户设备浏览器确认、回到 App 选项目、凭据保存到所选 Host、继续原 Setup），与设计 agent 按节点对齐，完成自动化与故障验证后给出真实授权步骤，停在 review。不做桌面核验，不请求桌面权限。
+
+**33f674ef 的 CI（按完整 SHA）。** Quality 52562173661（Python 1530 项，App 84 组 1617 项）、Docs site 52562174387、Linux package 52562173336、macOS bundle 52562173513 都在第 1 次通过；iOS App 52562173512 未执行：没有拿到 runner，15 分钟后取消，结论记为 failure，没有重跑；macOS native 未触发。
+
+**布局（用户决定）。** LiveKit 的登录作为会话后端的一部分，放在 `avatar-host/alphaavatar/host/service/sessions/livekit/cloud/`（`release.py` 固定版本与四个构建的哈希，`cli.py` 下载、核对与隔离运行，`session.py` 一次登录，`__init__.py` 的 `LiveKitCloud`）；管理服务的 `components/sign_in/` 只认通用契约（`configs/credentials/sign_in.py` 的 `SignInProvider`／`SignInSession`，数据类型在 `configs/schemas/sign_in.py`），由 `SessionPlugin.sign_ins()` 提供，管理服务、Agents、Core 里没有 LiveKit 的名字。`CredentialNeed` 移到 `avatar-agents/alphaavatar/agents/configs/schemas/credential_need.py`，`merged_needs` 移到 `configs/setup_marks.py`，`runtime/plugin` 不再导出它们，各插件与 Host 的引用一并迁移。`run/host` 不动；新增 `HostPaths.sign_in_dir`（`settings/host/sign-in/`），应用主目录布局中英两版已写明，CLI 缓存在 `cache/downloads/livekit-cli/<version>/`（`downloads/` 不再是预留目录）。
+
+**I. 四项 App 问题。**
+- 启用成功（含重试保存成功、停止跟踪后读到默认就是这个配置再继续）后，状态变为 `none`，进入重启或启动这一步；真实的保存失败仍停在“已启用”，只重新保存，从不重发启用。原来的单元测试和真实 Host 集成测试都按“停在 enabled”写，正是这个缺陷，已改为新的预期。
+- `enabling: stopped, checked: null` 显示 ARecheck（检查设置／保持默认不变），保留上次启用的“结果未知”；检查通过后，必须明确发出新的启用。
+- 已知拒绝未能保存显示 ARefuseSave（重试保存／稍后查看）；重试保存不发任何请求，保存成功后才提供检查、启用或保留默认。
+- 重连按检查编号判断：`ConnectionView.checks {begun, ended:{number, from}}` 由监督器跨视图保留；只算按下之后开始、并且已经结束的检查，且身份在那次检查中核验（`identity.at >= ended.from`）。按下时正在进行的旧检查即使已经发布了身份，也不算数。
+
+**II. CLI 验证包第四版。** 由一个 fork 完成；我核对了它的说明、源码要点（原子替换、`unreadable`、`--forget-session`）和证据。v4 包 SHA-256 `2cb43f7fc355cdc0cbd22827079f022075d922e73789f3040d9405d96f1ba0a7`。
+- 收尾每项记为 not_needed、confirmed、pending、unreadable 或 unknown。认不出的临时主目录记为 unreadable，不再用新建的空目录顶替；`--forget-session` 是留有记录的出口。
+- 状态文件整体原子替换：登录前先记下临时主目录，创建前先记下标记和项目；之后的写入失败不挡退出登录，并如实报告；读不出的状态文件不当作没有。
+- 新的故障用例放在第三版程序上全部失败，在第四版上全部通过（Linux，约 262 秒）。用真实 lk v3.0.2 重做了隔离追踪，预检得到 401。
+- 第四版只在 Linux 上自测过；在 Mac 上实际运行第四版之前，要先在 Mac 上跑一次自测。第二版在 Mac 上的通过只说明单机第一阶段；第三版在 Mac 上只做了自测与预检。
+- fork 把源码放进了仓库的 `scripts/verification/livekit_cli/`；这类验证工具不进仓库，我核对哈希与包内一致后，把它移到证据目录 `livekit/source/`，仓库中没有引用它的地方。
+
+**III. LiveKit Cloud 登录（已实现，自动化通过；真实远程流程未验证）。**
+- Host：`credentials.sign_ins`（GET `/api/credentials/sign-in`：每种方式的服务名、要填写的变量、固定版本、是否可用及原因，以及先前的登录留下了什么）。`credentials.sign_in`（POST，`{method}`，带请求 ID，幂等，可取消）：先写恢复记录、建临时主目录（700），再登录；链接、账号、项目和当前已存的内容只在内存中，只给发起者读（`credentials.sign_in_step`）。项目只能选一次（`credentials.sign_in_choose`），确认与选择各有 15 分钟期限。创建前记下项目与描述 `AlphaAvatar Host · <操作 ID>`；key 只建一次；服务器、key、secret 在一次提交中写入已存凭据（`files.update_credentials`）。结束时：未保存的 key 删除；不知是否建成的 key 按描述查找，找到就删除，从不再建；临时登录退出，目录与记录删除，没清理完的保留，在 Host 启动时或按请求（`credentials.sign_in_cleanup`）再清理，只有本人在 `forget` 中列出才放弃。凭据修改一次只进行一项。secret 不进入操作记录、恢复记录、结果或日志（清理失败只记异常类型）。key 的类型是已登录账号的 API key（CLI 默认，不是服务账号）。`SEMANTIC_REVISION` 21，协议 `f7839eeab2bc8c86`。
+- CLI：只用 v3.0.2 的四个官方构建，用 aiohttp 流式下载，边下载边算哈希，解包与核对放到线程中，不阻塞事件循环；每条命令都在登录自己的临时主目录中运行，环境只有隔离的几项，PATH 指向空目录，所以 Host 上不会打开浏览器，链接交给 App。
+- App：凭据页按 Host 声明给出“也可以改为登录”分组；登录页（`setup/sign-in`）的控制器是 `credential-sign-in.ts`，页面按设计 C 系列逐页实现，中英文用原件文字。停止跟踪先保存“结果未知”，之后读取 Host 当前的凭据，确认新的操作后才重新开始；全程可以改为手动填写。
+- 文档：`docs/cli/host(-zh).md` 新增“通过登录填写凭据”和三行 API，`docs/app/hosts(-zh).md` 增加登录页说明，`docs/layouts/application-home(-zh).md` 写明 `sign-in/` 与 `downloads/`，Roadmap 中英两版的 CFG-01 写明本轮状态。
+
+**与设计对齐。** 一个只读子 agent 按节点逐字整理了 04E 的 43 个 C 系列编码，以及 ARecheck、ARefuseSave、MReview 和 07 的笔记（读取期间原件有改动，最后三次哈希一致，证据 `design/frames-livekit.md`）。页面文字全部改用原件；代码与设计的对应表、需要原件修订或确认的 10 点见 `design/handoff-33f674ef.md`，由用户转交设计 agent。要点：
+- 没有 L0，入口是凭据页上的通用分组。
+- 从 CStart 到 CLink 需要再按一次（浏览器只在用户手势中打开新页面）。
+- CNone、CDenied 时 Host 已结束登录，所以没有“刷新”。
+- CKey、CPartial、CRepair 不会出现（一次提交写入）。
+- CUnused、CCleanup、CCleanWait、CKeyKeep 不采用：Host 自动删除本次新建、未保存的 key。
+- 放弃先前登录的收尾没有画框。
+- MReview 本轮未实现。
+- key 类型待原件写明，并标为待验证。
+
+**修复前失败的证据。** 用当前的测试在 33f674ef 的 App 源码上运行（`prefix.py` 换回源码，运行后按哈希复原），8 项失败：启用后停在 enabled、停止后没有重新检查的出口、拒绝未能保存时的重试不发请求、重连提前判定或忽略检查、`checks` 不存在。登录是新功能，没有修复前的版本。
+
+**检查。**
+- App：类型检查、lint、`pnpm protocol --check` 通过；单元与页面测试 86 组 1638 项通过（登录控制器 5 项，登录页 7 项，凭据页入口 1 项，Setup 页面与控制器的本轮用例）。
+- 真实 Host 集成：协议变化后 `pnpm test:integration:record` 11 组 101 项通过，重新录制 14 个样本；普通运行 11 组 101 项通过，样本哈希不变；Host 的最后几处改动之后再运行一次，仍是 101 项通过，样本不变。
+- 静态检查：ruff、format（1040 个文件）、`git diff --check`、`uv lock --check`、check_workspace、`version.py check`、协议 `f7839eeab2bc8c86`、check_docs 108/0 都通过。
+- 变异检查：App 11 项全部拦下（替换未单独确认、未说明就发起、取消／放弃／停止跟踪不确认、保留已存凭据却不结束登录、未确认删除说成已删除、停止跟踪先放下再保存、新操作不清除记录、当前凭据只看一项、只读部分变量也提供登录）。Host 17 项全部拦下：不知是否建成却再建、恢复记录未写就登录、标记未写就建 key、不退出登录、还有没清理完的就删记录、未保存的 key 留在项目、已保存的 key 结束时被删、任何人都能读步骤、选第二个项目、选未列出的项目、secret 写进恢复记录、Host 启动不清理、未列出也放弃、两项凭据修改同时进行、哈希不符的发布包被保留、哈希不符的 lk 被运行、写入报错但已提交时仍判为未保存。第一轮有 3 项没有拦下，都是测试缺口，已补上测试（其中一项也改了产品代码，见下）。源码按哈希复原。
+- Python：修复下面两处问题后，Agents、Host、Provider、Voice、RAG 的测试 1811 项通过（约 19 分钟）；运行前后被忽略文件的清单与开始时相同，环境之外 0 个 `.pyc`。登录与 CLI 的测试共 30 项。
+- 文档站从克隆构建：76 项测试通过，858 个地址，Roadmap、Host 指南、应用主目录的中英两版都有新内容；alphaavatar-docs 无改动，克隆已删除。
+
+**全量 Python 测试查出的两处问题（已修复）。** 第一次运行 Agents、Host、Provider、Voice、RAG 的测试，1805 项通过，2 项失败：
+- 管理组件出现依赖环（configuration → sign_in → configuration）。现在“同一时间只进行一项凭据修改”的那组操作由 HostService 传给配置组件（`changes=CHANGES`），配置组件不再引用登录组件。
+- Host 一启动就构造登录服务并扫描会话插件，把 Agents 的插件加载和 LiveKit 适配器都带进了启动路径，拖慢启动，也超出了两个 Apple 构建检查的触发路径。现在登录方式在首次用到时才在线程中查找，失败了下次再试；`methods()` 改为异步，读取遗留记录也放到线程中。运行中的 Host 因 `setup_marks` 新加载的只剩 `agents/configs/schemas/`，已加入 macos-bundle.yml 和 ios-app.yml 的触发路径。
+
+**变异检查补上的缺口。** 写入在提交之后报错，原来会判为“未保存”并删除其实已经保存的 key；现在以已存凭据为准，判为已保存、保留 key。写入期间收到取消，按 `to_its_end` 的规则先写完，结果为已保存。App 中，无论操作怎样结束，只要 `key: kept`，就显示为已保存。新增测试：提交之后报错（两种异常）、写入期间取消、每一次写下的恢复记录都不含 secret、发布包哈希相符但其中的 lk 哈希不符。
+
+**我自己的失误。** 调整布局时，我对一个尚未纳入版本控制的新文件用了 `git mv`（失败），又用了 `git rm --cached`（也报错；`git diff --cached` 确认没有暂存任何内容），随后 `rm -rf` 删掉了 `components/sign_in/schemas/sign_in.py`。已按原内容在 `configs/schemas/sign_in.py` 重建，测试通过。以后只用文件系统移动，删除前先看清。另外，我查看命令帮助时没有设 `PYTHONDONTWRITEBYTECODE`，`alphaavatar host pair --help` 在源码树中写下 5 个 `.pyc`（都在同一秒）；已按路径删除这些文件和变空的目录，复查为 0，被忽略文件的清单与开始时相同。
+
+**状态区分。** 已实现：上面 I、III 的全部内容。自动化通过：App 单元与页面测试、真实 Host 集成、Host 的替身 CLI 故障测试、流式下载测试、静态检查与变异检查。真实远程流程未验证：远程 Host 上的真实登录、用户设备浏览器确认、在 App 中选择项目、保存后的通话；key 在账号失去项目权限后的生命周期；iOS 与 macOS 上的页面。
+
+**剩余边界。** 不在本轮：OpenRouter、OpenAI 的登录，本设备进度的跨设备续接，升级与 Doctor 单元，MReview。主仓库未提交，提交后的 CI 按新 SHA 记录。
+
+**证据。** `/home/ecs-user/alphaavatar-ci-evidence/2026-12-30-review-33f674ef/`（README 逐项说明）。

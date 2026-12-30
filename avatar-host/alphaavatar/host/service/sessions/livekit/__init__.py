@@ -20,7 +20,8 @@ from ..base import SessionPlugin
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from alphaavatar.agents.runtime.plugin import CredentialNeed
+    from alphaavatar.agents.configs.schemas import CredentialNeed
+    from alphaavatar.host.configs.credentials.sign_in import SignInProvider
 
     from .backend import LiveKitBackend
     from .livekit_config import LiveKitConfig
@@ -50,3 +51,8 @@ class LiveKitSessionPlugin(SessionPlugin):
         from .backend import LiveKitBackend
 
         return LiveKitBackend(settings)
+
+    def sign_ins(self) -> tuple[SignInProvider, ...]:
+        from .cloud import LiveKitCloud
+
+        return (LiveKitCloud(),)

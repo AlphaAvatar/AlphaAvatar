@@ -24,7 +24,7 @@ import type { HostEntry } from "../../src/services/hosts/host-registry";
 import { chooseProfile, decideProfile, newDraft, rebase, setValue, type Draft } from "../../src/services/hosts/host/setup/edit/draft";
 import type { SetupEditorState } from "../../src/services/hosts/host/setup/edit/setup-editor";
 import type { RepairState } from "../../src/services/hosts/host/setup/repair/repair";
-import { MOBILE, NOW, avatarView, checkedAt, connected, runOf, savedHost } from "../support/screens";
+import { MOBILE, NOW, avatarView, checkEnded, connected, runOf, savedHost } from "../support/screens";
 import { englishShown } from "../support/no-english";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
@@ -304,7 +304,7 @@ describe("a saved bundle's editor", () => {
     expect(screen.getByText("Your changes: Kept on this device")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
     expect(screen.getByText(`Reconnecting to ${entry.name}`)).toBeTruthy();
-    await page.rerender(editor(entry, refused, checkedAt(entry, NOW + 1_000), { onDone: shown.props.onDone }).element);
+    await page.rerender(editor(entry, refused, checkEnded(entry, 2), { onDone: shown.props.onDone }).element);
     await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
     expect(shown.props.onDone).toHaveBeenCalled();
     expect(shown.props.onSave).not.toHaveBeenCalled();
@@ -382,7 +382,7 @@ describe("a file's text refused as the Host stops", () => {
     const page = await render(<OriginalFileScreen {...refused} />);
     expect(screen.getByText("Your text: Kept on this device")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
-    await page.rerender(<OriginalFileScreen {...refused} connection={checkedAt(entry, NOW + 1_000)} />);
+    await page.rerender(<OriginalFileScreen {...refused} connection={checkEnded(entry, 2)} />);
     await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
     expect(refused.onDone).toHaveBeenCalled();
     expect(refused.onSave).not.toHaveBeenCalled();
@@ -475,7 +475,7 @@ describe("the repair after an update", () => {
     const page = await render(<RepairScreen {...refused} />);
     expect(screen.getByText("Check configuration: Stopping or restarting")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
-    await page.rerender(<RepairScreen {...refused} connection={checkedAt(entry, NOW + 1_000)} />);
+    await page.rerender(<RepairScreen {...refused} connection={checkEnded(entry, 2)} />);
     await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
     expect(refused.onDone).toHaveBeenCalled();
     expect(refused.onCheck).not.toHaveBeenCalled();

@@ -30,6 +30,8 @@ OperationKind = Literal[
     "setup.save",
     "setup.install",
     "credentials.write",
+    "credentials.sign_in",
+    "credentials.sign_in_cleanup",
     "host.restart",
     "doctor",
 ]

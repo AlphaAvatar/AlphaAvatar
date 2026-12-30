@@ -43,12 +43,21 @@ class ConfigurationService:
     """The configuration and credentials of one application home, and its checks."""
 
     def __init__(
-        self, paths: ApplicationPaths, operations: Operations, *, environ: Mapping[str, str]
+        self,
+        paths: ApplicationPaths,
+        operations: Operations,
+        *,
+        environ: Mapping[str, str],
+        changes: Sequence[str],
     ) -> None:
         # The home, the operations checks run as, and the environment the Host began with (what
         # a child process starts from, and which credentials it already names).
         self._paths, self._operations = paths, operations
         self._environ = environ
+
+        # The operation kinds that change the stored credentials, one at a time (its own write
+        # among them).
+        self._changes = tuple(changes)
 
     async def scrubber(self) -> Callable[[str], str]:
         """What masks the credentials this Host knows of now, read off the event loop."""
@@ -205,12 +214,14 @@ class ConfigurationService:
         return await asyncio.to_thread(files.credentials, self._paths, self._environ)
 
     def _one_write(self) -> None:
-        """Refuse a credentials write while another runs: each is read over the stored ones."""
-        if (running := self._operations.running("credentials.write")) is not None:
-            message = f"Credentials are being written (operation {running.id})"
-            raise ManagementError(
-                "operation_in_progress", message, result={"operation": running.id}
-            )
+        """Refuse a credentials write while another credential change runs (a write, a sign-in
+        or its cleanup): each is made over the stored ones."""
+        for kind in self._changes:
+            if (running := self._operations.running(kind)) is not None:
+                message = f"Credentials are being changed (operation {running.id})"
+                raise ManagementError(
+                    "operation_in_progress", message, result={"operation": running.id}
+                )
 
     async def write_credentials(
         self,

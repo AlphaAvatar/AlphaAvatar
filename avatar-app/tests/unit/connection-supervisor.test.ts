@@ -13,6 +13,7 @@ import { runtimeLock } from "../../src/platform/storage/lock";
 import { PROTOCOL, RELEASE_VERSION } from "../../src/protocol";
 import { ConnectionSupervisor, type SupervisorTiming } from "../../src/services/hosts/host/connection/connection-supervisor";
 import { configurationOf, type ConnectionView } from "../../src/services/hosts/host/connection/connection-view";
+import { markReconnect, reconnectStep } from "../../src/services/hosts/host/connection/reconnect";
 import { recordedConfigs } from "../support/screens";
 import { HostRegistry, type HostEntry } from "../../src/services/hosts/host-registry";
 import type { BorrowedNearby, NearbyHost, NearbyState } from "../../src/services/hosts/add/nearby/nearby";
@@ -128,6 +129,39 @@ describe("a check", () => {
     expect(network.count("/api/host/identity")).toBe(2);
     expect(network.count("/api/host/status")).toBe(2);
     expect(network.inFlight).toBe(0);
+  });
+
+  it("review of 33f674ef: numbers its checks as they begin and end, so a reconnection counts only one begun after it was asked, once it ended", async () => {
+    const { entry } = await pairedHost(A, ID_A, CRED_A);
+    await registry.select(entry.id);
+    const first = network.hold("/api/host/status");
+    supervise().start();
+    await settle();
+    // The first check has shown the Host's identity, its status not read yet.
+    expect(view().checks).toEqual({ begun: 1, ended: null });
+    expect(value(view().identity)).toMatchObject({ state: "verified" });
+    const mark = markReconnect(view());
+    supervisor.refresh();
+    expect(reconnectStep(mark, view())).toBe("waiting");
+
+    // It ends: not the reconnection's (begun before it was asked); the next one begins at once.
+    const second = network.hold("/api/host/status");
+    first();
+    await settle();
+    expect(view().checks.begun).toBe(2);
+    expect(view().checks.ended?.number).toBe(1);
+    expect(view().checking).toBe(true);
+    expect(reconnectStep(mark, view())).toBe("waiting");
+
+    // The next one has shown the identity again: still waiting until it ended.
+    const identity = view().identity;
+    expect(identity.freshness === "current" && identity.at >= (view().checks.ended?.from ?? 0)).toBe(true);
+    expect(reconnectStep(mark, view())).toBe("waiting");
+    second();
+    await settle();
+    expect(view().checks).toMatchObject({ begun: 2, ended: { number: 2 } });
+    expect(view().checking).toBe(false);
+    expect(reconnectStep(mark, view())).toBe("returned");
   });
 
   it("checks each second while the Avatar starts, then slows from 5 s to 30 s while nothing changes", async () => {

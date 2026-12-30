@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "55a4aec27c5207ed";
-export const SEMANTIC_REVISION = 20;
+export const PROTOCOL = "f7839eeab2bc8c86";
+export const SEMANTIC_REVISION = 21;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -137,6 +137,16 @@ export const chooseDefaultSchema = z.strictObject({
   reviewed: z.record(z.string(), z.string()).nullable().optional(),
 });
 export type ChooseDefault = z.infer<typeof chooseDefaultSchema>;
+
+export const chooseProjectSchema = z.strictObject({
+  project: z.string(),
+});
+export type ChooseProject = z.infer<typeof chooseProjectSchema>;
+
+export const cleanUpSignInsSchema = z.strictObject({
+  forget: z.array(z.string()).optional(),
+});
+export type CleanUpSignIns = z.infer<typeof cleanUpSignInsSchema>;
 
 export const localWindowSchema = z.strictObject({
   ended: z.enum(["expired", "closed", "taken"]).nullable(),
@@ -309,7 +319,7 @@ export const endedOperationViewSchema = z.strictObject({
   error: operationErrorSchema.nullable(),
   id: z.string(),
   key: z.string().nullable(),
-  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "setup.install", "credentials.write", "host.restart", "doctor"]),
+  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "setup.install", "credentials.write", "credentials.sign_in", "credentials.sign_in_cleanup", "host.restart", "doctor"]),
   requested_by: requestedBySchema.nullable(),
   state: operationStateSchema,
 });
@@ -432,7 +442,7 @@ export const operationSummarySchema = z.strictObject({
   error: operationErrorSchema.nullable(),
   id: z.string(),
   key: z.string().nullable(),
-  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "setup.install", "credentials.write", "host.restart", "doctor"]),
+  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "setup.install", "credentials.write", "credentials.sign_in", "credentials.sign_in_cleanup", "host.restart", "doctor"]),
   phase: z.string(),
   progress: progressSchema.nullable(),
   requested_by: requestedBySchema.nullable(),
@@ -519,6 +529,15 @@ export const lastUpgradeSchema = z.strictObject({
 });
 export type LastUpgrade = z.infer<typeof lastUpgradeSchema>;
 
+export const leftBehindSchema = z.strictObject({
+  left: z.record(z.string(), z.enum(["not_needed", "confirmed", "kept", "unreadable", "unknown", "forgotten"])).nullable().optional(),
+  method: z.string().nullable().optional(),
+  operation: z.string(),
+  project: z.string().nullable().optional(),
+  readable: z.boolean(),
+});
+export type LeftBehind = z.infer<typeof leftBehindSchema>;
+
 export const pairingKindSchema = z.enum(["invitation", "local"]);
 export type PairingKind = z.infer<typeof pairingKindSchema>;
 
@@ -579,11 +598,19 @@ export type NearbyReason = z.infer<typeof nearbyReasonSchema>;
 export const nearbyStateSchema = z.enum(["off", "announced", "unannounced", "unavailable"]);
 export type NearbyState = z.infer<typeof nearbyStateSchema>;
 
+export const signInRoleSchema = z.strictObject({
+  method: z.string(),
+  name: z.string(),
+  role: z.string(),
+});
+export type SignInRole = z.infer<typeof signInRoleSchema>;
+
 export const neededCredentialSchema = z.strictObject({
   name: z.string(),
   purpose: z.string(),
   required: z.boolean(),
   secret: z.boolean(),
+  sign_in: signInRoleSchema.nullable().optional(),
   source: z.enum(["environment", "env_file", "stored"]).nullable(),
   state: z.enum(["set", "blank", "unset"]),
   stored: z.boolean(),
@@ -609,7 +636,7 @@ export const operationViewSchema = z.strictObject({
   error: operationErrorSchema.nullable(),
   id: z.string(),
   key: z.string().nullable(),
-  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "setup.install", "credentials.write", "host.restart", "doctor"]),
+  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "setup.install", "credentials.write", "credentials.sign_in", "credentials.sign_in_cleanup", "host.restart", "doctor"]),
   phase: z.string(),
   progress: progressSchema.nullable(),
   requested_by: requestedBySchema.nullable(),
@@ -648,7 +675,7 @@ export const operationWaitSchema = z.strictObject({
 export type OperationWait = z.infer<typeof operationWaitSchema>;
 
 export const operationsQuerySchema = z.strictObject({
-  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "setup.install", "credentials.write", "host.restart", "doctor"]).nullable().optional(),
+  kind: z.enum(["avatar.start", "avatar.stop", "config.check", "config.write", "setup.save", "setup.install", "credentials.write", "credentials.sign_in", "credentials.sign_in_cleanup", "host.restart", "doctor"]).nullable().optional(),
 });
 export type OperationsQuery = z.infer<typeof operationsQuerySchema>;
 
@@ -1016,6 +1043,46 @@ export const setupPartsSchema = z.strictObject({
 });
 export type SetupParts = z.infer<typeof setupPartsSchema>;
 
+export const signInAccountSchema = z.strictObject({
+  email: z.string().nullable(),
+  name: z.string().nullable(),
+});
+export type SignInAccount = z.infer<typeof signInAccountSchema>;
+
+export const signInMethodSchema = z.strictObject({
+  available: z.boolean(),
+  fills: z.record(z.string(), z.string()),
+  method: z.string(),
+  name: z.string(),
+  reason: z.string().nullable(),
+  version: z.string(),
+});
+export type SignInMethod = z.infer<typeof signInMethodSchema>;
+
+export const signInProjectSchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  url: z.string(),
+});
+export type SignInProject = z.infer<typeof signInProjectSchema>;
+
+export const signInStepSchema = z.strictObject({
+  account: signInAccountSchema.nullable(),
+  chosen: z.string().nullable(),
+  existing: z.array(credentialSchema).nullable(),
+  link: z.string().nullable(),
+  operation: z.string(),
+  phase: z.string(),
+  projects: z.array(signInProjectSchema).nullable(),
+});
+export type SignInStep = z.infer<typeof signInStepSchema>;
+
+export const signInsSchema = z.strictObject({
+  methods: z.array(signInMethodSchema),
+  pending: z.array(leftBehindSchema),
+});
+export type SignIns = z.infer<typeof signInsSchema>;
+
 export const signedChallengeSchema = z.strictObject({
   challenge: z.string(),
   signature: z.string(),
@@ -1034,6 +1101,11 @@ export const startAvatarSchema = z.strictObject({
   target: z.string().min(1).nullable().optional(),
 });
 export type StartAvatar = z.infer<typeof startAvatarSchema>;
+
+export const startSignInSchema = z.strictObject({
+  method: z.string(),
+});
+export type StartSignIn = z.infer<typeof startSignInSchema>;
 
 export const stopAvatarSchema = z.strictObject({
   run: z.string().min(1).nullable().optional(),
@@ -2280,6 +2352,239 @@ export const ENDPOINTS = {
       "refused": "not_cancellable"
     }
   },
+  "credentials.sign_ins": {
+    "method": "GET",
+    "path": "/api/credentials/sign-in",
+    "pathParams": [],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "scope",
+      "scope": "manage"
+    },
+    "status": 200,
+    "errors": [
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "misdirected",
+      "other_host",
+      "version_mismatch",
+      "rate_limited",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
+  "credentials.sign_in": {
+    "method": "POST",
+    "path": "/api/credentials/sign-in",
+    "pathParams": [],
+    "headers": [
+      {
+        "name": "Idempotency-Key",
+        "required": false
+      },
+      {
+        "name": "AlphaAvatar-Journal",
+        "required": false
+      }
+    ],
+    "versioned": true,
+    "access": {
+      "requires": "scope",
+      "scope": "manage"
+    },
+    "status": 202,
+    "errors": [
+      "invalid_request",
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "origin_refused",
+      "operation_ended",
+      "operation_in_progress",
+      "request_conflict",
+      "request_expired",
+      "too_large",
+      "invalid_media_type",
+      "misdirected",
+      "other_host",
+      "invalid_credentials",
+      "sign_in_unavailable",
+      "version_mismatch",
+      "rate_limited",
+      "internal",
+      "host_stopping",
+      "operations_unavailable"
+    ],
+    "idempotency": {
+      "compares_body": true,
+      "compares_caller": true,
+      "compares_path": true,
+      "conflict": "request_conflict",
+      "ended_kept": 64,
+      "ended_kept_without_result": 1024,
+      "forgotten_result": "operation_ended",
+      "format": "base64url_22",
+      "header": "Idempotency-Key",
+      "kept": "with_the_record",
+      "read_back": "operations.request",
+      "reading_format": "<epoch>:<sequence>",
+      "reading_header": "AlphaAvatar-Journal",
+      "reading_moved_past": "request_expired",
+      "recorded_before_answer": true,
+      "scope": "host",
+      "survives_restart": true
+    },
+    "cancellation": {
+      "ended": "operation_ended",
+      "endpoint": "operations.cancel",
+      "host_stop": "cancels",
+      "repeat": "answers_the_operation",
+      "requested": "cancel_requested",
+      "settled": "canceled"
+    }
+  },
+  "credentials.sign_in_step": {
+    "method": "GET",
+    "path": "/api/credentials/sign-in/{operation}",
+    "pathParams": [
+      {
+        "name": "operation",
+        "schema": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "segments": "one"
+      }
+    ],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "scope",
+      "scope": "manage"
+    },
+    "status": 200,
+    "errors": [
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "not_found",
+      "misdirected",
+      "other_host",
+      "version_mismatch",
+      "rate_limited",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
+  "credentials.sign_in_choose": {
+    "method": "POST",
+    "path": "/api/credentials/sign-in/{operation}/choice",
+    "pathParams": [
+      {
+        "name": "operation",
+        "schema": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "segments": "one"
+      }
+    ],
+    "headers": [],
+    "versioned": true,
+    "access": {
+      "requires": "scope",
+      "scope": "manage"
+    },
+    "status": 200,
+    "errors": [
+      "invalid_request",
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "origin_refused",
+      "not_found",
+      "operation_ended",
+      "sign_in_chosen",
+      "sign_in_not_choosing",
+      "too_large",
+      "invalid_media_type",
+      "misdirected",
+      "other_host",
+      "version_mismatch",
+      "rate_limited",
+      "internal"
+    ],
+    "idempotency": null,
+    "cancellation": null
+  },
+  "credentials.sign_in_cleanup": {
+    "method": "POST",
+    "path": "/api/credentials/sign-in/cleanup",
+    "pathParams": [],
+    "headers": [
+      {
+        "name": "Idempotency-Key",
+        "required": false
+      },
+      {
+        "name": "AlphaAvatar-Journal",
+        "required": false
+      }
+    ],
+    "versioned": true,
+    "access": {
+      "requires": "scope",
+      "scope": "manage"
+    },
+    "status": 202,
+    "errors": [
+      "invalid_request",
+      "version_required",
+      "unauthorized",
+      "forbidden",
+      "origin_refused",
+      "operation_ended",
+      "operation_in_progress",
+      "request_conflict",
+      "request_expired",
+      "too_large",
+      "invalid_media_type",
+      "misdirected",
+      "other_host",
+      "version_mismatch",
+      "rate_limited",
+      "internal",
+      "host_stopping",
+      "operations_unavailable"
+    ],
+    "idempotency": {
+      "compares_body": true,
+      "compares_caller": true,
+      "compares_path": true,
+      "conflict": "request_conflict",
+      "ended_kept": 64,
+      "ended_kept_without_result": 1024,
+      "forgotten_result": "operation_ended",
+      "format": "base64url_22",
+      "header": "Idempotency-Key",
+      "kept": "with_the_record",
+      "read_back": "operations.request",
+      "reading_format": "<epoch>:<sequence>",
+      "reading_header": "AlphaAvatar-Journal",
+      "reading_moved_past": "request_expired",
+      "recorded_before_answer": true,
+      "scope": "host",
+      "survives_restart": true
+    },
+    "cancellation": {
+      "endpoint": null,
+      "refused": "not_cancellable"
+    }
+  },
   "doctor.checks": {
     "method": "GET",
     "path": "/api/doctor/checks",
@@ -3118,6 +3423,11 @@ export const ANSWERS = {
   "setup.install": operationAnswerSchema,
   "credentials.get": credentialsSchema,
   "credentials.write": operationAnswerSchema,
+  "credentials.sign_ins": signInsSchema,
+  "credentials.sign_in": operationAnswerSchema,
+  "credentials.sign_in_step": signInStepSchema,
+  "credentials.sign_in_choose": signInStepSchema,
+  "credentials.sign_in_cleanup": operationAnswerSchema,
   "doctor.checks": doctorChecksSchema,
   "doctor.run": operationAnswerSchema,
   "pairing.new_code": issuedCodeSchema,
@@ -3174,6 +3484,11 @@ export const BODIES = {
   "setup.install": saveFormSchema,
   "credentials.get": null,
   "credentials.write": writeCredentialsSchema,
+  "credentials.sign_ins": null,
+  "credentials.sign_in": startSignInSchema,
+  "credentials.sign_in_step": null,
+  "credentials.sign_in_choose": chooseProjectSchema,
+  "credentials.sign_in_cleanup": cleanUpSignInsSchema,
   "doctor.checks": null,
   "doctor.run": runDoctorSchema,
   "pairing.new_code": newCodeSchema,
@@ -3246,6 +3561,9 @@ export const ERRORS = {
   restart_required: 409,
   restart_unavailable: 409,
   revision_conflict: 409,
+  sign_in_chosen: 409,
+  sign_in_not_choosing: 409,
+  sign_in_unavailable: 422,
   too_large: 413,
   unauthorized: 401,
   unreadable: 500,

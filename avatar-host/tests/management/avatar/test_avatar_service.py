@@ -393,6 +393,7 @@ async def test_a_file_given_by_its_path_in_the_bundles_is_recorded_and_bound_by_
         commands,
         files as home,
     )
+    from alphaavatar.host.service.management.components.sign_in import CHANGES
 
     home.create_bundle(paths, "original", "demo")
     original = paths.configs.bundles_dir / "original.yaml"
@@ -418,7 +419,7 @@ async def test_a_file_given_by_its_path_in_the_bundles_is_recorded_and_bound_by_
 
     monkeypatch.setattr(commands, "check_configuration", checked)
     checks = Operations()
-    configuration = ConfigurationService(paths, checks, environ={})
+    configuration = ConfigurationService(paths, checks, environ={}, changes=CHANGES)
     reviewed = (await checks.settled(await configuration.check(OWNER, given, []))).result["files"]
     avatar, operations, built = service(paths, load=_loading(paths))
     started = await operations.settled(await avatar.start(OWNER, given, [], reviewed=reviewed))

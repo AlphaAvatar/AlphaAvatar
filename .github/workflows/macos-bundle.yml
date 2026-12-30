@@ -39,6 +39,7 @@ on:
       # The Host modules the running application loads, as measured (each loaded file, or its whole directory).
       - "avatar-agents/alphaavatar/agents/__init__.py"
       - "avatar-agents/alphaavatar/agents/configs/__init__.py"
+      - "avatar-agents/alphaavatar/agents/configs/schemas/**"
       - "avatar-agents/alphaavatar/agents/configs/setup_marks.py"
       - "avatar-agents/alphaavatar/agents/utils/__init__.py"
       - "avatar-agents/alphaavatar/agents/utils/device_utils.py"

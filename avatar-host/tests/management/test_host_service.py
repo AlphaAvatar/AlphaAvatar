@@ -1043,6 +1043,7 @@ async def test_a_check_refusing_a_profile_linked_outside_answers_no_revision_of_
         files as home,
     )
     from alphaavatar.host.service.management.components.operations import Operations
+    from alphaavatar.host.service.management.components.sign_in import CHANGES
 
     home.create_bundle(paths, "demo", "demo")
     voice = paths.configs.profiles_dir / "demo/plugins/foundation/voice/main.yaml"
@@ -1057,7 +1058,7 @@ async def test_a_check_refusing_a_profile_linked_outside_answers_no_revision_of_
         "ALPHAAVATAR_MODEL_OFFLINE": "1",
     }
     operations = Operations()
-    configuration = ConfigurationService(paths, operations, environ=environ)
+    configuration = ConfigurationService(paths, operations, environ=environ, changes=CHANGES)
 
     with recorded() as names:
         operation = await operations.settled(await configuration.check(OWNER, "demo", []))
@@ -1639,6 +1640,85 @@ def test_a_write_waiting_for_the_configuration_lock_lands_after_the_default_it_w
     enabling.join(10)
     assert order == ["{'default_bundle': 'alice'}"]
     assert read_settings(paths)["default_bundle"] == "alice"
+
+
+async def test_a_sign_in_is_asked_read_and_chosen_through_the_api_its_link_never_written(
+    channels, paths, tmp_path
+):
+    """``credentials.sign_in`` through the API, as the contract answers it: the methods offered,
+    the operation, the step read by who asked for it (the link, then the projects), the choice,
+    and the end; nothing the sign-in was handed (its link, its session, the key's secret) in the
+    Host's record of operations."""
+    from fake_lk import FakeLK, StandInCLI
+
+    from alphaavatar.host.configs.credentials.sources import stored_credentials
+    from alphaavatar.host.service.management.components.sign_in import SignInService
+    from alphaavatar.host.service.sessions.livekit.cloud import LiveKitCloud
+
+    fake = FakeLK(tmp_path / "lk")
+    service = channels.service
+    method = LiveKitCloud(cli=StandInCLI(fake))  # type: ignore[arg-type]
+    service.sign_in = SignInService(paths, service.operations, environ={}, methods=[method])
+    status, offered = await channels.call("local", "GET", "/api/credentials/sign-in")
+    assert status == 200 and offered["pending"] == []
+    assert offered["methods"][0] | {"available": True} == {
+        "method": "livekit_cloud",
+        "name": "LiveKit Cloud",
+        "fills": {
+            "url": "LIVEKIT_URL",
+            "api_key": "LIVEKIT_API_KEY",
+            "api_secret": "LIVEKIT_API_SECRET",
+        },
+        "version": "3.0.2",
+        "available": True,
+        "reason": None,
+    }
+
+    key = {"Idempotency-Key": FORM_KEY}
+    body = {"method": "livekit_cloud"}
+    status, asked = await channels.call(
+        "local", "POST", "/api/credentials/sign-in", body=body, headers=key
+    )
+    assert status == 202 and asked["operation"]["kind"] == "credentials.sign_in"
+    path = f"/api/credentials/sign-in/{asked['operation']['id']}"
+
+    async def step_until(test):
+        for _ in range(500):
+            status, step = await channels.call("local", "GET", path)
+            assert status == 200
+            if test(step):
+                return step
+            await asyncio.sleep(0.02)
+        raise AssertionError(step)
+
+    linked = await step_until(lambda step: step["link"] is not None)
+    assert linked["phase"] == "signing_in" and linked["link"].startswith(
+        "https://cloud.livekit.io/cli/claim?t="
+    )
+    fake.approve()
+    choosing = await step_until(lambda step: step["projects"] is not None)
+    assert choosing["account"]["email"] == "ada@example.org" and choosing["existing"]
+    project = choosing["projects"][0]["id"]
+    status, refused = await channels.call(
+        "local", "POST", path + "/choice", body={"project": "nope"}
+    )
+    assert status == 400 and refused["error"]["code"] == "invalid_request"
+    status, chosen = await channels.call(
+        "local", "POST", path + "/choice", body={"project": project}
+    )
+    assert status == 200 and chosen["chosen"] == project
+    ended = await channels.settle(asked["operation"])
+    assert ended["state"] == "succeeded" and ended["result"]["cleanup"]["key"] == "kept"
+    assert stored_credentials(paths)["LIVEKIT_URL"] == "wss://alpha-demo.livekit.cloud"
+    status, missing = await channels.call(
+        "local", "GET", "/api/credentials/sign-in/0000000000000000"
+    )
+    assert status == 404 and missing["error"]["code"] == "not_found"
+
+    journal = b"".join(p.read_bytes() for p in paths.host.operations_dir.rglob("*") if p.is_file())
+    for value in fake.seen():
+        assert value.encode() not in journal and value not in json.dumps(ended)
+    assert linked["link"].encode() not in journal
 
 
 async def test_credentials_are_written_as_an_operation_read_back_by_names_never_values(

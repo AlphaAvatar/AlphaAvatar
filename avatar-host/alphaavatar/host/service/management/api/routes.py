@@ -265,6 +265,26 @@ class ManagementAPI:
         )
         return _operation(await written)
 
+    async def _sign_ins(self, call: Call) -> Any:
+        return await self._service.sign_in.methods(call.principal)
+
+    async def _sign_in(self, call: Call) -> Any:
+        given, request = call.body, _requested(call, "credentials.sign_in")
+        started = self._service.sign_in.start(call.principal, given.method, request=request)
+        return _operation(await started)
+
+    async def _sign_in_step(self, call: Call) -> Any:
+        return self._service.sign_in.step(call.principal, call.params["operation"])
+
+    async def _sign_in_choose(self, call: Call) -> Any:
+        operation, project = call.params["operation"], call.body.project
+        return self._service.sign_in.choose(call.principal, operation, project)
+
+    async def _sign_in_cleanup(self, call: Call) -> Any:
+        request = _requested(call, "credentials.sign_in_cleanup")
+        started = self._service.sign_in.clean_up(call.principal, call.body.forget, request=request)
+        return _operation(await started)
+
     """Doctor"""
 
     async def _checks(self, call: Call) -> Any:
@@ -503,6 +523,11 @@ class ManagementAPI:
             "setup.install": self._install_form,
             "credentials.get": self._credentials,
             "credentials.write": self._write_credentials,
+            "credentials.sign_ins": self._sign_ins,
+            "credentials.sign_in": self._sign_in,
+            "credentials.sign_in_step": self._sign_in_step,
+            "credentials.sign_in_choose": self._sign_in_choose,
+            "credentials.sign_in_cleanup": self._sign_in_cleanup,
             "doctor.checks": self._checks,
             "doctor.run": self._doctor,
             "pairing.new_code": self._new_code,

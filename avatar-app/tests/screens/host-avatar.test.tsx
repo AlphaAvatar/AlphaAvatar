@@ -12,7 +12,7 @@ import { AvatarReviewScreen, AvatarScreen, type AvatarReviewProps, type AvatarSc
 import type { AvatarControlState } from "../../src/services/hosts/host/avatar/avatar-control";
 import { current, type ConnectionState } from "../../src/services/hosts/host/connection/connection-view";
 import type { HostEntry } from "../../src/services/hosts/host-registry";
-import { MOBILE, NOW, avatarView, checkedAt, configList, connected, lost, recordedConfigs, runOf, savedHost } from "../support/screens";
+import { MOBILE, NOW, avatarView, checkEnded, configList, connected, lost, recordedConfigs, runOf, savedHost } from "../support/screens";
 import { englishShown } from "../support/no-english";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
@@ -304,7 +304,7 @@ describe("reviewing a start or a stop", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
     expect(shown.props.onReconnect).toHaveBeenCalled();
     expect(screen.getByText(`Reconnecting to ${entry.name}`)).toBeTruthy();
-    await view.rerender(review(entry, { ...checkedAt(entry, NOW + 1_000), configs: withDefault.configs }, "start", refused, { onReview: shown.props.onReview }).element);
+    await view.rerender(review(entry, { ...checkEnded(entry, 2), configs: withDefault.configs }, "start", refused, { onReview: shown.props.onReview }).element);
     expect(screen.getByText(`Connected to ${entry.name}`)).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
     expect(shown.props.onReview).toHaveBeenCalled();
@@ -316,7 +316,7 @@ describe("reviewing a start or a stop", () => {
     await view.rerender(avatar.element);
     expect(screen.getByText("Stop Avatar: Stopping or restarting")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
-    await view.rerender(page(entry, { ...checkedAt(entry, NOW + 1_000), configs: withDefault.configs }, stop, { onDone: avatar.props.onDone, onReviewStop: avatar.props.onReviewStop }).element);
+    await view.rerender(page(entry, { ...checkEnded(entry, 2), configs: withDefault.configs }, stop, { onDone: avatar.props.onDone, onReviewStop: avatar.props.onReviewStop }).element);
     await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
     expect(avatar.props.onDone).toHaveBeenCalled();
     expect(avatar.props.onReviewStop).toHaveBeenCalled();

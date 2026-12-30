@@ -34,6 +34,8 @@ const ENDPOINTS: Record<OperationAsk["endpoint"], AvatarChange | null> = {
   "setup.save": null,
   "setup.install": null,
   "credentials.write": null,
+  "credentials.sign_in": null,
+  "credentials.sign_in_cleanup": null,
   "host.restart": null,
   "doctor.run": null,
 };

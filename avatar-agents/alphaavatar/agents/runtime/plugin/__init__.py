@@ -16,24 +16,21 @@ from .resolution import (
     PluginError,
     UnavailablePlugins,
     credential_needs,
-    merged_needs,
     resolve_plugin,
     resolve_plugins,
     settings_tasks,
 )
-from .schemas import CredentialNeed, PluginSelection, ResolvedPlugin, ServedProvider
+from .schemas import PluginSelection, ResolvedPlugin, ServedProvider
 
 __all__ = [
     "AvatarModule",
     "AvatarModulePlugin",
-    "CredentialNeed",
     "PluginError",
     "PluginSelection",
     "ResolvedPlugin",
     "ServedProvider",
     "UnavailablePlugins",
     "credential_needs",
-    "merged_needs",
     "plugin_requirement",
     "resolve_plugin",
     "resolve_plugins",

@@ -51,6 +51,7 @@ function Shown({ managed, bundle, inSetup }: { readonly managed: ReturnType<type
       onReconnect={() => services.connections.of(entry.id).refresh()}
       onStop={() => void credentials.stop()}
       onKeep={() => void credentials.keep()}
+      onSignIn={(method) => navigate.replace(paths.hostSetupSignIn(entry.id, bundle, method, inSetup))}
       // Its credentials gone through: the Setup of this bundle, moved on to its check (begun there
       // where none is kept); the Setup keeps that itself, and says when it cannot.
       onCheckSettings={() => navigate.replace(paths.hostSetupNew(entry.id, bundle, "credentials"))}

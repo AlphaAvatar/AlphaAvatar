@@ -23,8 +23,9 @@ if TYPE_CHECKING:
 
     from pydantic import BaseModel
 
-    from alphaavatar.agents.runtime.plugin import CredentialNeed
+    from alphaavatar.agents.configs.schemas import CredentialNeed
     from alphaavatar.host.configs.application_config import ApplicationConfig
+    from alphaavatar.host.configs.credentials.sign_in import SignInProvider
     from alphaavatar.host.service.execution.execution import HostExecution
     from alphaavatar.host.service.execution.manager import ExecutionManager
 
@@ -71,8 +72,8 @@ class SessionBackend(ABC):
 class SessionPlugin(ABC):
     """A session backend an installed package declares, by name, as an entry point of the
     session backends' capability type (``SESSION_BACKENDS``): the schema of its settings
-    (``host.rtc.init_config``), what it reads whatever they are, and the backend it makes.
-    Declaring and loading it imports no client library."""
+    (``host.rtc.init_config``), what it reads whatever they are, the backend it makes, and how
+    signing in can fill what it reads. Declaring and loading it imports no client library."""
 
     @property
     @abstractmethod
@@ -88,3 +89,8 @@ class SessionPlugin(ABC):
 
     @abstractmethod
     def create(self, settings: BaseModel) -> SessionBackend: ...
+
+    def sign_ins(self) -> tuple[SignInProvider, ...]:
+        """The ways its credentials can be filled by signing in to their service instead of
+        typing them (none by default); importing nothing until a sign-in asks."""
+        return ()

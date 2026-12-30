@@ -1393,6 +1393,275 @@
         "scope": "manage"
       },
       "answer": {
+        "$ref": "#/schemas/SignIns"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "misdirected",
+        "other_host",
+        "version_mismatch",
+        "rate_limited",
+        "internal"
+      ],
+      "headers": [],
+      "id": "credentials.sign_ins",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/credentials/sign-in",
+      "path_params": [],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/OperationAnswer"
+      },
+      "body": {
+        "$ref": "#/schemas/StartSignIn"
+      },
+      "cancellation": {
+        "ended": "operation_ended",
+        "endpoint": "operations.cancel",
+        "host_stop": "cancels",
+        "repeat": "answers_the_operation",
+        "requested": "cancel_requested",
+        "settled": "canceled"
+      },
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "origin_refused",
+        "operation_ended",
+        "operation_in_progress",
+        "request_conflict",
+        "request_expired",
+        "too_large",
+        "invalid_media_type",
+        "misdirected",
+        "other_host",
+        "invalid_credentials",
+        "sign_in_unavailable",
+        "version_mismatch",
+        "rate_limited",
+        "internal",
+        "host_stopping",
+        "operations_unavailable"
+      ],
+      "headers": [
+        {
+          "name": "Idempotency-Key",
+          "required": false
+        },
+        {
+          "name": "AlphaAvatar-Journal",
+          "required": false
+        }
+      ],
+      "id": "credentials.sign_in",
+      "idempotency": {
+        "compares_body": true,
+        "compares_caller": true,
+        "compares_path": true,
+        "conflict": "request_conflict",
+        "ended_kept": 64,
+        "ended_kept_without_result": 1024,
+        "forgotten_result": "operation_ended",
+        "format": "base64url_22",
+        "header": "Idempotency-Key",
+        "kept": "with_the_record",
+        "read_back": "operations.request",
+        "reading_format": "<epoch>:<sequence>",
+        "reading_header": "AlphaAvatar-Journal",
+        "reading_moved_past": "request_expired",
+        "recorded_before_answer": true,
+        "scope": "host",
+        "survives_restart": true
+      },
+      "method": "POST",
+      "path": "/api/credentials/sign-in",
+      "path_params": [],
+      "query": null,
+      "status": 202,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/SignInStep"
+      },
+      "body": null,
+      "cancellation": null,
+      "errors": [
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "misdirected",
+        "other_host",
+        "version_mismatch",
+        "rate_limited",
+        "internal"
+      ],
+      "headers": [],
+      "id": "credentials.sign_in_step",
+      "idempotency": null,
+      "method": "GET",
+      "path": "/api/credentials/sign-in/{operation}",
+      "path_params": [
+        {
+          "name": "operation",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/SignInStep"
+      },
+      "body": {
+        "$ref": "#/schemas/ChooseProject"
+      },
+      "cancellation": null,
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "origin_refused",
+        "not_found",
+        "operation_ended",
+        "sign_in_chosen",
+        "sign_in_not_choosing",
+        "too_large",
+        "invalid_media_type",
+        "misdirected",
+        "other_host",
+        "version_mismatch",
+        "rate_limited",
+        "internal"
+      ],
+      "headers": [],
+      "id": "credentials.sign_in_choose",
+      "idempotency": null,
+      "method": "POST",
+      "path": "/api/credentials/sign-in/{operation}/choice",
+      "path_params": [
+        {
+          "name": "operation",
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "segments": "one"
+        }
+      ],
+      "query": null,
+      "status": 200,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
+        "$ref": "#/schemas/OperationAnswer"
+      },
+      "body": {
+        "$ref": "#/schemas/CleanUpSignIns"
+      },
+      "cancellation": {
+        "endpoint": null,
+        "refused": "not_cancellable"
+      },
+      "errors": [
+        "invalid_request",
+        "version_required",
+        "unauthorized",
+        "forbidden",
+        "origin_refused",
+        "operation_ended",
+        "operation_in_progress",
+        "request_conflict",
+        "request_expired",
+        "too_large",
+        "invalid_media_type",
+        "misdirected",
+        "other_host",
+        "version_mismatch",
+        "rate_limited",
+        "internal",
+        "host_stopping",
+        "operations_unavailable"
+      ],
+      "headers": [
+        {
+          "name": "Idempotency-Key",
+          "required": false
+        },
+        {
+          "name": "AlphaAvatar-Journal",
+          "required": false
+        }
+      ],
+      "id": "credentials.sign_in_cleanup",
+      "idempotency": {
+        "compares_body": true,
+        "compares_caller": true,
+        "compares_path": true,
+        "conflict": "request_conflict",
+        "ended_kept": 64,
+        "ended_kept_without_result": 1024,
+        "forgotten_result": "operation_ended",
+        "format": "base64url_22",
+        "header": "Idempotency-Key",
+        "kept": "with_the_record",
+        "read_back": "operations.request",
+        "reading_format": "<epoch>:<sequence>",
+        "reading_header": "AlphaAvatar-Journal",
+        "reading_moved_past": "request_expired",
+        "recorded_before_answer": true,
+        "scope": "host",
+        "survives_restart": true
+      },
+      "method": "POST",
+      "path": "/api/credentials/sign-in/cleanup",
+      "path_params": [],
+      "query": null,
+      "status": 202,
+      "versioned": true
+    },
+    {
+      "access": {
+        "requires": "scope",
+        "scope": "manage"
+      },
+      "answer": {
         "$ref": "#/schemas/DoctorChecks"
       },
       "body": null,
@@ -2538,6 +2807,18 @@
       "details": null,
       "status": 409
     },
+    "sign_in_chosen": {
+      "details": null,
+      "status": 409
+    },
+    "sign_in_not_choosing": {
+      "details": null,
+      "status": 409
+    },
+    "sign_in_unavailable": {
+      "details": null,
+      "status": 422
+    },
     "too_large": {
       "details": null,
       "status": 413
@@ -2589,7 +2870,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "55a4aec27c5207ed",
+  "protocol": "f7839eeab2bc8c86",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -3096,6 +3377,31 @@
       "required": [
         "bundle"
       ],
+      "type": "object"
+    },
+    "ChooseProject": {
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "CleanUpSignIns": {
+      "additionalProperties": false,
+      "properties": {
+        "forget": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "ClosedLocal": {
@@ -3662,6 +3968,8 @@
             "setup.save",
             "setup.install",
             "credentials.write",
+            "credentials.sign_in",
+            "credentials.sign_in_cleanup",
             "host.restart",
             "doctor"
           ],
@@ -4391,6 +4699,66 @@
       ],
       "type": "object"
     },
+    "LeftBehind": {
+      "additionalProperties": false,
+      "properties": {
+        "left": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "enum": [
+                  "not_needed",
+                  "confirmed",
+                  "kept",
+                  "unreadable",
+                  "unknown",
+                  "forgotten"
+                ],
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "method": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "operation": {
+          "type": "string"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "readable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "operation",
+        "readable"
+      ],
+      "type": "object"
+    },
     "LocalOperation": {
       "additionalProperties": false,
       "properties": {
@@ -4669,6 +5037,17 @@
         "secret": {
           "type": "boolean"
         },
+        "sign_in": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/SignInRole"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "source": {
           "anyOf": [
             {
@@ -4916,6 +5295,8 @@
             "setup.save",
             "setup.install",
             "credentials.write",
+            "credentials.sign_in",
+            "credentials.sign_in_cleanup",
             "host.restart",
             "doctor"
           ],
@@ -5034,6 +5415,8 @@
             "setup.save",
             "setup.install",
             "credentials.write",
+            "credentials.sign_in",
+            "credentials.sign_in_cleanup",
             "host.restart",
             "doctor"
           ],
@@ -5140,6 +5523,8 @@
                 "setup.save",
                 "setup.install",
                 "credentials.write",
+                "credentials.sign_in",
+                "credentials.sign_in_cleanup",
                 "host.restart",
                 "doctor"
               ],
@@ -6804,6 +7189,217 @@
       ],
       "type": "object"
     },
+    "SignInAccount": {
+      "additionalProperties": false,
+      "properties": {
+        "email": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "email"
+      ],
+      "type": "object"
+    },
+    "SignInMethod": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "fills": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "method": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "method",
+        "name",
+        "fills",
+        "version",
+        "available",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "SignInProject": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "url"
+      ],
+      "type": "object"
+    },
+    "SignInRole": {
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "method",
+        "role",
+        "name"
+      ],
+      "type": "object"
+    },
+    "SignInStep": {
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/SignInAccount"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "chosen": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "existing": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/schemas/Credential"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "link": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "operation": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "projects": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/schemas/SignInProject"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operation",
+        "phase",
+        "link",
+        "account",
+        "projects",
+        "existing",
+        "chosen"
+      ],
+      "type": "object"
+    },
+    "SignIns": {
+      "additionalProperties": false,
+      "properties": {
+        "methods": {
+          "items": {
+            "$ref": "#/schemas/SignInMethod"
+          },
+          "type": "array"
+        },
+        "pending": {
+          "items": {
+            "$ref": "#/schemas/LeftBehind"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "methods",
+        "pending"
+      ],
+      "type": "object"
+    },
     "SignedChallenge": {
       "additionalProperties": false,
       "properties": {
@@ -6865,6 +7461,18 @@
           "default": null
         }
       },
+      "type": "object"
+    },
+    "StartSignIn": {
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "method"
+      ],
       "type": "object"
     },
     "StopAvatar": {
@@ -7342,7 +7950,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 20,
+  "semantic_revision": 21,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

@@ -11,9 +11,8 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-from .credential_need import CredentialNeed
 from .plugin_selection import PluginSelection
 from .resolved_plugin import ResolvedPlugin
 from .served_provider import ServedProvider
 
-__all__ = ["CredentialNeed", "PluginSelection", "ResolvedPlugin", "ServedProvider"]
+__all__ = ["PluginSelection", "ResolvedPlugin", "ServedProvider"]

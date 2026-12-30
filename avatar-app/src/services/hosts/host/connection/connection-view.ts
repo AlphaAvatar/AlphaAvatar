@@ -194,6 +194,11 @@ export interface ConnectionView {
   readonly route: { readonly address: string; readonly kind: RouteKind; readonly network: NetworkKind } | null;
   /** A check is under way. */
   readonly checking: boolean;
+  /** The checks of the Host while supervising it, one at a time, numbered from 1 as each begins
+   * (`begun`: how many have), and the last that ended (`ended`: its number, and when it began),
+   * whatever its result; one a generation's end cut short never ends. A fact read by that check
+   * is one read at or after `from`. */
+  readonly checks: Checks;
   readonly link: Link;
   readonly transport: Observed<TransportValue>;
   readonly identity: Observed<IdentityValue>;
@@ -205,6 +210,13 @@ export interface ConnectionView {
   /** Host restarts seen (`started_at` changed for the same `host_id`) while supervising it. */
   readonly restarts: { readonly count: number; readonly lastAt: number | null };
 }
+
+export interface Checks {
+  readonly begun: number;
+  readonly ended: { readonly number: number; readonly from: number } | null;
+}
+
+export const NO_CHECKS: Checks = { begun: 0, ended: null };
 
 export const NO_LINK: Link = {
   state: "unknown",
@@ -222,6 +234,7 @@ export const EMPTY_VIEW: ConnectionView = {
   address: null,
   route: null,
   checking: false,
+  checks: NO_CHECKS,
   link: NO_LINK,
   transport: UNKNOWN,
   identity: UNKNOWN,

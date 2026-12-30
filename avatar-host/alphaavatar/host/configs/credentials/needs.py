@@ -19,7 +19,7 @@ from collections.abc import Iterator, Mapping
 from typing import TYPE_CHECKING, Any, get_args, get_origin
 
 if TYPE_CHECKING:
-    from alphaavatar.agents.runtime.plugin import CredentialNeed
+    from alphaavatar.agents.configs.schemas import CredentialNeed
 
     from ..application_config import ApplicationConfig
 
@@ -66,7 +66,8 @@ def configuration_needs(config: ApplicationConfig) -> tuple[CredentialNeed, ...]
     """The credentials a configuration's parts read, as each installed implementation says
     (``credential_needs``), and its session backend's: each variable once. A backend no
     installed package serves, as a part not installed, reads nothing known."""
-    from alphaavatar.agents.runtime.plugin import PluginError, credential_needs, merged_needs
+    from alphaavatar.agents.configs.setup_marks import merged_needs
+    from alphaavatar.agents.runtime.plugin import PluginError, credential_needs
     from alphaavatar.host.service.sessions.factory import session_credentials
 
     try:
@@ -278,7 +279,7 @@ def setting_credentials(written: Mapping[str, Any]) -> list[tuple[CredentialNeed
     (``tools.mcp.servers.docs.headers.X-Token``). Each read as found, unmerged (``merged_needs``
     gives each variable once), with whether it is read as the configuration is interpolated (a
     ``${oc.env:NAME}``) rather than by name once it is (a placeholder)."""
-    from alphaavatar.agents.runtime.plugin import CredentialNeed
+    from alphaavatar.agents.configs.schemas import CredentialNeed
     from alphaavatar.agents.utils.env_utils import ENV_PATTERN
 
     def interpolated(keys: tuple[str, ...], text: str) -> list[tuple[CredentialNeed, bool]]:

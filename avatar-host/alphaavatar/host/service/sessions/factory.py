@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
     from pydantic import BaseModel
 
-    from alphaavatar.agents.runtime.plugin import CredentialNeed
+    from alphaavatar.agents.configs.schemas import CredentialNeed
 
     from .base import SessionBackend, SessionPlugin
     from .session_config import SessionConfig

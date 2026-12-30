@@ -128,7 +128,9 @@ describe("a configuration set up from the App on a real Host", () => {
     await setup.check();
     await until(isKept);
     await setup.enable();
-    expect(setup.snapshot().enabling.state).toBe("enabled");
+    // Enabled and its next step kept: on to the step itself (review of 33f674ef), never left saving.
+    expect(setup.snapshot().enabling.state).toBe("none");
+    expect(["restart", "start"]).toContain(setup.snapshot().flow?.stage);
     expect((await paired.configs()).default_bundle).toBe("studio");
     const studio = (await paired.operations("config.check")).operations.filter((one) => (one.target as { target?: string }).target === "studio");
     expect(studio).toHaveLength(2);

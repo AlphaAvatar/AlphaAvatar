@@ -75,6 +75,7 @@ import { IdentityError, prove, verifyDocument, type Expected } from "./verify";
 import {
   EMPTY_VIEW,
   NOT_THIS_PROTOCOL,
+  NO_CHECKS,
   NO_LINK,
   compatibilityOf,
   changedIdentity,
@@ -88,6 +89,7 @@ import {
   verifiedIdentity,
   versionProblem,
   type AuthorizationValue,
+  type Checks,
   type CompatibilityValue,
   type ConnectionView,
   type Link,
@@ -294,6 +296,7 @@ export class ConnectionSupervisor {
 
   // The view, and who listens to it.
   #view: ConnectionView = EMPTY_VIEW;
+  #checks: Checks = NO_CHECKS;
   readonly #listeners = new Set<() => void>();
 
   // Whether it supervises, and the chosen Host as the registry has it.
@@ -383,7 +386,8 @@ export class ConnectionSupervisor {
   // Helpers
 
   #update(change: Partial<ConnectionView>): void {
-    this.#view = { ...this.#view, ...change };
+    // The checks counted across every view this supervisor shows (a Host switched included).
+    this.#view = { ...this.#view, ...change, checks: this.#checks };
     this.#listeners.forEach((listener) => listener());
   }
 
@@ -450,9 +454,10 @@ export class ConnectionSupervisor {
     this.#update({ link: this.#link({ nextCheckAt: this.#clock.now() + delay }) });
   }
 
-  #cycleDone(generation: number, delay: number | null): void {
+  #cycleDone(generation: number, delay: number | null, ended: NonNullable<Checks["ended"]>): void {
     if (generation !== this.#generation) return;
     this.#cycle = null;
+    this.#checks = { begun: this.#checks.begun, ended };
     if (!this.#failing) this.#failures = 0;
     this.#update({ checking: false, link: this.#link({ failures: this.#failures }) });
     if (this.#again) {
@@ -474,14 +479,16 @@ export class ConnectionSupervisor {
 
     const generation = this.#generation;
     this.#failing = false;
+    const round = { number: this.#checks.begun + 1, from: this.#clock.now() };
+    this.#checks = { begun: round.number, ended: this.#checks.ended };
     this.#update({ checking: true, link: this.#link({ nextCheckAt: null }) });
     this.#cycle = this.#check(entry, generation, controller.signal).then(
-      (delay) => this.#cycleDone(generation, delay),
+      (delay) => this.#cycleDone(generation, delay, round),
       // Not a failure of the Host's (those are handled): try again later, as after one.
       () => {
         this.#failing = true;
         this.#failures += 1;
-        this.#cycleDone(generation, this.#backoff(this.#failures));
+        this.#cycleDone(generation, this.#backoff(this.#failures), round);
       },
     );
   }

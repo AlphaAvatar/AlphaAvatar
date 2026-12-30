@@ -666,6 +666,9 @@ hash of all of it.
 | `POST /api/setup/bundles/{name}/plan` | manage | What installing for a form's changes would do, before it is asked (Installing what a form needs, below) |
 | `POST /api/setup/bundles/{name}/install` | manage | What a form's changes need installed, installed as an operation (Installing what a form needs, below) |
 | `GET`, `PATCH /api/credentials` | manage | Where each credential comes from; store (`set`) or remove (`remove`) stored ones in one commit, as an operation (`credentials.write`) |
+| `GET /api/credentials/sign-in`, `POST /api/credentials/sign-in` | manage | The services credentials can be filled from by signing in, with what an earlier sign-in left; sign in to one as an operation (`credentials.sign_in`, below) |
+| `GET /api/credentials/sign-in/{operation}`, `POST .../choice` | manage, who asked | A sign-in's current step (the page to approve, the account, the projects, what is saved now); the project chosen, once |
+| `POST /api/credentials/sign-in/cleanup` | manage | Clean up again what earlier sign-ins left, those named in `forget` let go, as an operation (`credentials.sign_in_cleanup`) |
 | `GET /api/doctor/checks`, `POST /api/doctor` | manage | Doctor's checks; run Doctor (`metrics`, `rounds`, `authorize`), as an operation |
 | `GET /api/operations`, `GET /api/operations/{id}`, `POST .../cancel` | manage | Long operations: list (with where the Host's record of them stands), read (`?wait=` seconds for the next change), cancel |
 | `GET /api/operations/requests/{key}` | manage | What became of the request named `key`: its operation, ended without its result, or none, with where the record stands; never starts anything |
@@ -932,3 +935,48 @@ hash of all of it.
   terminal asks.
 - **A failure** says its stage, as start prints it, and for a configuration that did not load, the
   settings at fault and the next step, as `config check --json` does.
+
+### Credentials by signing in
+
+A session backend may offer to fill its credentials by signing in to its service instead of
+typing them; LiveKit's does, for LiveKit Cloud (`livekit_cloud`), filling `LIVEKIT_URL`,
+`LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`. Setup's form names the sign-in on each credential it
+fills (`sign_in`: its method, role and service). It runs on the Host, wherever the Host is, and
+the person approves it on their own device: nothing opens on the Host's computer, no terminal asks,
+and no code is typed.
+
+- **Asked** (`POST /api/credentials/sign-in`, `{"method": ...}`, with a request ID), the Host
+  records the sign-in before it signs in, then runs it in a temporary directory of its own
+  (`settings/host/sign-in/<operation>/`, see the [application home](../layouts/application-home.md)),
+  never in the account's own settings. Its LiveKit CLI is the release this Host was verified
+  with, downloaded into the cache and checked against its published hash as it arrives; a computer
+  with no build of it is offered no sign-in (`available` false, with why).
+- **Its steps** are read by who asked alone (`GET .../sign-in/{operation}`, kept in memory, never
+  written): `signing_in` gives the page to approve at; `choosing`, the account and its projects
+  with their servers, and what the Host holds now under each variable it fills (where it comes
+  from, never a value); then `creating`, `writing` and `signing_out`. The person chooses one
+  project (`POST .../choice`, `{"project": id}`), once (`sign_in_chosen` for another,
+  `sign_in_not_choosing` before the list or after); 15 minutes without an approval or a choice
+  ends it (`sign_in_expired`).
+- **The key** made in that project is an API key of the signed-in account (the CLI's default
+  kind, not a service account), described `AlphaAvatar Host · <operation>`. Its server, key and
+  secret are written to the stored credentials in one commit, as `credentials.write` writes them,
+  replacing what was stored under those names; a value the environment or an `.env` file gives
+  still comes first. The secret is never answered, recorded or logged. Credentials change one at
+  a time: a write or a sign-in waits for none, it is refused while another runs
+  (`operation_in_progress`).
+- **However it ends**, the temporary sign-in is signed out and its directory removed. A key it
+  made and did not save is deleted (one the credentials hold is saved, even where its write
+  reported a failure after its commit; a cancel arriving during the write lets it end first); a
+  key whose making is not known is looked for by its
+  description, and deleted when found; it never makes a second one, and never deletes a key it
+  did not make. The result says what it kept and what it left (`cleanup`: `key`, `session`,
+  `home`, each `not_needed`, `confirmed`, `kept` or `unknown`), and the project, once one was
+  chosen. Its errors: `sign_in_denied`, `sign_in_expired`, `sign_in_failed`, `no_projects`,
+  `permission_denied`, `cli_unavailable`, `key_unknown`, `credentials_unsaved`,
+  `recovery_unsaved` (it could not record what it would have to clean up, so it did not go on),
+  `canceled`.
+- **What is left** (a sign-out or a deletion not confirmed, the Host stopped under it) is listed
+  (`pending`, with the project and what is left, or that its record cannot be read) and cleaned up
+  again as the Host starts or as asked (`POST .../cleanup`). A record is let go only when the
+  person names it in `forget`; what it left is then theirs to look at in the service.

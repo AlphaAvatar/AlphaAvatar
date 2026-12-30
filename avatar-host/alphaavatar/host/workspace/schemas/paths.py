@@ -32,13 +32,15 @@ class ConfigPaths:
 @dataclass(frozen=True, slots=True)
 class HostPaths:
     """The Host's own files, apart from the user's settings: its management settings, identity,
-    paired devices, certificate and the record of its long operations (``settings/host``), and
-    the running Host's lock and the file naming its local socket (``run/host``)."""
+    paired devices, certificate, the record of its long operations and what a credential
+    sign-in under way keeps for its recovery (``settings/host``), and the running Host's lock and
+    the file naming its local socket (``run/host``)."""
 
     settings_dir: Path
     settings_file: Path
     run_dir: Path
     operations_dir: Path  # Kept across restarts: a lost answer is read back from it
+    sign_in_dir: Path  # Kept across restarts: a sign-in's temporary session, the key it made
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +89,7 @@ class ApplicationPaths:
                 settings / "host" / "settings.yaml",
                 run / "host",
                 settings / "host" / "operations",
+                settings / "host" / "sign-in",
             ),
             cache=CachePaths(
                 cache,

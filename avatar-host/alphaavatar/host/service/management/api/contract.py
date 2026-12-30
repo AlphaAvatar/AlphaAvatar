@@ -56,6 +56,8 @@ from .schemas import (
     ChallengeRequest,
     ChangeRemote,
     ChooseDefault,
+    ChooseProject,
+    CleanUpSignIns,
     ClosedLocal,
     CodeOperation,
     ConfigList,
@@ -103,7 +105,10 @@ from .schemas import (
     SetupParts,
     SignedChallenge,
     SignedDocument,
+    SignIns,
+    SignInStep,
     StartAvatar,
+    StartSignIn,
     StopAvatar,
     Stopping,
     SubmitLocal,
@@ -202,7 +207,18 @@ if TYPE_CHECKING:
 # 20: the default is chosen over the files as a check read them (``reviewed``): compared under
 #     the configuration lock every write takes, a file changed or added since refuses it
 #     (``configuration_changed``, 409); without it, chosen as ``config`` chooses one.
-SEMANTIC_REVISION = 20
+# 21: credentials can be filled by signing in to their service, as an installed sign-in offers
+#     (``credentials.sign_ins``: each method, the service's name and the variable each role it
+#     gives fills; a form's need names it, ``sign_in``, by that variable): ``credentials.sign_in``
+#     signs in on the Host in a temporary home of its own, the person approving at the page its
+#     step gives to who asked alone (``credentials.sign_in_step``, never written), then choosing
+#     the project there (``credentials.sign_in_choose``); the key made for it is written with its
+#     server in one commit, its session signed out whatever the end, and only the key it made and
+#     did not keep is deleted. What a stopped Host or a failed cleanup left is listed
+#     (``credentials.sign_ins``' ``pending``) and cleaned up as the Host starts or as asked
+#     (``credentials.sign_in_cleanup``), let go only as the person decides. A credentials write
+#     waits for a sign-in as for another write.
+SEMANTIC_REVISION = 21
 
 HELLO, PREFIX = "/hello", "/api/"
 VERSION_HEADER, PROTOCOL_HEADER = "AlphaAvatar-Version", "AlphaAvatar-Protocol"
@@ -236,6 +252,8 @@ ERRORS: dict[str, int] = {
     "operation_in_progress": 409,
     "operation_ended": 409,
     "not_cancellable": 409,
+    "sign_in_chosen": 409,
+    "sign_in_not_choosing": 409,
     "pairing_decided": 409,
     "pairing_mismatch": 409,
     "pairing_unavailable": 409,
@@ -254,6 +272,7 @@ ERRORS: dict[str, int] = {
     "credential_value": 422,
     "invalid_credentials": 422,
     "install_unavailable": 422,
+    "sign_in_unavailable": 422,
     "restart_unavailable": 409,
     "version_mismatch": 426,
     "rate_limited": 429,
@@ -619,6 +638,76 @@ ENDPOINTS: tuple[Endpoint, ...] = (
         headers=(_KEY, _READING),
         errors=(
             "invalid_credentials",
+            "operation_in_progress",
+            "request_conflict",
+            "request_expired",
+            "operation_ended",
+            "host_stopping",
+            "operations_unavailable",
+        ),
+        idempotency=IDEMPOTENT,
+        cancellation=UNCANCELABLE,
+    ),
+    Endpoint(
+        "credentials.sign_ins", "GET", "/api/credentials/sign-in", Action.CREDENTIALS_READ, SignIns
+    ),
+    Endpoint(
+        "credentials.sign_in",
+        "POST",
+        "/api/credentials/sign-in",
+        Action.CREDENTIALS_WRITE,
+        OperationAnswer,
+        status=202,
+        body=StartSignIn,
+        headers=(_KEY, _READING),
+        errors=(
+            "invalid_request",
+            "invalid_credentials",
+            "sign_in_unavailable",
+            "operation_in_progress",
+            "request_conflict",
+            "request_expired",
+            "operation_ended",
+            "host_stopping",
+            "operations_unavailable",
+        ),
+        idempotency=IDEMPOTENT,
+        cancellation=CANCELABLE,
+    ),
+    Endpoint(
+        "credentials.sign_in_step",
+        "GET",
+        "/api/credentials/sign-in/{operation}",
+        Action.CREDENTIALS_WRITE,
+        SignInStep,
+        errors=("not_found", "forbidden"),
+    ),
+    Endpoint(
+        "credentials.sign_in_choose",
+        "POST",
+        "/api/credentials/sign-in/{operation}/choice",
+        Action.CREDENTIALS_WRITE,
+        SignInStep,
+        body=ChooseProject,
+        errors=(
+            "invalid_request",
+            "not_found",
+            "forbidden",
+            "operation_ended",
+            "sign_in_chosen",
+            "sign_in_not_choosing",
+        ),
+    ),
+    Endpoint(
+        "credentials.sign_in_cleanup",
+        "POST",
+        "/api/credentials/sign-in/cleanup",
+        Action.CREDENTIALS_WRITE,
+        OperationAnswer,
+        status=202,
+        body=CleanUpSignIns,
+        headers=(_KEY, _READING),
+        errors=(
             "operation_in_progress",
             "request_conflict",
             "request_expired",

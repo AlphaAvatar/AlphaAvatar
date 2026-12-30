@@ -35,6 +35,7 @@ from alphaavatar.host.service.management.components.setup import (
     service as setup_service,
 )
 from alphaavatar.host.service.management.components.setup.schemas import FormSave
+from alphaavatar.host.service.management.components.sign_in import CHANGES
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER
 from alphaavatar.host.workspace import ApplicationPaths
@@ -123,7 +124,7 @@ def child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _setup(paths: ApplicationPaths, artifacts: str | None = None) -> SetupService:
     operations = Operations()
-    configuration = ConfigurationService(paths, operations, environ=ENVIRON)
+    configuration = ConfigurationService(paths, operations, environ=ENVIRON, changes=CHANGES)
     return SetupService(paths, operations, configuration, environ=ENVIRON, artifacts=artifacts)
 
 

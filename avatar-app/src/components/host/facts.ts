@@ -482,6 +482,7 @@ export function pendingState(entry: HostEntry, { checking = true }: { readonly c
     address: entry.address,
     route: null,
     checking,
+    checks: { begun: 0, ended: null },
     link: { state: "unknown", reason: null, detail: null, checkedAt: null, lastReachableAt: null, failures: 0, nextCheckAt: null },
     transport: unknown,
     identity: unknown,

@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from pydantic_core import ErrorDetails
 
     from alphaavatar.agents.configs import AvatarConfig
-    from alphaavatar.agents.runtime.plugin import CredentialNeed
+    from alphaavatar.agents.configs.schemas import CredentialNeed
 
     from ..schemas import Settings
 

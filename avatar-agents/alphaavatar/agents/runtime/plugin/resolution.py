@@ -13,12 +13,15 @@
 # limitations under the License.
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from importlib.metadata import entry_points
 from typing import TYPE_CHECKING, Any
 
+from alphaavatar.agents.configs.schemas import CredentialNeed
+from alphaavatar.agents.configs.setup_marks import merged_needs
+
 from .module import AvatarModule, AvatarModulePlugin
-from .schemas import CredentialNeed, PluginSelection, ResolvedPlugin
+from .schemas import PluginSelection, ResolvedPlugin
 
 if TYPE_CHECKING:
     from alphaavatar.agents.configs.avatar_config import AvatarConfig
@@ -224,35 +227,6 @@ def resolve_plugins(config: AvatarConfig) -> PluginSelection:
         for (module, name), location in new:
             resolve(location, module, name)
         plan({at: selection.plugins[at] for _, at in new if at in selection.plugins})
-
-
-def merged_needs(needs: Iterable[CredentialNeed]) -> tuple[CredentialNeed, ...]:
-    """Each variable once, in the order first needed: every purpose that reads it, those for
-    one service together (``memory, persona, from OpenAI``), secret and required where any
-    need says so."""
-    found: dict[str, CredentialNeed] = {}
-    purposes: dict[str, dict[str | None, list[str]]] = {}
-    for need in needs:
-        uses = purposes.setdefault(need.name, {}).setdefault(need.source, [])
-        if need.purpose not in uses:
-            uses.append(need.purpose)
-
-        known = found.get(need.name)
-        secret = need.secret or (known is not None and known.secret)
-        required = need.required or (known is not None and known.required)
-        found[need.name] = CredentialNeed(need.name, "", secret, required)
-
-    def purpose(by_source: dict[str | None, list[str]]) -> str:
-        said = [
-            ", ".join(uses) + (f", from {source}" if source else "")
-            for source, uses in by_source.items()
-        ]
-        return "; ".join(said)
-
-    return tuple(
-        CredentialNeed(name, purpose(purposes[name]), need.secret, need.required)
-        for name, need in found.items()
-    )
 
 
 def credential_needs(config: AvatarConfig) -> tuple[CredentialNeed, ...]:

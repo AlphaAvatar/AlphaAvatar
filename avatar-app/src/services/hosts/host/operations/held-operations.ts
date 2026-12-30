@@ -75,7 +75,7 @@ export interface HeldOperation {
 const heldSchema = z.strictObject({
   hostId: z.string(),
   key: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
-  endpoint: z.enum(["avatar.start", "avatar.stop", "configs.check", "configs.write", "setup.save", "setup.install", "credentials.write", "host.restart", "doctor.run"]),
+  endpoint: z.enum(["avatar.start", "avatar.stop", "configs.check", "configs.write", "setup.save", "setup.install", "credentials.write", "credentials.sign_in", "credentials.sign_in_cleanup", "host.restart", "doctor.run"]),
   params: z.record(z.string(), z.string()).optional(),
   bodySha256: z.string().regex(/^[0-9a-f]{64}$/),
   reading: journalSchema.nullable(),

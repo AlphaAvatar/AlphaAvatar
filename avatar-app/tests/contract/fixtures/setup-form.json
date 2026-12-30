@@ -10596,7 +10596,8 @@
         "required": true,
         "source": null,
         "state": "unset",
-        "stored": false
+        "stored": false,
+        "sign_in": null
       },
       {
         "name": "TAVILY_API_KEY",
@@ -10605,7 +10606,8 @@
         "required": true,
         "source": null,
         "state": "unset",
-        "stored": false
+        "stored": false,
+        "sign_in": null
       },
       {
         "name": "GOOGLE_API_KEY",
@@ -10614,7 +10616,8 @@
         "required": false,
         "source": null,
         "state": "unset",
-        "stored": false
+        "stored": false,
+        "sign_in": null
       },
       {
         "name": "LIVEKIT_URL",
@@ -10623,7 +10626,12 @@
         "required": true,
         "source": null,
         "state": "unset",
-        "stored": false
+        "stored": false,
+        "sign_in": {
+          "method": "livekit_cloud",
+          "role": "url",
+          "name": "LiveKit Cloud"
+        }
       },
       {
         "name": "LIVEKIT_API_KEY",
@@ -10632,7 +10640,12 @@
         "required": true,
         "source": null,
         "state": "unset",
-        "stored": false
+        "stored": false,
+        "sign_in": {
+          "method": "livekit_cloud",
+          "role": "api_key",
+          "name": "LiveKit Cloud"
+        }
       },
       {
         "name": "LIVEKIT_API_SECRET",
@@ -10641,7 +10654,12 @@
         "required": true,
         "source": null,
         "state": "unset",
-        "stored": false
+        "stored": false,
+        "sign_in": {
+          "method": "livekit_cloud",
+          "role": "api_secret",
+          "name": "LiveKit Cloud"
+        }
       }
     ],
     "dependencies": [

@@ -23,7 +23,7 @@ from ..version import __version__
 if TYPE_CHECKING:
     from alphaavatar.agents.avatar.provider.base import LLMBase, WorkerEmbeddingBase
     from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
-    from alphaavatar.agents.runtime.plugin import CredentialNeed
+    from alphaavatar.agents.configs.schemas import CredentialNeed
 
 # A server of one's own with its API can stand in for it. Each with the models offered for
 # its chat or embeddings; OpenRouter's are typed, by their vendor's name.

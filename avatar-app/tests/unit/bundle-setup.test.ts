@@ -504,8 +504,8 @@ describe("a configuration set up from the App", () => {
     // The Host's default turns out this bundle: enabled, on to the restart.
     host.defaultBundle = "studio";
     const third = await opened(device, host);
-    await until(() => third.snapshot().enabling.state === "enabled");
     await until(() => third.snapshot().flow?.stage !== "check");
+    expect(third.snapshot().enabling).toEqual({ state: "none" }); // Enabled and kept: moved on
     expect((await device.flows.get("studio"))?.enabling).toBeNull();
   });
 
@@ -769,6 +769,124 @@ describe("a configuration set up from the App", () => {
     expect(host.defaultBundle).toBe("home");
   });
 
+  it("review of 33f674ef: enabled, its next step kept, goes on to the Host's restart or the start: as it is enabled, once saved again, and once read as the default after tracking stopped", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["home", "r1"], ["studio", "r1"]]);
+    host.defaultBundle = "home";
+    const setup = await opened(device, host);
+    await passed(setup);
+    await setup.enable();
+    // Enabled and kept: the saving state left, on to the step itself (no restart needed: start).
+    await until(() => setup.snapshot().restart.state === "read");
+    expect(setup.snapshot().enabling).toEqual({ state: "none" });
+    await until(() => setup.snapshot().flow?.stage === "start");
+    expect(host.defaultBundle).toBe("studio");
+
+    // Its next step not kept: enabled still; kept again, then on as well, never enabled again.
+    const second = new Device();
+    host.defaultBundle = "home";
+    const retried = await opened(second, host);
+    await passed(retried);
+    host.setDefault = async (name) => {
+      host.defaultBundle = name;
+      second.flows.failWrite = true; // The Host made it the default; this device cannot keep it
+      return { default_bundle: name };
+    };
+    await retried.enable();
+    expect(retried.snapshot().enabling).toEqual({ state: "enabled", kept: false });
+    second.flows.failWrite = false;
+    await retried.saveEnabled();
+    expect(retried.snapshot().enabling).toEqual({ state: "none" });
+    await until(() => retried.snapshot().flow?.stage === "start");
+    expect(host.reviewed).toHaveLength(2); // One enable each: none sent again
+
+    // Tracking stopped, this bundle read as the default (AActive): on as chosen, nothing sent.
+    const third = new Device();
+    host.defaultBundle = "studio";
+    const flowOf: SetupFlow = { id: "flow-stopped".padEnd(22, "x"), bundle: "studio", origin: "existing", stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" } }, stopped: null, enabling: "stopped", at: 1 };
+    await third.flows.put("studio", flowOf);
+    const resumed = await opened(third, host);
+    await resumed.readDefault();
+    expect(resumed.snapshot().enabling).toEqual({ state: "stopped", current: "studio", reading: false, failed: false });
+    await resumed.continueEnabled();
+    expect(resumed.snapshot().enabling).toEqual({ state: "none" });
+    await until(() => resumed.snapshot().flow?.stage === "start");
+    expect((await third.flows.get("studio"))?.enabling).toBeNull();
+    expect(host.reviewed).toHaveLength(2);
+  });
+
+  it("review of 33f674ef: tracking stopped, then a new enable refused as a file changed since, is checked again after reopening, its unknown result kept, then enabled anew only as confirmed", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["home", "r1"], ["studio", "r2"]]); // studio saved since its check (r1)
+    host.defaultBundle = "home";
+    await device.flows.put("studio", { id: "flow-stopped".padEnd(22, "x"), bundle: "studio", origin: "existing", stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" } }, stopped: null, enabling: "stopped", at: 1 });
+    const first = await opened(device, host);
+    await first.readDefault();
+    await first.enable();
+    expect(first.snapshot().enabling).toEqual({ state: "changed" });
+    expect(await device.flows.get("studio")).toMatchObject({ checked: null, enabling: "stopped" });
+
+    // Reopened: still stopped, its check let go; read first, then a new check is what is offered.
+    const setup = await opened(device, host);
+    expect(setup.snapshot().enabling).toEqual({ state: "stopped", current: undefined, reading: false, failed: false });
+    await setup.readDefault();
+    expect(setup.snapshot().enabling).toMatchObject({ state: "stopped", current: "home" });
+    expect(setup.snapshot().flow?.checked).toBeNull();
+    host.start = async () => check(true, { files: { "bundles/studio": "r2" } });
+    await passed(setup);
+    // Passed: the earlier result still unknown and shown so; the Host read, a new enable confirmed.
+    expect(setup.snapshot().enabling).toEqual({ state: "stopped", current: undefined, reading: false, failed: false });
+    expect(await device.flows.get("studio")).toMatchObject({ checked: { files: { "bundles/studio": "r2" } }, enabling: "stopped" });
+    await setup.readDefault();
+    await setup.enable();
+    expect(host.defaultBundle).toBe("studio");
+    expect(host.reviewed.at(-1)).toEqual({ "bundles/studio": "r2" });
+    await until(() => setup.snapshot().flow?.stage === "start");
+    expect(setup.snapshot().enabling).toEqual({ state: "none" });
+  });
+
+  it("review of 33f674ef: an enable refused, that refusal not kept on this device, is saved again only before checking, enabling or keeping the default is offered", async () => {
+    const device = new Device();
+    const host = new Host();
+    host.bundles = new Map([["home", "r1"], ["studio", "r1"]]);
+    host.defaultBundle = "home";
+    const setup = await opened(device, host);
+    await passed(setup);
+    const refuse = (code: string, status: number) => async () => {
+      device.flows.failWrite = true; // Refused, and this device cannot keep that
+      throw new HostError("conflict", code, { status, code });
+    };
+    host.setDefault = refuse("forbidden_here", 403);
+    await setup.enable();
+    expect(setup.snapshot().enabling).toEqual({ state: "refusalUnsaved", refused: { state: "failed", code: "forbidden_here", before: "home" }, keep: { enabling: null } });
+    expect((await device.flows.get("studio"))?.enabling).toBe("asked"); // As written before it was sent
+    expect(await setup.keepDefault()).toBe(false); // Nothing it allows until it is kept
+    await setup.enable(); // Not sent again either
+    expect(host.reviewed).toHaveLength(1);
+
+    // Saved again: only saved, then the refusal and what it allows; the retry a new request.
+    await setup.saveRefusal();
+    expect(setup.snapshot().enabling).toEqual({ state: "refusalUnsaved", refused: { state: "failed", code: "forbidden_here", before: "home" }, keep: { enabling: null } });
+    device.flows.failWrite = false;
+    await setup.saveRefusal();
+    expect(setup.snapshot().enabling).toEqual({ state: "failed", code: "forbidden_here", before: "home" });
+    expect((await device.flows.get("studio"))?.enabling).toBeNull();
+    expect(host.reviewed).toHaveLength(1);
+    expect(await setup.keepDefault()).toBe(true);
+
+    // A file saved since, refused and not kept: saved again, its check let go, then checked again.
+    host.setDefault = refuse("configuration_changed", 409);
+    await setup.enable();
+    expect(setup.snapshot().enabling).toEqual({ state: "refusalUnsaved", refused: { state: "changed" }, keep: { checked: null, enabling: null } });
+    device.flows.failWrite = false;
+    await setup.saveRefusal();
+    expect(setup.snapshot().enabling).toEqual({ state: "changed" });
+    expect(await device.flows.get("studio")).toMatchObject({ checked: null, enabling: null });
+    expect(host.reviewed).toHaveLength(2);
+  });
+
   it("goes on where it stood after the App restarts: its own check taken up, enabled as chosen, then the Host's restart before the start", async () => {
     const device = new Device();
     const host = new Host();
@@ -855,7 +973,8 @@ describe("a configuration set up from the App", () => {
       throw new TypeError("network"); // Changed, its answer lost
     };
     await setup.enable();
-    await until(() => setup.snapshot().enabling.state === "enabled");
+    await until(() => setup.snapshot().flow?.stage !== "check");
+    expect(setup.snapshot().enabling).toEqual({ state: "none" }); // Read as enabled, kept: moved on
     expect(host.asked).toHaveLength(1); // Nothing checked again for it
   });
 

@@ -30,11 +30,17 @@
  *   result kept first (AStopFail where that cannot be kept); then the Host is read only as asked
  *   (AStopped, ARead, AReadFail): this bundle the default is said, and the Setup goes on as the
  *   person chooses (AActive); another, the current default kept or a new enable confirmed
- *   (ACurrent, AConfirm), compared by the Host against the files the check read like any other.
- *   Another default, or none, is not the request failing: its result stays unknown.
- * - **Enabled is kept as such.** Once the Host made it the default, a step this device could not
+ *   (ACurrent, AConfirm), compared by the Host against the files the check read like any other;
+ *   a file saved since, that check let go, checked again first (a new check, the unknown result
+ *   kept and shown, then a new enable confirmed). Another default, or none, is not the request
+ *   failing: its result stays unknown.
+ * - **Enabled is kept as such.** Once the Host made it the default and this device kept its next
+ *   step, the Setup goes on to it (the Host's restart, or the start). A step this device could not
  *   keep is saved again (ASaveFail) or the Host read again, only reading (ARecover, ARecoverFail):
  *   a default changed since is said, never set back (AChanged); enabling is not offered again.
+ * - **A refusal is kept before what it allows.** An enable the Host refused is kept as such on
+ *   this device before checking again, enabling again or keeping the default is offered; not kept,
+ *   the refusal is shown with saving it again only, which asks the Host nothing.
  * - **Refused as the Host stopped, reviewed again.** A check, an enable or a creation the Host
  *   refused as it stopped or restarted (`host_stopping`) started nothing; once the page reconnected
  *   to the same Host, it goes back to where it is confirmed (the steps, the passed check, the
@@ -73,10 +79,16 @@ export type Creation =
   | { readonly state: "refused"; readonly name: string; readonly code: string; readonly message: string }
   | { readonly state: "unknown"; readonly name: string };
 
+/** An enable the Host refused, as it is shown: a file the check read saved since (`changed`:
+ * checked again first); the Host stopping or restarting (`stopping`: nothing started); or another
+ * failure (`before`: the default kept, null where none is set, undefined where not read). */
+export type RefusedEnabling =
+  | { readonly state: "changed" | "stopping" }
+  | { readonly state: "failed"; readonly code: string; readonly before: string | null | undefined };
+
 /** Making the checked bundle the default:
- * - not asked; under way; refused as a file the check read was saved since (`changed`: checked
- *   again first); refused as the Host stopped or restarted (`stopping`: nothing started); failed
- *   (`before`: the default kept, null where none is set, undefined where not read);
+ * - not asked; under way; refused (`RefusedEnabling`), or refused with that refusal not kept on
+ *   this device (`refusalUnsaved`: `keep`, what is kept again, asking the Host nothing);
  * - not known: being read (`unknown`), not read (`unavailable`), or read as another default
  *   (`unconfirmed`, `current`, null: none); its stop not kept (`stopUnsaved`); no longer tracked
  *   as the person chose, its result unknown still (`stopped`: the default as read since, this
@@ -88,6 +100,7 @@ export type Enabling =
   | { readonly state: "none" | "setting" | "unknown" | "unavailable" | "changed" | "stopping" | "stopUnsaved" | "recovering" | "recoverFailed" }
   | { readonly state: "enabled"; readonly kept: boolean }
   | { readonly state: "failed"; readonly code: string; readonly before: string | null | undefined }
+  | { readonly state: "refusalUnsaved"; readonly refused: RefusedEnabling; readonly keep: Partial<SetupFlow> }
   | { readonly state: "unconfirmed" | "moved"; readonly current: string | null }
   | { readonly state: "stopped"; readonly current: string | null | undefined; readonly reading: boolean; readonly failed: boolean };
 
@@ -382,9 +395,10 @@ export class BundleSetup {
     const asked = this.#tracker.snapshot();
     if (asked.step === "ended" || asked.step === "refused") await this.#tracker.done();
     if (this.#tracker.snapshot().step !== "idle") return;
-    // An enable no longer tracked stays as such: its result is not known still.
+    // An enable no longer tracked stays as such, and shown so: its result is not known still; a
+    // check that passes leads to the Host read first and a new enable confirmed (ACurrent, AConfirm).
     if (!(await this.#change({ stage: "check", checked: null, enabling: flow.enabling }))) return;
-    this.#set({ check: null, enabling: { state: "none" } });
+    this.#set({ check: null, enabling: flow.enabling === "stopped" ? { state: "stopped", current: undefined, reading: false, failed: false } : { state: "none" } });
     const bundle = flow.bundle;
     await this.#tracker.ask("check", () => ({ endpoint: "configs.check", body: { target: bundle, overrides: [] } }), `setup.${flow.id}`);
   }
@@ -466,17 +480,8 @@ export class BundleSetup {
       if (signal.aborted) return;
       if (error instanceof HostError && error.detail.status !== undefined) {
         const code = error.detail.code ?? error.kind;
-        if (code === "configuration_changed") {
-          await this.#change({ checked: null, enabling: prior });
-          this.#set({ enabling: { state: "changed" } });
-        } else if (code === "host_stopping") {
-          await this.#change({ enabling: prior });
-          this.#set({ enabling: { state: "stopping" } });
-        } else {
-          await this.#change({ enabling: prior });
-          this.#set({ enabling: { state: "failed", code, before } });
-        }
-        return;
+        if (code === "configuration_changed") return this.#refused({ state: "changed" }, { checked: null, enabling: prior });
+        return this.#refused(code === "host_stopping" ? { state: "stopping" } : { state: "failed", code, before }, { enabling: prior });
       }
       await this.#change({ enabling: "unknown" });
       return this.readDefault();
@@ -490,7 +495,24 @@ export class BundleSetup {
   async #enabled(): Promise<void> {
     this.#set({ enabling: { state: "enabled", kept: true } });
     if (!(await this.#change({ stage: "restart", enabling: null }))) return this.#set({ enabling: { state: "enabled", kept: false } });
+    // Kept: on to the step itself, the Host's restart or the start, as its environment is read.
+    this.#set({ enabling: { state: "none" } });
     await this.#restart.read();
+  }
+
+  /** An enable the Host refused, known not to have run: kept on this device first (the request
+   * let go, an earlier one no longer tracked kept as it was), then shown, with what it allows. Not
+   * kept, the refusal is shown with saving it again only (`refusalUnsaved`): the page offers
+   * nothing that depends on it, and nothing is asked of the Host again. */
+  async #refused(refused: RefusedEnabling, keep: Partial<SetupFlow>): Promise<void> {
+    if (!(await this.#change(keep))) return this.#set({ enabling: { state: "refusalUnsaved", refused, keep } });
+    this.#set({ enabling: refused });
+  }
+
+  /** A refused enable not kept on this device, kept again: only saved, never sent again. */
+  async saveRefusal(): Promise<void> {
+    const enabling = this.#state.enabling;
+    if (enabling.state === "refusalUnsaved") await this.#refused(enabling.refused, enabling.keep);
   }
 
   /** Enabled, the step after it not kept: kept again. */

@@ -20,7 +20,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from alphaavatar.agents.runtime.plugin import CredentialNeed
+from alphaavatar.agents.configs.schemas import CredentialNeed
 from alphaavatar.agents.utils import credential
 
 from .enums import ConnectionMode

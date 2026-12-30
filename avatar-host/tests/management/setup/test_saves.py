@@ -28,6 +28,7 @@ from alphaavatar.host.service.management.components.configuration import Configu
 from alphaavatar.host.service.management.components.operations import Operations, requested
 from alphaavatar.host.service.management.components.setup import SetupService
 from alphaavatar.host.service.management.components.setup.schemas import FormSave
+from alphaavatar.host.service.management.components.sign_in import CHANGES
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER
 from alphaavatar.host.workspace import ApplicationPaths
@@ -50,7 +51,7 @@ def paths(tmp_path: Path) -> ApplicationPaths:
 
 def _setup(paths: ApplicationPaths, operations: Operations | None = None) -> SetupService:
     operations = operations or Operations()
-    configuration = ConfigurationService(paths, operations, environ=ENVIRON)
+    configuration = ConfigurationService(paths, operations, environ=ENVIRON, changes=CHANGES)
     return SetupService(paths, operations, configuration, environ=ENVIRON)
 
 
@@ -556,7 +557,7 @@ async def test_a_write_the_host_closes_under_ends_as_what_it_did(
         asked = _asked(paths, Change(LANGUAGE, "zh"), reaches=("alpha",))
         operation = await _setup(paths, operations).save(OWNER, "alpha", asked)
     else:
-        configuration = ConfigurationService(paths, operations, environ=ENVIRON)
+        configuration = ConfigurationService(paths, operations, environ=ENVIRON, changes=CHANGES)
         read = files.read_config(paths, "profiles", name, [])
         text, base = read["text"] + "# Saved\n", read["revision"]
         operation = await configuration.write(OWNER, "profiles", name, text, base)
@@ -589,7 +590,7 @@ async def test_a_request_id_is_its_target_s_too_after_a_restart_as_before(paths,
     async def service():
         operations = Operations()
         await operations.load(record)
-        return operations, ConfigurationService(paths, operations, environ=ENVIRON)
+        return operations, ConfigurationService(paths, operations, environ=ENVIRON, changes=CHANGES)
 
     operations, configuration = await service()
     name, other = VOICE.removeprefix("profiles/"), "alpha/plugins/foundation/loop/main"

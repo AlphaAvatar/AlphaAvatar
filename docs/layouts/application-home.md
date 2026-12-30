@@ -65,14 +65,15 @@ sets `application.home`, it must name that same home. See
 │       ├── identity.json          # Its signed document's sequence.
 │       ├── management.json        # The paired devices, and whether a first device may ask.
 │       ├── management.key, .crt   # Off loopback without tls: its own TLS key and certificate.
-│       └── operations/            # Its long operations, kept across its restarts.
+│       ├── operations/            # Its long operations, kept across its restarts.
+│       └── sign-in/               # Sign-ins to a service under way or not yet cleaned up.
 ├── run/
 │   └── host/                      # The running Host's lock and run file; readable only by you.
 │       ├── host.lock
 │       └── host.json
 ├── cache/                         # The application cache, unless application.cache_root moves it.
 │   ├── models/                    # Downloaded model files.
-│   ├── downloads/                 # Reserved.
+│   ├── downloads/                 # Programs the Host runs, downloaded at a pinned version.
 │   ├── providers/                 # Reserved.
 │   ├── diagnostics/               # Reserved.
 │   └── avatars/                   # Reserved.
@@ -111,7 +112,12 @@ the Avatar ID.
   identity signs it); `operations/` keeps its long operations (one file each, results included,
   the last 64 ended; then how up to 1,024 more ended; where the record stands), so that a request
   whose answer was lost is read back after a restart ([host](../cli/host.md#the-management-api)): an
-  unreadable file is set aside as `<name>.unreadable`. `run/host/` holds the lock one running Host takes and `host.json`, naming its
+  unreadable file is set aside as `<name>.unreadable`. `sign-in/` keeps, for each sign-in to a
+  service that fills credentials ([host](../cli/host.md#credentials-by-signing-in)), a record
+  with no secret in it (the project chosen, the key it made, whether that key was saved, its
+  temporary session) and, while it lasts, the directory its sign-in runs in: both are removed
+  once nothing is left to clean up; what an ended sign-in could not clean up stays listed until
+  it is cleaned up or you let it go. `run/host/` holds the lock one running Host takes and `host.json`, naming its
   local socket (a short private path elsewhere), removed when it stops. The lock file stays.
 - **An earlier layout** kept the Host's files directly in `settings/` (its `management` settings in
   `settings/settings.yaml`) and `run/`. The Host moves them once as it starts, keeping them as
@@ -122,8 +128,10 @@ the Avatar ID.
   with an error naming both, for you to keep one. A Host of that layout still running (from before an upgrade)
   holds `run/host.lock`: the new one does not start beside it, and `alphaavatar host stop` stops
   it. That lock file stays, held by the running Host.
-- **The cache** keeps model files under `models/`; it can be cleared and downloaded again, unlike
-  the rest of the home. [Models and cache](models-cache.md) covers moving, reusing and clearing
+- **The cache** keeps model files under `models/`, and under `downloads/` the programs the Host
+  runs at a pinned version, each checked against its published hash as it is downloaded (the
+  LiveKit CLI a sign-in to LiveKit Cloud runs, in `downloads/livekit-cli/<version>/`); it can be
+  cleared and downloaded again, unlike the rest of the home. [Models and cache](models-cache.md) covers moving, reusing and clearing
   it.
 - **Avatar workspaces** hold private data that cannot be downloaded again; see
   [Avatar workspace](avatar-workspace.md).
@@ -136,7 +144,7 @@ when it first starts; `config init` and `setup` create what they write. Files ap
 only when something writes them: an empty `models/` means no model has been downloaded yet, and an
 existing directory is no evidence that a feature has run.
 
-**Reserved** directories are created but not used by this version: `downloads/`, `providers/`,
+**Reserved** directories are created but not used by this version: `providers/`,
 `diagnostics/` and `avatars/` in the cache. The workspace has its own reserved directories, listed
 in its [layout](avatar-workspace.md#what-the-folders-contain). Do not put other files in them.
 

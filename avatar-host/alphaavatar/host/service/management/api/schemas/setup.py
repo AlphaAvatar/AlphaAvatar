@@ -271,6 +271,16 @@ class ServerSetting(Answer):
     remote_https: bool
 
 
+class SignInRole(Answer):
+    """How a credential can be filled by signing in (``credentials.sign_in``), as an installed
+    sign-in says what it fills: its method, the role this variable takes in what it gives, and
+    the service's name as shown."""
+
+    method: str
+    role: str
+    name: str
+
+
 class NeededCredential(Answer):
     """A credential the selected parts read, or a setting names (``purpose`` then its location,
     such as an MCP server's header): what for, whether it is a secret and required; never its
@@ -279,9 +289,10 @@ class NeededCredential(Answer):
     ``Authorization`` interpolates, is read as it is): ``source``, where the value read comes
     from (null where none is read, or where none of the sources holds the value read);
     ``state``, whether that holds a value (``blank``: empty or only whitespace); ``stored``,
-    whether it is stored. A variable is listed once for each source and state its reads find,
-    ``purpose`` naming those reads: twice where an ordinary interpolation reads it empty and a
-    placeholder, filled, the .env file's value."""
+    whether it is stored; ``sign_in``, how signing in can fill it (null: typed only). A variable
+    is listed once for each source and state its reads find, ``purpose`` naming those reads:
+    twice where an ordinary interpolation reads it empty and a placeholder, filled, the .env
+    file's value."""
 
     name: str
     purpose: str
@@ -290,6 +301,7 @@ class NeededCredential(Answer):
     source: Literal["environment", "env_file", "stored"] | None
     state: Literal["set", "blank", "unset"]
     stored: bool
+    sign_in: SignInRole | None = None
 
 
 class Dependency(Answer):

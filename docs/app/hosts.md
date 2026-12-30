@@ -564,6 +564,21 @@ own:
   the configuration's own reference, other uses possibly unknown; a key the configuration reads
   from the Host's environment or a file is said not to be the saved copy's use. A saved key says
   nothing of whether its service works.
+- **Signing in instead** (`setup/sign-in?bundle=<name>&method=<method>`) is offered on the
+  credentials page for the keys a sign-in the Host offers fills, named as the Host names its
+  service. What it does is said first: the browser on this or another device the person controls
+  approves it, a project is chosen here, and its credentials are saved on the chosen Host. Asked,
+  the Host signs in (an operation, written down first, read back by its request ID and never sent
+  again); this device opens the page to approve, or shares its link, as the person taps. The
+  projects are listed with their servers; the one chosen is confirmed with where its credentials
+  go, and replacing credentials already there is confirmed apart, or they are kept and the
+  sign-in ended. Every end says what the Host kept and what it left: saved, the temporary sign-in
+  ended or its sign-out not confirmed (retried as asked); declined, expired, no project, no access
+  or failed, with no key made; a key made and not kept, deleted or its deletion not confirmed;
+  canceled as confirmed. One whose result no reading can tell is tracked until the person stops,
+  kept as unknown here until the Host's current credentials were read and a new action confirmed.
+  What an earlier sign-in left is cleaned up again, or let go only as confirmed. Typing them by
+  hand stays offered throughout.
 - **Restarting the Host** (`/settings/host/<id>/restart`) is offered once the Host reports a
   restart needed to use what was installed, from Setup, an enabled configuration and the Avatar's
   start, which goes there first while one is needed and waits while that is being read or could

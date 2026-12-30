@@ -17,7 +17,7 @@ import { TextProvider } from "../../src/i18n";
 import type { Credentials, OperationView, SetupForm } from "../../src/protocol";
 import { CredentialsScreen, type CredentialsProps } from "../../src/screens/settings/hosts/host/setup/credentials/CredentialsScreen";
 import type { CredentialEdit, HostCredentialsState } from "../../src/services/hosts/host/setup/credentials/host-credentials";
-import { MOBILE, NOW, checkedAt, connected, savedHost } from "../support/screens";
+import { MOBILE, NOW, checkEnded, connected, savedHost } from "../support/screens";
 import { englishShown } from "../support/no-english";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => false) };
@@ -86,6 +86,7 @@ function page(entry: ReturnType<typeof savedHost>, state: HostCredentialsState, 
     onReconnect: jest.fn(),
     onStop: jest.fn(),
     onKeep: jest.fn(),
+    onSignIn: jest.fn(),
     onCheckSettings: jest.fn(),
     onBack: jest.fn(),
     ...more,
@@ -121,6 +122,18 @@ describe("Setup's credentials", () => {
     expect(screen.queryByText(VALUE)).toBeNull(); // Hidden, never shown back
     await fireEvent.press(screen.getByRole("button", { name: "Save key" }));
     expect(shown.props.onWrite).toHaveBeenCalledWith({ [MISSING.name]: VALUE }, []);
+  });
+
+  it("review of 33f674ef: keys a sign-in the Host offers fills are offered to fill by signing in instead, named as the Host names the service", async () => {
+    const entry = savedHost();
+    const signIn = { method: "livekit_cloud", role: "url", name: "LiveKit Cloud" };
+    const needs = [{ ...MISSING, name: "LIVEKIT_URL", sign_in: signIn }, { ...MISSING, name: "LIVEKIT_API_KEY", sign_in: { ...signIn, role: "api_key" } }, STORED];
+    const shown = page(entry, read({ read: { state: "read", needs, credentials: CREDENTIALS, at: NOW } }));
+    await render(shown.element);
+    expect(screen.getByText("Or sign in instead")).toBeTruthy();
+    expect(screen.getByText("Fills LIVEKIT_URL, LIVEKIT_API_KEY")).toBeTruthy();
+    await fireEvent.press(screen.getByText("LiveKit Cloud"));
+    expect(shown.props.onSignIn).toHaveBeenCalledWith("livekit_cloud");
   });
 
   it("a saved key kept, replaced or removed: shared use said first, the safe action first, each confirmed", async () => {
@@ -239,7 +252,7 @@ describe("Setup's credentials", () => {
     expect(screen.getByText("Change keys: Stopping or restarting")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
     expect(screen.getByRole("header", { name: `Reconnecting to ${entry.name}` })).toBeTruthy();
-    await view.rerender(page(entry, refused, { connection: checkedAt(entry, NOW + 1_000), onDone: stopped.props.onDone }).element);
+    await view.rerender(page(entry, refused, { connection: checkEnded(entry, 2), onDone: stopped.props.onDone }).element);
     await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
     expect(stopped.props.onDone).toHaveBeenCalled();
     expect(stopped.props.onWrite).not.toHaveBeenCalled();

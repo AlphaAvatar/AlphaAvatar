@@ -34,6 +34,7 @@ from alphaavatar.host.service.management.components.setup import (
     SetupService,
     service as setup_service,
 )
+from alphaavatar.host.service.management.components.sign_in import CHANGES
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER
 from alphaavatar.host.tools.setup import describe
@@ -53,7 +54,7 @@ def paths(tmp_path: Path) -> ApplicationPaths:
 
 def _setup(paths: ApplicationPaths, environ: dict[str, str] = ENVIRON) -> SetupService:
     operations = Operations()
-    configuration = ConfigurationService(paths, operations, environ=environ)
+    configuration = ConfigurationService(paths, operations, environ=environ, changes=CHANGES)
     return SetupService(paths, operations, configuration, environ=environ)
 
 

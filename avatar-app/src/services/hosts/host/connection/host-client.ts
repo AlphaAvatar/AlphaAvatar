@@ -6,6 +6,7 @@ import {
   APP_VERSIONS,
   type AvatarView,
   type ChooseDefault,
+  type CleanUpSignIns,
   type CodeOperation,
   type ConfigList,
   type ConfigText,
@@ -52,7 +53,10 @@ import {
   type SetupParts,
   type SignedChallenge,
   type SignedDocument,
+  type SignIns,
+  type SignInStep,
   type StartAvatar,
+  type StartSignIn,
   type StopAvatar,
   type UpgradeAnswer,
   VERSION_HEADER,
@@ -102,6 +106,8 @@ export type OperationAsk =
   | { readonly endpoint: "setup.save"; readonly params: { readonly name: string }; readonly body: SaveForm }
   | { readonly endpoint: "setup.install"; readonly params: { readonly name: string }; readonly body: SaveForm }
   | { readonly endpoint: "credentials.write"; readonly body: WriteCredentials }
+  | { readonly endpoint: "credentials.sign_in"; readonly body: StartSignIn }
+  | { readonly endpoint: "credentials.sign_in_cleanup"; readonly body: CleanUpSignIns }
   | { readonly endpoint: "host.restart"; readonly body: RestartHost }
   | { readonly endpoint: "doctor.run"; readonly body: RunDoctor };
 
@@ -550,6 +556,24 @@ export class HostClient {
    * where a start reads it from and whether it is stored; never a value. */
   credentials(options: CallOptions = {}): Promise<Credentials> {
     return this.#call("credentials.get", this.#timeouts.read, { ...options, auth: true });
+  }
+
+  /** `GET /api/credentials/sign-in` (scope `manage`): the sign-ins the Host offers, whether each
+   * can run there, and what earlier ones left (`pending`). */
+  signIns(options: CallOptions = {}): Promise<SignIns> {
+    return this.#call("credentials.sign_ins", this.#timeouts.read, { ...options, auth: true });
+  }
+
+  /** `GET /api/credentials/sign-in/{operation}` (scope `manage`, for the device that asked for it
+   * alone): where a sign-in stands; the link to approve it at, the projects to choose from. */
+  signInStep(operation: string, options: CallOptions = {}): Promise<SignInStep> {
+    return this.#call("credentials.sign_in_step", this.#timeouts.read, { ...options, auth: true, params: { operation } });
+  }
+
+  /** `POST /api/credentials/sign-in/{operation}/choice` (scope `manage`): the project chosen, once;
+   * the same again answers as before (`sign_in_chosen` for another). */
+  chooseProject(operation: string, project: string, options: CallOptions = {}): Promise<SignInStep> {
+    return this.#call("credentials.sign_in_choose", this.#timeouts.read, { ...options, auth: true, params: { operation }, body: { project } });
   }
 
   /** `POST /api/setup/bundles/{name}/plan` (scope `manage`): what installing for the form's
