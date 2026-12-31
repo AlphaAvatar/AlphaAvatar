@@ -39,9 +39,12 @@ class MCPRemotePlugin(AvatarModulePlugin):
 
     def remote_services(self, section: Any) -> tuple[ServiceAddress, ...]:
         """Each server its settings name (``servers``), by its name, at its URL: a server of
-        one's own, repaired in its settings."""
+        one's own, repaired where its URL is written."""
         servers = self.read("servers", section.servers)
-        return tuple(ServiceAddress(name, one.url, server=True) for name, one in servers.items())
+        return tuple(
+            ServiceAddress(name, one.url, server=True, setting=("servers", name, "url"))
+            for name, one in servers.items()
+        )
 
     def inference_runners(self, config: AvatarConfig) -> tuple[type[InferenceRunner], ...]:
         from .inference import configure_inference_runners

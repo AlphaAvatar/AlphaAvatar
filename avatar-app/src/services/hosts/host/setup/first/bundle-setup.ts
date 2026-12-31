@@ -62,7 +62,7 @@
  *   not kept, still tracked), and a new start is offered only after the Host is read again, not
  *   running and ready. Started, the Setup is finished and the Avatar shown as it runs.
  */
-import { HostError, type AvatarView, type CheckItem, type ConfigList, type OperationView } from "../../../../../protocol";
+import { HostError, type AvatarView, type CheckItem, type ConfigList, type OperationView, type SetupForm } from "../../../../../protocol";
 import { randomKey } from "../../../../../platform/crypto/random";
 import type { AppServices } from "../../../../runtime";
 import type { HostEntry } from "../../../host-registry";
@@ -71,6 +71,7 @@ import { RestartNeedReader, type RestartNeed } from "../../host-restart";
 import type { HostOperations, OperationsPort } from "../../operations/host-operations";
 import { endedAs, OperationTracker, type TrackedState } from "../../operations/operation-tracker";
 import { FLOW_STAGES, type FlowStage, type Reached, type ScopedFlows, type SetupFlow } from "../edit/drafts";
+import { fieldAtLocation, fileOf, locationOf, sectionNodes } from "../edit/form-model";
 import { checkOf, type BundleCheck } from "../repair/repair";
 
 /** A bundle's name as the Host takes one: lowercase letters, digits, hyphens and underscores. */
@@ -174,6 +175,32 @@ function setupCheckOf(operation: OperationView): BundleCheck {
   if (read.state !== "untold" || operation.state !== "succeeded") return read;
   const check = (operation.result as { readonly check?: { readonly valid?: boolean; readonly checks?: unknown } } | null)?.check;
   return check?.valid === false && Array.isArray(check.checks) ? { state: "refused", problems: [], detail: read.detail } : read;
+}
+
+/** Where a check that needs attention is repaired: at the step of this Setup holding it (its
+ * installation, its credentials, the switch or the model it is), else where the setting it names
+ * is edited (a service's server among them, by the setting its address is written at): in the
+ * editor, at the field typing it, or, none typing it, in its file's text at the line writing it;
+ * else, the part itself at fault, at the parts. */
+export type RepairAt = { readonly kind: "step"; readonly stage: FlowStage } | { readonly kind: "field"; readonly location: string } | { readonly kind: "file"; readonly file: string; readonly line: number };
+
+/** Where `item` is repaired (`RepairAt`), as `form`, the bundle's, says where its setting is. */
+export function repairAt(item: CheckItem, form: SetupForm | null): RepairAt {
+  // A part the configuration selects not installed is the parts' install; what a part loaded
+  // still lacks, the packages its capabilities' local inference needs among it, the whole's.
+  if (item.remedy === "install") return { kind: "step", stage: item.scope === "configuration" ? "install" : "capabilities" };
+  if (item.remedy === "credentials") return { kind: "step", stage: "credentials" };
+  const at = item.locations[0] ?? item.part ?? "";
+  const under = (path: readonly string[]) => at === locationOf(path) || at.startsWith(`${locationOf(path)}.`);
+  if (form?.switches.some((one) => under(one.path)) === true) return { kind: "step", stage: "capabilities" };
+  if (form?.models.some((one) => under(one.path)) === true) return { kind: "step", stage: "models" };
+  if (form !== null && item.remedy === "settings" && at !== "" && at !== item.part) {
+    if (fieldAtLocation(sectionNodes(form).map((one) => one.node), at) !== null) return { kind: "field", location: at };
+    const written = form.written.find((key) => locationOf(key.path) === at);
+    const file = written === undefined ? null : fileOf(form, written.path);
+    if (written !== undefined && file !== null) return { kind: "file", file, line: written.line };
+  }
+  return { kind: "step", stage: "parts" };
 }
 
 /** Whether `asked`, a start, failed or was refused because a file it was bound to was saved after

@@ -620,12 +620,16 @@ own:
   advances with time, and a press elsewhere changes nothing it shows. Asked again after one
   ended, the parts' checks the last one passed are kept where nothing they read changed
   (unchanged, said so) and the scope said: the checks the change affects run again, or why every
-  item runs again. An item that needs attention, a package missing included, is repaired at the
-  step that holds it (its settings, its installation, its credentials); one that ended without
+  item runs again. An item that needs attention, a package missing included, is repaired where
+  it is changed: at the step that holds it (its installation, its credentials, the switch or the
+  model it is); else, for a setting it names, where that setting is edited, the editor's field
+  typing it, or its file's text at the line writing it when no field does (an MCP server's URL),
+  each opened for this Setup and back to it once saved and read again, its check then asked
+  again as the person chooses; else, the part itself at fault, at the parts. One that ended without
   saying whether it passed offers checking again or going back to the credentials step. A service
   not reached needs attention as a part does (its repair at the credentials where its address is
-  one, at its settings where it is a server of one's own, else checking again once the Host's
-  network is seen to); one whose reaching cannot be told here (the proxy the Host reaches it by is
+  one, at the setting its address is written at where it is a server of one's own, else checking
+  again once the Host's network is seen to); one whose reaching cannot be told here (the proxy the Host reaches it by is
   one the check does not go through) says so, never that it is not reached, and passes no more
   than one not reached; no check passes with either. Passing is said for what it is: the
   configuration as written, installed and stored, and each service's server taking a connection,

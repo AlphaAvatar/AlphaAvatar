@@ -196,7 +196,10 @@ describe("a real Host with no configuration", () => {
     // Every profile several segments deep, by its whole path; one holding no credential's value
     // (such a one is read masked, not editable) saved over its revision.
     const names = (await paired.configs()).profiles.map((file) => file.name).filter((name) => name.split("/").length > 2);
-    const reads = await Promise.all(names.map((name) => paired.readConfig("profiles", name)));
+    // One at a time, as the App reads them: each read asks the Host's modules what it may hold
+    // (a child process loading the bundle reading it), so many at once are many such loads.
+    const reads = [];
+    for (const name of names) reads.push(await paired.readConfig("profiles", name));
     expect(reads.map((one) => [one.kind, one.name])).toEqual(names.map((name) => ["profiles", name]));
     const read = reads.find((one) => one.editable)!;
     expect(read.name).toMatch(/^demo\/[^/]+\/[^/]+/);

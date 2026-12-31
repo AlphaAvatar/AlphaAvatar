@@ -20,6 +20,7 @@ offers them: listed, read, written and checked, every file read or written off t
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import asdict
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -162,11 +163,39 @@ class ConfigurationService:
         permit(principal, Action.CONFIGS_READ)
         return await asyncio.to_thread(files.list_configs, self._paths)
 
+    async def _hidden(self, kind: str, name: str, text: str) -> list[tuple[int, int]] | None:
+        """Where in the file ``kind``/``name`` (as ``text``) a value is not shown, by line and
+        column, as the modules installed declare it of each configuration reading it, read in a
+        child process (``tools.setup.describe``); None where that cannot be told, the child's
+        answer missing or failed included: then no text of it is shown."""
+        request = {
+            "home": str(self._paths.root),
+            "read": {"kind": kind, "name": name, "text": text},
+        }
+        try:
+            finished = await commands.run_command(
+                commands.setup_command("describe"),
+                environ=self._environ,
+                scrub=await self.scrubber(),
+                request=json.dumps(request).encode(),
+            )
+        except Exception:
+            return None
+        answer = finished.output
+        found = answer.get("hidden") if isinstance(answer, dict) else None
+        if finished.code != 0 or not isinstance(found, list):
+            return None
+        return [(int(line), int(column)) for line, column in found]
+
     async def read(self, principal: Principal, kind: str, name: str) -> dict[str, Any]:
-        """A configuration file as it is written, the credentials it holds masked."""
+        """A configuration file as it is written, the credentials it holds masked: where the
+        modules installed declare one, or cannot say there is none (``_hidden``), as well as
+        under a credential's key and where a value this Host knows of is written."""
         permit(principal, Action.CONFIGS_READ)
         known = await asyncio.to_thread(files.known_secrets, self._paths, self._environ)
-        return await asyncio.to_thread(files.read_config, self._paths, kind, name, known)
+        data, text = await asyncio.to_thread(files.config_text, self._paths, kind, name)
+        hidden = await self._hidden(kind, name, text)
+        return await asyncio.to_thread(files.read_config, kind, name, data, text, known, hidden)
 
     async def _wrote(
         self, kind: str, name: str, text: str, base: str | None, progress: Progress

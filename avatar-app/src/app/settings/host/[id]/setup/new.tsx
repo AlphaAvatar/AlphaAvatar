@@ -19,8 +19,7 @@ import { GuidedSteps, type GuidedStage } from "../../../../../screens/settings/h
 import { HostMissing } from "../../../../../screens/settings/hosts/host/HostMissing";
 import { useManagedHost } from "../../../../../screens/settings/hosts/host/managed";
 import { useNow } from "../../../../../screens/settings/hosts/host/now";
-import type { CheckItem } from "../../../../../protocol";
-import { endedAs, useServices, useSnapshot } from "../../../../../services/react";
+import { endedAs, repairAt, useServices, useSnapshot } from "../../../../../services/react";
 import { credentialSignIn, type CredentialSignInState } from "../../../../../services/hosts/host/setup/credentials/credential-sign-in";
 import type { FlowStage } from "../../../../../services/hosts/host/setup/edit/drafts";
 import { setupEditor, type SetupEditorState } from "../../../../../services/hosts/host/setup/edit/setup-editor";
@@ -40,19 +39,6 @@ export default function HostSetupNew() {
 }
 
 /** The step a check that needs attention is repaired at: where the form holds what it names. */
-function stepOf(item: CheckItem, editor: SetupEditorState | null): FlowStage {
-  // A part the configuration selects not installed is the parts' install; what a part loaded
-  // still lacks, the packages its capabilities' local inference needs among it, the whole's.
-  if (item.remedy === "install") return item.scope === "configuration" ? "install" : "capabilities";
-  if (item.remedy === "credentials") return "credentials";
-  const form = editor?.form.state === "read" ? editor.form.form : null;
-  const at = item.locations[0] ?? item.part ?? "";
-  const under = (path: readonly string[]) => at === path.join(".") || at.startsWith(`${path.join(".")}.`);
-  if (form?.switches.some((one) => under(one.path)) === true) return "capabilities";
-  if (form?.models.some((one) => under(one.path)) === true) return "models";
-  return "parts";
-}
-
 function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string | null; readonly from: "credentials" | null }) {
   const entry = managed.entry!;
   const services = useServices();
@@ -212,7 +198,13 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
       onRecheck={() => void setup.recheck()}
       onEdit={(saved) => navigate.go(paths.hostSetupEdit(entry.id, saved))}
       renderStep={renderStep}
-      onRemedy={(item) => void setup.advance(stepOf(item, edited))}
+      onRemedy={(item) => {
+        // Where it is repaired: a step here, or the editor or the file's text, returning here.
+        const at = repairAt(item, edited?.form.state === "read" ? edited.form.form : null);
+        if (at.kind === "step") return void setup.advance(at.stage);
+        if (at.kind === "field") return navigate.go(paths.hostSetupEdit(entry.id, name!, at.location, true));
+        navigate.go(paths.hostSetupFile(entry.id, at.file, { line: at.line, bundle: name!, setup: true }));
+      }}
       onAdvance={(next) => void setup.advance(next)}
       onCheck={() => void setup.check()}
       onCheckAsked={() => void setup.checkAsked()}

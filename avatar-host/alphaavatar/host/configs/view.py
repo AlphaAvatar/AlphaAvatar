@@ -41,6 +41,7 @@ REDACTED = "[redacted]"
 _SENSITIVE = re.compile(r"(?i)token|secret|passw|api[_-]?key|auth|credential|cookie|private")
 _SCHEME = re.compile(r"(?i)^(?:Bearer|Basic)\s+")
 _PLACEHOLDER = re.compile(r"<[A-Z][A-Z0-9_]*>")  # An MCP server's credential, by its variable
+_READ = re.compile(r"\$\{oc\.env:[A-Za-z_][A-Za-z0-9_]*\}")  # A variable read, with no default
 # The properties a YAML node is written with before its value: its anchor and its tag.
 _PROPERTIES = re.compile(r"(?:[&!]\S*\s+)*")
 
@@ -119,6 +120,14 @@ def names_credential(value: str) -> bool:
     return any(env_calls(value)) or bool(_PLACEHOLDER.fullmatch(_SCHEME.sub("", value).strip()))
 
 
+def names_only(value: str) -> bool:
+    """Whether a text is nothing but a credential's name, as loading reads one: a variable read
+    with no default (``${oc.env:NAME}``) or a ``<NAME>`` placeholder, alone or after its scheme
+    (``Bearer <NAME>``). Showing it shows no credential; anything beside the name might be one."""
+    bare = _SCHEME.sub("", value.strip()).strip()
+    return bool(_READ.fullmatch(bare) or _PLACEHOLDER.fullmatch(bare))
+
+
 def holds_credential(key: str, value: str) -> bool:
     """Whether ``value``, written under ``key``, is a credential's: under a sensitive key, as
     ``_secrets`` finds them in a launch payload; not one naming a credential
@@ -184,7 +193,8 @@ def _spans(
 ) -> list[tuple[int, int]]:
     """Where in the text each credential value of ``node`` is written: a scalar under a
     sensitive key, one holding a ``known`` value, or a text written where ``hidden`` names (by
-    its line and column; None: every text, none being known not to be one)."""
+    its line and column; None: every text but a credential's name alone, none being known not
+    to be one)."""
     import yaml
 
     if isinstance(node, yaml.MappingNode):
@@ -200,8 +210,10 @@ def _spans(
         value = str(node.value)
         text = node.tag == "tag:yaml.org,2002:str"
         at = (node.start_mark.line, node.start_mark.column)
-        placed = text if hidden is None else at in hidden
-        if placed or holds_credential(key, value) or any(secret in value for secret in known):
+        placed = (text and not names_only(value)) if hidden is None else at in hidden
+        # Under a credential's key, a text alone is one: a null, a number or a flag never is.
+        keyed = text and holds_credential(key, value)
+        if placed or keyed or any(secret in value for secret in known):
             return [(node.start_mark.index, node.end_mark.index)]
     return []
 

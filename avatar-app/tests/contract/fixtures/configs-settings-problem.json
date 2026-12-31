@@ -14,11 +14,11 @@
     "profiles": [
       {
         "name": "demo/agent/runtime/main",
-        "revision": "sha256:ba8c1d6884ebb962096d48a5dc8d2daa1fd173861fd3f4bb77537c1f6348a010"
+        "revision": "sha256:ea6755479a219e8a7e13b121ea44ad9180fcf30a3910bbae88d85c7c64f64ba8"
       },
       {
         "name": "demo/host/host/main",
-        "revision": "sha256:e2ea724eb93e26c62b08547030ffb4f47c05520cd69a0be4ac1cb6b8af3f575c"
+        "revision": "sha256:cd280033902c0bbd2e485de728d6d4e3d5225133a186a9eb23741e39fcd502c6"
       },
       {
         "name": "demo/plugins/foundation/context/main",

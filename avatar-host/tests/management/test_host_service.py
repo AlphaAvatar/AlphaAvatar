@@ -86,7 +86,8 @@ def host(paths, *, bound=False, load=None, origins=(), runtimes=None) -> HostSer
     return HostService(
         paths,
         ManagementConfig(local_port=0, bind="127.0.0.1", port=0, origins=list(origins)),
-        environ={},
+        # A file read asks the modules in a child started from this environment: no bytecode.
+        environ={"PYTHONDONTWRITEBYTECODE": "1", "ALPHAAVATAR_MODEL_OFFLINE": "1"},
         bound=bound,
         load=load or (lambda target, overrides: configured(paths, target or "demo")),
         launch=lambda config: pending.pop(0) if pending else StandIn(),

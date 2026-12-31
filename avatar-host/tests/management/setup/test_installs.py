@@ -114,9 +114,11 @@ def child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (here / "child.py").write_text(CHILD)
     (here / "mode").write_text("ok")
     command = (sys.executable, "-I", "-B", str(here / "child.py"), str(here))
-    setup = setup_service._setup
+    setup = setup_service.setup_command
     monkeypatch.setattr(
-        setup_service, "_setup", lambda tool: command if tool == "additional" else setup(tool)
+        setup_service,
+        "setup_command",
+        lambda tool: command if tool == "additional" else setup(tool),
     )
     monkeypatch.setattr(capabilities, "offered", lambda: {})
     return here

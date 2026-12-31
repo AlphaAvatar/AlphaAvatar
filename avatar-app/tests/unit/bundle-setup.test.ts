@@ -10,18 +10,20 @@
  * a restart.
  */
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { StorageError } from "../../src/platform/storage/types";
-import { HostError, type AvatarView, type CheckItem, type ConfigList, type Journal, type OperationRequestAnswer, type OperationView } from "../../src/protocol";
+import { HostError, type AvatarView, type CheckItem, type ConfigList, type Journal, type OperationRequestAnswer, type OperationView, type SetupForm } from "../../src/protocol";
 import type { HostClient, OperationAsk } from "../../src/services/hosts/host/connection/host-client";
 import { RestartNeedReader } from "../../src/services/hosts/host/host-restart";
 import { HeldOperations, type HeldOperation } from "../../src/services/hosts/host/operations/held-operations";
 import { HostOperations } from "../../src/services/hosts/host/operations/host-operations";
 import { SetupDrafts, type ScopedFlows, type SetupFlow } from "../../src/services/hosts/host/setup/edit/drafts";
-import { BundleSetup, checkRun, freeName } from "../../src/services/hosts/host/setup/first/bundle-setup";
+import { BundleSetup, checkRun, freeName, repairAt } from "../../src/services/hosts/host/setup/first/bundle-setup";
 import { Repair } from "../../src/services/hosts/host/setup/repair/repair";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 
@@ -194,6 +196,30 @@ async function passed(setup: BundleSetup): Promise<void> {
   await setup.check();
   await until(() => kept(setup) && setup.snapshot().asked.step === "idle");
 }
+
+describe("where a check that needs attention is repaired", () => {
+  // The form a real Host answers, as recorded.
+  const FORM = (JSON.parse(readFileSync(join(__dirname, "../contract/fixtures/setup-form.json"), "utf8")) as { readonly body: SetupForm }).body;
+  const failed = (more: Partial<CheckItem>): CheckItem => ({ id: "service:x", scope: "service", kind: "reachability", state: "failed", sequence: 1, depends: [], locations: [], part: null, remedy: "settings", reason: "unreachable", detail: null, shown: null, ...more });
+  const parts = { kind: "step", stage: "parts" };
+
+  it("c2c5115c review: at the step of this Setup holding it, else where its setting is edited (the editor's field, else its file at its line), else the parts", () => {
+    expect(repairAt(failed({ remedy: "credentials", locations: ["host.rtc.backend"] }), FORM)).toEqual({ kind: "step", stage: "credentials" });
+    // A server of one's own a model reads, or a task's: the models step, where it is edited.
+    expect(repairAt(failed({ locations: ["voice.stt.init_config.base_url"] }), FORM)).toEqual({ kind: "step", stage: "models" });
+    expect(repairAt(failed({ locations: ["loop.init_config.model.extra.base_url"] }), FORM)).toEqual({ kind: "step", stage: "models" });
+    // A setting no step holds that the editor types: its field there.
+    expect(repairAt(failed({ scope: "part", kind: "validation", part: "voice.stt.plugin", locations: ["voice.stt.init_config.language"] }), FORM)).toEqual({ kind: "field", location: "voice.stt.init_config.language" });
+    // An MCP server's URL, no step holding it nor any field typing it: its file's text at the
+    // line writing it, never the part's sources.
+    const written: SetupForm = { ...FORM, written: [...FORM.written, { path: ["tools", "mcp", "servers", "docs", "url"], line: 31, expression: false }] };
+    expect(repairAt(failed({ locations: ["tools.mcp.servers.docs.url"] }), written)).toEqual({ kind: "file", file: "profiles/alpha/plugins/tools/tools/main", line: 31 });
+    // The part itself at fault, or where its setting is cannot be told: the parts.
+    expect(repairAt(failed({ scope: "part", kind: "validation", part: "tools.mcp.plugin", locations: ["tools.mcp.plugin"] }), written)).toEqual(parts);
+    expect(repairAt(failed({ locations: ["tools.mcp.servers.docs.url"] }), null)).toEqual(parts);
+    expect(repairAt(failed({ locations: ["tools.mcp.servers.docs.url"] }), FORM)).toEqual(parts);
+  });
+});
 
 describe("a configuration set up from the App", () => {
   it("is created only, its Setup kept; a name taken is said with one free; a creation whose answer was lost is read from the configurations", async () => {

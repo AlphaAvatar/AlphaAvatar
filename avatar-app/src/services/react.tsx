@@ -27,7 +27,7 @@ export type { CredentialSignInState, SignInEntry } from "./hosts/host/setup/cred
 export type { CredentialEdit, CredentialNeed, HostCredentialsState } from "./hosts/host/setup/credentials/host-credentials";
 export { restartShown } from "./hosts/host/host-restart";
 export type { HostRestartState, RestartNeed } from "./hosts/host/host-restart";
-export { checkRun, startChanged } from "./hosts/host/setup/first/bundle-setup";
+export { checkRun, repairAt, startChanged } from "./hosts/host/setup/first/bundle-setup";
 export type { AvatarRead, BundleSetupState, CheckRun } from "./hosts/host/setup/first/bundle-setup";
 export type { FlowStage, SetupFlow } from "./hosts/host/setup/edit/drafts";
 export type { Reconnected } from "./hosts/host/connection/reconnect";

@@ -136,6 +136,16 @@ async def _write(stream: asyncio.StreamWriter, data: bytes) -> None:
     stream.close()
 
 
+def setup_command(tool: str) -> tuple[str, ...]:
+    """Setup's ``tools.setup.<tool>`` (``describe``, its reading of a bundle or of what a file's
+    settings are; ``additional``, what a bundle needs installed, installed), run by the Python
+    the Host's children run with (``interpreter``): in an installation, the packages current
+    holds, those installed since this Host began among them."""
+    from alphaavatar.host.tools.setup.environment import interpreter
+
+    return (interpreter(), "-m", f"alphaavatar.host.tools.setup.{tool}")
+
+
 async def run_command(
     arguments: Sequence[str],
     *,

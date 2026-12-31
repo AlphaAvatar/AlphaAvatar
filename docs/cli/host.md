@@ -897,6 +897,15 @@ hash of all of it.
   the file edited on the Host), never says that the configuration cannot start, and never saves the
   masked text, or a text built from it, over the file. The settings not changed and the rest of the
   file's own text are kept.
+- **A file's text as answered** (`GET /api/configs/{kind}/{name}`) masks, besides a text under a
+  credential's key and any value this Host holds as a credential, every value the modules
+  installed declare a credential's, or cannot say is not one (as a form hides them), whatever its
+  key is called (an MCP server's header among them), by the configurations reading the file: a
+  bundle by itself, a profile by every bundle reading it. Where that cannot be told (no bundle
+  reads it, one of the home's bundles cannot be read, or one reading it does not load), every
+  text is masked but a credential's name alone (`${oc.env:NAME}` with no default, a `<NAME>`
+  placeholder). A null, a number or a flag is never one. Anything masked, the text is `editable`
+  false with its `problem`, as above.
 - **Installing what a form needs** (`POST /api/setup/bundles/{name}/install`) asks, for a form's
   changes as a save would write them (its body is a save's, `reaches` not considered; nothing is
   saved), what their selections need that this installation lacks, and installs it as

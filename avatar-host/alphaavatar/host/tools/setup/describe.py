@@ -793,8 +793,11 @@ def _hidden(
     each text the modules declare a credential's, or cannot say is not one (``of``: what they
     declare, by the setting's place in the configuration, the file's section its first key; a
     bundle's own the configuration's); every text where that cannot be read (``of`` None). A
-    bundle's profiles name files, never a credential. A text that is not YAML has none to show."""
+    bundle's profiles name files, never a credential, and a credential's name alone
+    (``names_only``) is none. A text that is not YAML has none to show."""
     import yaml
+
+    from alphaavatar.host.configs.view import names_only
 
     try:
         root = yaml.compose(text, Loader=yaml.SafeLoader)
@@ -803,7 +806,7 @@ def _hidden(
     prefix = () if section is None else (section,)
     hidden = []
     for keys, node in _texts_at(root):
-        if section is None and keys[:1] == ("profiles",):
+        if (section is None and keys[:1] == ("profiles",)) or names_only(str(node.value)):
             continue
         if of is None or of((*prefix, *keys)) != "plain":
             hidden.append([node.start_mark.line, node.start_mark.column])
@@ -835,6 +838,44 @@ def _hidden_shown(
         }
         for file, shown in request["shown"].items()
     }
+
+
+def _read(request: dict[str, Any]) -> dict[str, Any]:
+    """Where a file the Host shows as text hides a value (``read``: its kind, ``bundles`` or
+    ``profiles``, its name and its text, as shown), by line and column: as each configuration
+    reading it declares (``_hidden``), a bundle by its own, a profile by every bundle reading it,
+    under the section its name places it at, each value hidden where any of them would. None
+    where that cannot be told: no bundle reads it, one of the home's bundles cannot be read (it
+    might), or one reading it does not load; the Host then shows none of its texts."""
+    from alphaavatar.host.configs import load_application, select_bundle
+    from alphaavatar.host.configs.credentials.sources import load_environment
+    from alphaavatar.host.configs.loading.composing import profile_section
+    from alphaavatar.host.configs.loading.origins import profile_file, referencing
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
+
+    paths = ApplicationPaths.from_root(Path(request["home"]))
+    read = request["read"]
+    if read["kind"] == "bundles":
+        readers: list[tuple[str, str | None]] = [(read["name"], None)]
+    else:
+        unread: list[str] = []
+        bundles = referencing(paths, unread).get(profile_file(paths, read["name"]), ())
+        section = profile_section(read["name"])
+        if unread or not bundles or section is None:
+            return {"hidden": None}
+        readers = [(bundle, section) for bundle in bundles]
+    settings = load_environment(paths=paths)
+    hidden: set[tuple[int, int]] = set()
+    for bundle, section in readers:
+        unserved: list[Unserved] = []
+        try:
+            source = select_bundle(paths, bundle, settings)
+            config = load_application(source, (), settings, unserved=unserved)
+        except Exception:
+            return {"hidden": None}
+        of = _declarer(config, unserved)
+        hidden |= {(line, column) for line, column in _hidden(of, section, read["text"])}
+    return {"hidden": [list(at) for at in sorted(hidden)]}
 
 
 def _save(request: dict[str, Any]) -> dict[str, Any]:
@@ -926,6 +967,8 @@ def describe(request: dict[str, Any], source: ConfigSource | None = None) -> dic
         return _form(request)
     if "save" in request:
         return _save(request)
+    if "read" in request:
+        return _read(request)
     if source is not None or (source := _source(request)) is not None:
         unknown: list | None = [] if request.get("left_out") else None
         config = load_application(source, unknown=unknown)

@@ -420,8 +420,10 @@ it says `setup installs it for a bundle, not a file`, and gives no command.
   `start` reads them: one without fails the check, named by its variable, never by its value.
   `--reach` also reaches each service the configuration's parts declare they reach as they run:
   its name resolved, each of its addresses tried until one takes a connection (through the
-  proxy the environment names for it, `ALL_PROXY` where no other is named) and, where secure,
-  its TLS handshake done; nothing is
+  proxy the environment names for it, `ALL_PROXY` where no other is named, unless `NO_PROXY`
+  takes it, by host and port, as the clients reaching services read it, so the check goes the
+  way they go) and, where secure, its TLS handshake done, a proxy's `CONNECT` going through
+  only on a whole answer as HTTP gives one; nothing is
   asked of the service and no credential is sent, and an address that is itself a credential is
   never shown. Reachable means only that: never that a key works, a model answers or a call
   goes through. A service not reached fails its check, and the check with it, as a part's
@@ -430,7 +432,9 @@ it says `setup installs it for a bundle, not a file`, and gives no command.
   an HTTP proxy, or answers neither that it connected nor that it could not; and so does what
   the parts reach not being readable. Each says why on its own check; the first, the answer's
   error, says it with the service's name and what to look at (the network, the proxy, the
-  address). A service no part declares is not reached, nor counted.
+  address). A service's check names the setting its address is written at where its part says
+  it (an MCP server's `url`, a server of one's own's `base_url`), else its part. A service no
+  part declares is not reached, nor counted.
   `--keep part:<setting>` names
   a part's check an earlier check passed over the same files and installation: it is not run
   again and stands as passed (`unchanged`): its caller answers for the files and installation being the same, as the Host's check makes sure before it names one. `--json` and

@@ -22,7 +22,7 @@ import { RestartNeedReader } from "../../src/services/hosts/host/host-restart";
 import { HeldOperations } from "../../src/services/hosts/host/operations/held-operations";
 import { HostOperations, type OperationsPort } from "../../src/services/hosts/host/operations/host-operations";
 import { SetupDrafts } from "../../src/services/hosts/host/setup/edit/drafts";
-import { BundleSetup, checkRun } from "../../src/services/hosts/host/setup/first/bundle-setup";
+import { BundleSetup, checkRun, repairAt } from "../../src/services/hosts/host/setup/first/bundle-setup";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { startHost, type RunningHost } from "./support/host";
 
@@ -174,14 +174,28 @@ describe("a configuration set up from the App on a real Host", () => {
       while (!written) written = (await paired.operations("credentials.write")).operations.every((one) => one.ended_at !== null);
     };
     await store(`ws://127.0.0.1:${closed}`);
+    // c2c5115c review: an MCP server of its tools where nothing answers, too.
+    const toolsText = await readFile(tools, "utf8");
+    expect(toolsText).toContain("  servers: {}\n");
+    await writeFile(tools, toolsText.replace("  servers: {}\n", `  servers:\n    docs:\n      url: http://127.0.0.1:${closed}/mcp\n`));
 
     // Checked again: its session server not reached, so it needs attention, repaired at the
     // credentials; never kept as passed, never offered to enable.
     await setup.check();
     await until(() => setup.snapshot().check?.state === "refused" && setup.snapshot().asked.step === "ended");
-    const unreached = checkRun(setup.snapshot().asked).items.find((item) => item.id === "service:host.rtc.backend")!;
+    const items = checkRun(setup.snapshot().asked).items;
+    const unreached = items.find((item) => item.id === "service:host.rtc.backend")!;
     expect(unreached).toMatchObject({ state: "failed", reason: "unreachable", remedy: "credentials", kind: "reachability" });
     expect(setup.snapshot().flow?.checked).toBeNull();
+    // The MCP server's, by the setting its URL is written at, repaired there: in its file's text
+    // at the line writing it, as the Host's form says, never at the part's sources.
+    const server = items.find((item) => item.id === "service:tools.mcp.servers.docs.url")!;
+    expect(server).toMatchObject({ state: "failed", reason: "unreachable", remedy: "settings", locations: ["tools.mcp.servers.docs.url"] });
+    const asForm = await paired.setupForm("studio");
+    const line = asForm.written.find((key) => key.path.join(".") === "tools.mcp.servers.docs.url")!.line;
+    expect(repairAt(server, asForm)).toEqual({ kind: "file", file: "profiles/studio/plugins/tools/tools/main", line });
+    expect((await readFile(tools, "utf8")).split("\n")[line - 1]).toContain(`url: http://127.0.0.1:${closed}/mcp`);
+    await writeFile(tools, toolsText);
 
     // Its address one that answers: checked again, passed on this Host: kept, enabling it the
     // person's choice (MChecked).

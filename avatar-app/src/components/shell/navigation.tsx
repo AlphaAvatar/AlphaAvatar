@@ -46,9 +46,9 @@ export const paths = {
   /** A saved bundle's editor; `focus`, a setting to show first (a repair's location). */
   hostSetupEdit: (id: string, bundle: string, focus?: string, inSetup = false) => `/settings/host/${encodeURIComponent(id)}/setup/edit?bundle=${encodeURIComponent(bundle)}${focus === undefined ? "" : `&focus=${encodeURIComponent(focus)}`}${inSetup ? "&setup=1" : ""}`,
   /** A configuration file's text (`profiles/…`, `bundles/…`); `line`, one a check located; `bundle`,
-   * the form it was opened from. */
-  hostSetupFile: (id: string, file: string, { line, bundle }: { readonly line?: number | null; readonly bundle?: string } = {}) =>
-    `/settings/host/${encodeURIComponent(id)}/setup/file?file=${encodeURIComponent(file)}${line === undefined || line === null ? "" : `&line=${line}`}${bundle === undefined ? "" : `&bundle=${encodeURIComponent(bundle)}`}`,
+   * the form it was opened from; `setup`, from that bundle's Setup, returned to once saved. */
+  hostSetupFile: (id: string, file: string, { line, bundle, setup = false }: { readonly line?: number | null; readonly bundle?: string; readonly setup?: boolean } = {}) =>
+    `/settings/host/${encodeURIComponent(id)}/setup/file?file=${encodeURIComponent(file)}${line === undefined || line === null ? "" : `&line=${line}`}${bundle === undefined ? "" : `&bundle=${encodeURIComponent(bundle)}`}${setup ? "&setup=1" : ""}`,
   hostSetupRepair: (id: string) => `/settings/host/${encodeURIComponent(id)}/setup/repair`,
   hostSetupCredentials: (id: string, bundle: string, inSetup = false) => `/settings/host/${encodeURIComponent(id)}/setup/credentials?bundle=${encodeURIComponent(bundle)}${inSetup ? "&setup=1" : ""}`,
   /** Filling a bundle's credentials by signing in to their service (`method`) on the Host. */

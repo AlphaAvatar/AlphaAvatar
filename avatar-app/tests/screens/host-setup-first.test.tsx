@@ -397,7 +397,7 @@ describe("a configuration set up from the App", () => {
     const ended: OperationView = { ...operation(null), state: "succeeded", ended_at: "", result: { check: { valid: false, error: {}, checks: [item("configuration", "passed", 3), item("part:memory.plugin", "passed", 7), credentials] } } };
     const failed = setup(entry, { ...flow({ stage: "check" }), asked: { step: "ended", change: "check", operation: ended, summary: null }, check: { state: "refused", problems: [], detail: null } });
     await page.rerender(failed.element);
-    expect(screen.getByRole("header", { name: "Some checks need attention" })).toBeTruthy();
+    expect(screen.getByRole("header", { name: "studio needs attention" })).toBeTruthy();
     expect(screen.getByLabelText("Credentials needed, Configuration check, Needs attention, OPENAI_API_KEY, for loop holds no value")).toBeTruthy();
     expect(screen.queryByLabelText(/^Memory/)).toBeNull(); // Only what needs attention
     expect(screen.getByText(/Whether Avatar runs and whether a call goes through are confirmed by starting it and by a real call/)).toBeTruthy();
@@ -413,12 +413,21 @@ describe("a configuration set up from the App", () => {
     const unverified = item("service:tools.mcp.plugin", "failed", 9, { scope: "service", kind: "reachability", reason: "unverifiable", shown: shown("https://mcp.example"), detail: "its proxy asks for credentials, which this check never sends" });
     const services: OperationView = { ...operation(null), state: "succeeded", ended_at: "", result: { check: { valid: false, error: {}, checks: [item("configuration", "passed", 3), unreached, unverified] } } };
     await page.rerender(setup(entry, { ...flow({ stage: "check" }), asked: { step: "ended", change: "check", operation: services, summary: null }, check: { state: "refused", problems: [], detail: null } }).element);
-    expect(screen.getByRole("header", { name: "Some checks need attention" })).toBeTruthy();
+    expect(screen.getByRole("header", { name: "studio needs attention" })).toBeTruthy();
     expect(screen.getByLabelText(/^OpenAI, Network connection, Not reached, /)).toBeTruthy();
     expect(screen.getByLabelText(/^https:\/\/mcp\.example, Network connection, Can’t verify, This Host reaches it through a proxy the check can’t go through[^]*its proxy asks for credentials/)).toBeTruthy();
     expect(screen.getByText(/^Reachable means the service’s server took a connection[^]*doesn’t confirm a key, a model call or a call\.$/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add credentials" })).toBeNull();
     expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+    expect(screen.getByText("Check the network or edit the server address, then check again.")).toBeTruthy();
+
+    // c2c5115c review: a server of one's own not reached, its address edited where it is written.
+    const own = item("service:tools.mcp.servers.docs.url", "failed", 8, { scope: "service", kind: "reachability", reason: "unreachable", remedy: "settings", locations: ["tools.mcp.servers.docs.url"], shown: shown("docs · https://mcp.example") });
+    const ownEnded: OperationView = { ...operation(null), state: "succeeded", ended_at: "", result: { check: { valid: false, error: {}, checks: [item("configuration", "passed", 3), own] } } };
+    const repairing = setup(entry, { ...flow({ stage: "check" }), asked: { step: "ended", change: "check", operation: ownEnded, summary: null }, check: { state: "refused", problems: [], detail: null } });
+    await page.rerender(repairing.element);
+    await fireEvent.press(screen.getByRole("button", { name: "Edit server address" }));
+    expect(repairing.props.onRemedy).toHaveBeenCalledWith(own);
   });
 
   it("its start, tracked as the Host answers it: checked again, never sent anew; no reading can tell, tracking stopped as confirmed, kept first; the Host read before a new start (05I)", async () => {
@@ -519,9 +528,9 @@ describe("a configuration set up from the App", () => {
     expect(screen.getByLabelText("Settings check, Passed at last check")).toBeTruthy();
     expect(screen.getByLabelText("Network connection, Reachable at last check")).toBeTruthy();
     expect(screen.getByLabelText("Avatar status, Running · studio")).toBeTruthy();
-    expect(screen.getByText(/^Network checks only test DNS, TCP and TLS\. They don’t sign in or use the service/)).toBeTruthy();
+    expect(screen.getByText("A network connection does not confirm sign-in or a service request.")).toBeTruthy();
     // a7c08e6e review: no execution the runtime reports stands for a call, whatever its state.
-    const unverified = "Call, Not yet verified";
+    const unverified = "Actual call, Not yet verified";
     expect(screen.getByLabelText(unverified)).toBeTruthy();
     for (const executions of [{ active_executions: 1, recent_executions: [{ state: "reserved", reason: "" }] }, { active_executions: 0, recent_executions: [{ state: "cancelled", reason: "Cancelled before admission" }] }, { active_executions: 0, recent_executions: [{ state: "success", reason: "" }] }]) {
       await page.rerender(setup(entry, { creation: { state: "created", name: "studio" }, flow: null, record: "none", started: "now", reached: { passed: 2, total: 2 }, avatar: { state: "read", avatar: { ...running, status: executions } } }).element);

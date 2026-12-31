@@ -192,8 +192,11 @@ export const guided: Messages["guided"] = {
   rechecked: (bundle) => `${bundle} 再次检查：上次的结果都不能沿用，每一项都会重新检查。`,
   validationOnly: "这次检查核对已写入、已安装和已保存的配置，并连接各服务的服务器（不发出任何请求、不发送凭据）。Avatar 能否运行、通话能否接通，要在启动和实际通话时确认。",
   enableNote: (bundle) => `启用后下次启动默认使用 ${bundle}。网络可达不代表登录、调用服务或实际通话已验证。`,
-  failedTitle: "有检查项需要处理",
-  failedLine: (n) => `${n} 项需要处理。处理后请重新检查。`,
+  failedTitle: (bundle) => `${bundle} 需要处理`,
+  failedLine: (n) => `${n} 项需要处理`,
+  // 其中有未能连接的服务（BCheckFailed）：要检查什么，以及修改服务器地址。
+  serviceRepairNote: "请检查网络或修改服务器地址，然后重新检查。",
+  editServer: "修改服务器地址",
   blocked: "未运行：它依赖的检查项未通过",
   remedies: { settings: "修改设置", install: "安装依赖", credentials: "填写凭据" },
   checkAgain: "重新检查",
@@ -290,7 +293,7 @@ export const guided: Messages["guided"] = {
   noServices: "没有声明需要连接的服务地址",
   call: "实际通话",
   notYetVerified: "尚未验证",
-  callNote: "网络只检查 DNS、TCP 和 TLS，未登录或调用服务；只有从客户端实际通话才能验证。",
+  callNote: "网络可达只说明能建立连接，未验证登录或实际调用。",
   startedBySetup: "已由这次设置启动",
   startedEarlierLine: "这次设置已启动 Avatar，设置已完成。Avatar 现在的状态请在它的页面查看；这次设置不会再次启动它。",
   // 已启动，本机设置记录未清除（RRecord）。

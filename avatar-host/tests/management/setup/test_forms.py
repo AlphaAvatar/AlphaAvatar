@@ -863,3 +863,63 @@ def test_a_check_puts_the_environment_back_as_it_found_it_whatever_happens(
         failed = describe._checked(source, reading, host_name, "host", {"log": {}})
         assert (failed["state"], failed["detail"]) == ("unchecked", "RuntimeError")
         assert dict(os.environ) == before
+
+
+TOOLS = "alpha/plugins/tools/tools/main"
+
+
+def _tools(paths: ApplicationPaths, headers: str, more: str = "") -> Path:
+    """The tools profile written with one MCP server, its headers as given."""
+    path = paths.configs.profiles_dir / f"{TOOLS}.yaml"
+    path.write_text(
+        "mcp:\n  plugin: default\n  servers:\n    docs:\n      url: https://mcp.invalid/\n"
+        f"      headers:\n{headers}{more}",
+        encoding="utf-8",
+    )
+    return path
+
+
+async def test_c2c5115c_review_a_file_read_masks_what_the_modules_declare_whatever_its_name(paths):
+    """The original file's text masks each value its modules declare a credential's (an MCP
+    server's header, whatever it is called), though no credential this Host knows holds it,
+    and shows a header that only names its credential; masked, it is not editable."""
+    configuration = ConfigurationService(
+        paths, Operations(), environ={**ENVIRON, "DOCS_SESSION": "set-elsewhere"}, changes=CHANGES
+    )
+    secret = "session-0042-not-a-known-key"
+    _tools(
+        paths, f'        X-Session: "{secret}"\n        X-Session-Name: ${{oc.env:DOCS_SESSION}}\n'
+    )
+    read = await configuration.read(OWNER, "profiles", TOOLS)
+    assert secret not in json.dumps(read)
+    assert "X-Session: '[redacted]'" in read["text"]
+    assert "X-Session-Name: ${oc.env:DOCS_SESSION}" in read["text"]
+    assert "url: https://mcp.invalid/" in read["text"]
+    assert (read["editable"], read["problem"]) == (
+        False,
+        "It holds a credential's value: store it instead",
+    )
+
+    # Only names its credential: nothing masked, editable as written.
+    written = _tools(paths, "        X-Session: ${oc.env:DOCS_SESSION}\n")
+    read = await configuration.read(OWNER, "profiles", TOOLS)
+    assert (read["text"], read["editable"]) == (written.read_text(encoding="utf-8"), True)
+
+
+async def test_c2c5115c_review_a_file_whose_values_cannot_be_told_shows_none_and_is_not_edited(
+    paths,
+):
+    """Where what its modules declare cannot be read (its bundle does not load, or no bundle
+    reads it), no text of the file is shown but a credential's name alone; never editable."""
+    configuration = ConfigurationService(paths, Operations(), environ=ENVIRON, changes=CHANGES)
+    secret = "session-0042-not-a-known-key"
+    _tools(paths, f'        X-Custom: "{secret}"\n', more="  refused_setting: 1\n")
+    read = await configuration.read(OWNER, "profiles", TOOLS)
+    assert secret not in json.dumps(read) and "mcp.invalid" not in read["text"]
+    assert read["editable"] is False and "cannot be told here" in read["problem"]
+
+    # A profile no bundle reads: the same.
+    other = paths.configs.profiles_dir / "alpha/plugins/tools/tools/spare.yaml"
+    other.write_text(f'mcp:\n  servers:\n    docs:\n      headers:\n        X: "{secret}"\n')
+    read = await configuration.read(OWNER, "profiles", "alpha/plugins/tools/tools/spare")
+    assert secret not in json.dumps(read) and read["editable"] is False

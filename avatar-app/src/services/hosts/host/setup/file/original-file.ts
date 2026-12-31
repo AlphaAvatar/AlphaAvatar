@@ -283,9 +283,13 @@ export class OriginalFile {
   }
 
   /** The write's end was shown, or no reading can tell: let it go, the file read again. */
-  async done(): Promise<void> {
+  /** The write's end was shown: let it go, then the file read again. True only once both are
+   * done; false where either is not (still held here, or the file not read), said where it stands. */
+  async done(): Promise<boolean> {
     await this.#tracker.done();
-    if (this.#tracker.snapshot().step === "idle") await this.read();
+    if (this.#tracker.snapshot().step !== "idle") return false;
+    await this.read();
+    return this.#state.read.state === "read";
   }
 }
 

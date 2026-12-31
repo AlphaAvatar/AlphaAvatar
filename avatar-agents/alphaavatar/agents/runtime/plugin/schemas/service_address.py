@@ -20,10 +20,13 @@ from dataclasses import dataclass
 class ServiceAddress:
     """A service a part reaches as it runs, as the part declares it: how a person knows it
     (``title``, such as its provider's name), the address it is reached at, whether that
-    address is itself a credential (``secret``: never shown, only reached), and whether it is a
-    server of one's own its settings name (``server``: repaired there, shown by its host)."""
+    address is itself a credential (``secret``: never shown, only reached), whether it is a
+    server of one's own its settings name (``server``: repaired there, shown by its host), and
+    where its settings write it (``setting``: the keys leading to it within the settings
+    selecting the part; none for the part's own default)."""
 
     title: str
     url: str
     secret: bool = False
     server: bool = False
+    setting: tuple[str, ...] = ()

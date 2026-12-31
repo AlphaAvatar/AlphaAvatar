@@ -25,7 +25,7 @@ from ...errors import ManagementError
 from ...security.access import permit
 from ...security.enums import Action
 from ..configuration import files
-from ..configuration.commands import run_command
+from ..configuration.commands import run_command, setup_command
 from . import saving
 
 if TYPE_CHECKING:
@@ -41,16 +41,6 @@ if TYPE_CHECKING:
 
 # How long an installation stopped has to undo what it made before it is killed.
 INSTALL_GRACE = 120.0
-
-
-def _setup(tool: str) -> tuple[str, ...]:
-    """Setup's ``tools.setup.<tool>`` (``describe``, its reading of a bundle; ``additional``,
-    what a bundle needs installed, installed), run by the Python the Host's children run with
-    (``interpreter``): in an installation, the packages current holds, those installed since
-    this Host began among them."""
-    from alphaavatar.host.tools.setup.environment import interpreter
-
-    return (interpreter(), "-m", f"alphaavatar.host.tools.setup.{tool}")
 
 
 class SetupService:
@@ -111,7 +101,7 @@ class SetupService:
                 for planned in plan.files
             }
         finished = await run_command(
-            _setup("describe"),
+            setup_command("describe"),
             environ=self._environ,
             scrub=await self._configuration.scrubber(),
             request=json.dumps(request).encode(),
@@ -174,7 +164,7 @@ class SetupService:
         texts = {str(planned.path): planned.text for planned in plan.files}
         request = {"home": str(self._paths.root), "bundle": name, "save": texts, "stage": stage}
         finished = await run_command(
-            _setup("additional"),
+            setup_command("additional"),
             environ=self._environ,
             scrub=await self._configuration.scrubber(),
             progress=progress,
@@ -213,7 +203,7 @@ class SetupService:
 
         permit(principal, Action.CONFIGS_READ)
         finished = await run_command(
-            _setup("describe"),
+            setup_command("describe"),
             environ=self._environ,
             scrub=await self._configuration.scrubber(),
             request=json.dumps({"home": str(self._paths.root), "parts": True}).encode(),
@@ -273,7 +263,7 @@ class SetupService:
         profiles = await asyncio.to_thread(files.profile_revisions, self._paths)
         request = {"home": str(self._paths.root), "bundle": name, "form": True}
         finished = await run_command(
-            _setup("describe"),
+            setup_command("describe"),
             environ=self._environ,
             scrub=await self._configuration.scrubber(),
             request=json.dumps(request).encode(),
@@ -344,7 +334,7 @@ class SetupService:
         request = {"home": str(self._paths.root), "bundle": name, "save": texts, "plan": True}
         request["stage"] = stage
         finished = await run_command(
-            _setup("additional"),
+            setup_command("additional"),
             environ=self._environ,
             scrub=await self._configuration.scrubber(),
             request=json.dumps(request | {"artifacts": self._artifacts}).encode(),

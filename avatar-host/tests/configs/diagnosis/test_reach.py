@@ -31,7 +31,7 @@ def loopback(owned_addresses, monkeypatch):
     """Connections made to the servers this test owns on this machine alone, as a client makes
     them (no name to resolve); anything else refused as every test refuses it."""
 
-    def connected(address, timeout=None):
+    def connected(address, timeout=None, source_address=None):
         made = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         made.settimeout(timeout)
         try:
@@ -244,10 +244,104 @@ def test_a7c08e6e_review_the_tools_declare_what_they_reach_each_mcp_server_by_it
     # Each server the settings name, a server of one's own (shown by its host, repaired there).
     for url, name in (("https://mcp.invalid/", "docs"), ("https://code.invalid/mcp", "code")):
         assert found[url].address.server and found[url].address.title == name
-        assert all(reader.startswith("tools.mcp.") for reader in found[url].readers)
+        # c2c5115c review: by the setting its URL is written at, where it is repaired.
+        assert found[url].readers == (f"tools.mcp.servers.{name}.url",)
     # DeepResearch's own service, as its client reaches it.
     from alphaavatar.plugins.deepresearch import TAVILY_ADDRESS
 
     tavily = found[TAVILY_ADDRESS]
-    assert tavily.address.title == "Tavily" and not tavily.address.server
+    assert not tavily.address.server  # Its provider's own: nothing in the settings repairs it
     assert all(reader.startswith("tools.deepresearch.") for reader in tavily.readers)
+
+
+@contextmanager
+def _counting(answer: bytes) -> Iterator[tuple[int, list[bytes]]]:
+    """A server on this machine taking every connection: each one's first line recorded (empty
+    for one that sent nothing), ``answer`` sent once it said something, then closed."""
+    server = socket.create_server(("127.0.0.1", 0))
+    server.settimeout(0.2)
+    heard: list[bytes] = []
+    stopping = threading.Event()
+
+    def serve() -> None:
+        while not stopping.is_set():
+            try:
+                connection, _ = server.accept()
+            except OSError:
+                continue
+            with connection:
+                connection.settimeout(2)
+                said = b""
+                try:
+                    while b"\r\n\r\n" not in said and (chunk := connection.recv(1024)):
+                        said += chunk
+                    if said:
+                        connection.sendall(answer)
+                except OSError:
+                    pass
+                heard.append(said.split(b"\r\n", 1)[0])
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        yield server.getsockname()[1], heard
+    finally:
+        stopping.set()
+        thread.join(timeout=3)
+        server.close()
+
+
+def test_c2c5115c_review_no_proxy_by_host_and_port_takes_the_route_the_clients_take(loopback):
+    """The check goes directly, or through the proxy, wherever a client reaching the service
+    (httpx, as its providers' clients) does in the same environment: NO_PROXY by host and port."""
+    import httpx
+
+    ok = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    with (
+        _counting(ok) as (service, reached),
+        _counting(b"HTTP/1.1 502 Bad Gateway\r\n\r\n") as (proxy, proxied),
+    ):
+        loopback.update({("127.0.0.1", service), ("127.0.0.1", proxy)})
+        url = f"http://127.0.0.1:{service}/v1"
+        cases = [
+            (f"127.0.0.1:{service}", True),  # The service's host and port: direct
+            (f"127.0.0.1:{service + 1}", False),  # Another port of the same host: proxied
+            ("127.0.0.1", True),  # The host, any port
+            (f"example.org,127.0.0.1:{service}", True),
+        ]
+        for entries, direct in cases:
+            environment = {"http_proxy": f"http://127.0.0.1:{proxy}", "no_proxy": entries}
+            with mock.patch.dict(os.environ, environment):
+                for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "all_proxy"):
+                    os.environ.pop(name, None)
+                reached.clear()
+                proxied.clear()
+                with httpx.Client(trust_env=True, timeout=2) as client:
+                    client.get(url)
+                by_client = (len(reached), len(proxied))
+                try:
+                    reach(url, timeout=2)
+                except Unreachable:
+                    pass  # Through the proxy, which says it could not reach it
+                time.sleep(0.3)  # Each connection recorded
+            assert by_client == ((1, 0) if direct else (0, 1)), entries
+            assert (len(reached), len(proxied)) == ((2, 0) if direct else (0, 2)), entries
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        b"HTTP/1.1 200 Connection established\r\n" + b"X-Pad: " + b"a" * 9000 + b"\r\n\r\n",
+        b"HTTP/1.1 200 Connection established\r\nX-Pad: unended",  # Then closed
+        b"HTTP/1.1 200 Connection established\r\nnot a header\r\n\r\n",
+        b"HTTP/1.1 2000 Connection established\r\n\r\n",
+    ],
+)
+def test_c2c5115c_review_a_proxy_answer_not_whole_or_not_http_is_unverifiable_never_through(
+    loopback, answer: bytes
+):
+    with _listening(answer) as (port, _):
+        loopback.add(("127.0.0.1", port))
+        proxy = {"http_proxy": f"http://127.0.0.1:{port}", "no_proxy": ""}
+        with mock.patch.dict(os.environ, proxy), pytest.raises(Unverifiable):
+            reach("http://models.example.org:8080/v1", timeout=2)

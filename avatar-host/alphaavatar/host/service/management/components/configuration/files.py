@@ -59,7 +59,7 @@ from alphaavatar.host.configs.settings import read_settings
 from ...errors import ManagementError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
     from alphaavatar.host.configs.schemas import ConfigSource
     from alphaavatar.host.workspace.schemas import ApplicationPaths
@@ -365,25 +365,37 @@ def config_bytes(paths: ApplicationPaths, kind: str, name: str) -> bytes:
         raise ManagementError("unreadable", f"The {kind[:-1]} {name!r} cannot be read") from None
 
 
+def config_text(paths: ApplicationPaths, kind: str, name: str) -> tuple[bytes, str]:
+    """A configuration file's bytes and its text, as ``config_bytes`` reads them: refused where it
+    is no text (``unreadable``)."""
+    data = config_bytes(paths, kind, name)
+    try:
+        return data, data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ManagementError("unreadable", f"The {kind[:-1]} {name!r} cannot be read") from None
+
+
 def read_config(
-    paths: ApplicationPaths, kind: str, name: str, known: Sequence[str]
+    kind: str,
+    name: str,
+    data: bytes,
+    text: str,
+    known: Sequence[str],
+    hidden: Collection[tuple[int, int]] | None,
 ) -> dict[str, Any]:
-    """A configuration file as written, its revision that of its bytes, line endings and all.
-    A credential value it holds is masked where it is written (``masked_credentials``): one
-    under a credential's key, and one this Host knows of (``known``); ``editable`` is false
-    then, as saving the masked text would replace that value."""
+    """A configuration file as written (``data``, its ``text``), its revision that of its bytes,
+    line endings and all. A credential value it holds is masked where it is written
+    (``masked_credentials``): one under a credential's key, one this Host knows of (``known``),
+    and each the modules installed declare a credential's, or cannot say is not one (``hidden``,
+    by line and column; None: which are is not known here, so every text but a credential's name
+    alone). ``editable`` is false where anything is masked, as saving the masked text would
+    replace what it hides."""
     import yaml
 
     from alphaavatar.host.configs.view import masked_credentials
 
-    data = config_bytes(paths, kind, name)
     try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        raise ManagementError("unreadable", f"The {kind[:-1]} {name!r} cannot be read") from None
-
-    try:
-        shown = masked_credentials(text, known)
+        shown = masked_credentials(text, known, hidden=hidden)
     except yaml.YAMLError as error:
         # Never shown unmasked: replacing it whole over its revision still works.
         mark = getattr(error, "problem_mark", None)
@@ -395,13 +407,22 @@ def read_config(
             "replacement over its revision",
             result={"revision": revision(data)},
         ) from None
+    if shown == text:
+        problem = None
+    elif hidden is None:
+        problem = (
+            "Which of its values are credentials cannot be told here, so they are masked: "
+            "edit it on the Host"
+        )
+    else:
+        problem = "It holds a credential's value: store it instead"
     return {
         "kind": kind,
         "name": name,
         "revision": revision(data),
         "text": shown,
         "editable": shown == text,
-        "problem": None if shown == text else "It holds a credential's value: store it instead",
+        "problem": problem,
     }
 
 

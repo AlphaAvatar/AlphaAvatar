@@ -29,6 +29,9 @@ if TYPE_CHECKING:
     from .voiceai import VoiceAITTS
 
 
+SERVED = ("init_config", "base_url")  # Where a server of one's own is written in its settings
+
+
 def _credentials(
     settings: TTSConfig, implementation: type, provider: str
 ) -> tuple[CredentialNeed, ...]:
@@ -62,9 +65,9 @@ class OpenAITTSPlugin(AvatarModulePlugin):
 
         settings = self.read("init_config", section.init_config)
         own = settings.base_url is not None
-        return (
-            ServiceAddress(settings.base_url or "OpenAI", address(settings.base_url), server=own),
-        )
+        title = settings.base_url or "OpenAI"
+        written = SERVED if own else ()
+        return (ServiceAddress(title, address(settings.base_url), server=own, setting=written),)
 
     def get_plugin(self, *, init_config: dict[str, Any]) -> OpenAITTS:
         from .openai import OpenAITTS
@@ -97,9 +100,9 @@ class VoiceAITTSPlugin(AvatarModulePlugin):
 
         settings = self.read("init_config", section.init_config)
         own = settings.base_url is not None
-        return (
-            ServiceAddress(settings.base_url or "Voice.ai", address(settings.base_url), server=own),
-        )
+        title = settings.base_url or "Voice.ai"
+        written = SERVED if own else ()
+        return (ServiceAddress(title, address(settings.base_url), server=own, setting=written),)
 
     def get_plugin(self, *, init_config: dict[str, Any]) -> VoiceAITTS:
         from .voiceai import VoiceAITTS

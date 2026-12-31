@@ -241,7 +241,14 @@ if TYPE_CHECKING:
 #     being readable. Reached says only that its server took a connection. A review's removed
 #     lines mask every value the modules declare a credential's, or cannot say is not one,
 #     whatever its key is called.
-SEMANTIC_REVISION = 26
+# 27: a service's check names the setting its address is written at where its part says it
+#     (``locations``: an MCP server's ``url``, a server of one's own's ``base_url``), else its
+#     part. A proxy is chosen as the clients reaching services choose it (``NO_PROXY`` by host and
+#     port), and a CONNECT goes through only on a whole answer as HTTP gives one. A file's text
+#     (``configs.read``) masks what the modules declare a credential's, or cannot say is not one,
+#     as a review's removed lines do; where that cannot be told, every text but a credential's
+#     name, never editable then. A null under a credential's key is none.
+SEMANTIC_REVISION = 27
 
 HELLO = "/hello"
 PREFIX = "/api/"

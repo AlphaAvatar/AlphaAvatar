@@ -40,13 +40,18 @@ def paths(tmp_path: Path) -> ApplicationPaths:
     return ApplicationPaths.from_root(tmp_path / "home")
 
 
+def _read(paths: ApplicationPaths, kind: str, name: str, known: list[str]) -> dict:
+    """A file read as the Host shows it where the modules declare nothing of its values."""
+    return home.read_config(kind, name, *home.config_text(paths, kind, name), known, ())
+
+
 def test_a_created_bundle_is_listed_read_and_saved_over_its_own_revision(paths):
     created = home.create_bundle(paths, "demo", "demo")
     assert created["default_bundle"] == "demo" and "demo/host/host/main" in created["profiles"]
     listed = home.list_configs(paths)
     assert listed["default_bundle"] == "demo" and [b["name"] for b in listed["bundles"]] == ["demo"]
 
-    read = home.read_config(paths, "profiles", "demo/host/host/main", [])
+    read = _read(paths, "profiles", "demo/host/host/main", [])
     saved = home.write_config(
         paths, "profiles", "demo/host/host/main", read["text"] + "# saved\n", read["revision"]
     )
@@ -96,7 +101,7 @@ def test_a_credential_held_inline_is_masked_and_the_file_not_editable(paths):
     path = paths.configs.bundles_dir / "inline.yaml"
     path.parent.mkdir(parents=True)
     path.write_text(f"loop:\n  api_key: {SECRET}\n")
-    read = home.read_config(paths, "bundles", "inline", home.known_secrets(paths, {}))
+    read = _read(paths, "bundles", "inline", home.known_secrets(paths, {}))
     assert SECRET not in read["text"] and home.MASK in read["text"]
     assert read["editable"] is False and read["problem"]
 
@@ -149,7 +154,7 @@ def test_a_credential_written_only_in_the_file_is_masked_too(paths):
         "init_config:\n  api_key: sk-only-written-here\n  api_key_env: OPENAI_API_KEY\n"
         "servers:\n  gh:\n    headers:\n      Authorization: Bearer <GITHUB_PAT>\n"
     )
-    read = home.read_config(paths, "profiles", "demo/loop", home.known_secrets(paths, {}))
+    read = _read(paths, "profiles", "demo/loop", home.known_secrets(paths, {}))
     assert "sk-only-written-here" not in read["text"] and read["editable"] is False
     assert "OPENAI_API_KEY" in read["text"] and "<GITHUB_PAT>" in read["text"]  # Names stay
 
@@ -158,7 +163,7 @@ def test_a_crlf_file_saves_over_the_revision_it_was_read_at(paths):
     path = paths.configs.bundles_dir / "crlf.yaml"
     path.parent.mkdir(parents=True)
     path.write_bytes(b"avatar:\r\n  id: crlf\r\n")
-    read = home.read_config(paths, "bundles", "crlf", [])
+    read = _read(paths, "bundles", "crlf", [])
     assert read["revision"] == home.revision(path.read_bytes()) and "\r\n" in read["text"]
     assert home.current_files(paths, {"bundles/crlf": read["revision"]}) == {
         "bundles/crlf": read["revision"]  # Unchanged: no restart required
@@ -298,7 +303,7 @@ def test_a_credential_is_masked_where_it_is_written_however_it_is_written(paths,
     path = paths.configs.profiles_dir / "demo" / "loop.yaml"
     path.parent.mkdir(parents=True)
     path.write_text(f"model: gpt\n{written}timeout: 5\n")
-    read = home.read_config(paths, "profiles", "demo/loop", [])
+    read = _read(paths, "profiles", "demo/loop", [])
     shown = yaml.safe_load(read["text"])  # Still YAML: the other settings as they were
     assert shown["model"] == "gpt" and shown["timeout"] == 5
     assert "sk-review" not in read["text"] and "secret-second-line" not in read["text"]
@@ -312,7 +317,7 @@ def test_a_known_credential_is_masked_under_any_key(paths):
     path.parent.mkdir(parents=True)
     escaped = SECRET.replace("-", "\\u002d")
     path.write_text(f'note: "{escaped}"  # {SECRET}\n')
-    read = home.read_config(paths, "bundles", "escaped", known)
+    read = _read(paths, "bundles", "escaped", known)
     assert SECRET not in str(yaml.safe_load(read["text"])) and SECRET not in read["text"]
 
 
@@ -329,7 +334,7 @@ def test_a_text_that_is_not_yaml_is_refused_never_shown(paths, text):
     path.parent.mkdir(parents=True)
     path.write_text(text)
     with pytest.raises(home.ManagementError) as refused:
-        home.read_config(paths, "bundles", "broken", [])
+        _read(paths, "bundles", "broken", [])
     assert refused.value.code == "config_not_yaml"
     assert "synthetic-secret" not in refused.value.message
     assert refused.value.result == {"revision": home.revision(path.read_bytes())}
@@ -342,7 +347,7 @@ def test_a_masked_value_keeps_its_anchor_so_its_aliases_resolve(paths):
         "api_key: &key synthetic-secret\nother_api_key: *key\n"
         "token: !!str &typed another-secret\nsame: *typed\nmodel: gpt\n"
     )
-    read = home.read_config(paths, "bundles", "anchored", [])
+    read = _read(paths, "bundles", "anchored", [])
     shown = yaml.safe_load(read["text"])  # Still YAML: every alias defined
     assert shown["api_key"] == shown["other_api_key"] == "[redacted]"
     assert shown["token"] == shown["same"] == "[redacted]" and shown["model"] == "gpt"
@@ -451,3 +456,18 @@ def test_a_link_inside_the_home_a_saved_file_and_a_file_given_by_path_are_read_a
     voice.write_text(voice.read_text() + "# saved\n")
     now = home.current_files(paths, snapshot)
     assert now == revisions() and all(now[name] != snapshot[name] for name in now)
+
+
+def test_c2c5115c_review_a_credential_key_written_null_is_no_credential_and_leaves_it_editable(
+    paths,
+):
+    """The profiles Setup writes leave a vector store's ``api_key: null``: shown, the file
+    editable; under the same key, a text is one, masked."""
+    home.create_bundle(paths, "demo", "demo")
+    profile = paths.configs.profiles_dir / "demo/loop.yaml"
+    profile.write_text("vdb:\n  api_key: null\n  port: 6333\n  token: ~\n")
+    read = _read(paths, "profiles", "demo/loop", [])
+    assert (read["text"], read["editable"]) == (profile.read_text(), True)
+    profile.write_text('vdb:\n  api_key: "qdrant-0042-not-a-known-key"\n')
+    read = _read(paths, "profiles", "demo/loop", [])
+    assert "qdrant-0042" not in read["text"] and read["editable"] is False

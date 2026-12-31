@@ -290,18 +290,21 @@ export function BundleSetupScreen(props: BundleSetupProps) {
     // Each check that needs attention, with what repairs it: the step that holds it.
     const failed = run.items.filter((item) => item.state === "failed");
     const first = failed.find((item) => item.remedy !== null) ?? null;
-    const repair: ButtonProps[] = first === null ? [] : [{ label: g.remedies[first.remedy!] ?? g.remedies.settings!, primary: true, onPress: () => props.onRemedy(first) }];
+    // A service's server at fault: its address edited where it is written (BCheckFailed).
+    const server = first !== null && first.kind === "reachability" && first.remedy === "settings";
+    const repair: ButtonProps[] = first === null ? [] : [{ label: server ? g.editServer : (g.remedies[first.remedy!] ?? g.remedies.settings!), primary: true, onPress: () => props.onRemedy(first) }];
+    const unreached = failed.some((item) => item.kind === "reachability");
     const body =
       failed.length > 0 ? (
         <View style={styles.stack}>
           <Body>{g.failedLine(failed.length)}</Body>
           <CheckRunBody run={run} items={run.items.filter((item) => item.state === "failed" || item.state === "skipped")} rechecking={false} bundle={bundle} />
-          <Body>{g.validationOnly}</Body>
+          <Body>{unreached ? g.serviceRepairNote : g.validationOnly}</Body>
         </View>
       ) : (
         fact(t.failedTitle, [...t.failedLines, ...(check.detail === null ? [] : [check.detail])])
       );
-    return shell(failed.length > 0 ? g.failedTitle : t.failedTitle, body, [...repair, { label: g.checkAgain, primary: repair.length === 0, onPress: props.onCheck }, later]);
+    return shell(failed.length > 0 ? g.failedTitle(bundle) : t.failedTitle, body, [...repair, { label: g.checkAgain, primary: repair.length === 0, onPress: props.onCheck }, later]);
   }
   // Ended without saying whether it passed: checked again, or back to the steps to look.
   if (check !== null && check.state === "untold") return page(t.untoldTitle, [t.untoldLine(check.detail ?? "")], [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, { label: g.backToCredentials, onPress: () => props.onAdvance("credentials") }, back]);

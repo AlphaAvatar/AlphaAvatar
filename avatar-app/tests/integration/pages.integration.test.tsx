@@ -26,6 +26,7 @@ import Interaction from "../../src/app/interaction";
 import Pair from "../../src/app/pair";
 import HostSetup from "../../src/app/settings/host/[id]/setup";
 import HostSetupNew from "../../src/app/settings/host/[id]/setup/new";
+import HostSetupFile from "../../src/app/settings/host/[id]/setup/file";
 import HostAvatarPage from "../../src/app/settings/host/[id]/avatar/index";
 import HostAvatarStart from "../../src/app/settings/host/[id]/avatar/start";
 import HostConnection from "../../src/app/settings/host/[id]/connection";
@@ -628,6 +629,19 @@ describe("the App's pages against real Hosts", () => {
     await screen.findByRole("header", { name: "05  Credentials" }, { timeout: 60_000 });
     await delay(1_000);
     expect(checks()).toBe(before);
+  });
+
+  it("c2c5115c review: a setting a Setup's check located, opened in its file's text from that Setup: saved, let go and read again, then back to that Setup", async () => {
+    const a = entryAt(first);
+    const file = "profiles/guided/plugins/tools/tools/main";
+    mockRouter.replace.mockClear();
+    await open(<HostSetupFile />, { id: a.id, file, line: "3", bundle: "guided", setup: "1" });
+    const field = await screen.findByLabelText("Original text", undefined, { timeout: 60_000 });
+    await fireEvent.changeText(field, `${String(field.props.value)}# Repaired here\n`);
+    await fireEvent.press(screen.getByRole("button", { name: "Save text" }));
+    await fireEvent.press(await screen.findByRole("button", { name: "Done" }, { timeout: 60_000 }));
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${a.id}/setup/new?bundle=guided`), { timeout: 30_000 });
+    expect(await readFile(join(first.home, "configs", "profiles", "guided/plugins/tools/tools/main.yaml"), "utf8")).toContain("# Repaired here");
   });
 
   it("keep two Hosts apart: their pages, their states, their credentials, a choice left before it is written", async () => {

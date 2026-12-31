@@ -33,12 +33,17 @@ def _credentials(settings: OpenAISTTConfig, implementation: type) -> tuple[Crede
     return (CredentialNeed(settings.api_key_env or default, "speech recognition", source=source),)
 
 
+SERVED = ("init_config", "base_url")  # Where a server of one's own is written in its settings
+
+
 def _remote_services(settings: OpenAISTTConfig, implementation: type) -> tuple[ServiceAddress, ...]:
-    """Where it recognizes speech: a server of one's own (``base_url``), else its own default."""
+    """Where it recognizes speech: a server of one's own (``base_url``, written where its settings
+    hold it), else its own default."""
     default = inspect.signature(implementation).parameters["base_url"].default
     if settings.base_url is None:
         return (ServiceAddress("OpenAI", default),)
-    return (ServiceAddress(settings.base_url, settings.base_url, server=True),)
+    own = ServiceAddress(settings.base_url, settings.base_url, server=True, setting=SERVED)
+    return (own,)
 
 
 def _server(settings: OpenAISTTConfig) -> dict[str, str]:

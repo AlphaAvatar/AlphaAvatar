@@ -560,7 +560,9 @@ async def test_a_write_the_host_closes_under_ends_as_what_it_did(
         operation = await _setup(paths, operations).save(OWNER, "alpha", asked)
     else:
         configuration = ConfigurationService(paths, operations, environ=ENVIRON, changes=CHANGES)
-        read = files.read_config(paths, "profiles", name, [])
+        read = files.read_config(
+            "profiles", name, *files.config_text(paths, "profiles", name), [], ()
+        )
         text, base = read["text"] + "# Saved\n", read["revision"]
         operation = await configuration.write(OWNER, "profiles", name, text, base)
     await asyncio.to_thread(begun.wait, 30)
@@ -596,7 +598,7 @@ async def test_a_request_id_is_its_target_s_too_after_a_restart_as_before(paths,
 
     operations, configuration = await service()
     name, other = VOICE.removeprefix("profiles/"), "alpha/plugins/foundation/loop/main"
-    read = files.read_config(paths, "profiles", name, [])
+    read = files.read_config("profiles", name, *files.config_text(paths, "profiles", name), [], ())
     body = {"text": read["text"] + "# Mine\n", "base_revision": read["revision"]}
 
     def asked(target):
