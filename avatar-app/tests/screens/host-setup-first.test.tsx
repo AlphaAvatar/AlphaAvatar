@@ -435,6 +435,22 @@ describe("a configuration set up from the App", () => {
     expect(screen.getByLabelText("Credentials needed, Needs attention · OPENAI_API_KEY, for loop holds no value")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Back to results" }));
     await fireEvent.press(screen.getByLabelText("Show issues only"));
+    // 34702547 review: its parts said not checked where its configuration never loaded (the Host
+    // lists no part then), none only where it did and listed none.
+    const unloaded: OperationView = { ...operation(null), state: "succeeded", ended_at: "", result: { check: { valid: false, error: {}, checks: [item("configuration", "failed", 3, { detail: "bundles/studio.yaml does not load" })] } } };
+    await page.rerender(setup(entry, { ...flow({ stage: "check" }), asked: { step: "ended", change: "check", operation: unloaded, summary: null }, check: { state: "refused", problems: [], detail: null } }).element);
+    await fireEvent.press(screen.getByLabelText(/^Settings · Details, Needs attention/));
+    expect(screen.getByLabelText("Required parts, Not checked")).toBeTruthy();
+    expect(screen.getByLabelText("Credentials needed, Not checked")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to results" }));
+    const partless: OperationView = { ...operation(null), state: "succeeded", ended_at: "", result: { check: { valid: false, error: {}, checks: [item("configuration", "passed", 3), credentials] } } };
+    await page.rerender(setup(entry, { ...flow({ stage: "check" }), asked: { step: "ended", change: "check", operation: partless, summary: null }, check: { state: "refused", problems: [], detail: null } }).element);
+    await fireEvent.press(screen.getByLabelText("Show all results"));
+    await fireEvent.press(screen.getByLabelText("Settings · Details, Passed"));
+    expect(screen.getByLabelText("Required parts, No parts")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to results" }));
+    await fireEvent.press(screen.getByLabelText("Show issues only"));
+    await page.rerender(failed.element);
     await fireEvent.press(screen.getByRole("button", { name: "Add credentials" }));
     expect(failed.props.onRemedy).toHaveBeenCalledWith(credentials);
     await fireEvent.press(screen.getByRole("button", { name: "Check again" }));

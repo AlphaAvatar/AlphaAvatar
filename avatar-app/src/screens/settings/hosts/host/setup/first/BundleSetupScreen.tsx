@@ -120,10 +120,11 @@ function resultOf(result: Pick<CheckItem, "state" | "reason" | "detail"> | undef
 }
 
 /** The parts a check ran, in words: each passed (or kept unchanged), those that need attention by
- * name, else not run. */
+ * name, else not run. None listed: no parts only where its configuration loaded (the Host lists
+ * each part once it has), else not checked, never taken for none. */
 function partsOf(items: readonly CheckItem[], g: Messages["guided"], language: Language): string {
   const parts = items.filter((item) => item.scope === "part");
-  if (parts.length === 0) return g.noParts;
+  if (parts.length === 0) return items.some((item) => item.scope === "configuration" && item.state === "passed") ? g.noParts : g.notChecked;
   const failed = parts.filter((item) => item.state === "failed");
   if (failed.length > 0) return g.partsAttention(failed.length, parts.length, failed.map((item) => checkTitle(item, language, g)).join(", "));
   const passed = parts.every((item) => item.state === "passed" || (item.state === "skipped" && item.reason === "unchanged"));
