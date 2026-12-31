@@ -133,7 +133,10 @@ export const editing = {
   leaveLine: "You can return to this draft on this device. Discarding it leaves the saved configuration unchanged.",
   keepEditing: "Keep editing",
   keepDraft: "Keep draft and leave",
-  draftUnreadable: "The draft kept on this device could not be read. Nothing was sent; the form shows the saved configuration.",
+  // The draft kept on this device not read: none shown or made over it, nothing written in its place.
+  draftUnreadableTitle: "Can’t read the draft",
+  draftUnreadable: "The draft kept on this device can’t be read right now. Nothing was sent and the draft wasn’t changed. Read it again.",
+  readDraftAgain: "Read again",
   draftUnwritable: "This device could not keep the draft. Your changes are on this page only until it is left.",
   // Conflicts.
   conflictTitle: "Configuration changed",
@@ -235,6 +238,9 @@ export const editing = {
   savedFiles: (files: string) => `Saved: ${files}`,
   // Changes this save did not send: still a draft on this device, never taken for saved.
   unsavedChanges: "Unsaved changes",
+  // Saved on the Host, the draft on this device not updated yet: its changes not sent kept, finished again here alone.
+  draftNotUpdated: { unreadable: (host: string) => `Saved on ${host}, but the draft on this device can’t be read right now, so it isn’t updated yet. Changes that weren’t sent stay in it. Try again: nothing is sent again.`, unwritable: (host: string) => `Saved on ${host}, but this device couldn’t update the draft yet. Changes that weren’t sent stay in it. Try again: nothing is sent again.` } as Record<string, (host: string) => string>,
+  updateDraftAgain: "Update the draft again",
   stillDraft: (count: number) => `${count} ${count === 1 ? "change is" : "changes are"} still a draft on this device`,
   runningAvatar: "Running Avatar",
   restartRequired: "Restart required: this session still uses the previous settings. The saved changes take effect at the next start.",

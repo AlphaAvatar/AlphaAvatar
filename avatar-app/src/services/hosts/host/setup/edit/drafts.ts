@@ -13,6 +13,8 @@
  */
 import { z } from "zod";
 
+import { checkReasonSchema, checkStateSchema, type CheckItem } from "../../../../../protocol";
+
 import { StorageError, secretName, type SecretPersistence, type SecretStore } from "../../../../../platform/storage/types";
 import type { TextEdit } from "../file/original-file";
 import type { Draft } from "./draft";
@@ -47,7 +49,14 @@ const flowSchema = z.strictObject({
   bundle: z.string(),
   origin: z.enum(["new", "existing"]),
   stage: z.enum(["parts", "install", "capabilities", "models", "credentials", "check", "restart", "start"]),
-  checked: z.strictObject({ key: z.string(), files: z.record(z.string(), z.string()), reached: z.strictObject({ passed: z.number().int(), total: z.number().int() }).nullable().default(null) }).nullable(),
+  checked: z
+    .strictObject({
+      key: z.string(),
+      files: z.record(z.string(), z.string()),
+      reached: z.strictObject({ passed: z.number().int(), total: z.number().int() }).nullable().default(null),
+      results: z.array(z.strictObject({ scope: z.enum(["configuration", "models"]), state: checkStateSchema, reason: checkReasonSchema.nullable(), detail: z.string().nullable() })).nullable().default(null),
+    })
+    .nullable(),
   stopped: z.strictObject({ at: z.number() }).nullable(),
   enabling: z.enum(["asked", "unknown", "stopped"]).nullable().default(null),
   startStopped: z.strictObject({ at: z.number() }).nullable().default(null),
@@ -126,9 +135,10 @@ export interface SetupFlow {
   /** Created by this Setup, or an existing bundle set up further (features added). */
   readonly origin: "new" | "existing";
   readonly stage: FlowStage;
-  /** Its own check that passed: its request, each file as it read them, and how many of the
-   * services its parts reach answered (null: none declared, or not asked). */
-  readonly checked: { readonly key: string; readonly files: Readonly<Record<string, string>>; readonly reached: Reached | null } | null;
+  /** Its own check that passed: its request, each file as it read them, how many of the services
+   * its parts reach answered (null: none declared, or not asked), and how its configuration and
+   * models checks ended (null: not kept, by a record made before they were). */
+  readonly checked: { readonly key: string; readonly files: Readonly<Record<string, string>>; readonly reached: Reached | null; readonly results: readonly CheckResult[] | null } | null;
   readonly stopped: { readonly at: number } | null;
   readonly enabling: "asked" | "unknown" | "stopped" | null;
   /** The Avatar's start this Setup asked, its tracking stopped as the person confirmed with its
@@ -145,6 +155,10 @@ export interface SetupFlow {
   readonly lastCheck: { readonly files: Readonly<Record<string, string>>; readonly environment: string | null; readonly checks: readonly string[] } | null;
   readonly at: number;
 }
+
+/** How one check of a Setup's own check that passed ended, kept with it: its configuration's or
+ * its models and packages', as the Host reported it. */
+export type CheckResult = Pick<CheckItem, "state" | "reason" | "detail"> & { readonly scope: "configuration" | "models" };
 
 /** How many of the services a check reached answered, of how many its parts reach. */
 export interface Reached {

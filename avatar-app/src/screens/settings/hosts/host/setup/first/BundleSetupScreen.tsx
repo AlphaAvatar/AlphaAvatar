@@ -27,7 +27,7 @@ import { StyleSheet, View } from "react-native";
 import { Body, FactCard, Notice, PageHeading } from "../../../../../../components/content/blocks";
 import { Field, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
-import { useText } from "../../../../../../i18n";
+import { useLanguage, useText, type Language, type Messages } from "../../../../../../i18n";
 import type { CheckItem } from "../../../../../../protocol";
 import type { FlowStage, Reached } from "../../../../../../services/hosts/host/setup/edit/drafts";
 import { checkRun, endedAs, startChanged, useReconnect, type BundleSetupState } from "../../../../../../services/react";
@@ -35,7 +35,7 @@ import { space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import type { HostPageProps } from "../../page";
 import { stoppedPage } from "../../stopped";
-import { CheckRunBody } from "./CheckRun";
+import { CheckRunBody, checkTitle } from "./CheckRun";
 
 /** A bundle's name as the Host takes one. */
 const NAME = /^[a-z0-9][a-z0-9_-]*$/;
@@ -110,8 +110,29 @@ export interface BundleSetupProps extends HostPageProps {
   readonly onBack: () => void;
 }
 
+/** How one check ended, in words (`passed`: what passing it says): as the Host reported it, what it
+ * said beside a failure; not reported (`undefined`), `missing`, never taken for passed. */
+function resultOf(result: Pick<CheckItem, "state" | "reason" | "detail"> | undefined, g: Messages["guided"], passed: string, missing: string): string {
+  if (result === undefined) return missing;
+  if (result.state === "passed") return passed;
+  if (result.state === "skipped" && result.reason === "unchanged") return g.unchanged;
+  return [g.checkStates[result.state] ?? result.state, result.state === "failed" ? result.detail : null].filter((part): part is string => part !== null && part !== "").join(" · ");
+}
+
+/** The parts a check ran, in words: each passed (or kept unchanged), those that need attention by
+ * name, else not run. */
+function partsOf(items: readonly CheckItem[], g: Messages["guided"], language: Language): string {
+  const parts = items.filter((item) => item.scope === "part");
+  if (parts.length === 0) return g.noParts;
+  const failed = parts.filter((item) => item.state === "failed");
+  if (failed.length > 0) return g.partsAttention(failed.length, parts.length, failed.map((item) => checkTitle(item, language, g)).join(", "));
+  const passed = parts.every((item) => item.state === "passed" || (item.state === "skipped" && item.reason === "unchanged"));
+  return passed ? g.partsPassed(parts.length) : (g.checkStates.skipped ?? "skipped");
+}
+
 export function BundleSetupScreen(props: BundleSetupProps) {
   const text = useText();
+  const { language } = useLanguage();
   const t = text.first;
   const g = text.guided;
   const { entry, state } = props;
@@ -223,20 +244,20 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   const bundle = creation.name;
   // A check's network connection, as it reached the services its parts reach (a connection only).
   const network = (reached: Reached | null) => (reached === null ? g.servicesUnknown : reached.total === 0 ? g.noServices : reached.passed === reached.total ? g.reachableOnly : g.servicesReached(reached.passed, reached.total));
-  // What results cover, each apart (CheckScope): the settings as checked, the network as reached
-  // (DNS, TCP and TLS alone), the Avatar as it runs; the call nothing reports. Back to the results.
-  const scopePage = (scope: readonly (readonly [string, string])[]) =>
+  // What results cover (CheckScope), under `caption`, each row apart, from the results of the check
+  // it opened from; what is not known said so. Back to the results as they were shown.
+  const scopePage = (caption: string, scope: readonly (readonly [string, string])[], note: string) =>
     shell(
       g.checkDetails,
       <View style={styles.stack}>
-        <SettingsGroup title={g.scopeCaption}>
+        <SettingsGroup title={caption}>
           <RowGroup>
             {scope.map(([label, value]) => (
               <SettingRow key={label} label={label} detail={value} />
             ))}
           </RowGroup>
         </SettingsGroup>
-        <Body>{g.scopeNote}</Body>
+        <Body>{note}</Body>
       </View>,
       [{ label: g.backToResults, primary: true, onPress: () => setDetails(false) }, back],
       g.hostAndBundle(host, bundle),
@@ -275,7 +296,9 @@ export function BundleSetupScreen(props: BundleSetupProps) {
     ];
     const note = [g.callNote, ...(read === null ? [g.startedEarlierLine] : [])].join(" ");
     // The Avatar as read now.
-    if (details) return scopePage([[g.settingsCheck, g.settingsValid], [g.services, network(state.reached)], [g.avatarStatus, running]]);
+    // Its network connection's (Network connection · Details): the settings as checked, the network
+    // as reached then (DNS, TCP and TLS alone), the Avatar as read now; the call nothing reports.
+    if (details) return scopePage(g.scopeCaption, [[g.settingsCheck, g.settingsValid], [g.services, network(state.reached)], [g.avatarStatus, running]], g.scopeNote);
     return shell(
       read === "running" ? g.runningTitle : g.startedTitle,
       <View style={styles.stack}>
@@ -352,12 +375,19 @@ export function BundleSetupScreen(props: BundleSetupProps) {
     ].filter((note): note is string => note !== null);
     const shown = all ? run.items : run.items.filter((item) => item.state === "failed" || item.state === "skipped");
     if (details) {
-      // From its settings' row (Settings · Details): the settings as checked, the services as
-      // reached, the Avatar not started by it; back to the results as they were shown.
-      const settings = run.items.find((item) => item.scope === "configuration");
-      const checked = settings === undefined ? g.checkStates.skipped! : settings.state === "passed" ? g.settingsValid : [g.checkStates[settings.state] ?? settings.state, settings.detail].filter(Boolean).join(" · ");
-      const reach = run.items.filter((item) => item.kind === "reachability");
-      return scopePage([[g.settingsCheck, checked], [g.services, network({ passed: reach.filter((item) => item.state === "passed").length, total: reach.length })], [g.avatarStatus, g.notYetVerified]]);
+      // From its settings' row (Settings · Details): its configuration, its parts and the
+      // credentials they need, as this check reported each.
+      const configuration = run.items.find((item) => item.scope === "configuration");
+      const credentials = run.items.find((item) => item.scope === "credentials");
+      return scopePage(
+        g.settingsCaption,
+        [
+          [g.configuration, resultOf(configuration, g, g.settingsValid, g.notChecked)],
+          [g.partsNeeded, partsOf(run.items, g, language)],
+          [g.checkItems.credentials!, resultOf(credentials, g, g.checkStates.passed!, g.notChecked)],
+        ],
+        g.validationOnly,
+      );
     }
     const body =
       failed.length > 0 ? (
@@ -460,8 +490,21 @@ export function BundleSetupScreen(props: BundleSetupProps) {
     // Its own check passed, kept: enabling it, or keeping the default unchanged, is the person's
     // choice (MChecked), as it finished and as it is taken up again; what its results cover from
     // its settings and models' row (Settings & models · Details), the Avatar not started by it.
-    const reached = flow.checked.reached;
-    if (details) return scopePage([[g.settingsCheck, g.settingsValid], [g.services, network(reached)], [g.avatarStatus, g.notYetVerified]]);
+    const { reached, results } = flow.checked;
+    if (details) {
+      // Its configuration and its models and packages as that check reported them (kept with it;
+      // a record kept before they were says they are not known), and its network as reached.
+      const of = (scope: "configuration" | "models", passed: string) => (results === null ? g.notKeptHere : resultOf(results.find((one) => one.scope === scope), g, passed, g.notChecked));
+      return scopePage(
+        g.modelsCaption,
+        [
+          [g.configuration, of("configuration", g.settingsValid)],
+          [g.checkItems.models!, of("models", g.checkStates.passed!)],
+          [g.services, network(reached)],
+        ],
+        g.scopeNote,
+      );
+    }
     return shell(
       t.passedTitle(bundle),
       <View style={styles.stack}>

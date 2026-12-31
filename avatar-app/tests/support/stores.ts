@@ -11,6 +11,7 @@ import {
   type SecretStore,
   type StorageOutcome,
 } from "../../src/platform/storage/types";
+import type { ScopedDrafts } from "../../src/services/hosts/host/setup/edit/drafts";
 
 type Operation = "get" | "set" | "delete" | "names" | "persistenceOf";
 
@@ -122,4 +123,17 @@ export class MemorySecrets implements SecretStore {
       if (kept.persistence === "session") this.values.delete(name);
     }
   }
+}
+
+/** `drafts` whose reads, or writes, fail while `failing` says so: this device's store of them
+ * failing for a while, as a Keychain locked or full does. */
+export function faultyDrafts(drafts: ScopedDrafts, failing: { read: boolean; write: boolean }): ScopedDrafts {
+  const read = () => Promise.reject(new StorageError("read_failed", "Synthetic read failure"));
+  const write = () => Promise.reject(new StorageError("write_failed", "Synthetic write failure"));
+  return {
+    get: (bundle) => (failing.read ? read() : drafts.get(bundle)),
+    put: (draft) => (failing.write ? write() : drafts.put(draft)),
+    remove: (bundle) => (failing.write ? write() : drafts.remove(bundle)),
+    bundles: () => drafts.bundles(),
+  };
 }

@@ -68,14 +68,25 @@ export type PlanRead =
   | { readonly state: "refused"; readonly stage: InstallStage; readonly code: string; readonly message: string; readonly draft: Draft };
 
 /** What this device keeps of the draft: as written, or what failed (nothing is lost: the page
- * says so, and the draft shown is the one in memory). */
+ * says so). `unreadable`: the draft kept here could not be read, so none is shown or made over
+ * it, nothing written in its place until it is read; `unwritable`: the draft shown is the one in
+ * memory. */
 export type DraftKept = "kept" | "unreadable" | "unwritable";
+
+/** A save that succeeded, as this device finished it: not asked (`none`); its draft being
+ * updated (`pending`): what it sent let go of the draft kept here, the rest kept; updated
+ * (`done`); or not (`failed`: the draft kept here could not be read or written, `kept` says
+ * which), nothing of it let go or written over, the request kept, finished again here alone and
+ * never sent again. Only once it is done is the request let go. */
+export type SaveFinish = "none" | "pending" | "failed" | "done";
 
 export interface SetupEditorState {
   readonly form: FormRead;
-  /** Null until the form and any draft kept are read. */
+  /** Null until the form and the draft kept are read: not read yet, or not read (`kept`
+   * `unreadable`); none kept, a draft that changes nothing over the form. */
   readonly draft: Draft | null;
   readonly kept: DraftKept;
+  readonly finish: SaveFinish;
   readonly review: ReviewState;
   /** The save or installation asked from here, as the Host answers it. */
   readonly asked: TrackedState<SetupChange>;
@@ -139,7 +150,7 @@ export class SetupEditor {
     this.#now = now;
     const changeOf = (held: HeldOperation) => (held.params?.["name"] === bundle ? (ENDPOINTS[held.endpoint] ?? null) : null);
     this.#tracker = new OperationTracker(operations, { hostId, changeOf, ended: () => this.#ended(ended) });
-    this.#state = { form: { state: "reading" }, draft: null, kept: "kept", review: { state: "none" }, asked: this.#tracker.snapshot(), parts: null, plan: { state: "none" } };
+    this.#state = { form: { state: "reading" }, draft: null, kept: "kept", finish: "none", review: { state: "none" }, asked: this.#tracker.snapshot(), parts: null, plan: { state: "none" } };
     this.#tracker.subscribe(() => {
       const asked = this.#tracker.snapshot();
       // An installation refused as the Host stopped or restarted: the plan read before it is no
@@ -165,18 +176,20 @@ export class SetupEditor {
     for (const listener of this.#listeners) listener();
   }
 
-  /** A save or installation ended: the form read again, and a save that succeeded lets go of what
-   * it sent (what it saved is the file now), whether the Host told its end whole or as it keeps
-   * it; the rest of the draft merged over the files it wrote. */
+  /** Whether what was asked is a save that succeeded, as the Host told its end, whole or as it
+   * keeps it. */
+  #succeeded(): boolean {
+    const asked = this.#tracker.snapshot();
+    return asked.step === "ended" && asked.change === "save" && endedAs(asked) === "succeeded";
+  }
+
+  /** A save or installation ended: the form read again; a save that succeeded is finished on this
+   * device first (`finish`), what it saved being the file now. */
   #ended(ended: () => void): void {
     ended();
-    const asked = this.#tracker.snapshot();
-    if (asked.step !== "ended") return;
-    const saved = asked.change === "save" && endedAs(asked) === "succeeded";
-    void (async () => {
-      if (saved) await this.#saved();
-      await this.read();
-    })();
+    if (this.#tracker.snapshot().step !== "ended") return;
+    if (this.#succeeded()) this.#set({ finish: "pending" });
+    void this.read();
   }
 
   /** What the save held here sent (null: its body no longer kept, or in no known form). */
@@ -192,18 +205,36 @@ export class SetupEditor {
     }
   }
 
-  /** A save that succeeded: what it sent let go of the draft (as kept here, the page not read
-   * yet), the rest kept for the reading that follows to merge over what it wrote. What it sent
-   * not known here, nothing is let go but by that merging: a change the files now hold. */
-  async #saved(): Promise<void> {
-    this.#entered = undefined;
+  /** Finish on this device a save that succeeded: the draft as shown, else as kept here, read
+   * (read failing, nothing is made in its place, written or let go), what the save sent let go of
+   * it, and the rest written (or the record removed, nothing left) before the save is taken as
+   * finished; the rest is merged over the files it wrote by the reading that follows. What it
+   * sent not known here, nothing is let go but by that merging: a change the files now hold.
+   * True once done; never sends anything to the Host. */
+  async #finishSave(): Promise<boolean> {
+    this.#set({ finish: "pending" });
     const sent = await this.#sent();
-    const draft = this.#state.draft ?? (await this.#drafts.get(this.#bundle).catch(() => null));
-    if (draft === null || sent === null) {
-      this.#set({ review: { state: "none" } });
-      return;
+    let draft = this.#state.draft;
+    if (draft === null) {
+      try {
+        const kept = await this.#drafts.get(this.#bundle);
+        draft = this.#state.draft ?? kept;
+      } catch {
+        this.#set({ finish: "failed", kept: "unreadable" });
+        return false;
+      }
     }
-    await this.#keep(unsaved(draft, sent, this.#now()));
+    const left = draft === null ? null : sent === null ? draft : unsaved(draft, sent, this.#now());
+    try {
+      if (left !== null && empty(left)) await this.#drafts.remove(this.#bundle);
+      else if (left !== null) await this.#drafts.put(left);
+    } catch {
+      this.#set({ finish: "failed", kept: "unwritable", ...(left === null ? {} : { draft: left }) });
+      return false;
+    }
+    this.#entered = undefined;
+    this.#set({ finish: "done", kept: "kept", review: { state: "none" }, ...(left === null ? {} : { draft: left }) });
+    return true;
   }
 
   /** Keep `draft` (shown at once; written to this device's drafts, or said not to be). A draft
@@ -232,8 +263,10 @@ export class SetupEditor {
     this.#tracker.leave();
   }
 
-  /** Read the form (and what the parts can select) again; a kept draft over other revisions is
-   * merged over it (`rebase`). */
+  /** Read the form (and what the parts can select) again, then the draft: a save that succeeded
+   * finished on this device first; the draft kept read (not read: none shown or made, said so,
+   * nothing written; none kept: one that changes nothing), and one over other revisions merged
+   * over the form (`rebase`). */
   async read(): Promise<void> {
     const signal = this.#leaving.signal;
     this.#set({ form: { state: "reading" } });
@@ -250,21 +283,28 @@ export class SetupEditor {
       return;
     }
     if (signal.aborted) return;
+    this.#set({ form: { state: "read", form, at: this.#now() }, parts });
+    const finish = this.#state.finish;
+    if ((finish === "pending" || finish === "failed") && !(await this.#finishSave())) return;
     let draft = this.#state.draft;
-    let kept: DraftKept = this.#state.kept;
     if (draft === null) {
+      let kept: Draft | null;
       try {
-        draft = await this.#drafts.get(this.#bundle);
+        kept = await this.#drafts.get(this.#bundle);
       } catch {
-        kept = "unreadable";
+        if (this.#state.draft === null) this.#set({ kept: "unreadable" });
+        return;
       }
+      // Read: what this page holds by now (a save finished meanwhile) comes first.
+      draft = this.#state.draft ?? kept ?? newDraft(form, this.#now());
+      if (this.#state.kept === "unreadable") this.#set({ kept: "kept" });
     }
-    this.#set({ form: { state: "read", form, at: this.#now() }, parts, kept });
-    if (draft === null) this.#set({ draft: newDraft(form, this.#now()) });
-    else if (!stale(draft, form)) this.#set({ draft });
+    if (!stale(draft, form)) this.#set({ draft });
     else await this.#keep(rebase(draft, form, this.#now()));
     const only = this.#only;
-    if (only !== null && this.#entered === undefined) this.#entered = this.#state.draft?.changes.find((change) => locationOf(change.path) === only) ?? null;
+    // The person's input there as the page opened: its change, or one left to decide.
+    const at = (path: Path) => locationOf(path) === only;
+    if (only !== null && this.#entered === undefined) this.#entered = this.#state.draft?.changes.find((change) => at(change.path)) ?? this.#state.draft?.conflicts.find((conflict) => at(conflict.path))?.mine ?? null;
   }
 
   #form(): SetupForm | null {
@@ -272,14 +312,15 @@ export class SetupEditor {
     return read.state === "read" ? read.form : null;
   }
 
-  /** Change the draft, unless a save asked from here is under way or not known: what it sent is
-   * the draft, which is let go once it is saved. */
+  /** Change the draft, unless a save asked from here is under way or not known, or one that
+   * succeeded is not finished on this device: what it sent is let go of the draft once it is. */
   #change(edit: (draft: Draft, form: SetupForm) => Draft): void {
     const form = this.#form();
     const draft = this.#state.draft;
     const asked = this.#state.asked;
     if (form === null || draft === null) return;
     if (asked.step !== "idle" && asked.step !== "ended" && asked.step !== "refused" && asked.change === "save") return;
+    if (this.#state.finish === "pending" || this.#state.finish === "failed") return;
     void this.#keep(edit(draft, form));
   }
 
@@ -304,7 +345,7 @@ export class SetupEditor {
     const only = this.#only;
     const entered = this.#entered;
     if (only === null || entered === undefined) return;
-    this.#change((draft) => putBack(draft, only, entered, this.#now()));
+    this.#change((draft, form) => putBack(draft, form, only, entered, this.#now()));
   }
 
   /** Choose the profile `name` for `section` (null: none). */
@@ -415,14 +456,18 @@ export class SetupEditor {
   }
 
   /** What was asked was shown, or no reading can tell what it did: let it go (stop tracking:
-   * neither canceled nor taken to have failed), then the form read again before anything new.
-   * True only once both are done; false where either is not (the request still held on this
-   * device, or the form not read), which is shown where it stands, to be done again. */
+   * neither canceled nor taken to have failed), then the form and the draft read again before
+   * anything new; a save that succeeded only once it is finished on this device (`finish`), its
+   * request kept until then. True only once all are done; false where any is not (the save not
+   * finished here, the request still held on this device, or the form or the draft not read),
+   * which is shown where it stands, to be done again. */
   async done(): Promise<boolean> {
+    if (this.#succeeded() && this.#state.finish !== "done" && !(await this.#finishSave())) return false;
     await this.#tracker.done();
     if (this.#tracker.snapshot().step !== "idle") return false;
+    this.#set({ finish: "none" });
     await this.read();
-    return this.#state.form.state === "read";
+    return this.#state.form.state === "read" && this.#state.draft !== null;
   }
 }
 

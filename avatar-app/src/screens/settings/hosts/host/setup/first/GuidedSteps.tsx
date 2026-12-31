@@ -92,7 +92,7 @@ function StepPage({ props, title, children, actions, inner }: { readonly props: 
     <HostShell entry={entry} page="setup" inner={inner ?? name} up={props.onLeave} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
       <View style={styles.stack}>
         <PageHeading title={title ?? t.stepTitle(n, name)} lead={t.stepOf(n, STEP_COUNT, bundle)} />
-        {props.editor.kept !== "kept" ? <Notice>{t.notKept}</Notice> : null}
+        {props.editor.kept === "unwritable" ? <Notice>{t.notKept}</Notice> : null}
         {children}
       </View>
     </HostShell>
@@ -731,6 +731,14 @@ export function GuidedSteps(props: GuidedStepsProps) {
     return (
       <StepPage props={props} title={t.readFailed} actions={[{ label: t.tryAgain, primary: true, onPress: props.onRead }, { label: t.leave, onPress: props.onLeave }]}>
         <Body>{read.message}</Body>
+      </StepPage>
+    );
+  }
+  if (read.state === "read" && editor.draft === null && editor.kept === "unreadable") {
+    // The choices kept here not read: none shown or made over them, nothing written; read again.
+    return (
+      <StepPage props={props} title={t.draftUnreadableTitle} actions={[{ label: t.tryAgain, primary: true, onPress: props.onRead }, { label: t.leave, onPress: props.onLeave }]}>
+        <Body>{t.draftUnreadable}</Body>
       </StepPage>
     );
   }

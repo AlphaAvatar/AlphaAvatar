@@ -16,7 +16,7 @@ import { localized, useLanguage, useText, type Messages } from "../../../../../.
 import type { OperationView, SaveReview, SetupForm } from "../../../../../../protocol";
 import type { Draft } from "../../../../../../services/hosts/host/setup/edit/draft";
 import type { FormNode, Path } from "../../../../../../services/hosts/host/setup/edit/form-model";
-import { changeAt, changedIn, empty, endedAs, fieldAtLocation, groupOf, keyOf, locationOf, replacing, sectionNodes, shownValue, switching, undecided, useReconnect, writtenAt } from "../../../../../../services/react";
+import { changeAt, changedIn, empty, endedAs, fieldAtLocation, formValue, groupOf, keyOf, locationOf, replacing, sectionNodes, shownValue, switching, undecided, useReconnect, writtenAt } from "../../../../../../services/react";
 import type { SetupEditorState } from "../../../../../../services/hosts/host/setup/edit/setup-editor";
 import { colors, space, type } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
@@ -327,16 +327,16 @@ function SwitchImpact({ form, draft, section, t }: { readonly form: SetupForm; r
   );
 }
 
-/** What saving a service's address changes (EFieldsCheck): the address as read and as typed, the
- * configurations its save reaches, and that the service's credentials, kept and never shown, may
- * be sent to the new address once it is saved. */
-function AddressReview({ draft, path, checked, host, t }: { readonly draft: Draft; readonly path: Path; readonly checked: SaveReview; readonly host: string; readonly t: Words }) {
+/** What saving a service's address changes (EFieldsCheck): the address as the form last read it
+ * and as typed, the configurations its save reaches, and that the service's credentials, kept and
+ * never shown, may be sent to the new address once it is saved. */
+function AddressReview({ form, draft, path, checked, host, t }: { readonly form: SetupForm; readonly draft: Draft; readonly path: Path; readonly checked: SaveReview; readonly host: string; readonly t: Words }) {
   const change = changeAt(draft, path);
   if (change === null) return null;
   return (
     <SettingsGroup title={t.serverAddress}>
       <RowGroup>
-        <InfoRow label={t.currentAddress} value={shown(change.base, t)} />
+        <InfoRow label={t.currentAddress} value={shown(formValue(form, path), t)} />
         <InfoRow label={t.newAddress} value={shown(change.remove ? undefined : change.value, t)} />
         <InfoRow label={t.usedBy} value={checked.reaches.join(", ")} lines={checked.unread_bundles.length > 0 ? [t.unread(checked.unread_bundles.join(", "))] : []} />
         <InfoRow label={t.credentials} value={t.credentialsKept(host)} />
@@ -481,10 +481,12 @@ function Installing({ operation, stale, t }: { readonly operation: OperationView
 }
 
 /** A save that ended: what it wrote, what runs as the Host reports it, and the changes it did not
- * send, still a draft on this device. */
+ * send, still a draft on this device; that draft not updated yet here (not read or not written),
+ * said so: what it did not send stays in it. */
 function Saved({ operation, props, t }: { readonly operation: OperationView | null; readonly props: BundleEditorProps; readonly t: Words }) {
-  const draft = props.editor.draft;
-  const left = draft === null ? 0 : draft.changes.length + draft.profiles.length + draft.conflicts.length + draft.profileConflicts.length;
+  const { draft, finish, kept } = props.editor;
+  const unfinished = finish === "failed" ? (t.draftNotUpdated[kept] ?? t.draftNotUpdated.unwritable!)(props.entry.name) : null;
+  const left = draft === null || unfinished !== null ? 0 : draft.changes.length + draft.profiles.length + draft.conflicts.length + draft.profileConflicts.length;
   const written = ((operation?.result ?? {}) as { readonly files?: readonly { readonly name?: string }[] }).files ?? [];
   const avatar = props.connection.avatar;
   const running =
@@ -498,6 +500,7 @@ function Saved({ operation, props, t }: { readonly operation: OperationView | nu
   return (
     <View style={styles.stack}>
       <PageHeading title={t.savedTitle} lead={t.savedPreserved} />
+      {unfinished !== null ? <Notice>{unfinished}</Notice> : null}
       <RowGroup>
         <InfoRow label={t.savedSettings} value={t.savedFiles(written.map((one) => one.name ?? "").filter(Boolean).join(", ") || props.bundle)} />
         <InfoRow label={t.runningAvatar} value={running} />
@@ -570,9 +573,15 @@ export function BundleEditorScreen(props: BundleEditorProps) {
       ...(saved ? [{ label: t.editAgain, primary: onward === null, onPress: props.onDone }] : ended ? [{ label: t.backToEditing, primary: onward === null, onPress: props.onDone }] : []),
       { label: t.backToSetup, onPress: props.onBack },
     ];
+    // Saved, its draft not updated on this device yet: only that done again, nothing sent again.
+    if (saved && editor.finish === "failed") actions = [{ label: t.updateDraftAgain, primary: true, onPress: props.onRead }, { label: t.backToSetup, onPress: props.onBack }];
     return shell(bundle, <Asked state={asked} props={props} t={t} />, actions);
   }
 
+  if (form !== null && draft === null && editor.kept === "unreadable") {
+    // The draft kept here not read: none shown or made over it, nothing written; read again.
+    return shell(bundle, <FactCard outlined fact={{ caption: bundle, title: t.draftUnreadableTitle, lines: [t.draftUnreadable] }} />, [{ label: t.readDraftAgain, primary: true, onPress: props.onRead }, { label: t.backToSetup, onPress: props.onBack }]);
+  }
   if (form === null || draft === null) {
     const failed = editor.form.state === "failed" ? editor.form : null;
     const offline = failed !== null && (failed.code === "unreachable" || failed.code === "timeout");
@@ -597,7 +606,6 @@ export function BundleEditorScreen(props: BundleEditorProps) {
   }
 
   const notices = [
-    editor.kept === "unreadable" ? t.draftUnreadable : null,
     editor.kept === "unwritable" ? t.draftUnwritable : null,
     editor.parts?.environment?.restart_required ? t.restartPending : null,
   ].filter((notice): notice is string => notice !== null);
@@ -819,7 +827,7 @@ export function BundleEditorScreen(props: BundleEditorProps) {
       const confirmed = review.state === "checked" && confirmedFor === review.draft;
       body = (
         <View style={styles.stack}>
-          {field !== null && review.state === "checked" ? <AddressReview draft={review.draft} path={field.path} checked={review.review} host={entry.name} t={t} /> : null}
+          {field !== null && review.state === "checked" ? <AddressReview form={form} draft={review.draft} path={field.path} checked={review.review} host={entry.name} t={t} /> : null}
           <Review form={form} review={review} props={props} t={t} setView={setView} reaches={field === null} />
           {replaced.length > 0 && review.state === "checked" ? (
             <SettingsGroup title={t.replacingTitle}>

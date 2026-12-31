@@ -421,10 +421,15 @@ holding `manage` edits; this computer's Host is managed in the application's own
 - **The draft is the person's.** Only what the person set is in the draft, each over the value the
   form read where it was set, and the profiles chosen, over the revisions the form read. It is kept
   on this device as a secret (as the Host's credential is), per saved Host and bundle, across a page
-  left, a tab closed or the App restarted, until it is saved or discarded; a save that succeeded
-  lets go of what it sent alone (the request kept on this device says what that was, whichever
-  page takes its end up), every other change kept and merged over the file it wrote, never taken
-  for saved. Leaving with one asks to keep editing, keep it and leave, or discard it. A masked value is never part of it. Its writes
+  left, a tab closed or the App restarted, until it is saved or discarded. One this device
+  cannot read is said so and never taken for none: no draft is shown or made over it, and
+  nothing is written in its place until it is read. A save that succeeded lets go of what it
+  sent alone (the request kept on this device says what that was, whichever page takes its end
+  up), every other change kept, merged over the file it wrote and never taken for saved; it is
+  finished here, the draft read and what is left of it written, before its request is let go.
+  Not read or not written, the save is still shown as saved, its request kept, and trying again
+  only updates the draft here, never sending the save again. Leaving with one asks to keep
+  editing, keep it and leave, or discard it. A masked value is never part of it. Its writes
   to this device, its removal and its reading run one at a time in the order asked, whichever
   page asks: a later change is never overwritten by an earlier write ending late, and a draft
   discarded or saved is never written back. While a save asked from here is under way or not
@@ -636,12 +641,16 @@ own:
   (Edit server address: that address alone on a page of its own, with the server's name and the
   file it is saved to, checked and saved alone: every other change of the draft is kept as it is,
   never sent or taken for saved, and a credential written in the same file is kept and never
-  shown. Its review shows the address as read and as typed, the configurations its save reaches,
-  and that the service's saved credentials may be sent to the new address; changed after its
-  check, or the files read again since, it is checked again before it can be saved. Where the
-  file's address changed since it was typed, the two are compared: the person's checked again,
-  the latest kept, or decided later. Cancel puts it back as the draft held it when the page
-  opened; saved, the page says how many other changes are still a draft. An MCP server's URL is
+  shown. Its review shows the address as the form last read it and as typed, the
+  configurations its save reaches, and that the service's saved credentials may be sent to the
+  new address; changed after its check, or the files read again since, it is checked again
+  before it can be saved. The address's change, what is left to decide of it and the value it
+  is over are one state: where the file's address changed since it was typed, the two are
+  compared, the person's checked again over the latest, the latest kept (the earlier input let
+  go, nothing of it left to save), or decided later; typing again decides it too. Cancel puts
+  back the input the draft held when the page opened, merged over what the file holds now as
+  any change after a newer reading is: kept, dropped where the file holds it, or left to
+  decide. Saved, the page says how many other changes are still a draft. An MCP server's URL is
   among them, by its server's entry);
   else, a provider's own address or a server no field types, only checking again once the Host's
   network is seen to, never its file's text. One whose reaching cannot be told here (the proxy the
@@ -650,11 +659,13 @@ own:
   back to setup, no address to edit; it passes no more than one not reached, and no check passes
   with either. What the parts reach not read is said apart (couldn't read), never as not reached.
   Ended, what needs attention is listed first, Show all results listing every item and Show
-  issues only listing those again. Every result shown, its settings' row (Settings · Details),
-  and on the page of a check that passed its settings and models' row (Settings & models ·
-  Details), open Check details: the settings as checked, the network as reached then (DNS, TCP
-  and TLS only), the Avatar not started by the check, a call not verified; Back to results
-  returns to them as they were shown, Back to setup to the Host's Setup. Passing is said for what it is: the
+  issues only listing those again. Every result shown, its settings' row (Settings · Details)
+  opens Check details with its configuration, the parts it needs and the credentials they
+  need, each as that check reported it. On the page of a check that passed, its settings and
+  models' row (Settings & models · Details) opens its configuration and its models and
+  packages, as that check reported them (kept with the Setup; a record kept before they were
+  says they are not known), and its network as reached then. Back to results returns to the
+  results as they were shown, Back to setup to the Host's Setup. Passing is said for what it is: the
   configuration as written, installed and stored, and each service's server taking a connection,
   nothing asked of it, which says nothing of a key, a model call or a call; whether the Avatar
   runs and whether a call goes through are a start's and a call's to say.

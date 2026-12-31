@@ -51,7 +51,7 @@ const zh = (element: ReactElement) => (
 const PLAN: InstallPlan = { holds: false, packages: 213, download_bytes: 773_000_000, local_inference_packages: 13, local_inference_up_to_bytes: 49_000_000, local_inference_exact: false, room_bytes: 8_600_000_000, needs_bytes: 3_300_000_000, machine: [], unpublished: false };
 
 function state(change: Partial<SetupEditorState> = {}, draft: Draft = newDraft(FORM, NOW)): SetupEditorState {
-  return { form: { state: "read", form: FORM, at: NOW }, draft, kept: "kept", review: { state: "none" }, asked: { step: "idle" }, parts: null, plan: { state: "none" }, ...change };
+  return { form: { state: "read", form: FORM, at: NOW }, draft, kept: "kept", finish: "none", review: { state: "none" }, asked: { step: "idle" }, parts: null, plan: { state: "none" }, ...change };
 }
 
 function install(state_: OperationView["state"], more: Partial<OperationView> = {}): OperationView {
@@ -236,6 +236,14 @@ describe("a first Setup's steps, each a page of its own", () => {
     await page.rerender(reading.element);
     expect(screen.getByLabelText("Saved settings, Reading the saved source")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Read again" }).props.accessibilityState).toMatchObject({ disabled: true });
+
+    // a7f52003 review: the choices kept here not read: none shown or made over them; read again.
+    const unread = steps("capabilities", { ...state({ kept: "unreadable" }), draft: null });
+    await page.rerender(unread.element);
+    expect(screen.getByRole("header", { name: "Can’t read the draft" })).toBeTruthy();
+    expect(screen.queryByText(/couldn’t keep your choices/)).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(unread.props.onRead).toHaveBeenCalledTimes(1);
   });
 
   it("01 Parts: the bundle and its Avatar ID; where each layer is written, chosen section by section; on to install, or back to Setup", async () => {

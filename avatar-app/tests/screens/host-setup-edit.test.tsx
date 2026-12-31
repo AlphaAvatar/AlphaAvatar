@@ -80,7 +80,7 @@ function operation(kind: OperationView["kind"], state: OperationView["state"], m
 }
 
 function state(change: Partial<SetupEditorState> = {}, draft: Draft = newDraft(FORM, NOW)): SetupEditorState {
-  return { form: { state: "read", form: FORM, at: NOW }, draft, kept: "kept", review: { state: "none" }, asked: { step: "idle" }, parts: { installs: false, parts: [], environment: null }, plan: { state: "none" }, ...change };
+  return { form: { state: "read", form: FORM, at: NOW }, draft, kept: "kept", finish: "none", review: { state: "none" }, asked: { step: "idle" }, parts: { installs: false, parts: [], environment: null }, plan: { state: "none" }, ...change };
 }
 
 function editor(entry: HostEntry, editorState: SetupEditorState, connection: ConnectionState = connected(entry), more: Partial<BundleEditorProps> = {}) {
@@ -238,6 +238,39 @@ describe("a saved bundle's editor", () => {
     await page.rerender(editor(entry, state({ ...read, plan: { state: "planned", stage: "whole", plan: { ...plan, room_bytes: 8_600_000_000 }, draft } }, draft), connected(entry), handlers).element);
     await fireEvent.press(screen.getByRole("button", { name: "Install packages" }));
     expect(shown.props.onInstall).toHaveBeenCalledTimes(1);
+  });
+
+  it("a7f52003 review: a draft this device can't read: none shown or made over it, read again as asked; saved, its draft not updated here: said so, only that done again, the address reviewed as last read", async () => {
+    const entry = savedHost();
+    const form = served();
+    const read = { form: { state: "read" as const, form, at: NOW } };
+    const unread = editor(entry, { ...state({ kept: "unreadable" }), draft: null, ...read }, connected(entry), { focus: SERVER.join("."), server: true, inSetup: true });
+    const page = await render(unread.element);
+    expect(screen.getByText(/can’t be read right now\. Nothing was sent and the draft wasn’t changed/)).toBeTruthy();
+    expect(screen.queryByLabelText("Server address")).toBeNull();
+    expect(buttons().slice(-2)).toEqual(["Read again", "Back to Setup"]);
+    await fireEvent.press(screen.getByRole("button", { name: "Read again" }));
+    expect(unread.props.onRead).toHaveBeenCalledTimes(1);
+
+    // Saved on the Host, its draft not updated on this device: never continued or edited over it.
+    const { editor: _old, connection: _was, ...handlers } = unread.props;
+    const saved = { step: "ended" as const, change: "save" as const, operation: operation("setup.save", "succeeded", { result: { files: [{ name: "profiles/alpha/plugins/tools/tools/main" }] } }), summary: null };
+    await page.rerender(editor(entry, { ...state({ asked: saved, finish: "failed", kept: "unreadable" }), draft: null, ...read }, connected(entry), handlers).element);
+    expect(screen.getByText(/^Saved on My Mac, but the draft on this device can’t be read right now[^]*nothing is sent again\.$/)).toBeTruthy();
+    expect(screen.queryByLabelText(/^Unsaved changes/)).toBeNull();
+    expect(buttons().slice(-2)).toEqual(["Update the draft again", "Back to Setup"]);
+    await fireEvent.press(screen.getByRole("button", { name: "Update the draft again" }));
+    expect(unread.props.onRead).toHaveBeenCalledTimes(2);
+    expect(unread.props.onDone).not.toHaveBeenCalled();
+
+    // Its review: the current address as the form last read it, never what an older reading said.
+    const draft = setValue(newDraft(form, NOW), form, SERVER, "https://right.invalid/mcp", NOW);
+    const moved = savedElsewhere(form, SERVER, "https://moved.invalid/mcp", "5");
+    const review: SaveReview = { bundle: "alpha", files: [], reaches: ["alpha"], unread_bundles: [], unavailable: [], dependencies: [] };
+    const reviewing = editor(entry, { ...state({ review: { state: "checked", review, draft: onlyAt(draft, SERVER.join(".")) } }, draft), form: { state: "read", form: moved, at: NOW } }, connected(entry), { ...handlers, focus: SERVER.join("."), server: true });
+    await page.rerender(reviewing.element);
+    await fireEvent.press(screen.getByRole("button", { name: "Review changes" }));
+    expect(screen.getByLabelText("Current address, https://moved.invalid/mcp")).toBeTruthy();
   });
 
   it("25162a86 review (ServerAddress, EFieldsCheck): the address alone, edited, checked and confirmed apart from any other change of the draft; reviewed with the address as read and as typed, who shares it and where credentials may go; undone as it was", async () => {

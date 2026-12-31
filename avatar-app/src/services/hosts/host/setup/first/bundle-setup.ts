@@ -70,7 +70,7 @@ import { supervisorPort } from "../../avatar/avatar-control";
 import { RestartNeedReader, type RestartNeed } from "../../host-restart";
 import type { HostOperations, OperationsPort } from "../../operations/host-operations";
 import { endedAs, OperationTracker, type TrackedState } from "../../operations/operation-tracker";
-import { FLOW_STAGES, type FlowStage, type Reached, type ScopedFlows, type SetupFlow } from "../edit/drafts";
+import { FLOW_STAGES, type CheckResult, type FlowStage, type Reached, type ScopedFlows, type SetupFlow } from "../edit/drafts";
 import { fieldAtLocation, fileOf, locationOf, sectionNodes } from "../edit/form-model";
 import { checkOf, type BundleCheck } from "../repair/repair";
 
@@ -165,6 +165,14 @@ function reachedOf(operation: OperationView): Reached | null {
   if (checks === undefined) return null;
   const services = checks.filter((item) => item.kind === "reachability");
   return { passed: services.filter((item) => item.state === "passed").length, total: services.length };
+}
+
+/** How its configuration and models checks ended, as a check's answer lists them (null: not
+ * listed). */
+function resultsOf(operation: OperationView): readonly CheckResult[] | null {
+  const checks = (operation.result as { readonly check?: { readonly checks?: readonly CheckItem[] } } | null)?.check?.checks;
+  if (checks === undefined) return null;
+  return checks.flatMap((item) => (item.scope === "configuration" || item.scope === "models" ? [{ scope: item.scope, state: item.state, reason: item.reason, detail: item.detail }] : []));
 }
 
 /** What the Setup's own check that ended said, as `checkOf` reads a check; where its answer lists
@@ -444,7 +452,7 @@ export class BundleSetup {
       this.#set({ enabling: { state: "changed" } });
       return;
     }
-    if (!(await this.#change({ checked: { key: held.key, files, reached: reachedOf(operation) }, stopped: null, lastCheck: read }))) return;
+    if (!(await this.#change({ checked: { key: held.key, files, reached: reachedOf(operation), results: resultsOf(operation) }, stopped: null, lastCheck: read }))) return;
     await this.#tracker.done(); // Kept with the Setup: the request is let go.
   }
 

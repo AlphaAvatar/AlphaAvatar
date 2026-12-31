@@ -28,7 +28,7 @@ import { HostOperations, type OperationsPort } from "../../src/services/hosts/ho
 import { SetupDrafts } from "../../src/services/hosts/host/setup/edit/drafts";
 import { SetupEditor } from "../../src/services/hosts/host/setup/edit/setup-editor";
 import { OriginalFile } from "../../src/services/hosts/host/setup/file/original-file";
-import { MemoryRecords, MemorySecrets } from "../support/stores";
+import { MemoryRecords, MemorySecrets, faultyDrafts } from "../support/stores";
 import { Recorder } from "./support/fixtures";
 import { startHost, type RunningHost } from "./support/host";
 
@@ -59,13 +59,14 @@ describe("Setup's editing of a saved bundle on a real Host", () => {
   const save = (name: string) => recorder.save(name, host, hostId, identityKey);
   const profile = (bundle: string, section: string) => join(host.home, "configs", "profiles", bundle, "plugins", "foundation", section, "main.yaml");
 
-  /** An editor of `bundle` on this device, its records and secrets kept across "restarts". */
-  function editorOf(bundle: string, port: OperationsPort = { operate: (work, signal) => work(paired, signal) }): SetupEditor {
+  /** An editor of `bundle` on this device, its records and secrets kept across "restarts";
+   * `only`, the one setting it edits alone; `failing`, when this device's drafts fail. */
+  function editorOf(bundle: string, port: OperationsPort = { operate: (work, signal) => work(paired, signal) }, { only = null, failing = { read: false, write: false } }: { readonly only?: string | null; readonly failing?: { read: boolean; write: boolean } } = {}): SetupEditor {
     locks += 1;
     const store = new HeldOperations({ records, secrets, lock: runtimeLock(`setup-it-${locks}`), sha256: hash });
     const operations = new HostOperations(port, store.scope("entry", "remembered"), { sha256: hash });
-    const drafts = new SetupDrafts({ secrets }).scope("entry", "remembered");
-    return new SetupEditor({ port, operations, drafts, bundle, hostId: () => hostId, ended: () => undefined });
+    const drafts = faultyDrafts(new SetupDrafts({ secrets }).scope("entry", "remembered"), failing);
+    return new SetupEditor({ port, operations, drafts, bundle, hostId: () => hostId, ended: () => undefined, only });
   }
 
   beforeAll(async () => {
@@ -183,22 +184,25 @@ describe("Setup's editing of a saved bundle on a real Host", () => {
     editor.leave();
   });
 
+  /** A port to the Host whose answer to a request started is lost (the request reaches it). */
+  const losing = (): OperationsPort => ({
+    operate: (work, signal) =>
+      work(
+        new Proxy(paired, {
+          get(target, key, receiver) {
+            if (key !== "startOperation") return Reflect.get(target, key, receiver) as unknown;
+            return async (...args: Parameters<HostClient["startOperation"]>) => {
+              await target.startOperation(...args);
+              throw new HostError("timeout", "The answer was lost");
+            };
+          },
+        }),
+        signal,
+      ),
+  });
+
   it("reads back a save whose answer was lost after the App restarted, and never asks it again", async () => {
-    const lost: OperationsPort = {
-      operate: (work, signal) =>
-        work(
-          new Proxy(paired, {
-            get(target, key, receiver) {
-              if (key !== "startOperation") return Reflect.get(target, key, receiver) as unknown;
-              return async (...args: Parameters<HostClient["startOperation"]>) => {
-                await target.startOperation(...args);
-                throw new HostError("timeout", "The answer was lost");
-              };
-            },
-          }),
-          signal,
-        ),
-    };
+    const lost = losing();
     const first = editorOf("delta", lost);
     first.open();
     await until(() => first.snapshot().form.state === "read");
@@ -219,6 +223,61 @@ describe("Setup's editing of a saved bundle on a real Host", () => {
     expect(await readFile(profile("delta", "voice"), "utf8")).toContain("language: fr");
     await again.done();
     again.leave();
+  });
+
+  it("a7f52003 review: two changes, one saved alone, its answer lost; the App restarted while this device can't read the draft: the Host's save kept, the draft neither made anew, written nor removed, the request kept; read again, finished here alone, never asked again", async () => {
+    await host.local("POST", "/api/configs/bundles", { name: "iota", avatar_id: "iota" });
+    const drafts = new SetupDrafts({ secrets }).scope("entry", "remembered");
+    const kept = async () => (await drafts.get("iota"))?.changes.map((one) => [one.path.join("."), one.value]);
+    const other = editorOf("iota");
+    other.open();
+    await until(() => other.snapshot().form.state === "read" && other.snapshot().draft !== null);
+    other.set(LANGUAGE, "de");
+    await until(() => other.snapshot().draft?.changes.length === 1);
+    other.leave();
+    for (const deadline = Date.now() + 30_000; (await kept())?.length !== 1; ) {
+      if (Date.now() > deadline) throw new Error("Not kept in time");
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    const alone = editorOf("iota", losing(), { only: MODEL.join(".") });
+    alone.open();
+    await until(() => alone.snapshot().draft?.changes.length === 1);
+    alone.set(MODEL, "whisper-1");
+    await until(() => alone.snapshot().draft?.changes.length === 2);
+    await alone.check();
+    await alone.save();
+    expect(alone.snapshot().asked).toMatchObject({ step: "unknown", change: "save" });
+    alone.leave();
+    const both = [
+      [LANGUAGE.join("."), "de"],
+      [MODEL.join("."), "whisper-1"],
+    ];
+    expect(await kept()).toEqual(both);
+
+    // Restarted, the draft not readable: the Host's success read back and kept, nothing else done.
+    const failing = { read: true, write: false };
+    const again = editorOf("iota", undefined, { failing });
+    again.open();
+    await until(() => again.snapshot().finish === "failed");
+    expect(again.snapshot()).toMatchObject({ asked: { step: "ended", operation: { state: "succeeded" } }, draft: null, kept: "unreadable" });
+    expect(await readFile(profile("iota", "voice"), "utf8")).toContain("model: whisper-1");
+    expect(await kept()).toEqual(both);
+    expect(await again.done()).toBe(false);
+    expect(again.snapshot()).toMatchObject({ asked: { step: "ended" }, kept: "unreadable" });
+
+    // Read again: what it sent let go of the draft, the other change kept over the saved file.
+    failing.read = false;
+    await again.read();
+    expect(again.snapshot().finish).toBe("done");
+    expect(await kept()).toEqual([[LANGUAGE.join("."), "de"]]);
+    expect(await again.done()).toBe(true);
+    expect(again.snapshot().draft?.changes.map((one) => [one.path.join("."), one.value])).toEqual([[LANGUAGE.join("."), "de"]]);
+    expect(again.snapshot().draft?.conflicts).toEqual([]);
+    expect(await readFile(profile("iota", "voice"), "utf8")).not.toContain("language: de");
+    const saves = (await paired.operations("setup.save")).operations.filter((one) => one.target["bundle"] === "iota");
+    expect(saves).toHaveLength(1);
+    again.leave();
+    await drafts.remove("iota");
   });
 
   it("is refused an installation plan where this Host's Setup installs nothing, so no installation is asked, and reads the last upgrade as kept", async () => {

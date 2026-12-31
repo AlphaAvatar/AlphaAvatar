@@ -847,7 +847,7 @@ describe("a configuration set up from the App", () => {
     // Tracking stopped, this bundle read as the default (AActive): on as chosen, nothing sent.
     const third = new Device();
     host.defaultBundle = "studio";
-    const flowOf: SetupFlow = { id: "flow-stopped".padEnd(22, "x"), bundle: "studio", origin: "existing", stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" }, reached: null }, stopped: null, enabling: "stopped", startStopped: null, started: null, lastCheck: null, at: 1 };
+    const flowOf: SetupFlow = { id: "flow-stopped".padEnd(22, "x"), bundle: "studio", origin: "existing", stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" }, reached: null, results: null }, stopped: null, enabling: "stopped", startStopped: null, started: null, lastCheck: null, at: 1 };
     await third.flows.put("studio", flowOf);
     const resumed = await opened(third, host);
     await resumed.readDefault();
@@ -864,7 +864,7 @@ describe("a configuration set up from the App", () => {
     const host = new Host();
     host.bundles = new Map([["home", "r1"], ["studio", "r2"]]); // studio saved since its check (r1)
     host.defaultBundle = "home";
-    await device.flows.put("studio", { id: "flow-stopped".padEnd(22, "x"), bundle: "studio", origin: "existing", stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" }, reached: null }, stopped: null, enabling: "stopped", startStopped: null, started: null, lastCheck: null, at: 1 });
+    await device.flows.put("studio", { id: "flow-stopped".padEnd(22, "x"), bundle: "studio", origin: "existing", stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" }, reached: null, results: null }, stopped: null, enabling: "stopped", startStopped: null, started: null, lastCheck: null, at: 1 });
     const first = await opened(device, host);
     await first.readDefault();
     await first.enable();

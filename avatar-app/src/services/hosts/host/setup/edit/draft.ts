@@ -150,25 +150,39 @@ export function replacing(draft: Pick<Draft, "bundle">, profile: DraftProfile): 
   return profile.name !== null && profile.base === `bundles/${draft.bundle}`;
 }
 
-/** `draft` with `path` set to `value` (or its key removed, `remove`), over what `form` read
- * there; set back to that, nothing is changed there, unless what was read there is a default
- * shown in place of a value refused. A masked value is never a change. A section whose profile
- * is chosen and not yet saved is not edited. */
-export function setValue(draft: Draft, form: SetupForm, path: Path, value: unknown, at: number, remove = false): Draft {
-  if (switching(draft, path[0] ?? "") !== null) return draft;
-  const others = draft.changes.filter((change) => keyOf(change.path) !== keyOf(path));
-  const base = formValue(form, path);
-  if (!remove && (masked(value) || (same(value, base) && !refusedAt(form, path)))) return withChanges(draft, others, at);
-  return withChanges(draft, [...others, { path, value: remove ? null : value, remove, base }], at);
+/** `draft` without what it holds at `path`: its change, and any it left to decide there. */
+function without(draft: Draft, path: Path): Draft {
+  return { ...draft, changes: draft.changes.filter((change) => keyOf(change.path) !== keyOf(path)), conflicts: draft.conflicts.filter((conflict) => keyOf(conflict.path) !== keyOf(path)) };
 }
 
-/** `draft` without its change at `path`. */
+/** `draft` with `path` set to `value` (or its key removed, `remove`), over what `form` read
+ * there, in place of what it held there (a change left to decide among it: the value set now
+ * decides it); set back to that, nothing is changed there, unless what was read there is a
+ * default shown in place of a value refused. A masked value is never a change. A section whose
+ * profile is chosen and not yet saved is not edited. */
+export function setValue(draft: Draft, form: SetupForm, path: Path, value: unknown, at: number, remove = false): Draft {
+  if (switching(draft, path[0] ?? "") !== null) return draft;
+  const others = without(draft, path);
+  const base = formValue(form, path);
+  if (!remove && (masked(value) || (same(value, base) && !refusedAt(form, path)))) return withChanges(others, others.changes, at);
+  return withChanges(others, [...others.changes, { path, value: remove ? null : value, remove, base }], at);
+}
+
+/** `draft` without its change at `path`, nor any it left to decide there. */
 export function revert(draft: Draft, path: Path, at: number): Draft {
-  return withChanges(
-    draft,
-    draft.changes.filter((change) => keyOf(change.path) !== keyOf(path)),
-    at,
-  );
+  const others = without(draft, path);
+  return withChanges(others, others.changes, at);
+}
+
+/** `change` over what `form` read at its setting: kept where that is still as the change read it;
+ * none where the form holds it already; else, or where either side is masked (whether it changed
+ * cannot be told), left to decide. */
+function merged(change: DraftChange, form: SetupForm): { readonly change: DraftChange } | { readonly conflict: Conflict } | null {
+  const theirs = formValue(form, change.path);
+  const told = !masked(theirs) && !masked(change.base);
+  if (told && same(theirs, change.base)) return { change };
+  if (told && !change.remove && same(theirs, change.value)) return null; // Already as the draft sets it
+  return { conflict: { path: change.path, mine: change, theirs } };
 }
 
 /** `draft` with its change at `location` alone (none: no change there), over its revisions: what
@@ -177,11 +191,15 @@ export function onlyAt(draft: Draft, location: string): Draft {
   return { ...draft, changes: draft.changes.filter((change) => locationOf(change.path) === location), profiles: [], conflicts: [], profileConflicts: [] };
 }
 
-/** `draft` with `kept` at `location` in place of what it holds there (null: nothing): the setting
- * as an earlier draft held it, every other change as it is. */
-export function putBack(draft: Draft, location: string, kept: DraftChange | null, at: number): Draft {
-  const others = draft.changes.filter((change) => locationOf(change.path) !== location);
-  return withChanges(draft, kept === null ? others : [...others, kept], at);
+/** `draft` with the person's input `kept` at `location` (null: none) in place of what it holds
+ * there, its change or one left to decide: the setting as an earlier draft held it, merged over
+ * what `form` read now (kept, dropped as the form holds it, or left to decide, as a newer reading
+ * merges any change); every other change as it is. */
+export function putBack(draft: Draft, form: SetupForm, location: string, kept: DraftChange | null, at: number): Draft {
+  const changes = draft.changes.filter((change) => locationOf(change.path) !== location);
+  const conflicts = draft.conflicts.filter((conflict) => locationOf(conflict.path) !== location);
+  const back = kept === null ? null : merged(kept, form);
+  return { ...draft, changes: back !== null && "change" in back ? [...changes, back.change] : changes, conflicts: back !== null && "conflict" in back ? [...conflicts, back.conflict] : conflicts, at };
 }
 
 /** `draft` once `sent`, a save of it, succeeded: each change it sent, as the draft still holds it,
@@ -254,11 +272,10 @@ export function rebase(draft: Draft, form: SetupForm, at: number): Draft {
   const changes: DraftChange[] = [];
   const conflicts: Conflict[] = [];
   for (const change of [...draft.changes, ...draft.conflicts.map((conflict) => conflict.mine)]) {
-    const theirs = formValue(form, change.path);
-    const told = !masked(theirs) && !masked(change.base);
-    if (told && same(theirs, change.base)) changes.push(change);
-    else if (told && !change.remove && same(theirs, change.value)) continue; // Already as the draft sets it
-    else conflicts.push({ path: change.path, mine: change, theirs });
+    const kept = merged(change, form);
+    if (kept === null) continue;
+    if ("change" in kept) changes.push(kept.change);
+    else conflicts.push(kept.conflict);
   }
   const profiles: DraftProfile[] = [];
   const profileConflicts: ProfileConflict[] = [];

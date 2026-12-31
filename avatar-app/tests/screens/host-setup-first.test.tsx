@@ -273,7 +273,7 @@ describe("a configuration set up from the App", () => {
 
   it("enabled as chosen (MChecked); a known failure split by whether a default was set; an enable not known read first (BEnablePending, BEnableReadFail)", async () => {
     const entry = savedHost();
-    const passed = setup(entry, flow({ stage: "check", checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" }, reached: null } }));
+    const passed = setup(entry, flow({ stage: "check", checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" }, reached: null, results: null } }));
     const page = await render(passed.element);
     expect(screen.getByRole("header", { name: "studio passed the check" })).toBeTruthy();
     expect(screen.getByText(/Your choice: Enable studio or leave the default unchanged/)).toBeTruthy();
@@ -281,21 +281,31 @@ describe("a configuration set up from the App", () => {
     expect(passed.props.onEnable).toHaveBeenCalled();
     await fireEvent.press(screen.getByRole("button", { name: "Keep default unchanged" }));
     expect(passed.props.onKeepDefault).toHaveBeenCalled(); // Kept, checked, for later
-    // 25162a86 review: its settings and models' row opens what its results cover, the network as
-    // that check reached it, the Avatar not started by it; back to it as it was.
-    const reached = setup(entry, flow({ stage: "check", checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" }, reached: { passed: 2, total: 2 } } }));
+    // a7f52003 review: its settings and models' row opens its configuration, its models and
+    // packages, as that check reported them, and its network as reached; back to it as it was.
+    const results = [
+      { scope: "configuration" as const, state: "passed" as const, reason: null, detail: null },
+      { scope: "models" as const, state: "passed" as const, reason: null, detail: null },
+    ];
+    const reached = setup(entry, flow({ stage: "check", checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" }, reached: { passed: 1, total: 2 }, results } }));
     await page.rerender(reached.element);
     await fireEvent.press(screen.getByLabelText("Settings & models · Details, Passed"));
     expect(screen.getByRole("header", { name: "Check details" })).toBeTruthy();
-    expect(screen.getByLabelText("Settings check, Passed · Saved settings are valid")).toBeTruthy();
-    expect(screen.getByLabelText("Network connection, Reachable · Connection only")).toBeTruthy();
-    expect(screen.getByLabelText("Avatar status, Not yet verified")).toBeTruthy();
+    expect(screen.getByLabelText("Configuration, Passed · Saved settings are valid")).toBeTruthy();
+    expect(screen.getByLabelText("Models and packages, Passed")).toBeTruthy();
+    expect(screen.getByLabelText("Network connection, 1 of 2 services reachable at the check")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Enable studio" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Back to setup" }));
     expect(reached.props.onBack).toHaveBeenCalled();
     await fireEvent.press(screen.getByRole("button", { name: "Back to results" }));
     expect(screen.getByRole("header", { name: "studio passed the check" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Enable studio" })).toBeTruthy();
+    // Kept before its results were: not known, never taken for passed.
+    await page.rerender(setup(entry, flow({ stage: "check", checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" }, reached: null, results: null } })).element);
+    await fireEvent.press(screen.getByLabelText("Settings & models · Details, Passed"));
+    expect(screen.getByLabelText("Configuration, Not known · Not kept on this device")).toBeTruthy();
+    expect(screen.getByLabelText("Models and packages, Not known · Not kept on this device")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to results" }));
 
     const withDefault = setup(entry, { ...flow({ stage: "check" }), check: { state: "passed" }, enabling: { state: "failed", code: "forbidden", before: "home" } });
     await page.rerender(withDefault.element);
@@ -311,14 +321,14 @@ describe("a configuration set up from the App", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Continue setup" }));
     expect(noDefault.props.onKeepDefault).toHaveBeenCalled();
 
-    const pending = setup(entry, { ...flow({ stage: "check", checked: { key: "a".repeat(22), files: {}, reached: null }, enabling: "unknown" }), enabling: { state: "unknown" } });
+    const pending = setup(entry, { ...flow({ stage: "check", checked: { key: "a".repeat(22), files: {}, reached: null, results: null }, enabling: "unknown" }), enabling: { state: "unknown" } });
     await page.rerender(pending.element);
     expect(screen.getByRole("header", { name: "Is studio enabled?" })).toBeTruthy();
     expect(screen.queryByRole("header", { name: "studio passed the check" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Check status" }));
     expect(pending.props.onReadDefault).toHaveBeenCalled();
 
-    const other = setup(entry, { ...flow({ stage: "check", checked: { key: "a".repeat(22), files: {}, reached: null }, enabling: "unknown" }), enabling: { state: "unconfirmed", current: "home" } });
+    const other = setup(entry, { ...flow({ stage: "check", checked: { key: "a".repeat(22), files: {}, reached: null, results: null }, enabling: "unknown" }), enabling: { state: "unconfirmed", current: "home" } });
     await page.rerender(other.element);
     expect(screen.getByRole("header", { name: "Activation still unknown" })).toBeTruthy();
     expect(screen.getByText("Current default: home")).toBeTruthy();
@@ -330,7 +340,7 @@ describe("a configuration set up from the App", () => {
 
   it("enabled: the environment and the Avatar read before its one confirmation (RReading, RStart); needed, the restart first; running, shown as it runs", async () => {
     const entry = savedHost();
-    const checked = { checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" }, reached: null } };
+    const checked = { checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" }, reached: null, results: null } };
     const reading = setup(entry, { ...flow({ stage: "start", ...checked }), avatar: { state: "reading" }, restart: { state: "reading" } });
     const page = await render(reading.element);
     expect(screen.getByRole("header", { name: "Checking My Mac" })).toBeTruthy();
@@ -418,6 +428,13 @@ describe("a configuration set up from the App", () => {
     expect(screen.getByLabelText("Credentials needed, Configuration check, Needs attention, OPENAI_API_KEY, for loop holds no value")).toBeTruthy();
     expect(screen.queryByLabelText(/^Memory/)).toBeNull(); // Only what needs attention
     expect(screen.getByText(/Whether Avatar runs and whether a call goes through are confirmed by starting it and by a real call/)).toBeTruthy();
+    // a7f52003 review: its settings' details as this check reported them, credentials needing attention said with why.
+    await fireEvent.press(screen.getByLabelText("Show all results"));
+    await fireEvent.press(screen.getByLabelText("Settings · Details, Passed"));
+    expect(screen.getByLabelText("Required parts, Passed · 1 part")).toBeTruthy();
+    expect(screen.getByLabelText("Credentials needed, Needs attention · OPENAI_API_KEY, for loop holds no value")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to results" }));
+    await fireEvent.press(screen.getByLabelText("Show issues only"));
     await fireEvent.press(screen.getByRole("button", { name: "Add credentials" }));
     expect(failed.props.onRemedy).toHaveBeenCalledWith(credentials);
     await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
@@ -473,12 +490,14 @@ describe("a configuration set up from the App", () => {
     // Every result, then back to what needs attention alone, as it was.
     expect(screen.queryByLabelText(/^Configuration, /)).toBeNull();
     await fireEvent.press(screen.getByLabelText("Show all results"));
-    // Its settings' row opens what the results cover (Settings · Details), back to them as shown.
+    // Its settings' row opens its configuration, parts and credentials as this check reported them
+    // (Settings · Details), back to the results as shown.
     await fireEvent.press(screen.getByLabelText("Settings · Details, Passed"));
     expect(screen.getByRole("header", { name: "Check details" })).toBeTruthy();
-    expect(screen.getByLabelText("Settings check, Passed · Saved settings are valid")).toBeTruthy();
-    expect(screen.getByLabelText("Network connection, 0 of 1 services reachable at the check")).toBeTruthy();
-    expect(screen.getByLabelText("Avatar status, Not yet verified")).toBeTruthy();
+    expect(screen.getByLabelText("Configuration, Passed · Saved settings are valid")).toBeTruthy();
+    expect(screen.getByLabelText("Required parts, Not run")).toBeTruthy();
+    expect(screen.getByLabelText("Credentials needed, Not checked")).toBeTruthy();
+    expect(screen.queryByLabelText(/^Network connection, /)).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Back to results" }));
     expect(screen.getByRole("header", { name: "Can’t verify the connection" })).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Show issues only"));
@@ -501,7 +520,7 @@ describe("a configuration set up from the App", () => {
 
   it("its start, tracked as the Host answers it: checked again, never sent anew; no reading can tell, tracking stopped as confirmed, kept first; the Host read before a new start (05I)", async () => {
     const entry = savedHost();
-    const checked = { checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" }, reached: null } };
+    const checked = { checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" }, reached: null, results: null } };
     const waiting = setup(entry, { ...flow({ stage: "start", ...checked }), asked: { step: "unknown", change: "start", why: "no_answer", final: false } });
     const page = await render(waiting.element);
     expect(screen.getByRole("header", { name: "Checking this start" })).toBeTruthy();
@@ -649,7 +668,7 @@ describe("a configuration set up from the App", () => {
 
   it.each(["zh"] as const)("in Chinese, its check and its start states with no English left (%s)", async () => {
     const entry = savedHost();
-    const checked = { checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" }, reached: null } };
+    const checked = { checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" }, reached: null, results: null } };
     const stopped = { state: "read" as const, avatar: { state: "stopped" as const, run: null, operation: null, restart_required: false, changed_files: [], status: null } };
     const states: Partial<BundleSetupState>[] = [
       { ...flow({ stage: "check" }), asked: { step: "sending", change: "check" } },
@@ -763,12 +782,12 @@ describe("a configuration set up from the App", () => {
 
   it("review of 1bae6f9d: an enable or a creation refused as the Host stops is reviewed where it is confirmed, once the same Host is verified again", async () => {
     const entry = savedHost();
-    const enabling = setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" }, reached: null } }), enabling: { state: "stopping" } });
+    const enabling = setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" }, reached: null, results: null } }), enabling: { state: "stopping" } });
     const page = await render(enabling.element);
     expect(screen.getByText("Enable studio: Stopping or restarting")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Enable studio" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Reconnect" }));
-    await page.rerender(setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" }, reached: null } }), enabling: { state: "stopping" } }, { connection: checkEnded(entry, 2), onReviewEnable: enabling.props.onReviewEnable }).element);
+    await page.rerender(setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" }, reached: null, results: null } }), enabling: { state: "stopping" } }, { connection: checkEnded(entry, 2), onReviewEnable: enabling.props.onReviewEnable }).element);
     await fireEvent.press(screen.getByRole("button", { name: "Review request" }));
     expect(enabling.props.onReviewEnable).toHaveBeenCalled();
     expect(enabling.props.onEnable).not.toHaveBeenCalled();
@@ -785,7 +804,7 @@ describe("a configuration set up from the App", () => {
 
   it("review of 1bae6f9d: an enable never confirmed (BEnablePending, BEnableReadFail, AUnavailable) can stop being tracked as confirmed (AEnd, AStopFail), then the Host read first (AStopped, ARead, AReadFail) before any choice (AActive, ACurrent, AConfirm)", async () => {
     const entry = savedHost();
-    const checked = { key: "k", files: { "bundles/studio": "r1" }, reached: null };
+    const checked = { key: "k", files: { "bundles/studio": "r1" }, reached: null, results: null };
     const at = (enabling: BundleSetupState["enabling"], kept: SetupFlow["enabling"] = "unknown") => setup(entry, { ...flow({ stage: "check", checked, enabling: kept }), enabling });
 
     // Being read: nothing but reading it and leaving.
@@ -861,7 +880,7 @@ describe("a configuration set up from the App", () => {
 
   it("review of 1bae6f9d: enabled, its progress not kept (ASaveFail), saved again or read again only (ARecover, ARecoverFail, AChanged), never enabled again", async () => {
     const entry = savedHost();
-    const checked = { key: "k", files: { "bundles/studio": "r1" }, reached: null };
+    const checked = { key: "k", files: { "bundles/studio": "r1" }, reached: null, results: null };
     const at = (enabling: BundleSetupState["enabling"]) => setup(entry, { ...flow({ stage: "check", checked, enabling: "asked" }), unsaved: true, enabling });
     const unsaved = at({ state: "enabled", kept: false });
     const page = await render(unsaved.element);
@@ -935,7 +954,7 @@ describe("a configuration set up from the App", () => {
 
   it("review of 33f674ef: an enable refused, that result not kept on this device, offers saving it again only (ARefuseSave)", async () => {
     const entry = savedHost();
-    const checked = flow({ stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" }, reached: null }, enabling: "asked" });
+    const checked = flow({ stage: "check", checked: { key: "k", files: { "bundles/studio": "r1" }, reached: null, results: null }, enabling: "asked" });
     const page = await render(setup(entry, checked).element);
     for (const refused of [{ state: "failed" as const, code: "forbidden_here", before: "home" }, { state: "changed" as const }, { state: "stopping" as const }]) {
       const shown = setup(entry, { ...checked, unsaved: true, enabling: { state: "refusalUnsaved", refused, keep: { enabling: null } } });
@@ -990,22 +1009,22 @@ describe("a configuration set up from the App", () => {
     expect(screen.getByText(`${entry.name}：新连接已确认是原来的 Host`)).toBeTruthy();
     expect(englishShown([entry.name, "studio"])).toEqual([]);
     // The enable no longer tracked, its confirmation and stopping this setup, in Chinese too.
-    const stopped = { ...flow({ stage: "check", checked: { key: "k", files: {}, reached: null }, enabling: "stopped" as const }), enabling: { state: "stopped" as const, current: "home", reading: false, failed: false } };
+    const stopped = { ...flow({ stage: "check", checked: { key: "k", files: {}, reached: null, results: null }, enabling: "stopped" as const }), enabling: { state: "stopped" as const, current: "home", reading: false, failed: false } };
     await page.rerender(zh(setup(entry, stopped).element));
     await fireEvent.press(screen.getByRole("button", { name: "查看启用设置" }));
     expect(englishShown([entry.name, "studio", "home"])).toEqual([]);
     for (const enabling of [{ state: "unavailable" as const }, { state: "stopUnsaved" as const }, { state: "recovering" as const }, { state: "recoverFailed" as const }, { state: "moved" as const, current: "home" }, { state: "stopped" as const, current: "studio", reading: false, failed: false }, { state: "stopped" as const, current: undefined, reading: true, failed: false }]) {
-      await page.rerender(zh(setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: {}, reached: null }, enabling: "stopped" }), enabling }).element));
+      await page.rerender(zh(setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: {}, reached: null, results: null }, enabling: "stopped" }), enabling }).element));
       expect(englishShown([entry.name, "studio", "home"])).toEqual([]);
     }
     await page.rerender(zh(setup(entry, { ...flow({ stage: "check", checked: null, enabling: "stopped" }), enabling: { state: "stopped", current: "home", reading: false, failed: false } }).element));
     expect(screen.getByRole("button", { name: "检查设置" })).toBeTruthy();
     expect(englishShown([entry.name, "studio", "home"])).toEqual([]);
     for (const refused of [{ state: "failed" as const, code: "forbidden_here", before: "home" }, { state: "changed" as const }, { state: "stopping" as const }]) {
-      await page.rerender(zh(setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: {}, reached: null }, enabling: "asked" }), enabling: { state: "refusalUnsaved", refused, keep: { enabling: null } } }).element));
+      await page.rerender(zh(setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: {}, reached: null, results: null }, enabling: "asked" }), enabling: { state: "refusalUnsaved", refused, keep: { enabling: null } } }).element));
       expect(englishShown([entry.name, "studio", "home", "forbidden_here"])).toEqual([]);
     }
-    await page.rerender(zh(setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: {}, reached: null }, enabling: "unknown" }), enabling: { state: "unconfirmed", current: "home" } }).element));
+    await page.rerender(zh(setup(entry, { ...flow({ stage: "check", checked: { key: "k", files: {}, reached: null, results: null }, enabling: "unknown" }), enabling: { state: "unconfirmed", current: "home" } }).element));
     await fireEvent.press(screen.getByRole("button", { name: "停止跟踪" }));
     expect(englishShown([entry.name, "studio", "home"])).toEqual([]);
     await page.rerender(zh(setup(entry, flow({ stage: "check" }), { onDrop: jest.fn(async () => false) }).element));

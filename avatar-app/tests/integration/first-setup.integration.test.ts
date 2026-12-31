@@ -268,6 +268,11 @@ describe("a configuration set up from the App on a real Host", () => {
     await setup.check();
     await until(isKept);
     expect(setup.snapshot().rechecking).toBe(true);
+    // a7f52003 review: its configuration and models checks kept as this Host reported them, for its details.
+    expect(setup.snapshot().flow?.checked?.results?.map((one) => [one.scope, one.state])).toEqual([
+      ["configuration", "passed"],
+      ["models", "passed"],
+    ]);
     await new Promise((settle) => setTimeout(settle, 200));
     expect(setup.snapshot().enabling.state).toBe("none");
     expect((await paired.configs()).default_bundle).toBe("home");

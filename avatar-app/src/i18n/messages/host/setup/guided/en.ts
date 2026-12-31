@@ -12,6 +12,8 @@ export const guided = {
   backToSetup: "Back to Setup",
   continue: "Continue",
   tryAgain: "Try again",
+  draftUnreadableTitle: "Can’t read the draft",
+  draftUnreadable: "The choices kept on this device can’t be read right now. Nothing was sent and they weren’t changed. Try again.",
   reading: "Reading the configuration from the Host",
   readFailed: "Couldn’t read this configuration",
   // 01 Parts.
@@ -212,7 +214,16 @@ export const guided = {
   issuesOnly: "Show issues only",
   // Check details (CheckScope): what each fact covers, back to the results it was opened from.
   checkDetails: "Check details",
-  scopeCaption: "Network tests · DNS, TCP and TLS only",
+  scopeCaption: "Network connection",
+  // What each details page covers, from the check's own results: its settings (a check that needs attention), its settings and models (one that passed).
+  settingsCaption: "Settings",
+  modelsCaption: "Settings & models",
+  partsNeeded: "Required parts",
+  notKeptHere: "Not known · Not kept on this device",
+  notChecked: "Not checked",
+  noParts: "No parts",
+  partsPassed: (count: number) => `Passed · ${count} ${count === 1 ? "part" : "parts"}`,
+  partsAttention: (failed: number, count: number, names: string) => `${failed} of ${count} need attention · ${names}`,
   servicesDetails: "Network connection · Details",
   // The results' own rows to what they cover: the settings' (a check that needs attention) and the settings and models' (one that passed).
   settingsDetails: "Settings · Details",

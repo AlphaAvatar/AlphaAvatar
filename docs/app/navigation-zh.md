@@ -29,7 +29,7 @@ Host 的功能是总览、访问、Avatar、Setup 和 Doctor；App 目前只有�
 | 它的远程访问 | `/settings/host/<id>/remote` | Host 的访问权限 | 这台 Host：访问权限 |
 | 这台设备对它的中继使用 | `/settings/host/<id>/relay`（`?from=connection` 或 `?from=remote`：返回进入它的页面；默认返回远程访问） | 它的远程访问、它的连接详情 | 这台 Host：访问权限；从连接详情进入时为总览 |
 | 它的 Setup | `/settings/host/<id>/setup` | Host 的总览 | 这台 Host：Setup |
-| 已保存配置包的编辑页 | `/settings/host/<id>/setup/edit?bundle=<名称>`（`&focus=<位置>`：修复时打开的设置；`&server=1`：这项设置是服务地址，单独一页只修改、检查和保存它，草稿中的其他修改保持不变；取消时恢复进入页面时的样子，从查看修改返回这一页；`&setup=1`：从进行中的设置打开，返回和继续都回到那里，从这里打开的文件原文也属于这次设置） | Host 的 Setup，或进行中的设置 | 这台 Host：Setup |
+| 已保存配置包的编辑页 | `/settings/host/<id>/setup/edit?bundle=<名称>`（`&focus=<位置>`：修复时打开的设置；`&server=1`：这项设置是服务地址，单独一页只修改、检查和保存它，草稿中的其他修改保持不变；取消时恢复进入页面时的输入，并合并到最新读取的内容上，从查看修改返回这一页；`&setup=1`：从进行中的设置打开，返回和继续都回到那里，从这里打开的文件原文也属于这次设置） | Host 的 Setup，或进行中的设置 | 这台 Host：Setup |
 | 配置文件原文 | `/settings/host/<id>/setup/file?file=<名称>`（`&line=<行号>`；`&bundle=<名称>`：返回时回到那个编辑页；加 `&setup=1` 时改为回到那个 bundle 的设置，保存已放下并重新读取文件后也回到那里） | 编辑页，或 Host 的 Setup | 这台 Host：Setup |
 | 升级后的修复 | `/settings/host/<id>/setup/repair` | Host 的 Setup | 这台 Host：Setup |
 | 新建配置，或进行中的设置 | `/settings/host/<id>/setup/new`（`?bundle=<名称>`：它的设置，从当前进度继续，五个步骤各是一个页面，登录完成后回到凭据一步；`&from=credentials`：在凭据页按要求检查设置后返回，设置越过这一步，只向前，并开始检查） | Host 的 Setup | 这台 Host：Setup |

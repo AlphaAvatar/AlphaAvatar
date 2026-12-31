@@ -720,6 +720,78 @@ describe("the App's pages against real Hosts", () => {
     await drafts.remove("guided");
   });
 
+  it("a7f52003 review: an address's earlier draft typed over, the Host's file changed elsewhere, cancelled: the earlier input merged over the latest, one state; opened again, the latest kept, nothing of it left to save; typed and reviewed over the latest reading, saved alone, the other draft kept, back to that Setup", async () => {
+    const a = entryAt(first);
+    const tools = join(first.home, "configs", "profiles", "guided/plugins/tools/tools/main.yaml");
+    const text = await readFile(tools, "utf8");
+    const secret = "session-0042-inline-not-a-key";
+    const wrong = text.replace("  servers: {}\n", `  servers:\n    calendar:\n      url: https://calendar.invalid/mcp\n    docs:\n      url: https://wrong.invalid/mcp\n      headers:\n        X-Session: "${secret}"\n`);
+    await writeFile(tools, wrong);
+    const drafts = new SetupDrafts({ secrets }).scope(a.id, "remembered");
+    const kept = async () => {
+      const draft = await drafts.get("guided");
+      return { changes: draft?.changes.map((one) => [one.path.join("."), one.value]) ?? [], conflicts: draft?.conflicts.map((one) => [one.path.join("."), one.mine.value, one.theirs]) ?? [] };
+    };
+    const calendar = ["tools.mcp.servers.calendar.url", "https://calendar-new.invalid/mcp"];
+    const checks = () => sent.filter((one) => one.method === "POST" && one.path === "/api/configs/check").length;
+    const before = checks();
+    mockRouter.replace.mockClear();
+    const page = (server: string) => open(<HostSetupEdit />, { id: a.id, bundle: "guided", focus: `tools.mcp.servers.${server}.url`, setup: "1", server: "1" });
+    const address = async () => (await findLabel("Server address", 60_000)).props.value as string;
+    const typed = (value: string) => fireEvent.changeText(screen.getByLabelText("Server address"), value);
+
+    // Kept from before: the other server's address, and this one's.
+    await page("calendar");
+    await address();
+    await typed("https://calendar-new.invalid/mcp");
+    await waitFor(async () => expect((await kept()).changes).toEqual([calendar]), { timeout: 30_000 });
+    await page("docs");
+    await address();
+    await typed("https://first.invalid/mcp");
+    await waitFor(async () => expect((await kept()).changes).toHaveLength(2), { timeout: 30_000 });
+
+    // Typed over, the Host's file changed elsewhere meanwhile, found by its review; cancelled.
+    await page("docs");
+    expect(await address()).toBe("https://first.invalid/mcp");
+    await typed("https://typo.invalid/mcp");
+    const latest = wrong.replace("url: https://wrong.invalid/mcp", "url: https://latest.invalid/mcp");
+    await writeFile(tools, latest);
+    await fireEvent.press(screen.getByRole("button", { name: "Review changes" }));
+    await fireEvent.press(await screen.findByRole("button", { name: "Back to editing" }, { timeout: 60_000 }));
+    await findLabel(/^Server address changed, /, 60_000);
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${a.id}/setup/new?bundle=guided`), { timeout: 30_000 });
+    await waitFor(async () => expect(await kept()).toEqual({ changes: [calendar], conflicts: [["tools.mcp.servers.docs.url", "https://first.invalid/mcp", "https://latest.invalid/mcp"]] }), { timeout: 30_000 });
+
+    // Opened again: the earlier input compared with the latest; the latest kept, nothing left to save.
+    await page("docs");
+    expect(await address()).toBe("https://latest.invalid/mcp");
+    expect(screen.getByRole("button", { name: "Review changes" }).props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(screen.getByLabelText(/^Server address changed, /));
+    expect(screen.getByLabelText("Your edit, https://first.invalid/mcp")).toBeTruthy();
+    expect(screen.getByLabelText(`Latest on ${a.name}, https://latest.invalid/mcp`)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Keep latest" }));
+    await waitFor(async () => expect(await kept()).toEqual({ changes: [calendar], conflicts: [] }), { timeout: 30_000 });
+    expect(screen.getByRole("button", { name: "Review changes" }).props.accessibilityState.disabled).toBe(true);
+
+    // Typed again: reviewed over the latest reading, saved alone, the other draft kept.
+    await typed("https://right.invalid/mcp");
+    await fireEvent.press(screen.getByRole("button", { name: "Review changes" }));
+    await findLabel("Current address, https://latest.invalid/mcp", 60_000);
+    expect(screen.getByLabelText("New address, https://right.invalid/mcp")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Save changes" }));
+    await findLabel("Unsaved changes, 1 change is still a draft on this device", 60_000);
+    await fireEvent.press(screen.getByRole("button", { name: "Continue setup" }));
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${a.id}/setup/new?bundle=guided`), { timeout: 30_000 });
+    expect(await readFile(tools, "utf8")).toBe(latest.replace("url: https://latest.invalid/mcp", "url: https://right.invalid/mcp"));
+    expect(await kept()).toEqual({ changes: [calendar], conflicts: [] });
+    expect(JSON.stringify([...records.values, ...secrets.values])).not.toContain(secret);
+    await delay(500);
+    expect(checks()).toBe(before);
+    await writeFile(tools, text);
+    await drafts.remove("guided");
+  });
+
   it("keep two Hosts apart: their pages, their states, their credentials, a choice left before it is written", async () => {
     second = await startHost();
     const b = await pairThroughPages(second, "Host B");
