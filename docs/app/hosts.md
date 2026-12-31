@@ -509,7 +509,10 @@ own:
   modules give them in each language; raw setting paths are never the names shown. Where it
   stands is kept on this device for each Host and configuration: leaving a page, the App or the
   Host restarting, it goes on at the same step, an installation or save under way taken up again,
-  and Setup's home lists each one under way on this device (going on with one on another device is
+  and goes on from a step only once what it asked there ended, was let go on this device and the
+  form read again: a request this device could not let go stays on its step, said so, read back
+  from there, and one let go whose form was not read goes on once it is, never before. Setup's
+  home lists each one under way on this device (going on with one on another device is
   separate work). The credentials page and the sign-in opened from it, and a restart asked from
   it, return to it: the sign-in back at the credentials step (its Continue setup),
   its credentials read again there and the rest it needs handled there, nothing checked or moved
@@ -612,18 +615,22 @@ own:
   Typing them by hand stays offered throughout.
 - **Its check** shows each item as the Host reports it (the configuration, its storage, each
   part, the models and packages, the credentials it needs, and each service its parts reach),
-  each said for what it is, a configuration check or a service's reachability; how many have
+  each said for what it is, a configuration check or a network connection; how many have
   ended with a bar only once the Host gives their total, else the stage it is at; nothing
   advances with time, and a press elsewhere changes nothing it shows. Asked again after one
   ended, the parts' checks the last one passed are kept where nothing they read changed
   (unchanged, said so) and the scope said: the checks the change affects run again, or why every
   item runs again. An item that needs attention, a package missing included, is repaired at the
   step that holds it (its settings, its installation, its credentials); one that ended without
-  saying whether it passed offers checking again or going back to the credentials step. Passing
-  is said for what it is: the configuration as written, installed and stored, and each service's
-  server answering, nothing asked of it (one not reached is said on the passed check too, enabling
-  still the person's choice); whether the Avatar runs and whether a call goes through
-  are a start's and a call's to say.
+  saying whether it passed offers checking again or going back to the credentials step. A service
+  not reached needs attention as a part does (its repair at the credentials where its address is
+  one, at its settings where it is a server of one's own, else checking again once the Host's
+  network is seen to); one whose reaching cannot be told here (the proxy the Host reaches it by is
+  one the check does not go through) says so, never that it is not reached, and passes no more
+  than one not reached; no check passes with either. Passing is said for what it is: the
+  configuration as written, installed and stored, and each service's server taking a connection,
+  nothing asked of it, which says nothing of a key, a model call or a call; whether the Avatar
+  runs and whether a call goes through are a start's and a call's to say.
 - **Its start**: once enabled, the Host's environment and the Avatar's state are read from the
   same Host; a restart needed comes first; the start is then confirmed once, bound to each file
   its check read, and followed as the Host answers it. An answer lost is read back, never sent
@@ -636,10 +643,13 @@ own:
   the Avatar from the Host as it runs. A start that succeeded is kept on this device first, before
   its request is let go and then the Setup's record: a finish this device could not do (leaving,
   the App restarting or a write failing included) leaves the Setup finished, its success kept,
-  only its record left to let go, again as asked, asking the Host nothing; it never offers a start
-  again, the Avatar stopped since or not. Started, its page says each fact apart: the
-  configuration as checked, the services reached then, the Avatar as it started, and its calls as
-  its runtime reports them (none yet, under way, or how the last ended).
+  only its record left to let go, again as asked: its request not read back (opened again with
+  no Host to read it from), finishing reads it back first by its operation, else its request ID,
+  then lets it go; nothing new is asked of the Host. It never offers a start again, the Avatar stopped since or not.
+  Started, its page says each fact apart: the configuration as checked, the network connection
+  then (how many services were reachable), the Avatar as it started, and its calls: not verified,
+  since nothing the Host reports shows a call (an execution reserved, starting, running or ended
+  is none); only a real call from a client does.
 - **A first Setup's credentials step** (`setup/new?bundle=<name>`) reads the sign-in that fills
   the bundle's credentials, as the sign-in page does, its service first, in a group of its own
   with its own actions, then the model services the parts read, each by its service and the

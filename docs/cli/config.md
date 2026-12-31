@@ -419,10 +419,19 @@ it says `setup installs it for a bundle, not a file`, and gives no command.
 - `--credentials` also checks that each credential the configuration needs holds a value, as
   `start` reads them: one without fails the check, named by its variable, never by its value.
   `--reach` also reaches each service the configuration's parts declare they reach as they run:
-  its name resolved, a connection made (through the proxy the environment names for it) and,
-  where secure, its TLS handshake done; nothing is asked of the service and no credential is
-  sent, and an address that is itself a credential is never shown; one not reached is said and
-  leaves the answer's validity to the validation. `--keep part:<setting>` names
+  its name resolved, each of its addresses tried until one takes a connection (through the
+  proxy the environment names for it, `ALL_PROXY` where no other is named) and, where secure,
+  its TLS handshake done; nothing is
+  asked of the service and no credential is sent, and an address that is itself a credential is
+  never shown. Reachable means only that: never that a key works, a model answers or a call
+  goes through. A service not reached fails its check, and the check with it, as a part's
+  failing does (`unreachable`). So does one whose reaching cannot be told here
+  (`unverifiable`): the proxy for it asks for credentials, which the check never sends, is not
+  an HTTP proxy, or answers neither that it connected nor that it could not; and so does what
+  the parts reach not being readable. Each says why on its own check; the first, the answer's
+  error, says it with the service's name and what to look at (the network, the proxy, the
+  address). A service no part declares is not reached, nor counted.
+  `--keep part:<setting>` names
   a part's check an earlier check passed over the same files and installation: it is not run
   again and stands as passed (`unchanged`): its caller answers for the files and installation being the same, as the Host's check makes sure before it names one. `--json` and
   `--report` are not given together.

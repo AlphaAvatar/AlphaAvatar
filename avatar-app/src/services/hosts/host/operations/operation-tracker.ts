@@ -45,8 +45,9 @@ export type TrackedState<Change extends string> =
   /** Not known; `final`: no reading can tell, so it can be let go (`done`), else only read back. */
   | { readonly step: "unknown"; readonly change: Change; readonly why: NotKnown; readonly final: boolean }
   /** What this device keeps could not be read or written (`change`: of the request it holds,
-   * null before it read any): kept as it is, nothing new asked until `check` reads it. */
-  | { readonly step: "storage"; readonly change: Change | null };
+   * null before it read any; `ended`: how it ended, where it had been read ended): kept as it
+   * is, nothing new asked until `check` reads it. */
+  | { readonly step: "storage"; readonly change: Change | null; readonly ended?: EndedOperationView["state"] };
 
 /** How what was asked ended, as the Host says it: whole (`operation`), or as it keeps it without
  * its result (`summary`), which says the same end; null while it has not ended. */
@@ -115,7 +116,8 @@ export class OperationTracker<Change extends string> {
       } catch {
         if (signal.aborted) return; // Left: the waiting stops, nothing else
         const state = this.#state;
-        this.#set({ step: "storage", change: "change" in state ? state.change : null });
+        const ended = endedAs(state);
+        this.#set({ step: "storage", change: "change" in state ? state.change : null, ...(ended === null ? {} : { ended }) });
       }
     });
     this.#queue = run;

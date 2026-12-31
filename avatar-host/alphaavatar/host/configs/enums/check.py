@@ -52,14 +52,16 @@ class CheckKind(StrEnum):
 
 class CheckReason(StrEnum):
     """Why a check failed or was not run: a credential with no value, a package missing, a
-    setting refused, a service's server not answering, another failure; a check it waits for
-    that did not pass (``blocked``), or one kept from an earlier check over what is unchanged
-    since (``unchanged``)."""
+    setting refused, a service's server not answering, whether it answers not to be told here
+    (``unverifiable``: the proxy the Host reaches it by is one the check does not go through),
+    another failure; a check it waits for that did not pass (``blocked``), or one kept from an
+    earlier check over what is unchanged since (``unchanged``)."""
 
     MISSING_CREDENTIALS = "missing_credentials"
     NOT_INSTALLED = "not_installed"
     REFUSED = "refused"
     UNREACHABLE = "unreachable"
+    UNVERIFIABLE = "unverifiable"
     FAILED = "failed"
     BLOCKED = "blocked"
     UNCHANGED = "unchanged"

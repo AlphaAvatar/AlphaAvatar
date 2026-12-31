@@ -2870,7 +2870,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "51ef213a20393b5d",
+  "protocol": "c33d831348ee775b",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -3540,6 +3540,7 @@
         "not_installed",
         "refused",
         "unreachable",
+        "unverifiable",
         "failed",
         "blocked",
         "unchanged"
@@ -8360,7 +8361,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 25,
+  "semantic_revision": 26,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

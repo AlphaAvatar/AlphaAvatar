@@ -53,8 +53,11 @@ class PlannedFile:
     """A file a save writes: as the form names it (``name``), the file written, by its name in
     the home (``file``: a link's target), its path as named and its real path, the revision the
     save is made over and the one it writes, its text, the bundles reading the file, whom the
-    save reaches; its text as written before (``base_text``), and, once a review masked them,
-    the lines the save removes or replaces there (``removed``)."""
+    save reaches; its text as written before (``base_text``); the section it holds (``section``:
+    None for the bundle, whose keys are the configuration's); and, once a review read them, where
+    a value is not shown in its text before and in the one written (``hidden_base``,
+    ``hidden_text``: each by its line and column; None, not read, so no text is shown) and the
+    lines the save removes or replaces there, masked (``removed``)."""
 
     name: str
     file: str
@@ -65,6 +68,9 @@ class PlannedFile:
     text: str = field(repr=False)  # May hold what the form does not show: never logged
     bundles: tuple[str, ...]
     base_text: str = field(default="", repr=False)  # As text: never logged
+    section: str | None = None
+    hidden_base: tuple[tuple[int, int], ...] | None = None
+    hidden_text: tuple[tuple[int, int], ...] | None = None
     removed: tuple[RemovedLine, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:

@@ -52,8 +52,11 @@ _SET = "set them in the environment or in the .env file ENV_FILE names (default 
 
 
 def format_failure(error: BaseException, *, details: bool = False) -> str:
-    """``format_error``, except that a reference failure also shows its safe message."""
-    if isinstance(error, ConfigReferenceError):
+    """``format_error``, except that a reference failure, and a service not reached or whose
+    reaching cannot be told, also show their safe message (a service's never names where)."""
+    from .reach import Unreachable, Unverifiable
+
+    if isinstance(error, ConfigReferenceError | Unreachable | Unverifiable):
         # The Host log boundary still applies: environment secrets and control characters.
         return f"  error: {type(error).__name__}\n    {Redactor()(str(error), limit=None)}"
     return format_error(error, details=details)
@@ -240,6 +243,14 @@ def next_step(error: BaseException, source: ConfigSource | None = None) -> str:
 
     if isinstance(error, ModuleNotFoundError) and error.name:
         return f"Install the package that provides the Python module {error.name!r}"
+    from .reach import Unreachable, Unverifiable
+
+    if isinstance(error, Unreachable):
+        return "Check this Host's network, the proxy it uses or the service's address, then check again"
+    if isinstance(error, Unverifiable):
+        return (
+            "Check the proxy this Host uses, or let it reach the service directly, then check again"
+        )
     return "Fix the reported field or reference, then check again"
 
 

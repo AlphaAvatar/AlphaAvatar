@@ -235,7 +235,13 @@ if TYPE_CHECKING:
 #     over unchanged files and installation (``keep``; ``unchanged``); and answers the
 #     environment installed as it ran (``environment``). An installation counts the packages it
 #     installs too (``unit``: ``bytes`` or ``packages``).
-SEMANTIC_REVISION = 25
+# 26: a service not reached fails its check, and the answer is not valid, as a part's failing
+#     makes it; so does one whose reaching cannot be told here (``unverifiable``: the proxy the
+#     Host reaches it by is one the check does not go through), and what the parts reach not
+#     being readable. Reached says only that its server took a connection. A review's removed
+#     lines mask every value the modules declare a credential's, or cannot say is not one,
+#     whatever its key is called.
+SEMANTIC_REVISION = 26
 
 HELLO = "/hello"
 PREFIX = "/api/"

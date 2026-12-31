@@ -8,6 +8,9 @@
  * 950460a5, C-R01); checked again only as a new request.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:net";
+import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 
@@ -26,6 +29,25 @@ import { startHost, type RunningHost } from "./support/host";
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const hash = async (text: string) => sha256(text);
 const requestId = () => randomBytes(16).toString("base64url");
+
+/** The servers a test made on this machine, closed once the tests end, however they end. */
+const servers: Server[] = [];
+
+/** A server on this machine that takes each connection and closes it, standing for every service
+ * a test's Host reaches, so that none outside it is. */
+async function listener(): Promise<{ readonly server: Server; readonly port: number }> {
+  const server = createServer((socket) => socket.end());
+  servers.push(server);
+  await new Promise<void>((listen) => server.listen(0, "127.0.0.1", listen));
+  return { server, port: (server.address() as { port: number }).port };
+}
+
+/** A port on this machine nothing listens on. */
+async function closedPort(): Promise<number> {
+  const { server, port } = await listener();
+  await new Promise<void>((close) => server.close(() => close()));
+  return port;
+}
 
 async function until(test: () => boolean, ms = 120_000): Promise<void> {
   const deadline = Date.now() + ms;
@@ -72,6 +94,7 @@ describe("a configuration set up from the App on a real Host", () => {
   });
 
   afterAll(async () => {
+    for (const server of servers) server.close();
     await host?.stop();
   });
 
@@ -97,6 +120,21 @@ describe("a configuration set up from the App on a real Host", () => {
     let done = false;
     while (!done) done = await ended();
 
+    // a7c08e6e review: every service it reaches on this machine alone, as a server of one's own
+    // its settings name (its web search, which none can stand in for, off): nothing outside it is
+    // reached, and a service not reached needs attention as a part does.
+    const listening = await listener();
+    const closed = await closedPort();
+    const profiles = join(host.home, "configs", "profiles", "studio", "plugins");
+    for (const file of ["foundation/loop", "foundation/voice", "perception/memory", "perception/persona", "tools/tools"]) {
+      const path = join(profiles, file, "main.yaml");
+      await writeFile(path, (await readFile(path, "utf8")).replaceAll("base_url: null", `base_url: http://127.0.0.1:${listening.port}/v1`));
+    }
+    const tools = join(profiles, "tools/tools/main.yaml");
+    const searching = /(deepresearch:\n(?:  #[^\n]*\n)*  plugin:) default/;
+    expect(await readFile(tools, "utf8")).toMatch(searching);
+    await writeFile(tools, (await readFile(tools, "utf8")).replace(searching, "$1 null"));
+
     const setup = setupOf("studio");
     setup.open();
     await until(() => setup.snapshot().flow !== null);
@@ -116,23 +154,38 @@ describe("a configuration set up from the App on a real Host", () => {
     expect(new Set(first.items.map((item) => item.sequence)).size).toBe(first.items.length);
     const credentials = first.items.find((item) => item.id === "credentials")!;
     expect(credentials).toMatchObject({ state: "failed", remedy: "credentials", reason: "missing_credentials", kind: "validation" });
-    // Its configuration's checks passed but for the credentials; its services, reached apart and
-    // as this machine's network allows, never the configuration's verdict.
-    expect(first.items.filter((item) => item.id !== "credentials" && item.kind === "validation").every((item) => item.state === "passed")).toBe(true);
-    expect(first.items.filter((item) => item.kind === "reachability").every((item) => item.scope === "service")).toBe(true);
+    // Its checks passed but for the credentials: its services reached, each apart.
+    expect(first.items.filter((item) => item.id !== "credentials").every((item) => item.state === "passed")).toBe(true);
+    const reached = first.items.filter((item) => item.kind === "reachability");
+    expect(reached.length).toBeGreaterThan(0);
+    expect(reached.every((item) => item.scope === "service")).toBe(true);
     expect((await paired.configs()).default_bundle).toBe("home");
 
-    // Stored as a person stores them at the credentials step: placeholders, no service reached.
+    // Stored as a person stores them at the credentials step: placeholders; the session server's
+    // address, a credential itself, where nothing answers.
     const form = await paired.setupForm("studio");
-    const values = Object.fromEntries(form.needs.filter((need) => need.required && need.state !== "set").map((need) => [need.name, need.secret ? "placeholder-not-a-key" : "wss://placeholder.invalid"]));
-    expect(Object.keys(values)).toEqual(expect.arrayContaining(credentials.locations));
-    const write = operationsOf();
-    const stored = await write.ask(hostId, { endpoint: "credentials.write", body: { set: values, remove: [] } }, (await paired.operations()).journal, new AbortController().signal);
-    expect(stored.kind).toBe("accepted");
-    let written = false;
-    while (!written) written = (await paired.operations("credentials.write")).operations.every((one) => one.ended_at !== null);
+    const store = async (url: string) => {
+      const values = Object.fromEntries(form.needs.filter((need) => need.required && need.state !== "set").map((need) => [need.name, need.secret ? "placeholder-not-a-key" : url]));
+      expect(Object.keys(values)).toEqual(expect.arrayContaining(credentials.locations));
+      const write = operationsOf();
+      const stored = await write.ask(hostId, { endpoint: "credentials.write", body: { set: values, remove: [] } }, (await paired.operations()).journal, new AbortController().signal);
+      expect(stored.kind).toBe("accepted");
+      let written = false;
+      while (!written) written = (await paired.operations("credentials.write")).operations.every((one) => one.ended_at !== null);
+    };
+    await store(`ws://127.0.0.1:${closed}`);
 
-    // Checked again, passed on this Host: kept, enabling it the person's choice (MChecked).
+    // Checked again: its session server not reached, so it needs attention, repaired at the
+    // credentials; never kept as passed, never offered to enable.
+    await setup.check();
+    await until(() => setup.snapshot().check?.state === "refused" && setup.snapshot().asked.step === "ended");
+    const unreached = checkRun(setup.snapshot().asked).items.find((item) => item.id === "service:host.rtc.backend")!;
+    expect(unreached).toMatchObject({ state: "failed", reason: "unreachable", remedy: "credentials", kind: "reachability" });
+    expect(setup.snapshot().flow?.checked).toBeNull();
+
+    // Its address one that answers: checked again, passed on this Host: kept, enabling it the
+    // person's choice (MChecked).
+    await store(`ws://127.0.0.1:${listening.port}`);
     const isKept = () => (setup.snapshot().flow?.checked ?? null) !== null && setup.snapshot().asked.step === "idle";
     await setup.check();
     await until(isKept);
@@ -162,8 +215,8 @@ describe("a configuration set up from the App on a real Host", () => {
     expect(["restart", "start"]).toContain(setup.snapshot().flow?.stage);
     expect((await paired.configs()).default_bundle).toBe("studio");
     const studio = (await paired.operations("config.check")).operations.filter((one) => (one.target as { target?: string }).target === "studio");
-    expect(studio).toHaveLength(3);
-    expect(new Set(studio.map((one) => one.key)).size).toBe(3);
+    expect(studio).toHaveLength(4);
+    expect(new Set(studio.map((one) => one.key)).size).toBe(4);
 
     // Repair's check of home is still held on this device, never let go by the Setup.
     const held = await new HeldOperations({ records, secrets, lock: runtimeLock("first-it-read"), sha256: hash }).scope("entry", "remembered").list();

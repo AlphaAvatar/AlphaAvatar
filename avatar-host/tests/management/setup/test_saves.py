@@ -14,7 +14,9 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import errno
+import json
 import threading
 from typing import TYPE_CHECKING
 
@@ -791,6 +793,33 @@ async def test_a_review_shows_the_lines_a_source_chosen_removes_from_the_bundle_
     ]
 
 
+async def test_a_review_masks_what_the_modules_declare_a_credential_whatever_it_is_called(paths):
+    """a7c08e6e review: a header of an MCP server the bundle writes itself, its module declaring
+    every header a credential's, is masked in the lines a profile chosen removes, whatever it is
+    called and though no credential this Host knows holds it; its line, key and URL stay."""
+    bundle = _file(paths, "bundles/alpha")
+    _edited(bundle, "  tools: alpha/plugins/tools/tools/main\n", "")
+    written = bundle.read_text(encoding="utf-8")
+    secret = "session-0042-not-a-known-key"
+    bundle.write_text(
+        written
+        + "tools:\n  mcp:\n    plugin: default\n    servers:\n      docs:\n"
+        + "        url: https://mcp.invalid/\n        headers:\n"
+        + f'          X-Session: "{secret}"\n',
+        encoding="utf-8",
+    )
+    chosen = {"tools": "alpha/plugins/tools/tools/main"}
+    asked = _asked(paths, Change(("tools",), remove=True), profiles=chosen)
+    review = await asyncio.wait_for(_setup(paths).review(OWNER, "alpha", asked), 60)
+
+    (file,) = [one for one in review["files"] if one["name"] == "bundles/alpha"]
+    assert secret not in json.dumps(review)
+    lines = len(written.splitlines())
+    assert [line["line"] for line in file["removed"]] == list(range(lines + 1, lines + 9))
+    assert file["removed"][5]["text"] == "        url: https://mcp.invalid/"
+    assert file["removed"][7]["text"].startswith("          X-Session: ")
+
+
 def test_the_lines_a_save_removes_mask_each_credential_as_a_file_is_shown(tmp_path):
     from alphaavatar.host.service.management.components.setup import saving
     from alphaavatar.host.service.management.components.setup.schemas import PlannedFile
@@ -799,9 +828,19 @@ def test_the_lines_a_save_removes_mask_each_credential_as_a_file_is_shown(tmp_pa
     planned = PlannedFile(
         "bundles/alpha", "bundles/alpha", tmp_path, tmp_path, "r1", "r2", "b: 1\n", (), before
     )
-    removed = saving.removed_lines(planned, ["sk-known-value"])
+    nothing = dataclasses.replace(planned, hidden_base=(), hidden_text=())
+    removed = saving.removed_lines(nothing, ["sk-known-value"])
     # Each line by its number as written, a credential over several lines masked in place.
     assert [line.line for line in removed] == [1, 2, 3, 4, 5]
     assert not any("sk-a" in line.text or "sk-known-value" in line.text for line in removed)
     assert removed[0].text == "a:" and removed[1].text.startswith("  token: ")
     assert removed[4].text.startswith("  # Holds")
+
+    # a7c08e6e re-review: where nothing says which texts may be credentials, none is shown.
+    unread = "a:\n  region: eu-west\n  note: plain words\nb: 1\n"
+    removed = saving.removed_lines(dataclasses.replace(planned, base_text=unread), [])
+    assert [line.text for line in removed] == [
+        "a:",
+        "  region: '[redacted]'",
+        "  note: '[redacted]'",
+    ]

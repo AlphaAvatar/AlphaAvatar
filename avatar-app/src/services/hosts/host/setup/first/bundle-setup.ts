@@ -79,9 +79,6 @@ export const NAME = /^[a-z0-9][a-z0-9_-]*$/;
 /** The Avatar's states a start begins from: not running, stopped or ended failed. */
 const STARTABLE: ReadonlySet<AvatarView["state"]> = new Set(["stopped", "failed"]);
 
-/** How a call that ended well ends, as the Host's runtime reports its execution. */
-const ENDED_CALLS: ReadonlySet<string> = new Set(["success", "cancelled"]);
-
 /** The Host's code for a request bound to files one of which was saved since. */
 const CHANGED = "configuration_changed";
 
@@ -185,26 +182,6 @@ export function startChanged(asked: TrackedState<FlowChange>): boolean {
   if (asked.step === "refused") return asked.code === CHANGED;
   if (asked.step !== "ended") return false;
   return (asked.operation?.error?.code ?? asked.summary?.error?.code) === CHANGED;
-}
-
-/** The calls an Avatar has taken, as its runtime reports them while it runs (each call is an
- * execution of its own): none yet, some under way, or how the last one ended (`reason`, as the
- * Host says it); null where its runtime reports nothing (not running, or not read). */
-export type CallsRead = { readonly state: "none" } | { readonly state: "active"; readonly count: number } | { readonly state: "ended" | "failed"; readonly reason: string } | null;
-
-/** The calls `avatar` has taken, as its runtime's status reports them. */
-export function callsOf(avatar: AvatarView | null): CallsRead {
-  const status = avatar?.status ?? null;
-  if (status === null) return null;
-  const active = typeof status["active_executions"] === "number" ? status["active_executions"] : 0;
-  if (active > 0) return { state: "active", count: active };
-  const recent = Array.isArray(status["recent_executions"]) ? (status["recent_executions"] as readonly { readonly state?: unknown; readonly reason?: unknown }[]) : [];
-  const last = recent.at(-1);
-  if (last === undefined) return { state: "none" };
-  const reason = typeof last.reason === "string" ? last.reason : "";
-  if (last.state === "failed" || last.state === "unknown") return { state: "failed", reason };
-  // One not ended (reserved, starting, running, stopping) is under way, whatever the count read.
-  return ENDED_CALLS.has(String(last.state)) ? { state: "ended", reason } : { state: "active", count: 1 };
 }
 
 /** The Avatar as read before it is started: not read, being read (with what the Host must restart
@@ -822,13 +799,16 @@ export class BundleSetup {
   }
 
   /** A start that succeeded, finished again on this device as the person asked: its success kept
-   * first where it is not yet, then its request and the Setup's record let go. Asks the Host
-   * nothing. */
+   * first where it is not yet, then its request and the Setup's record let go. Its request not
+   * read back yet (not known for want of the Host, or not followed, or this device could not
+   * write it), it is read back first, by its operation, else its request ID: finished as it is
+   * read ended. Never a start again; nothing new is asked of the Host. */
   async finishStarted(): Promise<void> {
     const flow = this.#state.flow;
     if (flow === null || this.#state.started === null) return;
-    // Its request not let go as this device could not write that: read back, finished as it ends.
-    if (this.#tracker.snapshot().step === "storage") return this.#tracker.check();
+    const asked = this.#tracker.snapshot();
+    const unread = asked.step === "storage" || asked.step === "accepted" || (asked.step === "unknown" && !asked.final);
+    if (unread) return this.#tracker.check();
     if (flow.started === null && !(await this.#change({ started: { at: this.#now() } }))) return;
     await this.#finishStarted();
   }

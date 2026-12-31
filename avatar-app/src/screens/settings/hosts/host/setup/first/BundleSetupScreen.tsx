@@ -30,7 +30,7 @@ import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../
 import { useText } from "../../../../../../i18n";
 import type { CheckItem } from "../../../../../../protocol";
 import type { FlowStage } from "../../../../../../services/hosts/host/setup/edit/drafts";
-import { callsOf, checkRun, endedAs, startChanged, useReconnect, type BundleSetupState } from "../../../../../../services/react";
+import { checkRun, endedAs, startChanged, useReconnect, type BundleSetupState } from "../../../../../../services/react";
 import { space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import type { HostPageProps } from "../../page";
@@ -105,14 +105,6 @@ export interface BundleSetupProps extends HostPageProps {
   /** Stop this setup, as confirmed: true once its record on this device is gone. */
   readonly onDrop: () => Promise<boolean>;
   readonly onBack: () => void;
-}
-
-/** The calls an Avatar has taken, as its runtime reports them, in words. */
-function callsLine(calls: ReturnType<typeof callsOf>, g: ReturnType<typeof useText>["guided"]): string {
-  if (calls === null) return g.callsUnread;
-  if (calls.state === "none") return g.noCallYet;
-  if (calls.state === "active") return g.callsActive(calls.count);
-  return calls.state === "ended" ? g.lastCallEnded : g.lastCallFailed(calls.reason);
 }
 
 export function BundleSetupScreen(props: BundleSetupProps) {
@@ -229,20 +221,31 @@ export function BundleSetupScreen(props: BundleSetupProps) {
     // Anything of its start still held here (read back, not known, or not let go) leaves it unfinished.
     const unfinished = state.unsaved || (state.asked.step !== "idle" && state.asked.change === "start");
     const now = state.started === "now";
-    // Each fact apart, none standing for another: the configuration as checked, its services as
-    // reached then, the Avatar as it started, and its calls as its runtime reports them (a call
-    // made says whether one goes through; nothing here does).
-    const calls = callsOf(state.avatar.state === "read" ? state.avatar.avatar : null);
+    // Its record on this device not cleared (RRecord): its success said, what is left this
+    // device's alone, retried as asked (read back first where its request is), never a start.
+    if (unfinished) {
+      const record: (readonly [string, string])[] = [
+        [g.startResult, g.startSuccessful],
+        [g.configuration, bundle],
+        [g.setupRecord, g.recordNotCleared],
+      ];
+      return rows(record, g.recordNote, g.startedTitle, [{ label: g.retryCleanup, primary: true, onPress: props.onFinishStarted }, { label: g.viewRunning, onPress: props.onOpenAvatar }]);
+    }
+    // Finished (RActive): each fact apart, none standing for another: the settings as checked,
+    // the network connection then (a connection taken, never a key, a model or a call), the
+    // Avatar as it runs, and its call, which nothing the Host reports shows: not yet verified.
+    const reached = state.reached === null ? g.servicesUnknown : state.reached.total === 0 ? g.noServices : state.reached.passed === state.reached.total ? g.reachableLastCheck : g.servicesReached(state.reached.passed, state.reached.total);
+    // As read from the Host now, never taken from the start's success alone.
+    const read = now && state.avatar.state === "read" ? state.avatar.avatar.state : null;
+    const running = read === null ? g.startedBySetup : g.avatarIn(g.avatarStates[read] ?? read, bundle);
     const facts: (readonly [string, string])[] = [
-      [g.configurationCheck, g.checkedValid(bundle)],
-      [g.services, state.reached === null ? g.servicesUnknown : state.reached.total === 0 ? g.noServices : g.servicesReached(state.reached.passed, state.reached.total)],
-      [g.avatar, !now ? g.startedBySetup : state.avatar.state === "read" ? (g.avatarStates[state.avatar.avatar.state] ?? state.avatar.avatar.state) : g.avatarStates.running!],
-      [g.calls, now ? callsLine(calls, g) : g.callsOnPage],
-      ...(unfinished ? [[g.onThisDevice, g.finishPending] as const] : []),
+      [g.settingsCheck, g.passedLastCheck],
+      [g.services, reached],
+      [g.avatarStatus, running],
+      [g.call, g.notYetVerified],
     ];
-    const open: ButtonProps = { label: g.openAvatar, primary: !unfinished, onPress: props.onOpenAvatar };
-    const actions: ButtonProps[] = unfinished ? [{ label: g.retryFinishing, primary: true, onPress: props.onFinishStarted }, open] : [open];
-    return rows(facts, unfinished ? g.finishPendingNote : now ? g.runningLine(bundle) : g.startedEarlierLine, unfinished || !now ? g.startedTitle : g.runningTitle, actions);
+    const note = [g.callNote, ...(read === null ? [g.startedEarlierLine] : [])].join(" ");
+    return rows(facts, note, read === "running" ? g.runningTitle : g.startedTitle, [{ label: g.openAvatar, primary: true, onPress: props.onOpenAvatar }]);
   }
   if (flow === null) {
     // Not begun: being read, or a new Setup this device could not keep (nothing asked under it).
@@ -387,11 +390,11 @@ export function BundleSetupScreen(props: BundleSetupProps) {
       t.passedTitle(bundle),
       <View style={styles.stack}>
         {fact(t.passedTitle(bundle), t.passedLines(bundle))}
-        {/* Its services as reached then, apart from the validation: one not reached is said,
-            enabling still the person's choice. */}
+        {/* Its network connection as reached then, apart from the validation: every service
+            reached, as no check passes otherwise. */}
         {flow.checked.reached === null || flow.checked.reached.total === 0 ? null : <RowGroup><SettingRow label={g.services} detail={g.servicesReached(flow.checked.reached.passed, flow.checked.reached.total)} /></RowGroup>}
-        {flow.checked.reached !== null && flow.checked.reached.passed < flow.checked.reached.total ? <Notice>{g.servicesNotReached}</Notice> : null}
-        <Body>{g.validationOnly}</Body>
+
+        <Body>{g.enableNote(bundle)}</Body>
       </View>,
       [{ label: t.enable(bundle), primary: true, onPress: props.onEnable }, { label: t.keepUnchanged, onPress: props.onKeepDefault }],
     );

@@ -1179,6 +1179,45 @@ describe("a configuration set up from the App", () => {
       expect(host.asked.filter((one) => one.endpoint === "avatar.start")).toHaveLength(1);
     });
 
+    it("a7c08e6e review: succeeded and kept, its request held, shown again with no Host to read it from: Retry finishing reads it back once the Host answers, then lets it go, never a start again", async () => {
+      const counting = new Device();
+      const counted = await atStart(counting, new Host());
+      const before = counting.records.writes;
+      await counted.start();
+      await until(() => counted.snapshot().flow === null);
+      const writes = counting.records.writes - before;
+
+      const device = new Device();
+      const host = new Host();
+      const setup = await atStart(device, host);
+      host.start = async (ask) => (ask.endpoint === "avatar.start" ? startOf() : check(true));
+      device.records.faults.fail("set", 1, { skip: writes - 1 });
+      await setup.start();
+      await until(() => setup.snapshot().started !== null && setup.snapshot().asked.step === "storage");
+      setup.leave();
+
+      // Shown again, the Host not reached: its success kept, its request not known; finishing
+      // retried meanwhile reads it again, and it stays so.
+      host.operation = async () => {
+        throw new HostError("unreachable", "no route");
+      };
+      const again = device.setupOf(host, "studio");
+      again.open();
+      await until(() => again.snapshot().started === "earlier" && again.snapshot().asked.step === "unknown");
+      await again.finishStarted();
+      await until(() => again.snapshot().asked.step === "unknown");
+      expect(await device.flows.get("studio")).not.toBeNull();
+      expect(await device.heldNow()).toHaveLength(1);
+
+      // The Host answering: the same retry reads it back as it ended, then lets it go.
+      host.operation = async () => startOf();
+      await again.finishStarted();
+      await until(() => again.snapshot().flow === null && again.snapshot().asked.step === "idle");
+      expect(await device.heldNow()).toEqual([]);
+      expect(again.snapshot().started).toBe("earlier");
+      expect(host.asked.filter((one) => one.endpoint === "avatar.start")).toHaveLength(1);
+    });
+
     it("review: succeeded, its request not let go on this device, keeps the Setup until it is; shown again, it is let go and the Setup finished", async () => {
       // How many writes a start takes on this device, its letting go the last.
       const counting = new Device();

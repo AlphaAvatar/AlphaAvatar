@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 
     from pydantic import BaseModel
     from pydantic_core import ErrorDetails
@@ -735,32 +735,106 @@ def _form(request: dict[str, Any]) -> dict[str, Any]:
     return form(config, source, files, unserved, named, reading=reading, refused=refused)
 
 
-def _declared(config: ApplicationConfig, unserved: Sequence[Unserved], path: Sequence[str]) -> str:
-    """What the modules declare a setting at ``path`` to be (``view.declared``), as the form
-    shows it: in a selected part's own settings, by the type its implementation reads them as
-    (``_own``, ``_hosted``); else by the Host's or the Avatar's schema; ``unknown`` in the
-    settings of a part no installed package serves, which declare nothing here."""
+def _declarer(
+    config: ApplicationConfig, unserved: Sequence[Unserved]
+) -> Callable[[Sequence[str]], str]:
+    """What the modules declare a setting at a path to be (``view.declared``), as the form
+    shows it, the parts' own settings read once: in a selected part's own settings, by the type
+    its implementation reads them as (``_own``, ``_hosted``); else by the Host's or the Avatar's
+    schema; ``unknown`` in the settings of a part no installed package serves, which declare
+    nothing here."""
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.host.configs.host_config import HostConfig
     from alphaavatar.host.configs.view import declared
 
-    path = tuple(path)
-    for part in unserved:
-        *where, selector = part.location.split(".")
-        if path[: len(where)] == tuple(where) and path[len(where) : len(where) + 1] != (selector,):
-            return "unknown"
     off = {part.location for part in unserved}
     own = [*_hosted(config.host, off), *_own(config.avatar)]
-    found = max(
-        (item for item in own if path[: len(item[1])] == item[1]),
-        key=lambda item: len(item[1]),
-        default=None,
-    )
-    if found is not None:
-        return declared(found[4], path[len(found[1]) :])
-    if path[:1] == ("host",):
-        return declared(HostConfig, path[1:])
-    return declared(AvatarConfig, path)
+
+    def of(path: Sequence[str]) -> str:
+        path = tuple(path)
+        for part in unserved:
+            *where, selector = part.location.split(".")
+            at = path[len(where) : len(where) + 1]
+            if path[: len(where)] == tuple(where) and at != (selector,):
+                return "unknown"
+        found = max(
+            (item for item in own if path[: len(item[1])] == item[1]),
+            key=lambda item: len(item[1]),
+            default=None,
+        )
+        if found is not None:
+            return declared(found[4], path[len(found[1]) :])
+        if path[:1] == ("host",):
+            return declared(HostConfig, path[1:])
+        return declared(AvatarConfig, path)
+
+    return of
+
+
+def _texts_at(node: Any, keys: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Any]]:
+    """Each text ``node``, a composed YAML node, holds, by the keys leading to it as written (a
+    sequence's items by their index), with its node: a value's, never a key's."""
+    import yaml
+
+    if isinstance(node, yaml.MappingNode):
+        for name, item in node.value:
+            yield from _texts_at(item, (*keys, str(getattr(name, "value", ""))))
+    elif isinstance(node, yaml.SequenceNode):
+        for index, item in enumerate(node.value):
+            yield from _texts_at(item, (*keys, str(index)))
+    elif isinstance(node, yaml.ScalarNode) and node.tag == "tag:yaml.org,2002:str":
+        yield keys, node
+
+
+def _hidden(
+    of: Callable[[Sequence[str]], str] | None, section: str | None, text: str
+) -> list[list[int]]:
+    """Where in a file's ``text`` a value is not shown, by the line and column it is written at:
+    each text the modules declare a credential's, or cannot say is not one (``of``: what they
+    declare, by the setting's place in the configuration, the file's section its first key; a
+    bundle's own the configuration's); every text where that cannot be read (``of`` None). A
+    bundle's profiles name files, never a credential. A text that is not YAML has none to show."""
+    import yaml
+
+    try:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        return []
+    prefix = () if section is None else (section,)
+    hidden = []
+    for keys, node in _texts_at(root):
+        if section is None and keys[:1] == ("profiles",):
+            continue
+        if of is None or of((*prefix, *keys)) != "plain":
+            hidden.append([node.start_mark.line, node.start_mark.column])
+    return hidden
+
+
+def _hidden_shown(
+    request: dict[str, Any],
+    source: ConfigSource,
+    settings: Any,
+    after: Callable[[Sequence[str]], str],
+) -> dict[str, dict[str, list[list[int]]]]:
+    """Where each file a save writes hides a value, as it was (``base``) and as the save writes
+    it (``text``), each by the line and column it is written at (``shown``: each file by the file
+    it is, with its section and its text before): each text read by the configuration it is in,
+    before as the files are now (every value hidden where that does not load), and as saved
+    (``after``)."""
+    from alphaavatar.host.configs import load_application
+
+    unserved: list[Unserved] = []
+    try:
+        before = _declarer(load_application(source, (), settings, unserved=unserved), unserved)
+    except Exception:
+        before = None
+    return {
+        file: {
+            "base": _hidden(before, shown["section"], shown["base"]),
+            "text": _hidden(after, shown["section"], request["save"][file]),
+        }
+        for file, shown in request["shown"].items()
+    }
 
 
 def _save(request: dict[str, Any]) -> dict[str, Any]:
@@ -796,8 +870,9 @@ def _save(request: dict[str, Any]) -> dict[str, Any]:
         return {"error": describe_error(error, source, texts=texts)}
 
     missing = missing_requirements(capabilities)
+    of = _declarer(config, unserved)
     answer = {
-        "declared": [_declared(config, unserved, path) for path in request.get("paths", [])],
+        "declared": [of(path) for path in request.get("paths", [])],
         "unavailable": unserved_parts(unserved),
         "dependencies": [
             {
@@ -810,6 +885,8 @@ def _save(request: dict[str, Any]) -> dict[str, Any]:
     }
     if request.get("requires") and not unserved:
         answer["requires"] = requires(config.avatar)
+    if "shown" in request:
+        answer["hidden"] = _hidden_shown(request, source, settings, of)
     return answer
 
 

@@ -1,12 +1,12 @@
 {
   "method": "GET",
-  "path": "/api/operations/requests/BXrq_p4jwRbQD3Hn87O_hQ",
+  "path": "/api/operations/requests/tl0TeywfZHXLUaAqBlesHQ",
   "status": 200,
   "body": {
-    "key": "BXrq_p4jwRbQD3Hn87O_hQ",
+    "key": "tl0TeywfZHXLUaAqBlesHQ",
     "found": "operation",
     "operation": {
-      "id": "0a126fc46a1f9b89",
+      "id": "f5c06bb7eee8c530",
       "kind": "config.check",
       "target": {
         "target": "missing",
@@ -19,14 +19,14 @@
       "progress": null,
       "cancellable": false,
       "error": null,
-      "key": "BXrq_p4jwRbQD3Hn87O_hQ",
+      "key": "tl0TeywfZHXLUaAqBlesHQ",
       "requested_by": {
         "kind": "device",
-        "device": "fd75248fd68f24d9"
+        "device": "717c6ef979c0d124"
       },
-      "created_at": "2026-12-30T20:16:35.718571+00:00",
-      "started_at": "2026-12-30T20:16:35.719755+00:00",
-      "ended_at": "2026-12-30T20:16:38.162566+00:00",
+      "created_at": "2026-12-31T09:30:18.381686+00:00",
+      "started_at": "2026-12-31T09:30:18.383030+00:00",
+      "ended_at": "2026-12-31T09:30:21.555782+00:00",
       "revision": 6,
       "checks": null,
       "result": {
@@ -66,7 +66,7 @@
     },
     "ended": null,
     "journal": {
-      "epoch": "92d7e725bbb8ef09",
+      "epoch": "cb716d0bafffb913",
       "sequence": 1,
       "forgotten_through": 0
     }

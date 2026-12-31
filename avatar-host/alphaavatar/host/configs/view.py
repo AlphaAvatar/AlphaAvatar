@@ -31,7 +31,7 @@ from pydantic import BaseModel
 from alphaavatar.core.log.records import Redactor
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Collection, Mapping, Sequence
 
     from .application_config import ApplicationConfig
     from .schemas import ConfigSource
@@ -179,40 +179,55 @@ def declared(kind: Any, path: Sequence[str]) -> str:
     return "plain"
 
 
-def _spans(node: Any, key: str, known: Sequence[str]) -> list[tuple[int, int]]:
+def _spans(
+    node: Any, key: str, known: Sequence[str], hidden: Collection[tuple[int, int]] | None = ()
+) -> list[tuple[int, int]]:
     """Where in the text each credential value of ``node`` is written: a scalar under a
-    sensitive key, or one holding a ``known`` value; a sequence's items under its key."""
+    sensitive key, one holding a ``known`` value, or a text written where ``hidden`` names (by
+    its line and column; None: every text, none being known not to be one)."""
     import yaml
 
     if isinstance(node, yaml.MappingNode):
         return [
             span
             for name, item in node.value
-            for span in _spans(item, str(getattr(name, "value", "")), known)
+            for span in _spans(item, str(getattr(name, "value", "")), known, hidden)
         ]
     if isinstance(node, yaml.SequenceNode):
-        return [span for item in node.value for span in _spans(item, key, known)]
+        return [span for item in node.value for span in _spans(item, key, known, hidden)]
 
     if isinstance(node, yaml.ScalarNode):
         value = str(node.value)
-        if holds_credential(key, value) or any(secret in value for secret in known):
+        text = node.tag == "tag:yaml.org,2002:str"
+        at = (node.start_mark.line, node.start_mark.column)
+        placed = text if hidden is None else at in hidden
+        if placed or holds_credential(key, value) or any(secret in value for secret in known):
             return [(node.start_mark.index, node.end_mark.index)]
     return []
 
 
-def masked_credentials(text: str, known: Sequence[str] = (), *, keep_lines: bool = False) -> str:
+def masked_credentials(
+    text: str,
+    known: Sequence[str] = (),
+    *,
+    keep_lines: bool = False,
+    hidden: Collection[tuple[int, int]] | None = (),
+) -> str:
     """A configuration file's text with each credential value masked where it is written, by
     its place in the YAML: a value under a sensitive key, however written (quoted, escaped, a
-    block over several lines), and any value holding one of the ``known`` credentials, whose
-    literal copies are masked elsewhere too, such as in a comment. A value's anchor and tag
-    stay, so that an alias to it still resolves; ``keep_lines``: a value over several lines
-    keeps them, empty, so that each line stands where it is written. A text that is not YAML
-    raises ``yaml.YAMLError``: where its credentials are cannot be told."""
+    block over several lines), a text written where ``hidden`` names, by its line and column
+    (what the modules declare a credential's, or cannot say is not one; None: every text), and
+    any value holding one of the ``known`` credentials, whose literal copies are masked
+    elsewhere too, such as in a comment. A value's anchor and tag stay, so that an alias to it
+    still resolves;
+    ``keep_lines``: a value over several lines keeps them, empty, so that each line stands where
+    it is written. A text that is not YAML raises ``yaml.YAMLError``: where its credentials are
+    cannot be told."""
     import yaml
 
     root = yaml.compose(text, Loader=yaml.SafeLoader)
     masked = text
-    spans = _spans(root, "", known) if root is not None else []
+    spans = _spans(root, "", known, hidden) if root is not None else []
     for start, end in sorted(set(spans), reverse=True):
         written = masked[start:end]
         kept = _PROPERTIES.match(written)[0]

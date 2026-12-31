@@ -78,12 +78,15 @@ class SetupService:
         # Where this build's own wheels are when it is no release (``host start --artifacts``).
         self._artifacts = artifacts
 
-    async def _planned(self, name: str, given: FormSave) -> SavePlan:
+    async def _planned(self, name: str, given: FormSave, *, shown: bool = False) -> SavePlan:
         """A save of the bundle ``name``'s form, planned (``saving.plan_save``) and checked: the
         configuration loaded in a child process as a new start would load it, the files read as
         the save would write them (``tools.setup.describe``); one that does not load is refused
         (``config_refused``), its settings at fault located in those texts; a text written where
-        the modules declare a credential, or cannot say, refused (``saving.check_declared``)."""
+        the modules declare a credential, or cannot say, refused (``saving.check_declared``).
+        ``shown``: each file's text, before and as written, is to be shown, so where the modules
+        say a value is not shown is read there too (``hidden``, by line and column in each
+        text), installed as they are there."""
         known = await asyncio.to_thread(files.known_secrets, self._paths, self._environ)
         plan = await asyncio.to_thread(
             saving.plan_save,
@@ -96,7 +99,17 @@ class SetupService:
         )
         texts = {str(planned.path): planned.text for planned in plan.files}
         changed = [list(keys) for keys, _ in saving.changed_texts(given.changes)]
-        request = {"home": str(self._paths.root), "bundle": name, "save": texts, "paths": changed}
+        request: dict[str, Any] = {
+            "home": str(self._paths.root),
+            "bundle": name,
+            "save": texts,
+            "paths": changed,
+        }
+        if shown:
+            request["shown"] = {
+                str(planned.path): {"section": planned.section, "base": planned.base_text}
+                for planned in plan.files
+            }
         finished = await run_command(
             _setup("describe"),
             environ=self._environ,
@@ -114,8 +127,24 @@ class SetupService:
             result = {"error": error, "log": list(finished.log)}
             raise ManagementError("internal", "Setup could not check the save", result=result)
         saving.check_declared(given.changes, answer["declared"])
+
+        def places(found: Any) -> tuple[tuple[int, int], ...] | None:
+            if not isinstance(found, list):
+                return None  # Not read: no text of it is shown
+            return tuple((int(line), int(column)) for line, column in found)
+
+        hidden = answer.get("hidden", {})
+        planned_files = tuple(
+            dataclasses.replace(
+                planned,
+                hidden_base=places(hidden.get(str(planned.path), {}).get("base")),
+                hidden_text=places(hidden.get(str(planned.path), {}).get("text")),
+            )
+            for planned in plan.files
+        )
         return dataclasses.replace(
             plan,
+            files=planned_files,
             unavailable=tuple(answer["unavailable"]),
             dependencies=tuple(answer["dependencies"]),
         )
@@ -275,10 +304,11 @@ class SetupService:
     async def review(self, principal: Principal, name: str, given: FormSave) -> dict[str, Any]:
         """A save of the bundle ``name``'s form, checked as ``save`` checks it, and not made: what
         it would write, the lines it removes or replaces in each file as written (a section a
-        profile replaces, its comments among them; credentials masked), whom it reaches, and what
-        the configuration would then need."""
+        profile replaces, its comments among them; each credential masked where the modules
+        declare one, or cannot say there is none, and as the file's text is shown), whom it
+        reaches, and what the configuration would then need."""
         permit(principal, Action.CONFIGS_WRITE)
-        plan = await self._planned(name, given)
+        plan = await self._planned(name, given, shown=True)
         known = await asyncio.to_thread(files.known_secrets, self._paths, self._environ)
         shown = tuple(
             dataclasses.replace(planned, removed=saving.removed_lines(planned, known))

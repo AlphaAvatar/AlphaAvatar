@@ -10,7 +10,7 @@
  * shown again, never asked anew.
  */
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { paths, useNavigate } from "../../../../../components/shell/navigation";
 import { BundleSetupScreen } from "../../../../../screens/settings/hosts/host/setup/first/BundleSetupScreen";
@@ -105,11 +105,26 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
     void editor.plan(planStage);
   }, [editor, planStage, draft, asked, plan]);
 
+  // On from a step once what it asked ended is let go and the form read again, never before:
+  // still held, its step says so (read back from there, then let go again); let go and the form
+  // not read, its step offers reading it, and goes on once it is read.
+  const [onward, setOnward] = useState<{ readonly from: FlowStage; readonly next: FlowStage } | null>(null);
+  const goOn = (from: FlowStage, next: FlowStage) => (finished: boolean) => {
+    if (finished) return void setup.advance(next);
+    if (editor?.snapshot().asked.step === "idle") setOnward({ from, next });
+  };
+  const reloading = onward !== null && onward.from === stage;
+  useEffect(() => {
+    if (!reloading || onward === null || edited === null || edited.form.state !== "read" || edited.asked.step !== "idle") return;
+    void setup.advance(onward.next).then((kept) => kept && setOnward(null));
+  }, [reloading, onward, edited, setup]);
+
   // The parts installed: on to the capabilities, once the end shown is let go.
   const installed = asked !== null && asked.step === "ended" && asked.change === "install" && endedAs(asked) === "succeeded";
   useEffect(() => {
     if (editor === null || stage !== "install" || !installed) return;
-    void editor.done().then(() => setup.advance("capabilities"));
+    void editor.done().then(goOn("install", "capabilities"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- goOn reads the editor and setup named here
   }, [editor, setup, stage, installed]);
 
   // Saved as reviewed and read again: the sources chosen on to the install, the models on to the
@@ -117,7 +132,8 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
   const saved = asked !== null && asked.step === "ended" && asked.change === "save" && endedAs(asked) === "succeeded";
   useEffect(() => {
     if (editor === null || (stage !== "parts" && stage !== "models") || !saved) return;
-    void editor.done().then(() => setup.advance(stage === "parts" ? "install" : "credentials"));
+    void editor.done().then(goOn(stage, stage === "parts" ? "install" : "credentials"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- goOn reads the editor and setup named here
   }, [editor, setup, stage, saved]);
 
   // Back from the credentials page, where the person asked to check the settings: checked at once,
@@ -173,12 +189,13 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
         onRevertSection={(section) => editor.revertSection(section)}
         onSet={(path, value) => editor.set(path, value)}
         onRead={() => void editor.read()}
+        reloading={reloading}
         onPlan={(planned) => void editor.plan(planned)}
         onInstall={() => void editor.install()}
         onCancel={() => void editor.cancel()}
         onCheckAsked={() => void editor.checkAsked()}
         onDone={() => void editor.done()}
-        onInstalled={() => void editor.done().then(() => setup.advance("models"))}
+        onInstalled={() => void editor.done().then(goOn("capabilities", "models"))}
         onReview={() => void editor.check()}
         onSave={(options) => void editor.save(options)}
         onAdvance={(next) => void setup.advance(next)}

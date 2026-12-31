@@ -45,9 +45,10 @@ function Shown({ managed, bundle, focus, inSetup }: { readonly managed: ReturnTy
   // Opened from a Setup under way: back to it, where it stands; else to Setup's page.
   const back = () => navigate.replace(inSetup ? paths.hostSetupNew(entry.id, bundle) : paths.hostSetup(entry.id));
   // Saved or installed from a Setup: the Setup of this bundle taken up (or begun) where it stands.
-  // What was asked is let go first: its end was shown.
+  // What was asked is let go first, its end shown: not let go, or the form not read, the editor
+  // says so where it stands, nothing left behind.
   const onward = () => {
-    void editor.done().then(() => navigate.replace(paths.hostSetupNew(entry.id, bundle)));
+    void editor.done().then((finished) => finished && navigate.replace(paths.hostSetupNew(entry.id, bundle)));
   };
   return (
     <BundleEditorScreen

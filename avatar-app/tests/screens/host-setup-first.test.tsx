@@ -389,7 +389,7 @@ describe("a configuration set up from the App", () => {
     const openai = item("service:loop.init_config.model", "passed", 8, { scope: "service", kind: "reachability", shown: { title: { en: "OpenAI", zh: "OpenAI" }, purpose: {}, use: {} } });
     await page.rerender(setup(entry, { ...asked({ total: 3, sequence: 8, items: [item("configuration", "passed", 3), voice, openai] }), rechecking: true }).element);
     expect(screen.getByLabelText("Speech recognition, Configuration check, Unchanged, Passed in the last check, over the same files and installation.")).toBeTruthy();
-    expect(screen.getByLabelText("OpenAI, Service reachability, Reachable")).toBeTruthy();
+    expect(screen.getByLabelText("OpenAI, Network connection, Reachable")).toBeTruthy();
     expect(screen.getByText(/The checks the change affects run again; 1 part is unchanged since and kept\./)).toBeTruthy();
 
     // Ended: what needs attention, what it depends on not run, the repair at the step that holds it.
@@ -400,11 +400,25 @@ describe("a configuration set up from the App", () => {
     expect(screen.getByRole("header", { name: "Some checks need attention" })).toBeTruthy();
     expect(screen.getByLabelText("Credentials needed, Configuration check, Needs attention, OPENAI_API_KEY, for loop holds no value")).toBeTruthy();
     expect(screen.queryByLabelText(/^Memory/)).toBeNull(); // Only what needs attention
-    expect(screen.getByText(/Whether Avatar runs and whether a call goes through are confirmed when it starts and when you call/)).toBeTruthy();
+    expect(screen.getByText(/Whether Avatar runs and whether a call goes through are confirmed by starting it and by a real call/)).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Add credentials" }));
     expect(failed.props.onRemedy).toHaveBeenCalledWith(credentials);
     await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
     expect(failed.props.onCheck).toHaveBeenCalled();
+
+    // a7c08e6e review: a service not reached needs attention as a part does; one whose reaching
+    // can't be told here says so, never that it is not reached; neither has a repair here.
+    const shown = (title: string) => ({ title: { en: title, zh: title }, purpose: {}, use: {} });
+    const unreached = item("service:loop.init_config.model", "failed", 8, { scope: "service", kind: "reachability", reason: "unreachable", shown: shown("OpenAI"), detail: "no connection was made to it (refused)" });
+    const unverified = item("service:tools.mcp.plugin", "failed", 9, { scope: "service", kind: "reachability", reason: "unverifiable", shown: shown("https://mcp.example"), detail: "its proxy asks for credentials, which this check never sends" });
+    const services: OperationView = { ...operation(null), state: "succeeded", ended_at: "", result: { check: { valid: false, error: {}, checks: [item("configuration", "passed", 3), unreached, unverified] } } };
+    await page.rerender(setup(entry, { ...flow({ stage: "check" }), asked: { step: "ended", change: "check", operation: services, summary: null }, check: { state: "refused", problems: [], detail: null } }).element);
+    expect(screen.getByRole("header", { name: "Some checks need attention" })).toBeTruthy();
+    expect(screen.getByLabelText(/^OpenAI, Network connection, Not reached, /)).toBeTruthy();
+    expect(screen.getByLabelText(/^https:\/\/mcp\.example, Network connection, Can’t verify, This Host reaches it through a proxy the check can’t go through[^]*its proxy asks for credentials/)).toBeTruthy();
+    expect(screen.getByText(/^Reachable means the service’s server took a connection[^]*doesn’t confirm a key, a model call or a call\.$/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add credentials" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
   });
 
   it("its start, tracked as the Host answers it: checked again, never sent anew; no reading can tell, tracking stopped as confirmed, kept first; the Host read before a new start (05I)", async () => {
@@ -486,10 +500,12 @@ describe("a configuration set up from the App", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Start Avatar" }));
     expect(restartable.props.onStartAvatar).toHaveBeenCalledTimes(1);
 
-    // Started as the Host confirmed: its record let go (no flow), the Avatar shown as it runs.
+    // Started as the Host confirmed: its record let go (no flow); the Avatar not read yet, never
+    // said running on the start's success alone (a7c08e6e re-review).
     const started = setup(entry, { creation: { state: "created", name: "studio" }, flow: null, record: "none", started: "now" });
     await page.rerender(started.element);
-    expect(screen.getByRole("header", { name: "Avatar is running" })).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Avatar started" })).toBeTruthy();
+    expect(screen.getByLabelText("Avatar status, Started by this setup")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Open Avatar" }));
     expect(started.props.onOpenAvatar).toHaveBeenCalled();
@@ -499,32 +515,45 @@ describe("a configuration set up from the App", () => {
     const running = { ...stopped.avatar, state: "running" as const, status: { active_executions: 0, recent_executions: [] } };
     const facts = setup(entry, { creation: { state: "created", name: "studio" }, flow: null, record: "none", started: "now", reached: { passed: 2, total: 2 }, avatar: { state: "read", avatar: running } });
     await page.rerender(facts.element);
-    expect(screen.getByLabelText("Configuration check, studio valid as written, installed and stored")).toBeTruthy();
-    expect(screen.getByLabelText("Services, 2 services reached at the check")).toBeTruthy();
-    expect(screen.getByLabelText("Avatar, Running")).toBeTruthy();
-    expect(screen.getByLabelText("Calls, No call yet: a call from a client confirms one goes through")).toBeTruthy();
+    // a7c08e6e review (RActive): each fact its own row, the call not yet verified.
+    expect(screen.getByLabelText("Settings check, Passed at last check")).toBeTruthy();
+    expect(screen.getByLabelText("Network connection, Reachable at last check")).toBeTruthy();
+    expect(screen.getByLabelText("Avatar status, Running · studio")).toBeTruthy();
+    expect(screen.getByText(/^Network checks only test DNS, TCP and TLS\. They don’t sign in or use the service/)).toBeTruthy();
+    // a7c08e6e review: no execution the runtime reports stands for a call, whatever its state.
+    const unverified = "Call, Not yet verified";
+    expect(screen.getByLabelText(unverified)).toBeTruthy();
+    for (const executions of [{ active_executions: 1, recent_executions: [{ state: "reserved", reason: "" }] }, { active_executions: 0, recent_executions: [{ state: "cancelled", reason: "Cancelled before admission" }] }, { active_executions: 0, recent_executions: [{ state: "success", reason: "" }] }]) {
+      await page.rerender(setup(entry, { creation: { state: "created", name: "studio" }, flow: null, record: "none", started: "now", reached: { passed: 2, total: 2 }, avatar: { state: "read", avatar: { ...running, status: executions } } }).element);
+      expect(screen.getByLabelText(unverified)).toBeTruthy();
+    }
     const called = { ...running, status: { active_executions: 0, recent_executions: [{ state: "failed", reason: "The room closed" }] } };
     await page.rerender(setup(entry, { creation: { state: "created", name: "studio" }, flow: null, record: "none", started: "now", reached: { passed: 0, total: 0 }, avatar: { state: "read", avatar: called } }).element);
-    expect(screen.getByLabelText("Services, No service address declared to reach")).toBeTruthy();
+    expect(screen.getByLabelText("Network connection, No service address declared to reach")).toBeTruthy();
     // Not known (its check not kept here): said so, never taken for none declared.
     await page.rerender(setup(entry, { creation: { state: "created", name: "studio" }, flow: null, record: "none", started: "now", reached: null, avatar: { state: "read", avatar: called } }).element);
-    expect(screen.getByLabelText("Services, Not known: the check isn’t kept here")).toBeTruthy();
-    expect(screen.getByLabelText("Calls, The last call failed: The room closed")).toBeTruthy();
+    expect(screen.getByLabelText("Network connection, Not known: the check isn’t kept here")).toBeTruthy();
+    expect(screen.getByLabelText(unverified)).toBeTruthy();
 
     // Its finish on this device not done: said so, finished again as asked; never a start again.
     const unkept = setup(entry, { ...flow({ stage: "start", ...checked }), started: "now", unsaved: true });
     await page.rerender(unkept.element);
+    // a7c08e6e review (RRecord): its success said, only this device's record left, retried as asked.
     expect(screen.getByRole("header", { name: "Avatar started" })).toBeTruthy();
-    expect(screen.getByText("Setup record not cleared")).toBeTruthy();
+    expect(screen.getByLabelText("Start result, Successful")).toBeTruthy();
+    expect(screen.getByLabelText("Setup record, Couldn’t clear the setup record")).toBeTruthy();
+    expect(screen.getByText("Only the setup record on this device needs attention. Avatar won’t start again.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: "Retry finishing" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Retry cleanup" }));
     expect(unkept.props.onFinishStarted).toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "View running status" }));
+    expect(unkept.props.onOpenAvatar).toHaveBeenCalled();
 
     // Started earlier, kept so: how it runs now is the Avatar page's, never said running here.
     const earlier = setup(entry, { ...flow({ stage: "start", ...checked, started: { at: NOW } }), started: "earlier" });
     await page.rerender(earlier.element);
     expect(screen.getByRole("header", { name: "Avatar started" })).toBeTruthy();
-    expect(screen.getByText("Started by this setup")).toBeTruthy();
+    expect(screen.getByLabelText("Avatar status, Started by this setup")).toBeTruthy();
     expect(screen.queryByText("Running")).toBeNull();
     expect(screen.queryByRole("button", { name: "Start Avatar" })).toBeNull();
   });

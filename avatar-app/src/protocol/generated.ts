@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "51ef213a20393b5d";
-export const SEMANTIC_REVISION = 25;
+export const PROTOCOL = "c33d831348ee775b";
+export const SEMANTIC_REVISION = 26;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -159,7 +159,7 @@ export type CheckConfiguration = z.infer<typeof checkConfigurationSchema>;
 export const checkKindSchema = z.enum(["validation", "reachability"]);
 export type CheckKind = z.infer<typeof checkKindSchema>;
 
-export const checkReasonSchema = z.enum(["missing_credentials", "not_installed", "refused", "unreachable", "failed", "blocked", "unchanged"]);
+export const checkReasonSchema = z.enum(["missing_credentials", "not_installed", "refused", "unreachable", "unverifiable", "failed", "blocked", "unchanged"]);
 export type CheckReason = z.infer<typeof checkReasonSchema>;
 
 export const checkRemedySchema = z.enum(["settings", "install", "credentials"]);

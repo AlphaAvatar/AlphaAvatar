@@ -39,13 +39,16 @@ SERVICES = "services"  # What the parts reach, where it cannot be read
 
 def _shown_service(service: Reached) -> dict[str, dict[str, str]]:
     """How a service is named to a person: as its part names it, a server of one's own by its
-    host alone (never its path, query or credentials)."""
+    host alone (never its path, query or credentials), after the name its part gives it where
+    that is not its address (an MCP server's, by its name)."""
     from urllib.parse import urlsplit
 
     title = service.address.title
     if service.address.server:
         parts = urlsplit(service.address.url)
-        title = f"{parts.scheme}://{parts.hostname}" if parts.hostname else ""
+        host = f"{parts.scheme}://{parts.hostname}" if parts.hostname else ""
+        named = title != service.address.url and title != ""
+        title = f"{title} · {host}" if named and host else host
     return {"title": {"en": title, "zh": title}, "purpose": {}, "use": {}}
 
 
@@ -59,13 +62,16 @@ def _service_remedy(service: Reached) -> CheckRemedy | None:
 
 def _remedy(error: BaseException) -> tuple[CheckRemedy | None, CheckReason]:
     """What repairs a check that failed with ``error``, and why it failed: a credential with no
-    value, a package missing, a setting refused, or another failure."""
+    value, a package missing, a setting refused, a service not reached or whose reaching cannot
+    be told here, or another failure."""
     from alphaavatar.agents.runtime.plugin import PluginError
 
-    from .reach import Unreachable
+    from .reach import Unreachable, Unverifiable
 
     if isinstance(error, Unreachable):
         return None, CheckReason.UNREACHABLE
+    if isinstance(error, Unverifiable):
+        return None, CheckReason.UNVERIFIABLE
     if isinstance(error, MissingCredentials | MissingVariables):
         return CheckRemedy.CREDENTIALS, CheckReason.MISSING_CREDENTIALS
     if isinstance(error, MissingCapabilities | PluginError):
@@ -166,14 +172,16 @@ class ConfigCheck:
     (``reach``), each service the parts reach as they run is reached (``reach.reach``), nothing
     asked of it; a part's check its caller kept from an earlier check (``keep``: the files it
     reads and what is installed unchanged since) is not run again (``unchanged``), standing as
-    passed. A service not reached is said as such and is not the answer's: whether the
-    configuration is valid is the validation's to say alone.
+    passed. A service not reached, whose reaching cannot be told here (``unverifiable``), or
+    whose parts' declarations cannot be read fails as a part's check does: one not checked is
+    never taken for one reached. Reached says only that its server answers as a client reaches
+    it, never that a key, a model or a call works.
 
     The answer's error is the first failure among the checks `config check` makes as a whole
     (the configuration, its storage, its models and packages, its credentials where asked), as
-    it would say it; a part's check adds where a failure is, its own the answer's only where no
-    check made as a whole failed: an answer is never valid with a check of its configuration
-    failed or not run."""
+    it would say it; a part's or a service's check adds where a failure is, its own the answer's
+    only where no check made as a whole failed: an answer is never valid with a check failed or
+    not run."""
 
     def __init__(
         self,
@@ -245,13 +253,12 @@ class ConfigCheck:
         *,
         whole: bool = True,
         remedy: CheckRemedy | None = None,
-        advisory: bool = False,
     ) -> bool:
         """Run ``work`` as ``item``: passed, or failed with where and why; not run where a
         check it depends on did not pass. ``whole``: one `config check` makes as a whole,
-        whose failure is the answer's, the first one's; ``remedy``, what repairs it where its
-        failure does not say; ``advisory``, one whose failure is said and never the answer's
-        (a service not reached: the configuration is valid all the same)."""
+        whose failure is the answer's, the first one's; any other's failure is the answer's
+        too, after them. ``remedy``, what repairs it where its failure does not say; none where
+        it could not be told (``unverifiable``: nothing in the configuration repairs that)."""
         from alphaavatar.core.log.records import Redactor
 
         from .problems import describe_error, format_failure
@@ -264,7 +271,7 @@ class ConfigCheck:
             work()
         except Exception as error:
             said, reason = _remedy(error)
-            remedy = said or remedy
+            remedy = said or (None if reason == CheckReason.UNVERIFIABLE else remedy)
             if whole:
                 fields = describe_error(error, self._source, self._overrides)["fields"]
                 self._error = self._error or error
@@ -272,7 +279,7 @@ class ConfigCheck:
                 fields = [found.location for found in error.items]
             else:
                 fields = [item.part] if item.part is not None else list(item.locations)
-            if not whole and not advisory:
+            if not whole:
                 self._part_error = self._part_error or error
             detail = Redactor()(format_failure(error), limit=None)
             locations = tuple(dict.fromkeys(fields))
@@ -302,7 +309,7 @@ class ConfigCheck:
         from ..view import describe_summary
         from .capabilities import check_capabilities
         from .problems import describe_error
-        from .reach import reach
+        from .reach import Unreachable, Unverifiable, reach
 
         loaded: list[ApplicationConfig] = []
 
@@ -363,7 +370,9 @@ class ConfigCheck:
             if self._credentials:
                 self._run(self._items[CREDENTIALS], lambda: check_credentials(config))
             if unread:
+                # Not known, never taken for none to reach: the answer's failure too.
                 said = "what the parts reach could not be read"
+                self._part_error = self._part_error or RuntimeError(said)
                 self._changed(
                     self._items[SERVICES],
                     state=CheckState.FAILED,
@@ -374,9 +383,13 @@ class ConfigCheck:
                 check = self._items[name]
                 url = service.address.url
                 remedy = _service_remedy(service)
-                self._run(
-                    check, lambda at=url: reach(at), whole=False, remedy=remedy, advisory=True
-                )
+                before = self._part_error
+                failed = not self._run(check, lambda at=url: reach(at), whole=False, remedy=remedy)
+                # The answer's error where this check's is the first: said with the service's name.
+                error = self._part_error
+                if failed and before is None and isinstance(error, Unreachable | Unverifiable):
+                    title = check.shown["title"]["en"] if check.shown else check.id
+                    self._part_error = type(error)(f"{title}: {error}")
 
         # Its summary as `config check` gives it; failing, the answer's error as any other.
         summary: dict[str, Any] = {}

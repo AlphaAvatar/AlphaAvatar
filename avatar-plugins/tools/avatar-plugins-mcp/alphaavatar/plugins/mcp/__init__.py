@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
+from alphaavatar.agents.runtime.plugin.schemas import ServiceAddress
 
 from .version import __version__
 
@@ -35,6 +36,12 @@ class MCPRemotePlugin(AvatarModulePlugin):
         from .config import MCPServerConfig, MCPSettings
 
         return {"init_config": MCPSettings, "servers": dict[str, MCPServerConfig]}
+
+    def remote_services(self, section: Any) -> tuple[ServiceAddress, ...]:
+        """Each server its settings name (``servers``), by its name, at its URL: a server of
+        one's own, repaired in its settings."""
+        servers = self.read("servers", section.servers)
+        return tuple(ServiceAddress(name, one.url, server=True) for name, one in servers.items())
 
     def inference_runners(self, config: AvatarConfig) -> tuple[type[InferenceRunner], ...]:
         from .inference import configure_inference_runners

@@ -370,10 +370,14 @@ export class SetupEditor {
   }
 
   /** What was asked was shown, or no reading can tell what it did: let it go (stop tracking:
-   * neither canceled nor taken to have failed), then the form read again before anything new. */
-  async done(): Promise<void> {
+   * neither canceled nor taken to have failed), then the form read again before anything new.
+   * True only once both are done; false where either is not (the request still held on this
+   * device, or the form not read), which is shown where it stands, to be done again. */
+  async done(): Promise<boolean> {
     await this.#tracker.done();
-    if (this.#tracker.snapshot().step === "idle") await this.read();
+    if (this.#tracker.snapshot().step !== "idle") return false;
+    await this.read();
+    return this.#state.form.state === "read";
   }
 }
 

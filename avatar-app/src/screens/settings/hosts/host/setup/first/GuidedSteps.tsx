@@ -46,6 +46,9 @@ export interface GuidedStepsProps extends HostPageProps {
   readonly onSet: (path: Path, value: unknown) => void;
   /** Read the form again (it could not be read). */
   readonly onRead: () => void;
+  /** What this step saved or installed was let go, the form being read again before it goes on
+   * (ProfileReload): its choices kept, nothing edited until it is read. */
+  readonly reloading: boolean;
   /** Read what installing would do at `stage`, again (its reading failed). */
   readonly onPlan: (stage: InstallStage) => void;
   readonly onInstall: () => void;
@@ -152,11 +155,28 @@ function Installing({ props, note }: { readonly props: GuidedStepsProps; readonl
 
 /** What was asked of the Host and is not under way, as it stands: read back, refused, or not known;
  * null where nothing asked needs showing. */
-function askedPage(props: GuidedStepsProps, t: ReturnType<typeof useText>["guided"], retry: () => void): { readonly lines: readonly string[]; readonly actions: readonly ButtonProps[]; readonly title: string } | null {
+function askedPage(
+  props: GuidedStepsProps,
+  t: ReturnType<typeof useText>["guided"],
+  retry: () => void,
+): { readonly lines: readonly string[]; readonly actions: readonly ButtonProps[]; readonly title: string; readonly rows?: readonly (readonly [string, string])[] } | null {
   const asked = props.editor.asked;
   const leave: ButtonProps = { label: t.leave, onPress: props.onLeave };
   const install = asked.step !== "idle" && asked.change === "install";
-  if (asked.step === "storage") return { title: t.notKept, lines: [], actions: [{ label: t.readAgain, primary: true, onPress: props.onCheckAsked }, leave] };
+  if (asked.step === "storage") {
+    // Not read as done on the Host (its record not read, or it ended otherwise, or how is not
+    // known): nothing said of it but that; read again.
+    if (asked.change === null || asked.ended !== "succeeded") return { title: t.notFinished, lines: [t.notFinishedLine], actions: [{ label: t.readAgain, primary: true, onPress: props.onCheckAsked }, leave] };
+    // Done on the Host as it said, its request not cleared here (ProfileHold): read back, then
+    // cleared and the form read again; this step kept until they match.
+    const title = install ? t.partsInstalled : props.stage === "parts" ? t.sourceSaved : t.settingsSaved;
+    const rows: (readonly [string, string])[] = [
+      [props.entry.name, install ? t.installedNoAgain : t.savedNoAgain],
+      [t.onThisDevice, t.requestNotCleared],
+      [t.savedSettings, t.waitingReadBack],
+    ];
+    return { title, rows, lines: [t.holdNote], actions: [{ label: t.retryCleanup, primary: true, onPress: props.onCheckAsked }, { label: t.leaveForNow, onPress: props.onLeave }] };
+  }
   if (asked.step === "reading") return { title: install ? t.installUnknown : t.saveUnknown, lines: [install ? t.installUnknownLine : t.saveUnknownLine], actions: [leave] };
   if (asked.step === "unknown") {
     const stop: ButtonProps[] = asked.final ? [{ label: t.stopTracking, onPress: props.onDone }] : [];
@@ -167,6 +187,22 @@ function askedPage(props: GuidedStepsProps, t: ReturnType<typeof useText>["guide
     return { title: install ? t.installFailed : t.saveRefused, lines: [line], actions: [{ label: t.tryAgain, primary: true, onPress: () => (props.onDone(), retry()) }, leave] };
   }
   return null;
+}
+
+/** What was asked, as `askedPage` says it stands: its rows where it has them, then its lines. */
+function AskedPage({ props, shown }: { readonly props: GuidedStepsProps; readonly shown: NonNullable<ReturnType<typeof askedPage>> }) {
+  return (
+    <StepPage props={props} title={shown.title} actions={shown.actions}>
+      {shown.rows === undefined ? null : (
+        <RowGroup>
+          {shown.rows.map(([label, value]) => (
+            <SettingRow key={label} label={label} detail={value} />
+          ))}
+        </RowGroup>
+      )}
+      <Body>{shown.lines.join(" ")}</Body>
+    </StepPage>
+  );
 }
 
 /** A section as its module names it, else its schema's title. */
@@ -202,7 +238,7 @@ function saveProgress(props: GuidedStepsProps, t: ReturnType<typeof useText>["gu
     );
   }
   const shown = askedPage(props, t, props.onReview);
-  if (shown !== null) return <StepPage props={props} title={shown.title} actions={shown.actions}><Body>{shown.lines.join(" ")}</Body></StepPage>;
+  if (shown !== null) return <AskedPage props={props} shown={shown} />;
   return null;
 }
 
@@ -419,7 +455,7 @@ function InstallStep({ props, form }: { readonly props: GuidedStepsProps; readon
     );
   }
   const shown = askedPage(props, t, () => props.onPlan("parts"));
-  if (shown !== null) return <StepPage props={props} title={shown.title} actions={shown.actions}><Body>{shown.lines.join(" ")}</Body></StepPage>;
+  if (shown !== null) return <AskedPage props={props} shown={shown} />;
 
   if (plan.state === "refused") {
     // This Host's Setup installs nothing (it runs from source): what is installed is what it has.
@@ -522,7 +558,7 @@ function CapabilitiesStep({ props, form, draft }: { readonly props: GuidedStepsP
     );
   }
   const shown = askedPage(props, t, () => props.onPlan("whole"));
-  if (shown !== null) return <StepPage props={props} title={shown.title} actions={shown.actions}><Body>{shown.lines.join(" ")}</Body></StepPage>;
+  if (shown !== null) return <AskedPage props={props} shown={shown} />;
 
   const sections = [...new Set(form.switches.map((one) => one.path[0]!))];
   // A section whose new source is not saved yet is not edited here: said so, its switches shown
@@ -678,6 +714,19 @@ export function GuidedSteps(props: GuidedStepsProps) {
   const t = useText().guided;
   const { editor } = props;
   const read = editor.form;
+  // Saved or installed and let go, its form read again before going on (ProfileReload).
+  if (props.reloading && read.state !== "read") {
+    return (
+      <StepPage props={props} title={t.reloadTitle} actions={[{ label: t.readAgain, primary: true, disabled: read.state === "reading", onPress: props.onRead }, { label: t.backToSetup, onPress: props.onLeave }]}>
+        <RowGroup>
+          <SettingRow label={t.savedSettings} detail={read.state === "failed" ? t.sourceUnread : t.readingSource} />
+          <SettingRow label={t.featuresAndModels} detail={t.choicesHeld} />
+          <SettingRow label={t.nextStep} detail={t.afterMatch} />
+        </RowGroup>
+        <Body>{[t.reloadNote, ...(read.state === "failed" ? [read.message] : [])].join(" ")}</Body>
+      </StepPage>
+    );
+  }
   if (read.state === "failed") {
     return (
       <StepPage props={props} title={t.readFailed} actions={[{ label: t.tryAgain, primary: true, onPress: props.onRead }, { label: t.leave, onPress: props.onLeave }]}>

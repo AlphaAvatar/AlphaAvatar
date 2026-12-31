@@ -332,6 +332,9 @@ def plan_save(
         raise _conflict(paths, revisions, conflicts)
 
     impact, reaches, unread = _impact(paths, [(name, path) for name, path, *_ in planned])
+    # Each profile it writes by the section the bundle places it at: its keys are that section's.
+    placed = document.get("profiles") or {}
+    sections = {f"profiles/{name}": section for section, name in placed.items()}
     files = tuple(
         PlannedFile(
             name,
@@ -343,6 +346,7 @@ def plan_save(
             written,
             impact[name][1],
             base_text=text,
+            section=sections.get(name),
         )
         for name, path, real, base, text, written in planned
     )
@@ -351,14 +355,20 @@ def plan_save(
 
 def removed_lines(planned: PlannedFile, known: Sequence[str]) -> tuple[RemovedLine, ...]:
     """The lines of ``planned``'s file as written that its save removes or replaces, a setting's
-    and a comment's alike, each credential masked as the file's text is shown (``known``: the
-    credential values this Host knows of), compared over the masked texts."""
+    and a comment's alike, each credential masked: where the modules declare one, or cannot say
+    there is none, in each text (``planned.hidden_base``, ``hidden_text``; not read, every text),
+    and as the file's text is shown (``known``: the credential values this Host knows of);
+    compared over the masked texts, each line where it is written."""
     from difflib import SequenceMatcher
 
     from alphaavatar.host.configs.view import masked_credentials
 
-    before = masked_credentials(planned.base_text, known, keep_lines=True).splitlines()
-    after = masked_credentials(planned.text, known, keep_lines=True).splitlines()
+    def masked(text: str, hidden: tuple[tuple[int, int], ...] | None) -> list[str]:
+        at = None if hidden is None else set(hidden)
+        return masked_credentials(text, known, keep_lines=True, hidden=at).splitlines()
+
+    before = masked(planned.base_text, planned.hidden_base)
+    after = masked(planned.text, planned.hidden_text)
     removed = []
     matcher = SequenceMatcher(None, before, after, autojunk=False)
     for kind, start, end, _, _ in matcher.get_opcodes():

@@ -24,7 +24,7 @@ from alphaavatar.agents.tools.schemas import ToolError
 from alphaavatar.agents.utils import credential, url_to_filename_id
 from alphaavatar.core.cleanup import wait_for_cleanup
 
-from . import TAVILY_API_KEY
+from . import TAVILY_ADDRESS, TAVILY_API_KEY
 from .namespace import NAMESPACE
 from .schemas import TavilyExtractObj, TavilySearchObj
 
@@ -46,7 +46,7 @@ class TavilyDeepResearchTool:
 
         self.session_path = session_path
         self._client = httpx.AsyncClient(
-            base_url="https://api.tavily.com",
+            base_url=TAVILY_ADDRESS,
             headers={"Authorization": f"Bearer {key}"},
             timeout=timeout,
             follow_redirects=False,

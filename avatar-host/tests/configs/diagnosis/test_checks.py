@@ -245,7 +245,7 @@ def test_an_operation_keeps_each_check_once_by_id_its_newest_state_and_hides_the
     assert operation.to_dict()["checks"] is None  # Ended: what it ended with is its result's
 
 
-def test_33403078_review_each_service_the_parts_reach_is_reached_apart_its_secret_address_never_shown(
+def test_each_service_the_parts_reach_is_reached_apart_any_not_reached_needs_attention_its_secret_never_shown(
     isolated: Path, sandbox: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from alphaavatar.host.configs.diagnosis import reach
@@ -256,8 +256,12 @@ def test_33403078_review_each_service_the_parts_reach_is_reached_apart_its_secre
     monkeypatch.setenv("LIVEKIT_API_SECRET", "fictional-secret")
     reached: list[str] = []
 
+    unverifiable: list[str] = []
+
     def reached_or_not(url: str) -> None:
         reached.append(url)
+        if url in unverifiable:
+            raise reach.Unverifiable("its proxy asks for credentials, which this check never sends")
         if url == secret:
             raise reach.Unreachable("it did not answer in time")
 
@@ -277,8 +281,32 @@ def test_33403078_review_each_service_the_parts_reach_is_reached_apart_its_secre
     providers = [item for item in services if item["id"] != "service:host.rtc.backend"]
     assert all(item["state"] == "passed" and item["locations"] for item in providers)
     assert len(reached) == len(set(reached)) == len(services)
-    # Not reached, said so; the configuration valid all the same: that is the validation's.
-    assert answer["valid"] is True
+    # a7c08e6e review: not reached, the check needs attention, as a part's failing does; why,
+    # on its item and in the answer's error, with the service's name.
+    assert answer["valid"] is False
+    assert "did not answer in time" in session["detail"]
+    assert answer["error"]["diagnostic"].endswith("LiveKit: it did not answer in time")
+    assert "network" in answer["error"]["action"]
+
+    # Whether one is reached not to be told here: not passed either, and nothing in the
+    # configuration repairs that, its address a credential or not.
+    unverifiable.append(secret)
+    answer = ConfigCheck(str(config), [], reach=True).run()
+    told = {item["id"]: item for item in answer["checks"] if item["scope"] == "service"}
+    unread = [item for item in told.values() if item["state"] != "passed"]
+    assert [(item["id"], item["reason"], item["remedy"]) for item in unread] == [
+        ("service:host.rtc.backend", "unverifiable", None)
+    ]
+    assert answer["valid"] is False
+
+    # What the parts reach not read: never taken for none to reach.
+    def unknown(_config: object) -> list[object]:
+        raise RuntimeError("an implementation could not say")
+
+    monkeypatch.setattr(reach, "services", unknown)
+    answer = ConfigCheck(str(config), [], reach=True).run()
+    told = {item["id"]: item for item in answer["checks"] if item["scope"] == "service"}
+    assert told["services"]["state"] == "failed" and answer["valid"] is False
 
     # Not asked, nothing is reached.
     reached.clear()

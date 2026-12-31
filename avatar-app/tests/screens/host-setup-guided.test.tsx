@@ -76,6 +76,7 @@ function steps(stage: GuidedStage, editor: SetupEditorState, more: Partial<Guide
     onReview: jest.fn(),
     onSet: jest.fn(),
     onRead: jest.fn(),
+    reloading: false,
     onPlan: jest.fn(),
     onInstall: jest.fn(),
     onCancel: jest.fn(),
@@ -200,6 +201,41 @@ describe("a first Setup's steps, each a page of its own", () => {
       await fireEvent.press(screen.getByRole("button", { name: "Use saved" }));
       expect(deciding.props.onDecideProfile).toHaveBeenCalledWith("memory", "theirs");
     }
+  });
+
+  it("a7c08e6e review: saved on the Host, its request not cleared here, the step stays, said so (ProfileHold); let go, its form read again before going on (ProfileReload)", async () => {
+    const draft = newDraft(INLINE, NOW);
+    // a7c08e6e re-review: one not read as succeeded is never said saved.
+    const page = await render(steps("parts", inline(draft, { asked: { step: "storage", change: "save", ended: "failed" } })).element);
+    for (const ended of ["failed", undefined] as const) {
+      await page.rerender(steps("parts", inline(draft, { asked: { step: "storage", change: "save", ...(ended === undefined ? {} : { ended }) } })).element);
+      expect(screen.getByRole("header", { name: "This device couldn’t finish with what it asked" })).toBeTruthy();
+      expect(screen.queryByText("Saved · No need to save again")).toBeNull();
+    }
+    const held = steps("parts", inline(draft, { asked: { step: "storage", change: "save", ended: "succeeded" } }));
+    await page.rerender(held.element);
+    expect(screen.getByRole("header", { name: "Settings source saved" })).toBeTruthy();
+    expect(screen.getByLabelText(`${entry.name}, Saved · No need to save again`)).toBeTruthy();
+    expect(screen.getByLabelText("On this device, Couldn’t clear the completed request")).toBeTruthy();
+    expect(screen.getByLabelText("Saved settings, Waiting to read back")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Retry cleanup" }));
+    expect(held.props.onCheckAsked).toHaveBeenCalledTimes(1);
+    expect(held.props.onAdvance).not.toHaveBeenCalled();
+
+    // Let go, the form not read: its choices kept, nothing edited until it is; read again as asked.
+    const failed = { ...inline(draft), form: { state: "failed" as const, code: "unreachable", details: null, message: "No route to the Host" } };
+    const reloading = steps("parts", failed, { reloading: true });
+    await page.rerender(reloading.element);
+    expect(screen.getByRole("header", { name: "Check saved settings" })).toBeTruthy();
+    expect(screen.getByLabelText("Saved settings, Couldn’t read the saved source")).toBeTruthy();
+    expect(screen.getByLabelText("Next step, Continue after the settings match")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Read again" }));
+    expect(reloading.props.onRead).toHaveBeenCalledTimes(1);
+    const reading = steps("parts", { ...inline(draft), form: { state: "reading" } }, { reloading: true });
+    await page.rerender(reading.element);
+    expect(screen.getByLabelText("Saved settings, Reading the saved source")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Read again" }).props.accessibilityState).toMatchObject({ disabled: true });
   });
 
   it("01 Parts: the bundle and its Avatar ID; where each layer is written, chosen section by section; on to install, or back to Setup", async () => {

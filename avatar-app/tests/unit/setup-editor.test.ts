@@ -161,6 +161,8 @@ describe("drafts kept on this device", () => {
 /** The Host as an editor sees it. */
 class Host {
   form: SetupForm = FORM;
+  /** Its form not read: the Host answers a read of it with a failure. */
+  formFails = false;
   reviews: SaveForm[] = [];
   review: (body: SaveForm) => Promise<SaveReview> = async (body) => ({ bundle: "alpha", files: [], reaches: ["alpha"], unread_bundles: [], unavailable: [], dependencies: [], ...(body ? {} : {}) });
   readonly asked: { readonly key: string; readonly ask: OperationAsk }[] = [];
@@ -175,7 +177,10 @@ class Host {
 
   client(): HostClient {
     return {
-      setupForm: async () => this.form,
+      setupForm: async () => {
+        if (this.formFails) throw new HostError("unreachable", "no route");
+        return this.form;
+      },
       setupPlan: async (_name: string, body: SaveForm) => {
         this.plans.push(body);
         return { holds: false, packages: 4, download_bytes: 32_000_000, local_inference_packages: 0, local_inference_up_to_bytes: 0, local_inference_exact: false, room_bytes: 8_600_000_000, needs_bytes: 128_000_000, machine: [], unpublished: false };
@@ -279,6 +284,41 @@ describe("editing a saved bundle", () => {
     await editor.done();
     expect(editor.snapshot().asked).toEqual({ step: "idle" });
     expect(await operations.held()).toEqual([]);
+  });
+
+  it("a7c08e6e review: done only once the request is let go here and the form read again; else false, where it stands shown", async () => {
+    const host = new Host();
+    host.waits = [operation("setup.save", "succeeded", 2, { result: { files: [] } })];
+    const records = new MemoryRecords();
+    const { editor, operations } = editorOf(records, host);
+    editor.open();
+    await until(() => editor.snapshot().form.state === "read");
+    editor.set(LANGUAGE, "en");
+    await until(() => editor.snapshot().draft?.changes.length === 1);
+    await editor.check();
+    await editor.save();
+    await until(() => editor.snapshot().asked.step === "ended");
+
+    // Not let go on this device: not done, the request still held and said so.
+    records.faults.fail("set");
+    expect(await editor.done()).toBe(false);
+    expect(editor.snapshot().asked).toMatchObject({ step: "storage", change: "save" });
+    expect(await operations.held()).toHaveLength(1);
+
+    // Read back as it ended, let go, the form not read: not done either, its failure shown.
+    host.waits = [operation("setup.save", "succeeded", 2, { result: { files: [] } })];
+    await editor.checkAsked();
+    await until(() => editor.snapshot().asked.step === "ended");
+    host.formFails = true;
+    expect(await editor.done()).toBe(false);
+    expect(editor.snapshot().asked).toEqual({ step: "idle" });
+    expect(editor.snapshot().form.state).toBe("failed");
+    expect(await operations.held()).toEqual([]);
+
+    // Read again: done.
+    host.formFails = false;
+    expect(await editor.done()).toBe(true);
+    expect(editor.snapshot().form.state).toBe("read");
   });
 
   it("refused for a file saved since, reads the form again and leaves the overlap to the person", async () => {

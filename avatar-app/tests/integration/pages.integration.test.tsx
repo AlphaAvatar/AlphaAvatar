@@ -564,9 +564,14 @@ describe("the App's pages against real Hosts", () => {
     // Its status written in the bundle itself, a comment among it; its profile offered instead.
     const bundle = join(first.home, "configs", "bundles", "guided.yaml");
     const named = "  status: guided/plugins/perception/status/main\n";
+    const tools = "  tools: guided/plugins/tools/tools/main\n";
     const written = await readFile(bundle, "utf8");
     expect(written).toContain(named);
-    await writeFile(bundle, `${written.replace(named, "")}status:\n  # Guided's own status.\n  plugin: default\n`);
+    // a7c08e6e review: its tools too, an MCP server's header its module declares a credential's,
+    // under a name no rule and no credential this Host knows of says is one.
+    const secret = "session-0042-not-a-known-key";
+    const own = `tools:\n  mcp:\n    plugin: default\n    servers:\n      docs:\n        url: https://mcp.invalid/\n        headers:\n          X-Session: "${secret}"\n`;
+    await writeFile(bundle, `${written.replace(named, "").replace(tools, "")}status:\n  # Guided's own status.\n  plugin: default\n${own}`);
     const a = entryAt(first);
 
     await open(<HostSetupNew />, { id: a.id, bundle: "guided" });
@@ -575,21 +580,37 @@ describe("the App's pages against real Hosts", () => {
     await fireEvent.press(await findLabel(/^Status events, /));
     await fireEvent.press(await findLabel(/^profiles\/guided\/plugins\/perception\/status\/main/));
     await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    await fireEvent.press(await findLabel(/^Tools, /));
+    await fireEvent.press(await findLabel(/^profiles\/guided\/plugins\/tools\/tools\/main/));
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
     await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
 
     // Reviewed as the Host checks the save: the lines it removes as written, the comment among them.
     await fireEvent.press(screen.getByRole("button", { name: "Review source changes" }));
     await screen.findByRole("header", { name: "Review the change" }, { timeout: 60_000 });
-    expect(screen.getByLabelText("Current source, Direct settings in this configuration")).toBeTruthy();
-    expect(screen.getByLabelText(/^Lines \d+–\d+, [^]*# Guided's own status\.[^]*plugin: default$/)).toBeTruthy();
+    expect(screen.getAllByLabelText("Current source, Direct settings in this configuration")).toHaveLength(2);
+    expect(screen.getByLabelText(/^Lines \d+–\d+, [^]*# Guided's own status\.[^]*plugin: default[^]*$/)).toBeTruthy();
+    // Its header masked where it is written, its line and URL kept; its value nowhere shown.
+    expect(screen.getByLabelText(/url: https:\/\/mcp\.invalid\/[^]*X-Session: '\[redacted\]'/)).toBeTruthy();
+    expect(JSON.stringify(screen.toJSON())).not.toContain(secret);
     const save = () => screen.getByRole("button", { name: "Save and continue" });
     expect(save().props.accessibilityState).toMatchObject({ disabled: true });
     expect(await readFile(bundle, "utf8")).toContain("# Guided's own status."); // Nothing saved yet
     await fireEvent.press(screen.getByRole("switch", { name: "Remove these settings from the bundle" }));
+    // a7c08e6e review: its request written down, then not let go on this device once it ended.
+    records.faults.fail("set", 1, { skip: 2 });
     await fireEvent.press(save());
 
-    // Saved, read again, on to the install: the bundle names the profile, its own status gone.
+    // Saved on the Host, the request still held here: said so on this step, never on before.
     await waitFor(async () => expect(await readFile(bundle, "utf8")).toContain(named), { timeout: 60_000 });
+    expect(await readFile(bundle, "utf8")).not.toContain(secret);
+    await screen.findByRole("header", { name: "Settings source saved" }, { timeout: 60_000 });
+    expect(screen.getByLabelText("On this device, Couldn’t clear the completed request")).toBeTruthy();
+    await delay(500);
+    expect(screen.queryByRole("header", { name: /^(02  Install|This Host installs no packages)$/ })).toBeNull();
+
+    // Read back as it ended, let go, the form read again: on to the install.
+    await fireEvent.press(screen.getByRole("button", { name: "Retry cleanup" }));
     await screen.findByRole("header", { name: /^(02  Install|This Host installs no packages)$/ }, { timeout: 60_000 });
     expect(await readFile(bundle, "utf8")).not.toContain("# Guided's own status.");
 

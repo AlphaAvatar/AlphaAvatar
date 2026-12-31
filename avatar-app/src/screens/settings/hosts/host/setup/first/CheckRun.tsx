@@ -22,9 +22,11 @@ export function checkTitle(item: CheckItem, language: Language, t: Messages["gui
   return t.checkItems[item.scope] ?? item.id;
 }
 
-/** How a check stands, in words: a service reached or not, a part kept unchanged, else as it is. */
+/** How a check stands, in words: a service reached, not reached or whose reaching cannot be told
+ * here (never said not reached), a part kept unchanged, else as it is. */
 function stateWords(item: CheckItem, t: Messages["guided"]): string {
   if (item.state === "skipped" && item.reason === "unchanged") return t.unchanged;
+  if (item.kind === "reachability" && item.reason === "unverifiable") return t.reachStates.unverifiable!;
   if (item.kind === "reachability" && (item.state === "passed" || item.state === "failed")) return t.reachStates[item.state]!;
   return t.checkStates[item.state] ?? item.state;
 }
@@ -44,7 +46,10 @@ function CheckRow({ item, language, t }: { readonly item: CheckItem; readonly la
   const state = stateWords(item, t);
   const kept = item.state === "skipped" && item.reason === "unchanged";
   const what = t.checkKinds[item.kind] ?? item.kind;
-  const detail = item.state === "failed" ? item.detail : kept ? t.unchangedLine : item.state === "skipped" ? t.blocked : null;
+  // One whose reaching can't be told here: what to look at, beside what the Host said of it.
+  const unverifiable = item.kind === "reachability" && item.reason === "unverifiable";
+  const said = unverifiable ? [t.unverifiableLine, item.detail].filter(Boolean).join(" ") : item.detail;
+  const detail = item.state === "failed" ? said : kept ? t.unchangedLine : item.state === "skipped" ? t.blocked : null;
   return (
     <View style={styles.row} accessible accessibilityLabel={[title, what, state, detail].filter(Boolean).join(", ")}>
       <View style={styles.line}>
@@ -95,6 +100,7 @@ export function CheckRunBody({ run, items, rechecking, bundle }: { readonly run:
         </RowGroup>
       ) : null}
       {rechecking ? <Body>{kept > 0 ? t.recheckedSome(bundle, kept) : t.rechecked(bundle)}</Body> : null}
+      {shown.some((item) => item.kind === "reachability") ? <Body>{t.reachMeaning}</Body> : null}
     </View>
   );
 }

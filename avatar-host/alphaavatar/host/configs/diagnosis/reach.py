@@ -31,48 +31,117 @@ if TYPE_CHECKING:
 TIMEOUT = 5.0  # Seconds a service's server is given to answer each step of being reached.
 SECURE = frozenset(("https", "wss"))
 SCHEMES = frozenset(("http", "https", "ws", "wss"))
+ANSWER = 8192  # The most of a proxy's answer to its CONNECT read before its end.
 
 
 class Unreachable(Exception):
     """A service whose server did not answer as a client reaches it: why, never where."""
 
 
+class Unverifiable(Exception):
+    """A service whose reaching cannot be checked here: the proxy the environment names for it
+    is one this check does not go through (asking for credentials, which it never sends, or
+    over another protocol than HTTP), or did not let it through without saying the service
+    cannot be reached. Neither reached nor not: why, never where."""
+
+
 def _proxy(scheme: str, host: str) -> tuple[str, int] | None:
-    """The proxy the environment names for ``scheme`` and ``host`` (None: reached directly)."""
+    """The proxy the environment names for ``scheme`` and ``host`` (None: reached directly), one
+    reached over HTTP with no credentials; ``Unverifiable`` for any other."""
     from urllib.request import getproxies, proxy_bypass
 
-    proxy = getproxies().get("https" if scheme in SECURE else "http")
+    proxies = getproxies()  # ALL_PROXY too, as the clients reaching it read it
+    proxy = proxies.get("https" if scheme in SECURE else "http") or proxies.get("all")
     if proxy is None or proxy_bypass(host):
         return None
     parts = urlsplit(proxy if "://" in proxy else f"http://{proxy}")
-    return (parts.hostname, parts.port or 80) if parts.hostname else None
+    if parts.scheme != "http":
+        raise Unverifiable("its proxy is not one this check goes through (only an HTTP proxy)")
+    if parts.username is not None or parts.password is not None:
+        raise Unverifiable("its proxy asks for credentials, which this check never sends")
+    try:
+        port = parts.port or 80
+    except ValueError:
+        raise Unverifiable("its proxy's port is not a port") from None
+    if not parts.hostname:
+        raise Unverifiable("its proxy is not an address")
+    return parts.hostname, port
 
 
-def _resolved(host: str, port: int, timeout: float) -> tuple[str, int]:
-    """``host`` and ``port`` as a connection is made to them: an address as it is, a name
-    resolved within ``timeout`` (a lookup does not bound itself)."""
+def _addresses(host: str, port: int, timeout: float, what: str) -> list[tuple[str, int]]:
+    """Every address ``host`` and ``port`` are reached at, in the order a connection tries them:
+    an address as it is, a name resolved within ``timeout`` (a lookup does not bound itself);
+    ``what``: whose name it is, for its words."""
     try:
         ipaddress.ip_address(host)
-        return host, port
+        return [(host, port)]
     except ValueError:
         pass
     pool = ThreadPoolExecutor(max_workers=1)
     try:
         found = pool.submit(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM)
-        return found.result(timeout=timeout)[0][4][:2]
+        resolved = found.result(timeout=timeout)
     except ResolveTimeout:
-        raise Unreachable("its name did not resolve in time") from None
+        raise Unreachable(f"{what} name did not resolve in time") from None
     except OSError:
-        raise Unreachable("its name does not resolve") from None
+        raise Unreachable(f"{what} name does not resolve") from None
     finally:
         pool.shutdown(wait=False)
+    return list(dict.fromkeys(info[4][:2] for info in resolved))
+
+
+def _connected(addresses: list[tuple[str, int]], timeout: float, what: str) -> socket.socket:
+    """A connection to the first of ``addresses`` that takes one, each given ``timeout``; else
+    ``Unreachable``, as the last one failed (``what``: what was connected to, for its words)."""
+    failure = f"no connection was made to {what}"
+    for address in addresses:
+        try:
+            return socket.create_connection(address, timeout=timeout)
+        except TimeoutError:
+            failure = f"{what} did not answer in time"
+        except OSError as error:
+            failure = f"no connection was made to {what} ({error.strerror or 'refused'})"
+    raise Unreachable(failure)
+
+
+def _tunnel(connection: socket.socket, host: str, port: int) -> None:
+    """Ask the proxy ``connection`` reaches for a tunnel to ``host`` and ``port`` (``CONNECT``),
+    its answer read to its end however it arrives: through, or why not. Only its own answer of
+    not reaching the service (502, 504) says the service cannot be reached; any other, or none,
+    says nothing of it (``Unverifiable``)."""
+    name = f"[{host}]" if ":" in host else host  # An IPv6 address, bracketed
+    asked = f"CONNECT {name}:{port} HTTP/1.1\r\nHost: {name}:{port}\r\n\r\n"
+    answer = b""
+    try:
+        connection.sendall(asked.encode("ascii"))
+        while b"\r\n\r\n" not in answer and len(answer) <= ANSWER:
+            if not (chunk := connection.recv(1024)):
+                raise Unverifiable("its proxy closed the connection before it answered")
+            answer += chunk
+    except TimeoutError:
+        raise Unverifiable("its proxy did not answer in time") from None
+    except OSError:  # Reset or closed by the proxy, however: it said nothing of the service
+        raise Unverifiable("its proxy closed the connection before it answered") from None
+    status = answer.split(b"\r\n", 1)[0].split()
+    if len(status) < 2 or not status[0].startswith(b"HTTP/"):
+        raise Unverifiable("its proxy did not answer as an HTTP proxy does")
+    code = status[1].decode("ascii", "replace")
+    if code == "200":
+        return
+    if code in ("502", "504"):
+        raise Unreachable(f"its proxy could not reach it ({code})")
+    if code == "407":
+        raise Unverifiable("its proxy asks for credentials, which this check never sends")
+    raise Unverifiable(f"its proxy did not let it through ({code})")
 
 
 def reach(url: str, timeout: float = TIMEOUT) -> None:
     """Reach ``url``'s server as a client does before it asks anything: its name resolved, a
-    connection made (through the proxy the environment names for it, by ``CONNECT``), and its
-    TLS handshake done where it is secure. Nothing is sent to the service itself, no credential
-    above all. ``Unreachable`` says why, never naming the address."""
+    connection made to one of its addresses (through the proxy the environment names for it,
+    by ``CONNECT``), and its TLS handshake done where it is secure. Nothing is sent to the
+    service itself, no credential above all; passing says the server answers, never that a key,
+    a model or a call works. ``Unreachable`` says why it was not reached, ``Unverifiable`` why
+    whether it is cannot be told here; neither names the address."""
     parts = urlsplit(url)
     if parts.scheme not in SCHEMES or not parts.hostname:
         raise Unreachable("it is not an address a client reaches")
@@ -84,23 +153,15 @@ def reach(url: str, timeout: float = TIMEOUT) -> None:
         raise Unreachable("its port is not a port") from None
 
     via = _proxy(parts.scheme, host)
-    target = _resolved(*(via or (host, port)), timeout)
-    try:
-        connection = socket.create_connection(target, timeout=timeout)
-    except TimeoutError:
-        raise Unreachable("it did not answer in time") from None
-    except OSError as error:
-        raise Unreachable(f"no connection was made ({error.strerror or 'refused'})") from None
+    if via is None:
+        connection = _connected(_addresses(host, port, timeout, "its"), timeout, "it")
+    else:
+        connection = _connected(_addresses(*via, timeout, "its proxy's"), timeout, "its proxy")
 
     with connection:
         try:
             if via is not None:
-                name = f"[{host}]" if ":" in host else host  # An IPv6 address, bracketed
-                asked = f"CONNECT {name}:{port} HTTP/1.1\r\nHost: {name}:{port}\r\n\r\n"
-                connection.sendall(asked.encode("ascii"))
-                status = connection.recv(1024).split(b"\r\n", 1)[0].split()
-                if len(status) < 2 or status[1] != b"200":
-                    raise Unreachable("the proxy did not connect to it")
+                _tunnel(connection, host, port)
             if secure:
                 context = ssl.create_default_context()
                 with context.wrap_socket(connection, server_hostname=host):

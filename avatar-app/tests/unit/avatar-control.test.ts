@@ -373,7 +373,7 @@ describe("an Avatar started and stopped from its page", () => {
     await control.ask("start", { target: "home", revision: REVIEWED });
     records.faults.fail("set");
     await control.done();
-    expect(control.snapshot()).toEqual({ step: "storage", change: "start" });
+    expect(control.snapshot()).toEqual({ step: "storage", change: "start", ended: "succeeded" }); // How it ended, kept with it
     expect(await operations.held()).toHaveLength(1);
     host.waits = [operation("succeeded", 2)];
     await control.check();
