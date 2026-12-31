@@ -71,8 +71,24 @@ function CheckRow({ item, language, t }: { readonly item: CheckItem; readonly la
 }
 
 /** The check's items, and where it stands: `items` the ones shown (all, or those that need
- * attention once it ended); `more`, a last row of the list (all of them shown, or those alone). */
-export function CheckRunBody({ run, items, rechecking, bundle, more }: { readonly run: Run; readonly items?: readonly CheckItem[]; readonly rechecking: boolean; readonly bundle: string; readonly more?: { readonly label: string; readonly onPress: () => void } }) {
+ * attention once it ended); `details`, the row of the check of that scope opening what the
+ * results cover, by its label; `more`, a last row of the list (all of them shown, or those
+ * alone). */
+export function CheckRunBody({
+  run,
+  items,
+  rechecking,
+  bundle,
+  details,
+  more,
+}: {
+  readonly run: Run;
+  readonly items?: readonly CheckItem[];
+  readonly rechecking: boolean;
+  readonly bundle: string;
+  readonly details?: { readonly scope: CheckItem["scope"]; readonly label: string; readonly onPress: () => void };
+  readonly more?: { readonly label: string; readonly onPress: () => void };
+}) {
   const t = useText().guided;
   const { language } = useLanguage();
   const shown = items ?? run.items;
@@ -97,9 +113,13 @@ export function CheckRunBody({ run, items, rechecking, bundle, more }: { readonl
       ) : null}
       {shown.length > 0 ? (
         <RowGroup>
-          {shown.map((item) => (
-            <CheckRow key={item.id} item={item} language={language} t={t} />
-          ))}
+          {shown.map((item) =>
+            details !== undefined && item.scope === details.scope ? (
+              <SettingRow key={item.id} label={details.label} detail={item.state === "failed" ? (item.detail ?? undefined) : undefined} value={stateWords(item, t)} onPress={details.onPress} />
+            ) : (
+              <CheckRow key={item.id} item={item} language={language} t={t} />
+            ),
+          )}
           {more !== undefined ? <SettingRow label={more.label} onPress={more.onPress} /> : null}
         </RowGroup>
       ) : null}

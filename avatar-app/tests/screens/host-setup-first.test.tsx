@@ -281,6 +281,21 @@ describe("a configuration set up from the App", () => {
     expect(passed.props.onEnable).toHaveBeenCalled();
     await fireEvent.press(screen.getByRole("button", { name: "Keep default unchanged" }));
     expect(passed.props.onKeepDefault).toHaveBeenCalled(); // Kept, checked, for later
+    // 25162a86 review: its settings and models' row opens what its results cover, the network as
+    // that check reached it, the Avatar not started by it; back to it as it was.
+    const reached = setup(entry, flow({ stage: "check", checked: { key: "a".repeat(22), files: { "bundles/studio": "r1" }, reached: { passed: 2, total: 2 } } }));
+    await page.rerender(reached.element);
+    await fireEvent.press(screen.getByLabelText("Settings & models · Details, Passed"));
+    expect(screen.getByRole("header", { name: "Check details" })).toBeTruthy();
+    expect(screen.getByLabelText("Settings check, Passed · Saved settings are valid")).toBeTruthy();
+    expect(screen.getByLabelText("Network connection, Reachable · Connection only")).toBeTruthy();
+    expect(screen.getByLabelText("Avatar status, Not yet verified")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Enable studio" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to setup" }));
+    expect(reached.props.onBack).toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to results" }));
+    expect(screen.getByRole("header", { name: "studio passed the check" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Enable studio" })).toBeTruthy();
 
     const withDefault = setup(entry, { ...flow({ stage: "check" }), check: { state: "passed" }, enabling: { state: "failed", code: "forbidden", before: "home" } });
     await page.rerender(withDefault.element);
@@ -458,7 +473,14 @@ describe("a configuration set up from the App", () => {
     // Every result, then back to what needs attention alone, as it was.
     expect(screen.queryByLabelText(/^Configuration, /)).toBeNull();
     await fireEvent.press(screen.getByLabelText("Show all results"));
-    expect(screen.getByLabelText("Configuration, Configuration check, Passed")).toBeTruthy();
+    // Its settings' row opens what the results cover (Settings · Details), back to them as shown.
+    await fireEvent.press(screen.getByLabelText("Settings · Details, Passed"));
+    expect(screen.getByRole("header", { name: "Check details" })).toBeTruthy();
+    expect(screen.getByLabelText("Settings check, Passed · Saved settings are valid")).toBeTruthy();
+    expect(screen.getByLabelText("Network connection, 0 of 1 services reachable at the check")).toBeTruthy();
+    expect(screen.getByLabelText("Avatar status, Not yet verified")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to results" }));
+    expect(screen.getByRole("header", { name: "Can’t verify the connection" })).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("Show issues only"));
     expect(screen.queryByLabelText(/^Configuration, /)).toBeNull();
     expect(screen.getByLabelText("Show all results")).toBeTruthy();
@@ -579,7 +601,6 @@ describe("a configuration set up from the App", () => {
     // 6fa4c7b1 review (CheckScope): what each fact covers, back to the facts as they were.
     await fireEvent.press(screen.getByLabelText("Network connection · Details, Reachable at last check"));
     expect(screen.getByRole("header", { name: "Check details" })).toBeTruthy();
-    expect(screen.getByText("My Mac · studio")).toBeTruthy();
     expect(screen.getByLabelText("Settings check, Passed · Saved settings are valid")).toBeTruthy();
     expect(screen.getByLabelText("Network connection, Reachable · Connection only")).toBeTruthy();
     expect(screen.getByLabelText("Avatar status, Running · studio")).toBeTruthy();

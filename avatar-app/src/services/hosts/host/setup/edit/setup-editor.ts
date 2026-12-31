@@ -17,8 +17,13 @@
  *   when the person asks, beside what runs, never saving the draft.
  * - **Saved is not running.** No save restarts the Avatar; its page says whether what runs read
  *   a file saved since.
+ * - **One setting alone, where a page edits it so** (`only`, a service's address): its check
+ *   and save hold that change alone, every other change of the draft kept as it is, never sent
+ *   or taken for saved; a save that succeeded lets go of what it sent alone, the request held
+ *   here saying what that was, whichever page takes its end up. Undone, the setting is put back
+ *   as the draft held it when the page opened.
  */
-import { HostError, type InstallPlan, type InstallStage, type OperationView, type SaveReview, type SetupForm, type SetupParts } from "../../../../../protocol";
+import { HostError, saveFormSchema, type InstallPlan, type InstallStage, type OperationView, type SaveForm, type SaveReview, type SetupForm, type SetupParts } from "../../../../../protocol";
 import type { OperationAsk } from "../../connection/host-client";
 import type { HeldOperation } from "../../operations/held-operations";
 import type { HostOperations, OperationsPort } from "../../operations/host-operations";
@@ -26,9 +31,9 @@ import { supervisorPort } from "../../avatar/avatar-control";
 import type { HostEntry } from "../../../host-registry";
 import type { AppServices } from "../../../../runtime";
 import { endedAs, OperationTracker, type TrackedState } from "../../operations/operation-tracker";
-import { chooseProfile, decide, decideProfile, empty, newDraft, rebase, replacing, revert, saveOf, setValue, stale, type Draft } from "./draft";
+import { chooseProfile, decide, decideProfile, empty, newDraft, onlyAt, putBack, rebase, replacing, revert, saveOf, setValue, stale, unsaved, type Draft, type DraftChange } from "./draft";
 import type { ScopedDrafts } from "./drafts";
-import type { Path } from "./form-model";
+import { locationOf, type Path } from "./form-model";
 
 export type SetupChange = "save" | "install";
 
@@ -43,7 +48,10 @@ export type FormRead =
   | { readonly state: "read"; readonly form: SetupForm; readonly at: number }
   | { readonly state: "failed"; readonly code: string; readonly details: unknown; readonly message: string };
 
-/** The draft's check: none asked, under way, its answer, or refused (`code`, `details`). */
+/** The draft's check: none asked (or the draft changed since: any change to it lets its check
+ * go, and an answer to a draft changed meanwhile is not taken), under way, its answer (`draft`,
+ * what it checked and a save sends: the draft, or its one setting a page edits alone), or refused
+ * (`code`, `details`). */
 export type ReviewState =
   | { readonly state: "none" }
   | { readonly state: "checking" }
@@ -87,16 +95,23 @@ function refusalOf(error: unknown): { readonly code: string; readonly details: u
 
 export class SetupEditor {
   readonly #port: OperationsPort;
+  readonly #operations: HostOperations;
   readonly #drafts: ScopedDrafts;
   readonly #tracker: OperationTracker<SetupChange>;
   readonly #bundle: string;
   readonly #now: () => number;
+  /** The setting this page edits alone, by its location (null: the whole draft). */
+  readonly #only: string | null;
   readonly #listeners = new Set<() => void>();
   #state: SetupEditorState;
   #leaving = new AbortController();
+  /** What the draft held at `only` as this page first read it (null: nothing; undefined: not read
+   * yet, or a save of it succeeded since): what undoing it puts back. */
+  #entered: DraftChange | null | undefined = undefined;
 
   /** `bundle` of the Host `hostId` names, read over `port`; what it asks kept by `operations`;
-   * its draft by `drafts`; `ended`: what a save or installation changed is to be read again. */
+   * its draft by `drafts`; `ended`: what a save or installation changed is to be read again;
+   * `only`: the location of the one setting this page edits, checks and saves alone. */
   constructor({
     port,
     operations,
@@ -104,6 +119,7 @@ export class SetupEditor {
     bundle,
     hostId,
     ended,
+    only = null,
     now = Date.now,
   }: {
     readonly port: OperationsPort;
@@ -112,11 +128,14 @@ export class SetupEditor {
     readonly bundle: string;
     readonly hostId: () => string | null;
     readonly ended: () => void;
+    readonly only?: string | null;
     readonly now?: () => number;
   }) {
     this.#port = port;
+    this.#operations = operations;
     this.#drafts = drafts;
     this.#bundle = bundle;
+    this.#only = only;
     this.#now = now;
     const changeOf = (held: HeldOperation) => (held.params?.["name"] === bundle ? (ENDPOINTS[held.endpoint] ?? null) : null);
     this.#tracker = new OperationTracker(operations, { hostId, changeOf, ended: () => this.#ended(ended) });
@@ -146,8 +165,9 @@ export class SetupEditor {
     for (const listener of this.#listeners) listener();
   }
 
-  /** A save or installation ended: the form read again, and a save that succeeded lets its draft
-   * go (what it saved is the file now), whether the Host told its end whole or as it keeps it. */
+  /** A save or installation ended: the form read again, and a save that succeeded lets go of what
+   * it sent (what it saved is the file now), whether the Host told its end whole or as it keeps
+   * it; the rest of the draft merged over the files it wrote. */
   #ended(ended: () => void): void {
     ended();
     const asked = this.#tracker.snapshot();
@@ -159,14 +179,31 @@ export class SetupEditor {
     })();
   }
 
-  async #saved(): Promise<void> {
+  /** What the save held here sent (null: its body no longer kept, or in no known form). */
+  async #sent(): Promise<SaveForm | null> {
+    const held = this.#tracker.held();
+    const text = held === null ? null : await this.#operations.body(held).catch(() => null);
+    if (text === null) return null;
     try {
-      await this.#drafts.remove(this.#bundle);
+      const parsed = saveFormSchema.safeParse(JSON.parse(text));
+      return parsed.success ? parsed.data : null;
     } catch {
-      this.#set({ kept: "unwritable" });
+      return null;
+    }
+  }
+
+  /** A save that succeeded: what it sent let go of the draft (as kept here, the page not read
+   * yet), the rest kept for the reading that follows to merge over what it wrote. What it sent
+   * not known here, nothing is let go but by that merging: a change the files now hold. */
+  async #saved(): Promise<void> {
+    this.#entered = undefined;
+    const sent = await this.#sent();
+    const draft = this.#state.draft ?? (await this.#drafts.get(this.#bundle).catch(() => null));
+    if (draft === null || sent === null) {
+      this.#set({ review: { state: "none" } });
       return;
     }
-    this.#set({ draft: null, review: { state: "none" } });
+    await this.#keep(unsaved(draft, sent, this.#now()));
   }
 
   /** Keep `draft` (shown at once; written to this device's drafts, or said not to be). A draft
@@ -223,15 +260,11 @@ export class SetupEditor {
       }
     }
     this.#set({ form: { state: "read", form, at: this.#now() }, parts, kept });
-    if (draft === null) {
-      this.#set({ draft: newDraft(form, this.#now()) });
-      return;
-    }
-    if (!stale(draft, form)) {
-      this.#set({ draft });
-      return;
-    }
-    await this.#keep(rebase(draft, form, this.#now()));
+    if (draft === null) this.#set({ draft: newDraft(form, this.#now()) });
+    else if (!stale(draft, form)) this.#set({ draft });
+    else await this.#keep(rebase(draft, form, this.#now()));
+    const only = this.#only;
+    if (only !== null && this.#entered === undefined) this.#entered = this.#state.draft?.changes.find((change) => locationOf(change.path) === only) ?? null;
   }
 
   #form(): SetupForm | null {
@@ -263,6 +296,15 @@ export class SetupEditor {
   /** Undo the draft's change at `path`. */
   revert(path: Path): void {
     this.#change((draft) => revert(draft, path, this.#now()));
+  }
+
+  /** Undo what this page changed of the setting it edits alone: put back as the draft held it when
+   * the page opened (an earlier change kept, or none), every other change as it is. */
+  restore(): void {
+    const only = this.#only;
+    const entered = this.#entered;
+    if (only === null || entered === undefined) return;
+    this.#change((draft) => putBack(draft, only, entered, this.#now()));
   }
 
   /** Choose the profile `name` for `section` (null: none). */
@@ -298,16 +340,19 @@ export class SetupEditor {
     this.#set({ draft: form === null ? null : newDraft(form, this.#now()), review: { state: "none" }, kept: "kept" });
   }
 
-  /** Check the draft as a save would be (nothing saved). A file saved since: the form read again,
-   * the draft merged over it, for the person to check again. */
+  /** Check the draft as a save would be (nothing saved): the whole draft, or the one setting this
+   * page edits alone. A file saved since: the form read again, the draft merged over it, for the
+   * person to check again; the draft changed meanwhile, the answer is not its. */
   async check(): Promise<void> {
-    const draft = this.#state.draft;
+    const over = this.#state.draft;
     const signal = this.#leaving.signal;
-    if (draft === null || empty(draft) || draft.conflicts.length > 0 || draft.profileConflicts.length > 0) return;
+    if (over === null) return;
+    const draft = this.#only === null ? over : onlyAt(over, this.#only);
+    if (empty(draft) || draft.conflicts.length > 0 || draft.profileConflicts.length > 0) return;
     this.#set({ review: { state: "checking" } });
     try {
       const review = await this.#port.operate((client, own) => client.reviewSetup(this.#bundle, saveOf(draft), { signal: own }), signal);
-      if (!signal.aborted) this.#set({ review: { state: "checked", review, draft } });
+      if (!signal.aborted && this.#state.draft === over) this.#set({ review: { state: "checked", review, draft } });
     } catch (error) {
       if (signal.aborted) return;
       const refused = refusalOf(error);
@@ -319,13 +364,13 @@ export class SetupEditor {
     }
   }
 
-  /** Save the draft as its check answered it: the same draft, the bundles that check showed it
-   * reaches; where a profile chosen removes what the bundle writes for its section, only once
-   * the person confirmed it (`replacing`). Asked once, written down first; what became of it is
-   * the Host's to say. */
+  /** Save what was checked as its check answered it (the draft unchanged since: a change lets the
+   * check go), the bundles that check showed it reaches; where a profile chosen removes what the
+   * bundle writes for its section, only once the person confirmed it (`replacing`). Asked once,
+   * written down first; what became of it is the Host's to say. */
   save({ replacing: confirmed = false }: { readonly replacing?: boolean } = {}): Promise<void> {
     const review = this.#state.review;
-    if (review.state !== "checked" || review.draft !== this.#state.draft) return Promise.resolve();
+    if (review.state !== "checked") return Promise.resolve();
     if (!confirmed && review.draft.profiles.some((profile) => replacing(review.draft, profile))) return Promise.resolve();
     const body = saveOf(review.draft, review.review.reaches);
     return this.#tracker.ask("save", () => ({ endpoint: "setup.save", params: { name: this.#bundle }, body }));
@@ -387,8 +432,9 @@ export function operationOf(asked: TrackedState<SetupChange>): OperationView | n
 }
 
 /** The editor of `bundle` of a saved Host: over its own connection, what it asks kept under its
- * entry, its draft too (each as its credential is kept). */
-export function setupEditor(entry: HostEntry, bundle: string, { connections, hostOperations, drafts }: Pick<AppServices, "connections" | "hostOperations" | "drafts">): SetupEditor {
+ * entry, its draft too (each as its credential is kept); `only`, the location of the one setting
+ * it edits alone (null: the whole draft). */
+export function setupEditor(entry: HostEntry, bundle: string, { connections, hostOperations, drafts }: Pick<AppServices, "connections" | "hostOperations" | "drafts">, only: string | null = null): SetupEditor {
   const supervisor = () => connections.of(entry.id);
   const port = supervisorPort(supervisor);
   const persistence = entry.credential.persistence ?? "remembered";
@@ -399,5 +445,6 @@ export function setupEditor(entry: HostEntry, bundle: string, { connections, hos
     bundle,
     hostId: () => entry.identity.hostId,
     ended: () => supervisor().refresh(),
+    only,
   });
 }

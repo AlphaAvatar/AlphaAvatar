@@ -208,6 +208,8 @@ export const guided: Messages["guided"] = {
   checkDetails: "检查详情",
   scopeCaption: "网络探测范围 · DNS、TCP、TLS",
   servicesDetails: "网络连接 · 详情",
+  settingsDetails: "设置 · 详情",
+  modelsDetails: "配置和模型 · 详情",
   settingsValid: "通过 · 已保存的设置格式正确",
   reachableOnly: "可达 · 仅确认能建立连接",
   scopeNote: "实际通话 · 尚未验证。网络只检查 DNS、TCP 和 TLS，未登录或调用服务。",

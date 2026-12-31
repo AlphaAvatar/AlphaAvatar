@@ -22,6 +22,8 @@
  *   go but as they decide it. Where the bundle writes the section itself, the choice removes what
  *   it writes there, its lines and their comments, which the person confirms before the save
  *   (`replacing`).
+ * - **A save lets go of what it sent.** One setting checked and saved alone (`onlyAt`) leaves
+ *   every other change kept; a save that succeeded lets go of what it sent alone (`unsaved`).
  */
 import type { SaveForm, SetupForm } from "../../../../../protocol";
 import { keyOf, locationOf, masked, same, valueAt, type Path } from "./form-model";
@@ -167,6 +169,30 @@ export function revert(draft: Draft, path: Path, at: number): Draft {
     draft.changes.filter((change) => keyOf(change.path) !== keyOf(path)),
     at,
   );
+}
+
+/** `draft` with its change at `location` alone (none: no change there), over its revisions: what
+ * a check or a save of that one setting asks, every other change of it kept apart. */
+export function onlyAt(draft: Draft, location: string): Draft {
+  return { ...draft, changes: draft.changes.filter((change) => locationOf(change.path) === location), profiles: [], conflicts: [], profileConflicts: [] };
+}
+
+/** `draft` with `kept` at `location` in place of what it holds there (null: nothing): the setting
+ * as an earlier draft held it, every other change as it is. */
+export function putBack(draft: Draft, location: string, kept: DraftChange | null, at: number): Draft {
+  const others = draft.changes.filter((change) => locationOf(change.path) !== location);
+  return withChanges(draft, kept === null ? others : [...others, kept], at);
+}
+
+/** `draft` once `sent`, a save of it, succeeded: each change it sent, as the draft still holds it,
+ * and each profile it chose let go; every other change kept, to be merged over what the save
+ * wrote (`rebase`), never taken for saved. */
+export function unsaved(draft: Draft, sent: SaveForm, at: number): Draft {
+  const changes = sent.changes ?? [];
+  const chosen = sent.profiles ?? {};
+  const wrote = (change: DraftChange) => changes.some((one) => keyOf(one.path) === keyOf(change.path) && (one.remove === true ? change.remove : !change.remove && same(one.value, change.value)));
+  const chose = (profile: DraftProfile) => Object.hasOwn(chosen, profile.section) && chosen[profile.section] === profile.name;
+  return { ...draft, changes: draft.changes.filter((change) => !wrote(change)), profiles: draft.profiles.filter((profile) => !chose(profile)), at };
 }
 
 /** `draft` with the profile `name` (null: none) chosen for `section`, at the revision `form`

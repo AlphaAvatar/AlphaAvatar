@@ -53,6 +53,9 @@ export interface BundleEditorProps extends HostPageProps {
   readonly onSet: (path: Path, value: unknown) => void;
   readonly onUnset: (path: Path) => void;
   readonly onRevert: (path: Path) => void;
+  /** Undo what this page changed of the one setting it edits alone (a service's address): put
+   * back as the draft held it when the page opened. */
+  readonly onRestore: () => void;
   readonly onChoose: (section: string, name: string | null) => void;
   readonly onDecide: (path: Path, keep: "mine" | "theirs") => void;
   readonly onDecideProfile: (section: string, keep: "mine" | "theirs") => void;
@@ -324,9 +327,30 @@ function SwitchImpact({ form, draft, section, t }: { readonly form: SetupForm; r
   );
 }
 
-/** The check: under way, refused (each setting at fault located), or what saving would do. */
-function Review({ form, review, props, t, setView }: { readonly form: SetupForm; readonly review: SetupEditorState["review"]; readonly props: BundleEditorProps; readonly t: Words; readonly setView: (view: EditorView) => void }) {
-  if (review.state === "checking" || review.state === "none") return <FactCard outlined fact={{ caption: props.bundle, title: t.checkingTitle, lines: [t.checkingLine] }} />;
+/** What saving a service's address changes (EFieldsCheck): the address as read and as typed, the
+ * configurations its save reaches, and that the service's credentials, kept and never shown, may
+ * be sent to the new address once it is saved. */
+function AddressReview({ draft, path, checked, host, t }: { readonly draft: Draft; readonly path: Path; readonly checked: SaveReview; readonly host: string; readonly t: Words }) {
+  const change = changeAt(draft, path);
+  if (change === null) return null;
+  return (
+    <SettingsGroup title={t.serverAddress}>
+      <RowGroup>
+        <InfoRow label={t.currentAddress} value={shown(change.base, t)} />
+        <InfoRow label={t.newAddress} value={shown(change.remove ? undefined : change.value, t)} />
+        <InfoRow label={t.usedBy} value={checked.reaches.join(", ")} lines={checked.unread_bundles.length > 0 ? [t.unread(checked.unread_bundles.join(", "))] : []} />
+        <InfoRow label={t.credentials} value={t.credentialsKept(host)} />
+      </RowGroup>
+      <Text style={styles.note}>{t.addressImpact}</Text>
+    </SettingsGroup>
+  );
+}
+
+/** The check: under way, refused (each setting at fault located), what saving would do, or none:
+ * the draft changed since it was checked, so checked again before anything is saved. */
+function Review({ form, review, props, t, setView, reaches = true }: { readonly form: SetupForm; readonly review: SetupEditorState["review"]; readonly props: BundleEditorProps; readonly t: Words; readonly setView: (view: EditorView) => void; readonly reaches?: boolean }) {
+  if (review.state === "checking") return <FactCard outlined fact={{ caption: props.bundle, title: t.checkingTitle, lines: [t.checkingLine] }} />;
+  if (review.state === "none") return <FactCard outlined fact={{ caption: props.bundle, title: t.changedTitle, lines: [t.changedLine] }} />;
   if (review.state === "refused") {
     const details = (review.details ?? {}) as { readonly origins?: readonly { readonly location: string; readonly problem: string; readonly file: string | null; readonly line: number | null }[]; readonly path?: readonly string[]; readonly file?: string; readonly line?: number };
     const lines =
@@ -375,11 +399,13 @@ function Review({ form, review, props, t, setView }: { readonly form: SetupForm;
           ))}
         </RowGroup>
       </SettingsGroup>
-      <SettingsGroup title={t.reaches}>
-        <RowGroup>
-          <InfoRow label={t.reaches} value={checked.reaches.join(", ")} lines={checked.unread_bundles.length > 0 ? [t.unread(checked.unread_bundles.join(", "))] : []} />
-        </RowGroup>
-      </SettingsGroup>
+      {reaches ? (
+        <SettingsGroup title={t.reaches}>
+          <RowGroup>
+            <InfoRow label={t.reaches} value={checked.reaches.join(", ")} lines={checked.unread_bundles.length > 0 ? [t.unread(checked.unread_bundles.join(", "))] : []} />
+          </RowGroup>
+        </SettingsGroup>
+      ) : null}
       {lacking.length > 0 ? (
         <SettingsGroup title={t.planTitle}>
           <RowGroup>
@@ -454,8 +480,11 @@ function Installing({ operation, stale, t }: { readonly operation: OperationView
   return <FactCard outlined fact={{ caption: operation.id, title: t.installingTitle, lines }} />;
 }
 
-/** A save that ended: what it wrote, and what runs as the Host reports it. */
+/** A save that ended: what it wrote, what runs as the Host reports it, and the changes it did not
+ * send, still a draft on this device. */
 function Saved({ operation, props, t }: { readonly operation: OperationView | null; readonly props: BundleEditorProps; readonly t: Words }) {
+  const draft = props.editor.draft;
+  const left = draft === null ? 0 : draft.changes.length + draft.profiles.length + draft.conflicts.length + draft.profileConflicts.length;
   const written = ((operation?.result ?? {}) as { readonly files?: readonly { readonly name?: string }[] }).files ?? [];
   const avatar = props.connection.avatar;
   const running =
@@ -472,6 +501,7 @@ function Saved({ operation, props, t }: { readonly operation: OperationView | nu
       <RowGroup>
         <InfoRow label={t.savedSettings} value={t.savedFiles(written.map((one) => one.name ?? "").filter(Boolean).join(", ") || props.bundle)} />
         <InfoRow label={t.runningAvatar} value={running} />
+        {left > 0 ? <InfoRow label={t.unsavedChanges} value={t.stillDraft(left)} /> : null}
       </RowGroup>
     </View>
   );
@@ -491,7 +521,12 @@ export function BundleEditorScreen(props: BundleEditorProps) {
   const draft = editor.draft;
   const back = (): void => setView(home);
   const asked = editor.asked;
-  const pending = draft !== null && (draft.conflicts.length > 0 || draft.profileConflicts.length > 0);
+  // The one setting a service's address page edits, checks and saves alone; only its own
+  // conflict is left to decide here, every other change kept apart.
+  const serverAt = home.kind === "server" ? home.location : null;
+  const field = form !== null && serverAt !== null ? fieldAtLocation(sectionNodes(form).map((one) => one.node), serverAt) : null;
+  const conflicts = draft === null ? [] : serverAt !== null ? draft.conflicts.filter((conflict) => locationOf(conflict.path) === serverAt) : draft.conflicts;
+  const pending = draft !== null && (conflicts.length > 0 || (serverAt === null && draft.profileConflicts.length > 0));
   // Refused as the Host stopped or restarted: reconnecting to the same Host, then reviewed again.
   const stopped = asked.step === "refused" && asked.code === "host_stopping";
   const reconnect = useReconnect(props.connection, props.onReconnect, stopped ? asked.change : null);
@@ -635,7 +670,6 @@ export function BundleEditorScreen(props: BundleEditorProps) {
       // rest of the draft and the files kept as they are; no field types it (the files changed
       // since the check), said so, back to the Setup to check again.
       const nodes = sectionNodes(form).map((one) => one.node);
-      const field = fieldAtLocation(nodes, view.location);
       if (field === null) {
         title = sectionTitle(form, view.location.split(".")[0]!);
         body = <Notice>{t.serverMissing(view.location)}</Notice>;
@@ -670,22 +704,28 @@ export function BundleEditorScreen(props: BundleEditorProps) {
                 <InfoRow label={t.saveTo} value={`${entry.name} · ${file}`} />
               </RowGroup>
             </SettingsGroup>
+            {pending ? (
+              <RowGroup>
+                <SettingRow label={t.addressChanged} detail={t.addressCompare} value={t.compareAddresses} onPress={() => setView({ kind: "conflicts" })} />
+              </RowGroup>
+            ) : null}
             <Text style={styles.note}>{t.serverNote}</Text>
           </View>
         );
+      const typed = changeAt(draft, field.path) !== null;
       actions = [
         {
           label: t.reviewChanges,
           primary: true,
-          disabled: empty(draft) || pending,
-          hint: empty(draft) ? t.noChanges : undefined,
+          disabled: !typed || pending,
+          hint: typed ? undefined : t.noChanges,
           onPress: () => {
             props.onCheck();
             setView({ kind: "review" });
           },
         },
-        // Cancelled: this address as read, nothing else of the draft let go.
-        { label: t.cancelEdit, onPress: () => (props.onRevert(field.path), props.onBack()) },
+        // Cancelled: this address as the draft held it when the page opened, nothing else changed.
+        { label: t.cancelEdit, onPress: () => (props.onRestore(), props.onBack()) },
       ];
       break;
     }
@@ -703,6 +743,40 @@ export function BundleEditorScreen(props: BundleEditorProps) {
       break;
     }
     case "conflicts": {
+      if (field !== null) {
+        // The address the file holds changed since it was typed: the two compared, the person's
+        // kept and checked again, or the latest kept; nothing else of the draft decided here.
+        const conflict = conflicts[0];
+        title = t.addressChanged;
+        lead = `${entry.name} · ${bundle}`;
+        body =
+          conflict === undefined ? null : (
+            <View style={styles.stack}>
+              <RowGroup>
+                <InfoRow label={t.yourEdit} value={shown(conflict.mine.remove ? undefined : conflict.mine.value, t)} />
+                <InfoRow label={t.latestOn(entry.name)} value={shown(conflict.theirs, t)} />
+              </RowGroup>
+              <Text style={styles.note}>{t.addressCompare}</Text>
+            </View>
+          );
+        actions =
+          conflict === undefined
+            ? [{ label: t.backToEditing, primary: true, onPress: back }]
+            : [
+                {
+                  label: t.reviewMine,
+                  primary: true,
+                  onPress: () => {
+                    props.onDecide(conflict.path, "mine");
+                    props.onCheck();
+                    setView({ kind: "review" });
+                  },
+                },
+                { label: t.keepLatest, onPress: () => (props.onDecide(conflict.path, "theirs"), back()) },
+                { label: t.decideLater, onPress: props.onBack },
+              ];
+        break;
+      }
       title = t.conflictTitle;
       body = (
         <View style={styles.stack}>
@@ -739,13 +813,14 @@ export function BundleEditorScreen(props: BundleEditorProps) {
     }
     case "review": {
       const review = editor.review;
-      title = review.state === "checked" ? t.impactTitle : review.state === "refused" ? t.issueTitle : t.checkingTitle;
-      lead = review.state === "checked" ? t.preserved : review.state === "refused" ? t.issueLead : undefined;
+      title = review.state === "checked" ? (field !== null ? t.reviewAddress : t.impactTitle) : review.state === "refused" ? t.issueTitle : review.state === "none" ? t.changedTitle : t.checkingTitle;
+      lead = review.state === "checked" ? (field !== null ? `${entry.name} · ${bundle}` : t.preserved) : review.state === "refused" ? t.issueLead : undefined;
       const replaced = review.state === "checked" ? review.draft.profiles.filter((profile) => replacing(review.draft, profile)) : [];
       const confirmed = review.state === "checked" && confirmedFor === review.draft;
       body = (
         <View style={styles.stack}>
-          <Review form={form} review={review} props={props} t={t} setView={setView} />
+          {field !== null && review.state === "checked" ? <AddressReview draft={review.draft} path={field.path} checked={review.review} host={entry.name} t={t} /> : null}
+          <Review form={form} review={review} props={props} t={t} setView={setView} reaches={field === null} />
           {replaced.length > 0 && review.state === "checked" ? (
             <SettingsGroup title={t.replacingTitle}>
               {replaced.map((profile) => (
@@ -761,7 +836,9 @@ export function BundleEditorScreen(props: BundleEditorProps) {
           ? [{ label: t.saveChanges, primary: true, disabled: replaced.length > 0 && !confirmed, onPress: () => props.onSave({ replacing: confirmed }) }, { label: t.backToEditing, onPress: back }]
           : review.state === "refused" && review.code === "revision_conflict" && pending
             ? [{ label: t.decideLater, primary: true, onPress: () => setView({ kind: "conflicts" }) }, { label: t.backToEditing, onPress: back }]
-            : [{ label: t.backToEditing, primary: review.state === "refused", onPress: back }];
+            : review.state === "none"
+              ? [{ label: t.checkAgainChanges, primary: true, disabled: pending || (field !== null ? changeAt(draft, field.path) === null : empty(draft)), onPress: props.onCheck }, { label: t.backToEditing, onPress: back }]
+              : [{ label: t.backToEditing, primary: review.state === "refused", onPress: back }];
       break;
     }
     case "plan": {

@@ -29,7 +29,7 @@ import { Field, type ButtonProps } from "../../../../../../components/controls/i
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useText } from "../../../../../../i18n";
 import type { CheckItem } from "../../../../../../protocol";
-import type { FlowStage } from "../../../../../../services/hosts/host/setup/edit/drafts";
+import type { FlowStage, Reached } from "../../../../../../services/hosts/host/setup/edit/drafts";
 import { checkRun, endedAs, startChanged, useReconnect, type BundleSetupState } from "../../../../../../services/react";
 import { space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
@@ -125,7 +125,8 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   const [dropping, setDropping] = useState<"no" | "asked" | "failed">("no");
   // A check that ended: every result shown, not only what needs attention (and back to those).
   const [all, setAll] = useState(false);
-  // The facts of a finished Setup, each with what it covers (CheckScope), back to them as asked.
+  // What a check's results cover (CheckScope), from the results that ended (its settings' row) or
+  // a finished Setup's facts (its network connection's), back to them as they were shown.
   const [details, setDetails] = useState(false);
   // A request refused as the Host stopped or restarted, while it is shown: reconnecting to it.
   const refused = state.creation.state === "refused" && state.creation.code === "host_stopping" ? "create" : state.asked.step === "refused" && state.asked.code === "host_stopping" ? "check" : state.enabling.state === "stopping" ? "enable" : null;
@@ -220,6 +221,26 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   // What this device keeps of it comes first (BStorage).
   const flow = state.flow;
   const bundle = creation.name;
+  // A check's network connection, as it reached the services its parts reach (a connection only).
+  const network = (reached: Reached | null) => (reached === null ? g.servicesUnknown : reached.total === 0 ? g.noServices : reached.passed === reached.total ? g.reachableOnly : g.servicesReached(reached.passed, reached.total));
+  // What results cover, each apart (CheckScope): the settings as checked, the network as reached
+  // (DNS, TCP and TLS alone), the Avatar as it runs; the call nothing reports. Back to the results.
+  const scopePage = (scope: readonly (readonly [string, string])[]) =>
+    shell(
+      g.checkDetails,
+      <View style={styles.stack}>
+        <SettingsGroup title={g.scopeCaption}>
+          <RowGroup>
+            {scope.map(([label, value]) => (
+              <SettingRow key={label} label={label} detail={value} />
+            ))}
+          </RowGroup>
+        </SettingsGroup>
+        <Body>{g.scopeNote}</Body>
+      </View>,
+      [{ label: g.backToResults, primary: true, onPress: () => setDetails(false) }, back],
+      g.hostAndBundle(host, bundle),
+    );
   if (state.record === "failed") return page(t.storageTitle, t.storageLines, [{ label: t.readAgain, primary: true, onPress: props.onReopen }, later]);
   // Started as the Host confirmed: the Setup finished, never a start again. Just now: the Avatar
   // as that start left it; earlier: how it runs now is the Avatar page's. Its finish on this
@@ -253,31 +274,8 @@ export function BundleSetupScreen(props: BundleSetupProps) {
       [g.call, g.notYetVerified],
     ];
     const note = [g.callNote, ...(read === null ? [g.startedEarlierLine] : [])].join(" ");
-    if (details) {
-      // What each covers: the settings as checked, the network as reached then (a connection
-      // only), the Avatar as read now; the call nothing reports. Back to these facts as they were.
-      const network = state.reached !== null && state.reached.total > 0 && state.reached.passed === state.reached.total ? g.reachableOnly : reached;
-      const scope: (readonly [string, string])[] = [
-        [g.settingsCheck, g.settingsValid],
-        [g.services, network],
-        [g.avatarStatus, running],
-      ];
-      return shell(
-        g.checkDetails,
-        <View style={styles.stack}>
-          <SettingsGroup title={g.scopeCaption}>
-            <RowGroup>
-              {scope.map(([label, value]) => (
-                <SettingRow key={label} label={label} detail={value} />
-              ))}
-            </RowGroup>
-          </SettingsGroup>
-          <Body>{g.scopeNote}</Body>
-        </View>,
-        [{ label: g.backToResults, primary: true, onPress: () => setDetails(false) }, back],
-        g.hostAndBundle(host, bundle),
-      );
-    }
+    // The Avatar as read now.
+    if (details) return scopePage([[g.settingsCheck, g.settingsValid], [g.services, network(state.reached)], [g.avatarStatus, running]]);
     return shell(
       read === "running" ? g.runningTitle : g.startedTitle,
       <View style={styles.stack}>
@@ -353,11 +351,19 @@ export function BundleSetupScreen(props: BundleSetupProps) {
       failed.length > services.length ? g.validationOnly : null,
     ].filter((note): note is string => note !== null);
     const shown = all ? run.items : run.items.filter((item) => item.state === "failed" || item.state === "skipped");
+    if (details) {
+      // From its settings' row (Settings · Details): the settings as checked, the services as
+      // reached, the Avatar not started by it; back to the results as they were shown.
+      const settings = run.items.find((item) => item.scope === "configuration");
+      const checked = settings === undefined ? g.checkStates.skipped! : settings.state === "passed" ? g.settingsValid : [g.checkStates[settings.state] ?? settings.state, settings.detail].filter(Boolean).join(" · ");
+      const reach = run.items.filter((item) => item.kind === "reachability");
+      return scopePage([[g.settingsCheck, checked], [g.services, network({ passed: reach.filter((item) => item.state === "passed").length, total: reach.length })], [g.avatarStatus, g.notYetVerified]]);
+    }
     const body =
       failed.length > 0 ? (
         <View style={styles.stack}>
           <Body>{g.failedLine(failed.length)}</Body>
-          <CheckRunBody run={run} items={shown} rechecking={false} bundle={bundle} more={{ label: all ? g.issuesOnly : g.allResults, onPress: () => setAll(!all) }} />
+          <CheckRunBody run={run} items={shown} rechecking={false} bundle={bundle} details={{ scope: "configuration", label: g.settingsDetails, onPress: () => setDetails(true) }} more={{ label: all ? g.issuesOnly : g.allResults, onPress: () => setAll(!all) }} />
           {notes.map((note) => (
             <Body key={note}>{note}</Body>
           ))}
@@ -367,7 +373,7 @@ export function BundleSetupScreen(props: BundleSetupProps) {
       );
     const title = failed.length === 0 ? t.failedTitle : unverified.length === failed.length ? g.unverifiedTitle : g.failedTitle(bundle);
     // Checked again: its results shown as each new check's are, what needs attention first.
-    const again = () => (setAll(false), props.onCheck());
+    const again = () => (setAll(false), setDetails(false), props.onCheck());
     return shell(title, body, repair.length > 0 ? [...repair, { label: g.checkAgain, onPress: again }] : [{ label: g.checkAgain, primary: true, onPress: again }, back]);
   }
   // Ended without saying whether it passed: checked again, or back to the steps to look.
@@ -452,14 +458,20 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   }
   if (flow.stage === "check" && flow.checked !== null) {
     // Its own check passed, kept: enabling it, or keeping the default unchanged, is the person's
-    // choice (MChecked), as it finished and as it is taken up again.
+    // choice (MChecked), as it finished and as it is taken up again; what its results cover from
+    // its settings and models' row (Settings & models · Details), the Avatar not started by it.
+    const reached = flow.checked.reached;
+    if (details) return scopePage([[g.settingsCheck, g.settingsValid], [g.services, network(reached)], [g.avatarStatus, g.notYetVerified]]);
     return shell(
       t.passedTitle(bundle),
       <View style={styles.stack}>
         {fact(t.passedTitle(bundle), t.passedLines(bundle))}
         {/* Its network connection as reached then, apart from the validation: every service
             reached, as no check passes otherwise. */}
-        {flow.checked.reached === null || flow.checked.reached.total === 0 ? null : <RowGroup><SettingRow label={g.services} detail={g.servicesReached(flow.checked.reached.passed, flow.checked.reached.total)} /></RowGroup>}
+        <RowGroup>
+          <SettingRow label={g.modelsDetails} detail={g.checkStates.passed} onPress={() => setDetails(true)} />
+          {reached === null || reached.total === 0 ? null : <SettingRow label={g.services} detail={g.servicesReached(reached.passed, reached.total)} />}
+        </RowGroup>
 
         <Body>{g.enableNote(bundle)}</Body>
       </View>,

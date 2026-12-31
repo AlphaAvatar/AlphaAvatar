@@ -234,8 +234,8 @@ let locks = 0;
 const secretsOf = new WeakMap<MemoryRecords, MemorySecrets>();
 const draftsOf = new WeakMap<MemoryRecords, SetupDrafts>();
 /** An editor of bundle alpha on this device (`records` and its secrets: a restart keeps both;
- * one store of drafts for the device, as the App has). */
-function editorOf(records: MemoryRecords, host: Host) {
+ * one store of drafts for the device, as the App has); `only`, the one setting it edits alone. */
+function editorOf(records: MemoryRecords, host: Host, only: string | null = null) {
   locks += 1;
   const secrets = secretsOf.get(records) ?? new MemorySecrets();
   secretsOf.set(records, secrets);
@@ -248,7 +248,7 @@ function editorOf(records: MemoryRecords, host: Host) {
   const operations = new HostOperations({ operate }, store.scope("entry-1", "remembered"), { sha256 });
   const drafts = shared.scope("entry-1", "remembered");
   const ended = { count: 0 };
-  const editor = new SetupEditor({ port: { operate }, operations, drafts, bundle: "alpha", hostId: () => HOST, ended: () => (ended.count += 1), now: () => 1000 });
+  const editor = new SetupEditor({ port: { operate }, operations, drafts, bundle: "alpha", hostId: () => HOST, ended: () => (ended.count += 1), only, now: () => 1000 });
   return { editor, operations, drafts, secrets, ended };
 }
 
@@ -457,6 +457,165 @@ describe("editing a saved bundle", () => {
     expect(host.canceled).toEqual(["op1"]);
     expect(editor.snapshot().asked).toMatchObject({ step: "ended", change: "install", operation: { state: "canceled" } });
     expect((await drafts.get("alpha"))?.changes).toHaveLength(1);
+  });
+});
+
+describe("one setting edited alone, as a service's address is (25162a86 review)", () => {
+  const ALONE = MODEL.join(".");
+  /** A draft kept before on this device: `LANGUAGE`, and `model` there too where given. */
+  async function kept(records: MemoryRecords, host: Host, model?: string) {
+    const { editor } = editorOf(records, host);
+    editor.open();
+    await until(() => editor.snapshot().form.state === "read");
+    editor.set(LANGUAGE, "en");
+    if (model !== undefined) editor.set(MODEL, model);
+    await until(() => editor.snapshot().draft?.changes.length === (model === undefined ? 1 : 2));
+    editor.leave();
+  }
+  const paths = (draft: { readonly changes: readonly { readonly path: readonly string[]; readonly value: unknown }[] } | null | undefined) => draft?.changes.map((one) => [one.path.join("."), one.value]);
+
+  it("checks and saves that change alone; once saved, every other change kept, over the files it wrote, never taken for saved", async () => {
+    const records = new MemoryRecords();
+    const host = new Host();
+    await kept(records, host);
+    const { editor, drafts } = editorOf(records, host, ALONE);
+    editor.open();
+    await until(() => editor.snapshot().draft?.changes.length === 1);
+    editor.set(MODEL, "whisper-1");
+    await until(() => editor.snapshot().draft?.changes.length === 2);
+    await editor.check();
+    expect(host.reviews.at(-1)?.changes).toEqual([{ path: MODEL, value: "whisper-1" }]);
+    expect(editor.snapshot().review.state).toBe("checked");
+
+    // Saved, the file it wrote read again: only what it sent let go.
+    host.waits = [operation("setup.save", "succeeded", 2, { result: { files: [] } })];
+    await editor.save();
+    expect(host.asked.map((one) => (one.ask as { body: SaveForm }).body.changes)).toEqual([[{ path: MODEL, value: "whisper-1" }]]);
+    host.form = changed(FORM, MODEL, "whisper-1");
+    await until(() => editor.snapshot().asked.step === "ended" && editor.snapshot().form.state === "read" && editor.snapshot().draft?.revisions[VOICE] === host.form.files.find((one) => one.name === VOICE)!.revision);
+    expect(paths(editor.snapshot().draft)).toEqual([[LANGUAGE.join("."), "en"]]);
+    expect(editor.snapshot().draft?.conflicts).toEqual([]);
+    expect(paths(await drafts.get("alpha"))).toEqual([[LANGUAGE.join("."), "en"]]);
+    expect(await editor.done()).toBe(true);
+    expect(paths(editor.snapshot().draft)).toEqual([[LANGUAGE.join("."), "en"]]);
+  });
+
+  it("its answer lost, read back after a restart by a page editing the whole draft: still only what it sent let go", async () => {
+    const records = new MemoryRecords();
+    const host = new Host();
+    await kept(records, host);
+    host.start = async () => {
+      throw new HostError("timeout", "no answer");
+    };
+    const first = editorOf(records, host, ALONE);
+    first.editor.open();
+    await until(() => first.editor.snapshot().draft?.changes.length === 1);
+    first.editor.set(MODEL, "whisper-1");
+    await until(() => first.editor.snapshot().draft?.changes.length === 2);
+    await first.editor.check();
+    await first.editor.save();
+    expect(first.editor.snapshot().asked).toMatchObject({ step: "unknown", change: "save" });
+    first.editor.leave();
+
+    const summary: EndedOperationView = { id: "op1", kind: "setup.save", state: "succeeded", error: null, key: null, requested_by: null, created_at: "2026-12-28T00:00:00Z", ended_at: "2026-12-28T00:00:01Z" };
+    host.request = async (key) => ({ key, found: "ended", operation: null, ended: { ...summary, key }, journal: READING });
+    host.form = changed(FORM, MODEL, "whisper-1");
+    const again = editorOf(records, host);
+    again.editor.open();
+    await until(() => again.editor.snapshot().asked.step === "ended" && again.editor.snapshot().draft?.revisions[VOICE] === host.form.files.find((one) => one.name === VOICE)!.revision);
+    expect(paths(again.editor.snapshot().draft)).toEqual([[LANGUAGE.join("."), "en"]]);
+    expect(paths(await again.drafts.get("alpha"))).toEqual([[LANGUAGE.join("."), "en"]]);
+    expect(host.asked).toHaveLength(1);
+  });
+
+  it("undone, put back as the draft held it when the page opened: an earlier change of it too, every other change as it was", async () => {
+    const records = new MemoryRecords();
+    const host = new Host();
+    await kept(records, host, "earlier-model");
+    const { editor, drafts } = editorOf(records, host, ALONE);
+    editor.open();
+    await until(() => editor.snapshot().draft?.changes.length === 2);
+    editor.set(MODEL, "whisper-1");
+    await until(() => editor.snapshot().draft?.changes.some((one) => one.value === "whisper-1") === true);
+    editor.restore();
+    await until(() => editor.snapshot().draft?.changes.some((one) => one.value === "earlier-model") === true);
+    const back = [
+      [LANGUAGE.join("."), "en"],
+      [ALONE, "earlier-model"],
+    ];
+    expect(paths(editor.snapshot().draft)).toEqual(back);
+    expect(paths(await drafts.get("alpha"))).toEqual(back);
+
+    // None there before: undone, none there, the other change kept.
+    const fresh = new MemoryRecords();
+    await kept(fresh, host);
+    const alone = editorOf(fresh, host, ALONE);
+    alone.editor.open();
+    await until(() => alone.editor.snapshot().draft?.changes.length === 1);
+    alone.editor.set(MODEL, "whisper-1");
+    await until(() => alone.editor.snapshot().draft?.changes.length === 2);
+    alone.editor.restore();
+    await until(() => alone.editor.snapshot().draft?.changes.length === 1);
+    expect(paths(await alone.drafts.get("alpha"))).toEqual([[LANGUAGE.join("."), "en"]]);
+  });
+
+  it("is saved only as confirmed for it: changed since its check, or merged over a newer reading, checked again first", async () => {
+    const records = new MemoryRecords();
+    const host = new Host();
+    await kept(records, host);
+    const { editor } = editorOf(records, host, ALONE);
+    editor.open();
+    await until(() => editor.snapshot().draft?.changes.length === 1);
+    editor.set(MODEL, "whisper-1");
+    await until(() => editor.snapshot().draft?.changes.length === 2);
+    await editor.check();
+    editor.set(MODEL, "whisper-2");
+    expect(editor.snapshot().review.state).toBe("none");
+    await editor.save();
+    expect(host.asked).toEqual([]);
+
+    // Changed while its check was under way: that answer is not its own.
+    let answer: (review: SaveReview) => void = () => undefined;
+    host.review = () => new Promise((done) => (answer = done));
+    const checking = editor.check();
+    editor.set(MODEL, "whisper-1");
+    answer({ bundle: "alpha", files: [], reaches: ["alpha"], unread_bundles: [], unavailable: [], dependencies: [] });
+    await checking;
+    expect(editor.snapshot().review.state).toBe("none");
+    host.review = async () => ({ bundle: "alpha", files: [], reaches: ["alpha"], unread_bundles: [], unavailable: [], dependencies: [] });
+
+    // Checked again, then the files changed elsewhere and were read again: asked again too.
+    await editor.check();
+    expect(editor.snapshot().review.state).toBe("checked");
+    host.form = changed(FORM, LANGUAGE, "de");
+    await editor.read();
+    expect(editor.snapshot().review.state).toBe("none");
+    await editor.save();
+    expect(host.asked).toEqual([]);
+  });
+
+  it("refused for a file saved since: its own overlap left to the person, every other change kept; nothing checked until it is decided", async () => {
+    const records = new MemoryRecords();
+    const host = new Host();
+    await kept(records, host);
+    const { editor } = editorOf(records, host, ALONE);
+    editor.open();
+    await until(() => editor.snapshot().draft?.changes.length === 1);
+    editor.set(MODEL, "whisper-1");
+    await until(() => editor.snapshot().draft?.changes.length === 2);
+    host.form = changed(FORM, MODEL, "gpt-4o-mini-transcribe");
+    host.review = async () => {
+      throw new HostError("conflict", "changed", { status: 409, code: "revision_conflict", details: {} });
+    };
+    await editor.check();
+    await until(() => (editor.snapshot().draft?.conflicts.length ?? 0) === 1);
+    expect(paths(editor.snapshot().draft)).toEqual([[LANGUAGE.join("."), "en"]]);
+    await editor.check();
+    expect(host.reviews).toHaveLength(1);
+    host.review = async () => ({ bundle: "alpha", files: [], reaches: ["alpha"], unread_bundles: [], unavailable: [], dependencies: [] });
+    editor.decide(MODEL, "mine");
+    await editor.check();
+    expect(host.reviews.at(-1)?.changes).toEqual([{ path: MODEL, value: "whisper-1" }]);
   });
 });
 

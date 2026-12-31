@@ -21,7 +21,7 @@ import { RepairScreen, type RepairProps } from "../../src/screens/settings/hosts
 import type { ConnectionState } from "../../src/services/hosts/host/connection/connection-view";
 import { current } from "../../src/services/hosts/host/connection/connection-view";
 import type { HostEntry } from "../../src/services/hosts/host-registry";
-import { chooseProfile, decideProfile, newDraft, rebase, setValue, type Draft } from "../../src/services/hosts/host/setup/edit/draft";
+import { chooseProfile, decideProfile, newDraft, onlyAt, rebase, setValue, type Draft } from "../../src/services/hosts/host/setup/edit/draft";
 import type { SetupEditorState } from "../../src/services/hosts/host/setup/edit/setup-editor";
 import type { RepairState } from "../../src/services/hosts/host/setup/repair/repair";
 import { MOBILE, NOW, avatarView, checkEnded, connected, runOf, savedHost } from "../support/screens";
@@ -51,6 +51,15 @@ function served(): SetupForm {
   const tools = FORM.values["tools"] as Record<string, Record<string, unknown>>;
   const docs = { url: "https://wrong.invalid/mcp", headers: { "X-Session": "[redacted]" }, transport: "streamable_http" };
   return { ...FORM, values: { ...FORM.values, tools: { ...tools, mcp: { ...tools["mcp"], servers: { docs } } } } };
+}
+/** `form` as read once another page saved `value` at `path`, every file at a new revision. */
+function savedElsewhere(form: SetupForm, path: readonly string[], value: unknown, revision: string): SetupForm {
+  const values = structuredClone(form.values) as Record<string, unknown>;
+  let node = values;
+  for (const key of path.slice(0, -1)) node = node[key] as Record<string, unknown>;
+  node[path[path.length - 1]!] = value;
+  const models = form.models.map((one) => (one.kind === "setting" && one.path.join(".") === path.join(".") ? { ...one, value: value as string } : one));
+  return { ...form, values, models, files: form.files.map((file) => ({ ...file, revision: `sha256:${revision.repeat(64)}` })) };
 }
 const SIZES = [
   [1920, 1],
@@ -88,6 +97,7 @@ function editor(entry: HostEntry, editorState: SetupEditorState, connection: Con
     onSet: jest.fn(),
     onUnset: jest.fn(),
     onRevert: jest.fn(),
+    onRestore: jest.fn(),
     onChoose: jest.fn(),
     onDecide: jest.fn(),
     onDecideProfile: jest.fn(),
@@ -230,43 +240,89 @@ describe("a saved bundle's editor", () => {
     expect(shown.props.onInstall).toHaveBeenCalledTimes(1);
   });
 
-  it("6fa4c7b1 review (ServerAddress): a service's address, typed by its mapping entry's schema, on a page of its own, its credential never shown; reviewed and back, or cancelled to the Setup", async () => {
+  it("25162a86 review (ServerAddress, EFieldsCheck): the address alone, edited, checked and confirmed apart from any other change of the draft; reviewed with the address as read and as typed, who shares it and where credentials may go; undone as it was", async () => {
     const entry = savedHost();
     const form = served();
     const read = { form: { state: "read" as const, form, at: NOW } };
-    const opened = editor(entry, { ...state({}, newDraft(form, NOW)), ...read }, connected(entry), { focus: SERVER.join("."), server: true, inSetup: true });
+    // A draft kept from before, of another setting: it neither enables this page's review nor shows here.
+    const before = setValue(newDraft(form, NOW), form, LANGUAGE, "en", NOW);
+    const opened = editor(entry, { ...state({}, before), ...read }, connected(entry), { focus: SERVER.join("."), server: true, inSetup: true });
     const page = await render(opened.element);
     expect(screen.getByRole("header", { name: "Edit server address" })).toBeTruthy();
-    expect(screen.getByText("My Mac · alpha")).toBeTruthy();
-    expect(screen.getByRole("header", { name: "Tools · alpha" })).toBeTruthy();
     expect(screen.getByLabelText("Server, docs")).toBeTruthy();
     expect(screen.getByLabelText("Save to, My Mac · profiles/alpha/plugins/tools/tools/main")).toBeTruthy();
-    expect(screen.getByText("Enter the address provided by this service. Other settings won’t change.")).toBeTruthy();
     // The address alone: none of its entry's other settings, its credential above all.
-    expect(screen.queryByText(/X-Session|redacted|Headers|Transport/)).toBeNull();
+    expect(screen.queryByText(/X-Session|redacted|Headers|Transport|language/)).toBeNull();
     expect(screen.getByRole("button", { name: "Review changes" }).props.accessibilityState.disabled).toBe(true);
     await fireEvent.changeText(screen.getByLabelText("Server address"), "https://right.invalid/mcp");
     expect(opened.props.onSet).toHaveBeenCalledWith(SERVER, "https://right.invalid/mcp");
 
-    // Changed: reviewed as any save of the draft, back to this page from the review.
-    const draft = setValue(newDraft(form, NOW), form, SERVER, "https://right.invalid/mcp", NOW);
+    // Typed: checked as this address alone, back to this page from the review.
+    const draft = setValue(before, form, SERVER, "https://right.invalid/mcp", NOW);
     const { editor: _old, connection: _was, ...handlers } = opened.props;
-    await page.rerender(editor(entry, { ...state({}, draft), ...read }, connected(entry), handlers).element);
+    const at = (change: Partial<SetupEditorState>) => editor(entry, { ...state(change, draft), ...read }, connected(entry), handlers).element;
+    await page.rerender(at({}));
     await fireEvent.press(screen.getByRole("button", { name: "Review changes" }));
     expect(opened.props.onCheck).toHaveBeenCalledTimes(1);
+
+    // Its check answered: the address as read and as typed, the configurations its save reaches,
+    // and that the service's credentials, never shown, may go to the new address; saved as asked.
+    const review: SaveReview = { bundle: "alpha", files: [{ name: "profiles/alpha/plugins/tools/tools/main", file: "profiles/alpha/plugins/tools/tools/main", base_revision: `sha256:${"1".repeat(64)}`, revision: `sha256:${"2".repeat(64)}`, bundles: ["alpha", "beta"], removed: [] }], reaches: ["alpha", "beta"], unread_bundles: [], unavailable: [], dependencies: [] };
+    const checked = { state: "checked" as const, review, draft: onlyAt(draft, SERVER.join(".")) };
+    await page.rerender(at({ review: checked }));
+    expect(screen.getByLabelText("Current address, https://wrong.invalid/mcp")).toBeTruthy();
+    expect(screen.getByLabelText("New address, https://right.invalid/mcp")).toBeTruthy();
+    expect(screen.getByLabelText("Configurations using it, alpha, beta")).toBeTruthy();
+    expect(screen.getByText(/its saved credentials may be sent there/)).toBeTruthy();
+    expect(screen.queryByText(/X-Session|redacted|language/)).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Save changes" }));
+    expect(opened.props.onSave).toHaveBeenCalledTimes(1);
+    // The draft changed after its check: nothing to save over it, checked again first.
+    await page.rerender(at({ review: { state: "none" } }));
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
+    expect(opened.props.onCheck).toHaveBeenCalledTimes(2);
     await fireEvent.press(screen.getByRole("button", { name: "Back to editing" }));
     expect(screen.getByRole("header", { name: "Edit server address" })).toBeTruthy();
-    // Cancelled: this address as read, back to the Setup; nothing else of the draft let go.
+
+    // Cancelled: put back as the draft held it when the page opened, back to the Setup.
     await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
-    expect(opened.props.onRevert).toHaveBeenCalledWith(SERVER);
+    expect(opened.props.onRestore).toHaveBeenCalledTimes(1);
     expect(opened.props.onBack).toHaveBeenCalled();
+    expect(opened.props.onRevert).not.toHaveBeenCalled();
     expect(opened.props.onDiscard).not.toHaveBeenCalled();
 
+    // The file's address changed since it was typed (AddressConflict): the two compared, the
+    // person's checked again or the latest kept; another setting's conflict not decided here.
+    const moved = savedElsewhere(form, SERVER, "https://moved.invalid/mcp", "3");
+    const conflicted = rebase(draft, moved, NOW);
+    await page.rerender(editor(entry, { ...state({}, conflicted), form: { state: "read", form: moved, at: NOW } }, connected(entry), handlers).element);
+    expect(screen.getByRole("button", { name: "Review changes" }).props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(screen.getByLabelText(/^Server address changed, Compare/));
+    expect(screen.getByLabelText("Your edit, https://right.invalid/mcp")).toBeTruthy();
+    expect(screen.getByLabelText("Latest on My Mac, https://moved.invalid/mcp")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Review my edit" }));
+    expect(opened.props.onDecide).toHaveBeenLastCalledWith(SERVER, "mine");
+    expect(opened.props.onCheck).toHaveBeenCalledTimes(3);
+
+    // Another setting's conflict is not this page's: the address still reviewed.
+    const other = savedElsewhere(form, LANGUAGE, "de", "4");
+    const elsewhere = rebase(draft, other, NOW);
+    await page.rerender(editor(entry, { ...state({}, elsewhere), form: { state: "read", form: other, at: NOW } }, connected(entry), handlers).element);
+    expect(elsewhere.conflicts.map((one) => one.path)).toEqual([LANGUAGE]);
+    await fireEvent.press(screen.getByRole("button", { name: "Back to editing" }));
+    expect(screen.getByRole("button", { name: "Review changes" }).props.accessibilityState.disabled).toBe(false);
+
+    // Saved, another change still a draft: said so, never taken for saved.
+    const saved = { step: "ended" as const, change: "save" as const, operation: operation("setup.save", "succeeded", { result: { files: [{ name: "profiles/alpha/plugins/tools/tools/main" }] } }), summary: null };
+    await page.rerender(editor(entry, { ...state({ asked: saved }, before), ...read }, connected(entry), handlers).element);
+    expect(screen.getByLabelText("Unsaved changes, 1 change is still a draft on this device")).toBeTruthy();
+    await page.rerender(editor(entry, { ...state({ asked: saved }, newDraft(form, NOW)), ...read }, connected(entry), handlers).element);
+    expect(screen.queryByLabelText(/^Unsaved changes/)).toBeNull();
+
     // In Chinese, no English left but what the form gives.
-    await page.rerender(zh(editor(entry, { ...state({}, draft), ...read }, connected(entry), handlers).element));
-    expect(screen.getByRole("header", { name: "修改服务器地址" })).toBeTruthy();
-    expect(screen.getByRole("header", { name: "工具 · alpha" })).toBeTruthy();
-    expect(englishShown(["docs", "alpha", "profiles/alpha/plugins/tools/tools/main", "https://right.invalid/mcp"])).toEqual([]);
+    await page.rerender(zh(at({ review: checked })));
+    expect(englishShown(["docs", "alpha", "beta", "alpha, beta", "profiles/alpha/plugins/tools/tools/main", "https://wrong.invalid/mcp", "https://right.invalid/mcp", "1111…1111 → 2222…2222"])).toEqual([]);
   });
 
   it("6fa4c7b1 review: a mapping whose entries one schema types shows each entry's settings by its key; the entries themselves, and a mapping of texts, in the file's text", async () => {

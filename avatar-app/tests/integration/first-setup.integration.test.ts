@@ -74,10 +74,11 @@ describe("a configuration set up from the App on a real Host", () => {
     return new HostOperations(port, store.scope("entry", "remembered"), { sha256: hash });
   }
 
-  /** The editor page of `bundle` on this device, made anew as a page shown again is. */
-  function editorOf(bundle: string): SetupEditor {
+  /** The editor page of `bundle` on this device, made anew as a page shown again is; `only`, the
+   * one setting it edits alone (a service's address page). */
+  function editorOf(bundle: string, only: string | null = null): SetupEditor {
     const drafts = new SetupDrafts({ secrets }).scope("entry", "remembered");
-    return new SetupEditor({ port, operations: operationsOf(), drafts, bundle, hostId: () => hostId, ended: () => undefined });
+    return new SetupEditor({ port, operations: operationsOf(), drafts, bundle, hostId: () => hostId, ended: () => undefined, only });
   }
 
   /** The Setup page of `bundle` (null: a new one), made anew as a page shown again is. */
@@ -203,20 +204,35 @@ describe("a configuration set up from the App on a real Host", () => {
     // 6fa4c7b1 review: the MCP server's address, by the setting its module says it is written at,
     // repaired at the field its entry's schema types (never its file's text, which its credential
     // keeps from being edited): the address alone saved, the credential and every other byte of
-    // the file kept, its revision checked.
+    // the file kept, its revision checked. 25162a86 review: another setting of the same server
+    // kept as a draft from before is neither checked, saved nor let go with it.
     const checks = async () => (await paired.operations("config.check")).operations.filter((one) => (one.target as { target?: string }).target === "studio").length;
     const checked = await checks();
-    const editor = editorOf("studio");
+    const earlier = editorOf("studio");
+    earlier.open();
+    await until(() => earlier.snapshot().form.state === "read" && earlier.snapshot().draft !== null);
+    const other = ["tools", "mcp", "servers", "docs", "max_in_flight"];
+    earlier.set(other, 8);
+    await until(() => earlier.snapshot().draft?.changes.length === 1);
+    earlier.leave();
+    const draftOf = () => new SetupDrafts({ secrets }).scope("entry", "remembered");
+    // Kept on this device before the address page opens.
+    for (const deadline = Date.now() + 30_000; (await draftOf().get("studio"))?.changes.length !== 1; ) {
+      if (Date.now() > deadline) throw new Error("Not kept in time");
+      await new Promise((done) => setTimeout(done, 20));
+    }
+    expect((await draftOf().get("studio"))?.changes.map((one) => one.path)).toEqual([other]);
+    const editor = editorOf("studio", "tools.mcp.servers.docs.url");
     editor.open();
-    await until(() => editor.snapshot().form.state === "read");
+    await until(() => editor.snapshot().form.state === "read" && editor.snapshot().draft?.changes.length === 1);
     const asForm = editor.snapshot().form;
     if (asForm.state !== "read") throw new Error("Not read");
     expect(repairAt(server, asForm.form)).toEqual({ kind: "field", location: "tools.mcp.servers.docs.url", server: true });
     const address = ["tools", "mcp", "servers", "docs", "url"];
     editor.set(address, `http://127.0.0.1:${listening.port}/mcp`);
-    await until(() => editor.snapshot().draft?.changes.length === 1);
+    await until(() => editor.snapshot().draft?.changes.length === 2);
     await editor.check();
-    expect(editor.snapshot().review).toMatchObject({ state: "checked", review: { files: [{ name: "profiles/studio/plugins/tools/tools/main" }] } });
+    expect(editor.snapshot().review).toMatchObject({ state: "checked", review: { files: [{ name: "profiles/studio/plugins/tools/tools/main" }] }, draft: { changes: [{ path: address }] } });
     await editor.save();
     await until(() => editor.snapshot().asked.step === "ended");
     expect(editor.snapshot().asked).toMatchObject({ step: "ended", change: "save", operation: { state: "succeeded" } });
@@ -225,12 +241,17 @@ describe("a configuration set up from the App on a real Host", () => {
     // Its credential never shown on a page, nor kept on this device.
     const kept = () => JSON.stringify([editor.snapshot(), [...records.values], [...secrets.values]]);
     expect(kept()).not.toContain(session);
-    // Let go, then read back, as the page does before it returns to the Setup.
+    // Let go, then read back, as the page does before it returns to the Setup: the other setting
+    // still a draft, over the file as saved, never taken for saved.
     expect(await editor.done()).toBe(true);
     await until(() => editor.snapshot().form.state === "read" && editor.snapshot().asked.step === "idle");
-    expect(editor.snapshot().draft?.changes).toEqual([]);
+    expect(editor.snapshot().draft?.changes.map((one) => [one.path, one.value])).toEqual([[other, 8]]);
+    expect(editor.snapshot().draft?.conflicts).toEqual([]);
+    expect((await draftOf().get("studio"))?.changes.map((one) => [one.path, one.value])).toEqual([[other, 8]]);
+    expect(await readFile(tools, "utf8")).not.toContain("max_in_flight");
     expect(kept()).not.toContain(session);
     editor.leave();
+    await draftOf().remove("studio");
     // The same Setup taken up again: its check as it ended, none asked again on its own.
     const back = setupOf("studio");
     back.open();

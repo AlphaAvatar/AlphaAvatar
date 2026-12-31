@@ -214,6 +214,9 @@ export const guided = {
   checkDetails: "Check details",
   scopeCaption: "Network tests · DNS, TCP and TLS only",
   servicesDetails: "Network connection · Details",
+  // The results' own rows to what they cover: the settings' (a check that needs attention) and the settings and models' (one that passed).
+  settingsDetails: "Settings · Details",
+  modelsDetails: "Settings & models · Details",
   settingsValid: "Passed · Saved settings are valid",
   reachableOnly: "Reachable · Connection only",
   scopeNote: "Call · Not yet verified. Network checks only test DNS, TCP and TLS. They don’t sign in or use the service.",

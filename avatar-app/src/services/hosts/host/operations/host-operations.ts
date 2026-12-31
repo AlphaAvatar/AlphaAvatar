@@ -215,6 +215,12 @@ export class HostOperations {
     return this.#port.operate((client, own) => client.cancelOperation(operationId, { signal: own }), signal);
   }
 
+  /** The body `held` sent, as kept until it is let go (null: no longer kept, a session that
+   * ended): what a page that asked it lets go of once it succeeded. */
+  body(held: HeldOperation): Promise<string | null> {
+    return this.#held.body(held);
+  }
+
   /** What became of `held` is shown: let it go. */
   settle(held: HeldOperation): Promise<void> {
     return this.#held.settle(held.key);

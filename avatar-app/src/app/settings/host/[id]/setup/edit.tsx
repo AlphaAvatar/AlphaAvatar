@@ -25,9 +25,11 @@ function Shown({ managed, bundle, focus, inSetup, server }: { readonly managed: 
   const services = useServices();
   const navigate = useNavigate();
   const now = useNow();
-  // One editor per saved Host, credential and bundle: another is another page.
+  // One editor per saved Host, credential and bundle, and the one setting a service's address
+  // page edits alone: another is another page.
+  const only = server ? focus : null;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the credential's generation stands for the entry
-  const editor = useMemo(() => setupEditor(entry, bundle, services), [entry.id, entry.credential.generation, bundle, services]);
+  const editor = useMemo(() => setupEditor(entry, bundle, services, only), [entry.id, entry.credential.generation, bundle, services, only]);
   const state = useSnapshot(editor);
   useEffect(() => {
     editor.open();
@@ -66,6 +68,7 @@ function Shown({ managed, bundle, focus, inSetup, server }: { readonly managed: 
       onSet={(path, value) => editor.set(path, value)}
       onUnset={(path) => editor.unset(path)}
       onRevert={(path) => editor.revert(path)}
+      onRestore={() => editor.restore()}
       onChoose={(section, name) => editor.choose(section, name)}
       onDecide={(path, keep) => editor.decide(path, keep)}
       onDecideProfile={(section, keep) => editor.decideProfile(section, keep)}
