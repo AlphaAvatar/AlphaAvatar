@@ -1,11 +1,11 @@
 {
   "method": "GET",
-  "path": "/api/pairing/requests/HZi57nziZzneHRfu_7xCWA",
+  "path": "/api/pairing/requests/drAR5-CAlkBB0JVy7sm49w",
   "status": 200,
   "body": {
-    "id": "HZi57nziZzneHRfu_7xCWA",
+    "id": "drAR5-CAlkBB0JVy7sm49w",
     "state": "approved",
-    "comparison_code": "186213",
-    "device_id": "f17e4ffe5887c065"
+    "comparison_code": "008262",
+    "device_id": "c1a02d9763a95f22"
   }
 }

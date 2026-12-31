@@ -12,6 +12,12 @@
         "revision": "sha256:b9246e71d934b2174f9b9f5e34e955c0a2b6c5604e5b039c8174aa52f0d72d7c",
         "bundles": [
           "alpha"
+        ],
+        "removed": [
+          {
+            "line": 12,
+            "text": "    language: null"
+          }
         ]
       }
     ],

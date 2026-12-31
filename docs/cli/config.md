@@ -247,7 +247,7 @@ Validate a configuration without starting anything. Optional: `start` and `dev` 
 validation before they start.
 
 ```bash
-alphaavatar config check [<bundle> | <file>] [KEY=VALUE ...] [--json | --report] [--credentials]
+alphaavatar config check [<bundle> | <file>] [KEY=VALUE ...] [--json | --report] [--credentials] [--reach] [--keep CHECK ...]
 ```
 
 It runs the same loading steps as `start` — `.env` and the stored [credentials](#credentials),
@@ -418,7 +418,14 @@ it says `setup installs it for a bundle, not a file`, and gives no command.
   stored: no service is reached and no call made. The exit code is as without it.
 - `--credentials` also checks that each credential the configuration needs holds a value, as
   `start` reads them: one without fails the check, named by its variable, never by its value.
-  `--json` and `--report` are not given together.
+  `--reach` also reaches each service the configuration's parts declare they reach as they run:
+  its name resolved, a connection made (through the proxy the environment names for it) and,
+  where secure, its TLS handshake done; nothing is asked of the service and no credential is
+  sent, and an address that is itself a credential is never shown; one not reached is said and
+  leaves the answer's validity to the validation. `--keep part:<setting>` names
+  a part's check an earlier check passed over the same files and installation: it is not run
+  again and stands as passed (`unchanged`): its caller answers for the files and installation being the same, as the Host's check makes sure before it names one. `--json` and
+  `--report` are not given together.
 - The text follows the [commands' shared layout](README.md#output): a value too long for the
   terminal goes on under its own start. Each part is listed by the last key of its section, in
   its profile's layer: a part off is `none`. On a terminal, the groups are bold signal cyan;

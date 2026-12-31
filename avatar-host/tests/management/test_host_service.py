@@ -46,7 +46,7 @@ from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER
 from alphaavatar.host.service.management.service import HostRunning, HostService
 from alphaavatar.host.version import __version__
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 CREDENTIAL = "synthetic-device-credential-0123456789abcdefghijk"
 REQUEST = "Zm9yLXRoZS10ZXN0LTAwMQ"
@@ -1110,7 +1110,7 @@ async def test_while_a_check_runs_the_api_answers_and_stopping_the_host_reaps_it
         f"import os, time\nopen({str(pid_file)!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)\n"
     )
 
-    async def checked(target, overrides, *, credentials, environ, scrub, progress):
+    async def checked(target, overrides, *, credentials, reach, keep, environ, scrub, progress):
         finished = await commands.run_command(
             [sys.executable, "-c", script], environ=environ, scrub=scrub, progress=progress, grace=5
         )
@@ -1790,3 +1790,39 @@ async def test_credentials_are_written_as_an_operation_read_back_by_names_never_
     )
     failed = await channels.settle(removed["operation"])
     assert failed["state"] == "failed" and failed["error"]["code"] == "invalid_credentials"
+
+
+async def test_33403078_review_a_check_keeps_a_parts_earlier_pass_only_over_what_it_reads_unchanged(
+    paths, monkeypatch
+):
+    from alphaavatar.host.service.management.components.configuration import commands, files as home
+    from alphaavatar.host.tools.setup import environment
+
+    home.create_bundle(paths, "demo", "demo")
+    voice = paths.configs.profiles_dir / "demo/plugins/foundation/voice/main.yaml"
+    asked: list[list[str]] = []
+
+    async def checked(target, overrides, *, keep, **_):
+        asked.append(list(keep))
+        return {"exit_code": 0, "check": {"valid": True}}
+
+    monkeypatch.setattr(commands, "check_configuration", checked)
+    monkeypatch.setattr(environment, "running_state", lambda: {"current": "envs/a"})
+    service = host(paths)
+    first = await service.operations.settled(await service.configuration.check(OWNER, "demo", []))
+    assert first.result["environment"] == "envs/a"
+    parts = ["part:voice.stt.plugin", "part:memory.plugin"]
+    kept = {"files": first.result["files"], "environment": "envs/a", "checks": parts}
+
+    async def keeping(keep):
+        operation = await service.configuration.check(OWNER, "demo", [], keep=keep)
+        await service.operations.settled(operation)
+        return asked[-1]
+
+    # Nothing changed: both kept. The voice profile changed: Memory alone.
+    assert await keeping(kept) == parts
+    voice.write_text(voice.read_text() + "# changed\n")
+    assert await keeping(kept) == ["part:memory.plugin"]
+    # Another environment installed since: none kept, whatever the files.
+    monkeypatch.setattr(environment, "running_state", lambda: {"current": "envs/b"})
+    assert await keeping(kept | {"files": home.snapshot(paths, "demo")}) == []

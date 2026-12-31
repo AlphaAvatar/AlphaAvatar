@@ -27,7 +27,7 @@ from ..settings import read_settings
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     from ..schemas import Settings
 

@@ -70,7 +70,7 @@ import { supervisorPort } from "../../avatar/avatar-control";
 import { RestartNeedReader, type RestartNeed } from "../../host-restart";
 import type { HostOperations, OperationsPort } from "../../operations/host-operations";
 import { endedAs, OperationTracker, type TrackedState } from "../../operations/operation-tracker";
-import { FLOW_STAGES, type FlowStage, type ScopedFlows, type SetupFlow } from "../edit/drafts";
+import { FLOW_STAGES, type FlowStage, type Reached, type ScopedFlows, type SetupFlow } from "../edit/drafts";
 import { checkOf, type BundleCheck } from "../repair/repair";
 
 /** A bundle's name as the Host takes one: lowercase letters, digits, hyphens and underscores. */
@@ -78,6 +78,9 @@ export const NAME = /^[a-z0-9][a-z0-9_-]*$/;
 
 /** The Avatar's states a start begins from: not running, stopped or ended failed. */
 const STARTABLE: ReadonlySet<AvatarView["state"]> = new Set(["stopped", "failed"]);
+
+/** How a call that ended well ends, as the Host's runtime reports its execution. */
+const ENDED_CALLS: ReadonlySet<string> = new Set(["success", "cancelled"]);
 
 /** The Host's code for a request bound to files one of which was saved since. */
 const CHANGED = "configuration_changed";
@@ -146,6 +149,26 @@ export function checkRun(asked: TrackedState<FlowChange>): CheckRun {
   return kept === undefined ? { total: null, items: [], accepted: true, ended: asked.step === "ended" } : { total: kept.length, items: kept, accepted: true, ended: true };
 }
 
+/** What a check that ended read, for the next to keep from it: each file's revision, the
+ * environment installed, and the parts' checks that passed or stood kept (null: its files changed
+ * as it read them, or not answered). */
+function readOf(operation: OperationView): SetupFlow["lastCheck"] {
+  const result = operation.result as { readonly files?: Readonly<Record<string, string>> | null; readonly environment?: string | null; readonly check?: { readonly checks?: readonly CheckItem[] } } | null;
+  const files = result?.files ?? null;
+  if (files === null || result?.environment === undefined) return null;
+  const stood = (result.check?.checks ?? []).filter((item) => item.scope === "part" && (item.state === "passed" || (item.state === "skipped" && item.reason === "unchanged")));
+  return { files, environment: result.environment, checks: stood.map((item) => item.id) };
+}
+
+/** How many of the services a check reached answered, of how many its parts declare (none: a
+ * total of none); null where its checks are not known. */
+function reachedOf(operation: OperationView): Reached | null {
+  const checks = (operation.result as { readonly check?: { readonly checks?: readonly CheckItem[] } } | null)?.check?.checks;
+  if (checks === undefined) return null;
+  const services = checks.filter((item) => item.kind === "reachability");
+  return { passed: services.filter((item) => item.state === "passed").length, total: services.length };
+}
+
 /** What the Setup's own check that ended said, as `checkOf` reads a check; where its answer lists
  * its checks and is not valid, refused whatever failed (a package missing as well as a setting),
  * each check saying what repairs it. */
@@ -162,6 +185,26 @@ export function startChanged(asked: TrackedState<FlowChange>): boolean {
   if (asked.step === "refused") return asked.code === CHANGED;
   if (asked.step !== "ended") return false;
   return (asked.operation?.error?.code ?? asked.summary?.error?.code) === CHANGED;
+}
+
+/** The calls an Avatar has taken, as its runtime reports them while it runs (each call is an
+ * execution of its own): none yet, some under way, or how the last one ended (`reason`, as the
+ * Host says it); null where its runtime reports nothing (not running, or not read). */
+export type CallsRead = { readonly state: "none" } | { readonly state: "active"; readonly count: number } | { readonly state: "ended" | "failed"; readonly reason: string } | null;
+
+/** The calls `avatar` has taken, as its runtime's status reports them. */
+export function callsOf(avatar: AvatarView | null): CallsRead {
+  const status = avatar?.status ?? null;
+  if (status === null) return null;
+  const active = typeof status["active_executions"] === "number" ? status["active_executions"] : 0;
+  if (active > 0) return { state: "active", count: active };
+  const recent = Array.isArray(status["recent_executions"]) ? (status["recent_executions"] as readonly { readonly state?: unknown; readonly reason?: unknown }[]) : [];
+  const last = recent.at(-1);
+  if (last === undefined) return { state: "none" };
+  const reason = typeof last.reason === "string" ? last.reason : "";
+  if (last.state === "failed" || last.state === "unknown") return { state: "failed", reason };
+  // One not ended (reserved, starting, running, stopping) is under way, whatever the count read.
+  return ENDED_CALLS.has(String(last.state)) ? { state: "ended", reason } : { state: "active", count: 1 };
 }
 
 /** The Avatar as read before it is started: not read, being read (with what the Host must restart
@@ -191,8 +234,13 @@ export interface BundleSetupState {
   readonly rechecking: boolean;
   /** The Avatar as read before its start (its state, whether one is running). */
   readonly avatar: AvatarRead;
-  /** The Avatar started by this Setup: the Setup finished, on to the Avatar as it runs. */
-  readonly started: boolean;
+  /** The Avatar started by this Setup, the Setup finished: as its start just succeeded (`now`),
+   * or as this device kept it earlier (`earlier`: how it runs now is the Avatar page's to say);
+   * null: not started by it. */
+  readonly started: "now" | "earlier" | null;
+  /** How many of its services the check this start was bound to reached (null: none declared,
+   * or not known), kept as it started. */
+  readonly reached: Reached | null;
   /** What its check that ended said (null: none ended, or let go). */
   readonly check: FlowCheck | null;
   readonly enabling: Enabling;
@@ -266,7 +314,8 @@ export class BundleSetup {
       asked: this.#tracker.snapshot(),
       rechecking: false,
       avatar: { state: "none" },
-      started: false,
+      started: null,
+      reached: null,
       check: null,
       enabling: { state: "none" },
       restart: restart.snapshot(),
@@ -329,7 +378,7 @@ export class BundleSetup {
       return;
     }
     if (flow === null) {
-      const begun: SetupFlow = { id: this.#newId(), bundle, origin, stage, checked: null, stopped: null, enabling: null, startStopped: null, at: this.#now() };
+      const begun: SetupFlow = { id: this.#newId(), bundle, origin, stage, checked: null, stopped: null, enabling: null, startStopped: null, started: null, lastCheck: null, at: this.#now() };
       if (!(await this.#save(begun, bundle))) return this.#set({ record: "none" });
     } else this.#set({ flow, record: "read" });
 
@@ -337,6 +386,12 @@ export class BundleSetup {
     // once enabled, whether to restart read.
     this.#tracker.start();
     const kept = this.#state.flow!;
+    if (kept.started !== null) {
+      // Started already: finished, only its record on this device left to let go; nothing read.
+      this.#set({ started: "earlier", reached: kept.checked?.reached ?? null });
+      void this.#finishStarted();
+      return;
+    }
     if (kept.enabling === "stopped") this.#set({ enabling: { state: "stopped", current: undefined, reading: false, failed: false } });
     else if (kept.enabling !== null) void this.readDefault();
     if (kept.stage === "restart" || kept.stage === "start") void this.readBeforeStart();
@@ -367,7 +422,12 @@ export class BundleSetup {
     }
     const check = setupCheckOf(operation);
     this.#set({ check });
-    if (check.state !== "passed") return;
+    const read = readOf(operation);
+    if (check.state !== "passed") {
+      // What it read kept for the next check (not kept: that one checks every part again).
+      await this.#change({ lastCheck: read });
+      return;
+    }
     const files = (operation.result as { readonly files?: Readonly<Record<string, string>> | null } | null)?.files ?? null;
     const held = this.#tracker.held();
     if (files === null || held === null) {
@@ -375,7 +435,7 @@ export class BundleSetup {
       this.#set({ enabling: { state: "changed" } });
       return;
     }
-    if (!(await this.#change({ checked: { key: held.key, files }, stopped: null }))) return;
+    if (!(await this.#change({ checked: { key: held.key, files, reached: reachedOf(operation) }, stopped: null, lastCheck: read }))) return;
     await this.#tracker.done(); // Kept with the Setup: the request is let go.
   }
 
@@ -478,8 +538,10 @@ export class BundleSetup {
     if (!(await this.#change({ stage: "check", checked: null, enabling: flow.enabling }))) return;
     this.#set({ check: null, rechecking: again, enabling: flow.enabling === "stopped" ? { state: "stopped", current: undefined, reading: false, failed: false } : { state: "none" } });
     const bundle = flow.bundle;
-    // The credentials it needs checked too: they are its last step's.
-    await this.#tracker.ask("check", () => ({ endpoint: "configs.check", body: { target: bundle, overrides: [], credentials: true } }), `setup.${flow.id}`);
+    // The credentials it needs checked too, they are its last step's, and the services its parts
+    // reach; the parts' checks its last check passed kept where nothing they read changed.
+    const keep = flow.lastCheck === null ? null : { ...flow.lastCheck, checks: [...flow.lastCheck.checks] };
+    await this.#tracker.ask("check", () => ({ endpoint: "configs.check", body: { target: bundle, overrides: [], credentials: true, reach: true, keep } }), `setup.${flow.id}`);
   }
 
   /** Its check refused as the Host stopped or restarted, reviewed once the page reconnected to the
@@ -724,7 +786,7 @@ export class BundleSetup {
   async start(): Promise<void> {
     const flow = this.#state.flow;
     const { restart, avatar } = this.#state;
-    if (flow === null || flow.stage !== "start" || flow.checked === null || this.#state.started || this.#tracker.snapshot().step !== "idle") return;
+    if (flow === null || flow.stage !== "start" || flow.checked === null || flow.started !== null || this.#state.started !== null || this.#tracker.snapshot().step !== "idle") return;
     if (restart.state !== "read" || restart.needed || avatar.state !== "read" || !STARTABLE.has(avatar.avatar.state)) return;
     // The earlier start no longer tracked is superseded once a new one is asked over the Host read
     // not running it; not kept, nothing is asked.
@@ -733,18 +795,42 @@ export class BundleSetup {
     await this.#tracker.ask("start", () => ({ endpoint: "avatar.start", body: { target: flow.bundle, overrides: [], reviewed } }), `setup.${flow.id}`);
   }
 
-  /** Its start ended: succeeded, the Avatar shown as it runs and the Setup finished (no longer
-   * kept here; not kept, shown so, the start never offered again); else its end shown, for the
-   * person to read the Host again before another. */
+  /** A start that succeeded and is kept as such: its request let go, then the Setup's record;
+   * either not done stays as it is (shown so, done again as asked), never a start again. */
+  async #finishStarted(): Promise<void> {
+    const flow = this.#state.flow;
+    if (flow === null || flow.started === null) return;
+    await this.#tracker.done();
+    if (this.#tracker.snapshot().step === "idle") await this.#save(null, flow.bundle);
+  }
+
+  /** Its start ended: succeeded, the Avatar shown as it runs and the Setup finished: that kept on
+   * this device first, before its request, the only other evidence of it, is let go (not kept,
+   * the request stays held and shown so); else its end shown, for the person to read the Host
+   * again before another. */
   async #started(): Promise<void> {
     const asked = this.#tracker.snapshot();
     if (asked.step !== "ended" || asked.change !== "start") return;
     if (endedAs(asked) !== "succeeded") return;
     const flow = this.#state.flow;
     if (flow === null) return;
-    this.#set({ started: true });
-    await this.#tracker.done();
-    if (this.#tracker.snapshot().step === "idle") await this.#save(null, flow.bundle);
+    this.#set({ started: flow.started === null ? "now" : "earlier", reached: flow.checked?.reached ?? null });
+    if (flow.started === null && !(await this.#change({ started: { at: this.#now() } }))) return;
+    await this.#finishStarted();
+    // Read again as it runs: its calls are the runtime's to say, never the start's.
+    void this.readBeforeStart();
+  }
+
+  /** A start that succeeded, finished again on this device as the person asked: its success kept
+   * first where it is not yet, then its request and the Setup's record let go. Asks the Host
+   * nothing. */
+  async finishStarted(): Promise<void> {
+    const flow = this.#state.flow;
+    if (flow === null || this.#state.started === null) return;
+    // Its request not let go as this device could not write that: read back, finished as it ends.
+    if (this.#tracker.snapshot().step === "storage") return this.#tracker.check();
+    if (flow.started === null && !(await this.#change({ started: { at: this.#now() } }))) return;
+    await this.#finishStarted();
   }
 
   /** Stop tracking its start no reading can tell any longer, as the person confirmed (RStartEnd):

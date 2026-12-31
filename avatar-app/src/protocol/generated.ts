@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "ea45d5efa5db3404";
-export const SEMANTIC_REVISION = 24;
+export const PROTOCOL = "51ef213a20393b5d";
+export const SEMANTIC_REVISION = 25;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -140,23 +140,32 @@ export const changeRemoteSchema = z.strictObject({
 });
 export type ChangeRemote = z.infer<typeof changeRemoteSchema>;
 
+export const keptChecksSchema = z.strictObject({
+  checks: z.array(z.string()),
+  environment: z.string().nullable(),
+  files: z.record(z.string(), z.string()),
+});
+export type KeptChecks = z.infer<typeof keptChecksSchema>;
+
 export const checkConfigurationSchema = z.strictObject({
   credentials: z.boolean().optional(),
+  keep: keptChecksSchema.nullable().optional(),
   overrides: z.array(z.string()).optional(),
+  reach: z.boolean().optional(),
   target: z.string().min(1).nullable().optional(),
 });
 export type CheckConfiguration = z.infer<typeof checkConfigurationSchema>;
 
-export const checkKindSchema = z.enum(["validation"]);
+export const checkKindSchema = z.enum(["validation", "reachability"]);
 export type CheckKind = z.infer<typeof checkKindSchema>;
 
-export const checkReasonSchema = z.enum(["missing_credentials", "not_installed", "refused", "failed", "blocked"]);
+export const checkReasonSchema = z.enum(["missing_credentials", "not_installed", "refused", "unreachable", "failed", "blocked", "unchanged"]);
 export type CheckReason = z.infer<typeof checkReasonSchema>;
 
 export const checkRemedySchema = z.enum(["settings", "install", "credentials"]);
 export type CheckRemedy = z.infer<typeof checkRemedySchema>;
 
-export const checkScopeSchema = z.enum(["configuration", "part", "models", "credentials", "storage"]);
+export const checkScopeSchema = z.enum(["configuration", "part", "models", "credentials", "storage", "service"]);
 export type CheckScope = z.infer<typeof checkScopeSchema>;
 
 export const checkStateSchema = z.enum(["waiting", "running", "passed", "failed", "skipped"]);
@@ -476,11 +485,14 @@ export const managementSchema = z.strictObject({
 });
 export type Management = z.infer<typeof managementSchema>;
 
+export const progressUnitSchema = z.enum(["bytes", "packages"]);
+export type ProgressUnit = z.infer<typeof progressUnitSchema>;
+
 export const progressSchema = z.strictObject({
   completed: z.number().int(),
   item: z.string().nullable().optional(),
   total: z.number().int().nullable(),
-  unit: z.string(),
+  unit: progressUnitSchema,
 });
 export type Progress = z.infer<typeof progressSchema>;
 
@@ -785,11 +797,18 @@ export const partSettingsSchema = z.strictObject({
 });
 export type PartSettings = z.infer<typeof partSettingsSchema>;
 
+export const removedLineSchema = z.strictObject({
+  line: z.number().int(),
+  text: z.string(),
+});
+export type RemovedLine = z.infer<typeof removedLineSchema>;
+
 export const plannedFileSchema = z.strictObject({
   base_revision: z.string(),
   bundles: z.array(z.string()),
   file: z.string(),
   name: z.string(),
+  removed: z.array(removedLineSchema),
   revision: z.string(),
 });
 export type PlannedFile = z.infer<typeof plannedFileSchema>;

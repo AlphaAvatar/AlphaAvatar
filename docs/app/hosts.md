@@ -491,9 +491,19 @@ own:
   parts (where each layer's sections are written, by profile), their installation (what it needs
   read first, then installed as the Host reports it, cancelable; nothing downloaded where the
   Host has it), its capabilities (each switch as its module names it, the packages their local
-  inference needs recalculated as they change, then installed), its models (those of the parts
-  selected and the capabilities on, each named as its module names it, else by its role; the
-  choices saved on going on) and its credentials (below). Then the check that enables it, each
+  inference needs recalculated as they change, then installed, each counted as the Host installs
+  it), its models (those of the parts selected and the capabilities on, each named as its module
+  names it, else by its role; the choices checked, reviewed and saved on going on) and its
+  credentials (below). A source chosen on the parts step is checked, reviewed and saved before the
+  installation, then read again, so the later steps change it where it is now read from: its
+  review shows each source's change (from where to where, what that does, who else reads that
+  profile) and the lines its save removes or replaces in the file as written, comments among
+  them, credentials masked; what it removes from the configuration itself is confirmed for that
+  draft alone (a draft changed since is checked again and confirmed again), as the editor does.
+  A part whose settings this Setup changed takes no other source until those changes are saved
+  or undone (undone on the part's own page, as asked), and a source a newer reading left to
+  decide is kept or given up there; a part whose new source is not saved yet is shown as it
+  stands on the later steps, its switches and models not changed, said so. Then the check that enables it, each
   item as the Host reports it, the Host's restart where what was installed needs one, and the
   Avatar's start, confirmed once here. Names and short purposes come from the Host's form, as the
   modules give them in each language; raw setting paths are never the names shown. Where it
@@ -501,9 +511,10 @@ own:
   Host restarting, it goes on at the same step, an installation or save under way taken up again,
   and Setup's home lists each one under way on this device (going on with one on another device is
   separate work). The credentials page and the sign-in opened from it, and a restart asked from
-  it, return to it, the Setup moving itself on past the step they finished (back from the
-  credentials, the check runs at once); a restart from a Setup goes back to its step with Continue
-  setup.
+  it, return to it: the sign-in back at the credentials step (its Continue setup),
+  its credentials read again there and the rest it needs handled there, nothing checked or moved
+  on by itself; the credentials page's own Check the settings checks at once, as asked there; a
+  restart from a Setup goes back to its step with Continue setup.
   An installation from the editor goes on to its Setup. What this device keeps comes first: a
   record it cannot read is said so and read again, never replaced by a new Setup (its check
   stays its own); a save it cannot make stops the step that needed it (no check is asked under
@@ -600,21 +611,35 @@ own:
   before a new action. A check answered with no record says only that none is pending now.
   Typing them by hand stays offered throughout.
 - **Its check** shows each item as the Host reports it (the configuration, its storage, each
-  part, the models and packages, the credentials it needs), how many have ended with a bar only
-  once the Host gives their total, else the stage it is at; nothing advances with time, and a
-  press elsewhere changes nothing it shows. Asked again after one ended, it says why every item
-  runs again. An item that needs attention is repaired at the step that holds it (its settings,
-  its installation, its credentials), and passing is said for what it is: the configuration as
-  written, installed and stored, no service reached and no call made.
+  part, the models and packages, the credentials it needs, and each service its parts reach),
+  each said for what it is, a configuration check or a service's reachability; how many have
+  ended with a bar only once the Host gives their total, else the stage it is at; nothing
+  advances with time, and a press elsewhere changes nothing it shows. Asked again after one
+  ended, the parts' checks the last one passed are kept where nothing they read changed
+  (unchanged, said so) and the scope said: the checks the change affects run again, or why every
+  item runs again. An item that needs attention, a package missing included, is repaired at the
+  step that holds it (its settings, its installation, its credentials); one that ended without
+  saying whether it passed offers checking again or going back to the credentials step. Passing
+  is said for what it is: the configuration as written, installed and stored, and each service's
+  server answering, nothing asked of it (one not reached is said on the passed check too, enabling
+  still the person's choice); whether the Avatar runs and whether a call goes through
+  are a start's and a call's to say.
 - **Its start**: once enabled, the Host's environment and the Avatar's state are read from the
   same Host; a restart needed comes first; the start is then confirmed once, bound to each file
   its check read, and followed as the Host answers it. An answer lost is read back, never sent
   again; where no reading can tell, tracking stops only as the person confirms, the unknown result
   kept on this device first (not kept, it stays tracked, to save again); the Host is then read
   again, and a new start is offered only with the Avatar read not running and the environment
-  ready, the earlier result still said unknown. Found running, the Avatar is shown as it runs. A
-  start failed because a file was saved after its check goes back to the check; the Avatar page
-  leaves a Setup's own start to that Setup, reading the Avatar from the Host as it runs.
+  ready, the earlier result still said unknown (no longer once a new start is asked). Found
+  running, the Avatar is shown as it runs. A start failed because a file was saved after its
+  check goes back to the check; the Avatar page leaves a Setup's own start to that Setup, reading
+  the Avatar from the Host as it runs. A start that succeeded is kept on this device first, before
+  its request is let go and then the Setup's record: a finish this device could not do (leaving,
+  the App restarting or a write failing included) leaves the Setup finished, its success kept,
+  only its record left to let go, again as asked, asking the Host nothing; it never offers a start
+  again, the Avatar stopped since or not. Started, its page says each fact apart: the
+  configuration as checked, the services reached then, the Avatar as it started, and its calls as
+  its runtime reports them (none yet, under way, or how the last ended).
 - **A first Setup's credentials step** (`setup/new?bundle=<name>`) reads the sign-in that fills
   the bundle's credentials, as the sign-in page does, its service first, in a group of its own
   with its own actions, then the model services the parts read, each by its service and the
@@ -638,7 +663,10 @@ own:
   nothing is asked again while its result is not known.
   Until it is confirmed back, the Host's overview says it is restarting, or checking after the
   restart, and its Avatar not confirmed while it restarts: never the connection or the Avatar as
-  read before it, said as now; the connection and the Avatar's run are each read again.
+  read before it, said as now; the connection and the Avatar's run are each read again. Its row
+  there leads to the restart page, whose Check again (back but not ready, or not back) verifies
+  the same Host again, reads the original restart back where its result is not known and reads
+  again what the Host runs: never a restart asked anew.
 - **A file's text edited and not saved** is kept on this device (as a secret, as a draft is) and
   found again after the App restarts, merged with the file as read then.
 

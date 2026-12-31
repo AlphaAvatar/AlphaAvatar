@@ -458,16 +458,27 @@ class InstallForm(SaveForm):
     stage: InstallStage = InstallStage.WHOLE
 
 
+class RemovedLine(Answer):
+    """A line of a file as written that a save removes or replaces, by its number there, its
+    credentials masked as a file's text is shown."""
+
+    line: int
+    text: str
+
+
 class PlannedFile(Answer):
     """A file a save writes: as the form names it, the file written by its name in the home (a
     link's target: what shares it goes on sharing it), the revision it is written over and the
-    one written, and every bundle reading it, whom the save reaches."""
+    one written, every bundle reading it, whom the save reaches, and the lines it removes or
+    replaces there (``removed``: a section a profile replaces, comments among them; empty in a
+    save's own answer)."""
 
     name: str
     file: str
     base_revision: str
     revision: str
     bundles: list[str]
+    removed: list[RemovedLine]
 
 
 class InstallPlan(Answer):

@@ -514,6 +514,7 @@ export const first: typeof import("./en").first = {
   underWayRow: (name) => `${name} · 继续设置`,
   stepNames: { parts: "部件", install: "安装", capabilities: "能力", models: "模型", credentials: "凭据", check: "检查并启用", restart: "重启 Host", start: "启动 Avatar" },
   stepNow: "当前步骤",
+  startedRow: "Avatar 已启动 · 本机收尾中",
   checkSettings: "检查设置",
   dropSetup: "停止这次设置",
   // 检查中（BCheck、BUnknown）与检查的各种结局（BCheckFailed、BSummary、BRefused、BChanged）。

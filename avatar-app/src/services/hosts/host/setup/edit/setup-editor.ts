@@ -275,6 +275,12 @@ export class SetupEditor {
     this.#change((draft, form) => decide(draft, form, path, keep, this.#now()));
   }
 
+  /** Undo every change of the draft to `section`'s settings, as the person chose to choose its
+   * source again (a change of its own left to decide stays: it is decided first). */
+  revertSection(section: string): void {
+    this.#change((draft) => draft.changes.filter((change) => change.path[0] === section).reduce((left, change) => revert(left, change.path, this.#now()), draft));
+  }
+
   /** Decide the profile conflict of `section`. */
   decideProfile(section: string, keep: "mine" | "theirs"): void {
     this.#change((draft, form) => decideProfile(draft, form, section, keep, this.#now()));
@@ -323,14 +329,6 @@ export class SetupEditor {
     if (!confirmed && review.draft.profiles.some((profile) => replacing(review.draft, profile))) return Promise.resolve();
     const body = saveOf(review.draft, review.review.reaches);
     return this.#tracker.ask("save", () => ({ endpoint: "setup.save", params: { name: this.#bundle }, body }));
-  }
-
-  /** Check the draft, then save it as that check answered it (a first Setup's models step, its
-   * profiles chosen on its parts step, what they replace chosen there): as `save` does, a check
-   * refused is shown, nothing saved, and a draft changed meanwhile is not saved over the check. */
-  async checkAndSave(): Promise<void> {
-    await this.check();
-    await this.save({ replacing: true });
   }
 
   /** Read what installing for the draft would do at `stage` (a draft with no change: for the

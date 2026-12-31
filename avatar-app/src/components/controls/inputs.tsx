@@ -342,12 +342,15 @@ export function Toggle({
   onChange,
   note,
   inset = false,
+  disabled = false,
 }: {
   readonly label: string;
   readonly value: boolean;
   readonly onChange: (value: boolean) => void;
   readonly note?: string;
   readonly inset?: boolean;
+  /** Shown as it stands and not changed: why is said beside it. */
+  readonly disabled?: boolean;
 }) {
   const t = useText();
   const { focused, handlers } = useInteraction();
@@ -355,18 +358,20 @@ export function Toggle({
     const { key, repeat } = event.nativeEvent;
     if (key !== " " && key !== "Spacebar") return;
     event.preventDefault();
-    if (!repeat) onChange(!value);
+    if (!repeat && !disabled) onChange(!value);
   };
   return (
     <Pressable
       {...handlers}
-      onPress={() => onChange(!value)}
+      onPress={() => (disabled ? undefined : onChange(!value))}
       onKeyDown={onKeyDown}
+      disabled={disabled || undefined}
       role="switch"
       aria-checked={value}
+      aria-disabled={disabled || undefined}
       accessibilityLabel={label}
       accessibilityHint={note}
-      style={[styles.toggle, inset && styles.toggleInset, focused && (inset ? INSET_FOCUS_RING : FOCUS_RING)]}
+      style={[styles.toggle, inset && styles.toggleInset, disabled && styles.toggleDisabled, focused && (inset ? INSET_FOCUS_RING : FOCUS_RING)]}
     >
       <View style={styles.toggleText}>
         <Text style={styles.toggleLabel}>{label}</Text>
@@ -448,6 +453,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   toggleInset: { padding: space.md, borderRadius: 0 },
+  toggleDisabled: { opacity: size.disabledOpacity },
   // A basis, so that a long name goes above the switch rather than squeezing it.
   toggleText: { flexGrow: 1, flexShrink: 1, flexBasis: 160, minWidth: 0, gap: space.xxs },
   toggleLabel: { ...type.labelMedium, fontFamily: fonts.semibold, color: colors.text },

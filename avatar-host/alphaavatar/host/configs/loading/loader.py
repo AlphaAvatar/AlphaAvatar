@@ -28,11 +28,8 @@ from pydantic import SecretStr, ValidationError
 from alphaavatar.agents.workspace import WorkspacePaths
 from alphaavatar.host.service.sessions.factory import validate_session_config
 from alphaavatar.host.service.sessions.session_config import SESSION_BACKENDS
-from alphaavatar.host.workspace import (
-    ApplicationPaths,
-    platform_application_root,
-    resolve_application_paths,
-)
+from alphaavatar.host.workspace import platform_application_root, resolve_application_paths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 from ..application_config import ApplicationConfig
 from ..files.reading import ConfigFileError, ConfigReferenceError, read_config, read_overrides

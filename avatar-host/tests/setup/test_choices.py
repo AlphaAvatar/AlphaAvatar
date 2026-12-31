@@ -34,8 +34,9 @@ from setup_catalog import ROOT, catalog_keys, catalog_plugins
 # Imported at collection: the persona plugin's OpenCV adjusts process variables (O-2).
 import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.agents.utils.env_utils import server_key
-from alphaavatar.host.configs import ConfigSource, resolve_capabilities, validate_application
+from alphaavatar.host.configs import resolve_capabilities, validate_application
 from alphaavatar.host.configs.credentials.needs import configuration_needs
+from alphaavatar.host.configs.schemas import ConfigSource
 from alphaavatar.host.configs.template import create_bundle, render_bundle
 from alphaavatar.host.tools.setup.choices import (
     bundle_requirements,
@@ -45,7 +46,7 @@ from alphaavatar.host.tools.setup.choices import (
     server_problem,
 )
 from alphaavatar.host.tools.setup.plan import local_inference, plan_install
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 OPENAI_KEY = "OPENAI_API_KEY"
 # Models and the libraries that run them, besides Silero's ONNX Runtime; and CUDA.
@@ -628,7 +629,8 @@ class Bare(importlib.abc.MetaPathFinder):
 
 
 sys.meta_path.insert(0, Bare())
-from alphaavatar.host.configs import ConfigSource, load_selections
+from alphaavatar.host.configs import load_selections
+from alphaavatar.host.configs.schemas import ConfigSource
 from alphaavatar.host.service.sessions.factory import check_session_credentials
 from alphaavatar.host.tools.setup.choices import bundle_requirements
 

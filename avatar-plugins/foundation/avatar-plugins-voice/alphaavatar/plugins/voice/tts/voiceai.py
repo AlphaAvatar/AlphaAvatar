@@ -22,6 +22,11 @@ from .codec.pcm import PCMHTTPProvider, PCMPayload, PCMSettings
 logger = logging.getLogger(__name__)
 
 
+def address(base_url: str | None) -> str:
+    """Where it synthesizes speech: a server of one's own, else Voice.ai's API."""
+    return base_url if base_url is not None else "https://dev.voice.ai"
+
+
 class VoiceAITTS(PCMHTTPProvider):
     def __init__(
         self,
@@ -42,7 +47,7 @@ class VoiceAITTS(PCMHTTPProvider):
             raise ValueError("Voice.ai TTS requires a language")
 
         self._model, self._speaker, self._language = model, speaker, language
-        base = base_url if base_url is not None else "https://dev.voice.ai"
+        base = address(base_url)
         key = api_key if api_key is not None else credential(api_key_env)
         if key is None:
             raise ValueError(f"{api_key_env} is required for Voice.ai TTS")

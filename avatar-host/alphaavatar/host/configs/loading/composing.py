@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 
 MAIN = "main"  # The name each section's profile has in its directory as `config init` writes it

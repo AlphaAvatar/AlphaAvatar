@@ -27,7 +27,7 @@ from .schemas import LoadedAvatar
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from alphaavatar.host.configs import ConfigSource
+    from alphaavatar.host.configs.schemas import ConfigSource
     from alphaavatar.host.log.runtime import HostLog
 
 

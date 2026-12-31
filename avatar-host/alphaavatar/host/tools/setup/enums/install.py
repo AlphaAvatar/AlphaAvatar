@@ -20,3 +20,11 @@ class InstallStage(StrEnum):
 
     PARTS = "parts"
     WHOLE = "whole"
+
+
+class ProgressUnit(StrEnum):
+    """What an installation counts as it goes: the bytes of what it fetches, then the packages it
+    installs."""
+
+    BYTES = "bytes"
+    PACKAGES = "packages"

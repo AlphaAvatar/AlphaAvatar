@@ -86,7 +86,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from alphaavatar.host.tools.setup.schemas import Plan
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     from .schemas import Handover, Recovery
 

@@ -116,7 +116,10 @@ describe("a configuration set up from the App on a real Host", () => {
     expect(new Set(first.items.map((item) => item.sequence)).size).toBe(first.items.length);
     const credentials = first.items.find((item) => item.id === "credentials")!;
     expect(credentials).toMatchObject({ state: "failed", remedy: "credentials", reason: "missing_credentials", kind: "validation" });
-    expect(first.items.filter((item) => item.id !== "credentials").every((item) => item.state === "passed")).toBe(true);
+    // Its configuration's checks passed but for the credentials; its services, reached apart and
+    // as this machine's network allows, never the configuration's verdict.
+    expect(first.items.filter((item) => item.id !== "credentials" && item.kind === "validation").every((item) => item.state === "passed")).toBe(true);
+    expect(first.items.filter((item) => item.kind === "reachability").every((item) => item.scope === "service")).toBe(true);
     expect((await paired.configs()).default_bundle).toBe("home");
 
     // Stored as a person stores them at the credentials step: placeholders, no service reached.

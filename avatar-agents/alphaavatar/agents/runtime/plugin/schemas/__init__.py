@@ -14,5 +14,6 @@
 from .plugin_selection import PluginSelection
 from .resolved_plugin import ResolvedPlugin
 from .served_provider import ServedProvider
+from .service_address import ServiceAddress
 
-__all__ = ["PluginSelection", "ResolvedPlugin", "ServedProvider"]
+__all__ = ["PluginSelection", "ResolvedPlugin", "ServedProvider", "ServiceAddress"]

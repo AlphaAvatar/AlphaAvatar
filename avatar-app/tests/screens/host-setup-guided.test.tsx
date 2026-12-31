@@ -18,7 +18,7 @@ import type { ReactElement } from "react";
 import { TextProvider } from "../../src/i18n";
 import type { InstallPlan, OperationView, SetupForm } from "../../src/protocol";
 import { GuidedSteps, type GuidedStage, type GuidedStepsProps } from "../../src/screens/settings/hosts/host/setup/first/GuidedSteps";
-import { newDraft, setValue, type Draft } from "../../src/services/hosts/host/setup/edit/draft";
+import { chooseProfile, newDraft, setValue, type Draft } from "../../src/services/hosts/host/setup/edit/draft";
 import type { SetupEditorState } from "../../src/services/hosts/host/setup/edit/setup-editor";
 import { MOBILE, NOW, connected, savedHost } from "../support/screens";
 import { englishShown } from "../support/no-english";
@@ -71,6 +71,9 @@ function steps(stage: GuidedStage, editor: SetupEditorState, more: Partial<Guide
     editor,
     onChoose: jest.fn(),
     onDecideProfile: jest.fn(),
+    onDecide: jest.fn(),
+    onRevertSection: jest.fn(),
+    onReview: jest.fn(),
     onSet: jest.fn(),
     onRead: jest.fn(),
     onPlan: jest.fn(),
@@ -87,7 +90,118 @@ function steps(stage: GuidedStage, editor: SetupEditorState, more: Partial<Guide
   return { props, element: <GuidedSteps {...props} /> };
 }
 
+/** The form with Memory written in the bundle itself, and a draft choosing its profile instead. */
+const INLINE: SetupForm = { ...FORM, sections: FORM.sections.map((one) => (one.section === "memory" ? { ...one, file: "bundles/alpha" } : one)) };
+const MEMORY_PROFILE = "alpha/plugins/perception/memory/main";
+const replaced = (at = NOW) => chooseProfile(newDraft(INLINE, at), INLINE, "memory", MEMORY_PROFILE, at);
+const inline = (draft: Draft, change: Partial<SetupEditorState> = {}): SetupEditorState => ({ ...state(change, draft), form: { state: "read", form: INLINE, at: NOW } });
+/** Its check as the Host answers it: the bundle's lines its save removes, a comment among them. */
+const reviewed = (draft: Draft): SetupEditorState["review"] => ({
+  state: "checked",
+  draft,
+  review: { bundle: "alpha", dependencies: [], unavailable: [], unread_bundles: [], reaches: ["alpha"], files: [{ name: "bundles/alpha", file: "bundles/alpha", base_revision: "r1", revision: "r2", bundles: ["alpha"], removed: [{ line: 30, text: "memory:" }, { line: 31, text: "  # Memory as Studio keeps it" }, { line: 32, text: "  plugin: default" }] }] },
+});
+
 describe("a first Setup's steps, each a page of its own", () => {
+  it("33403078 review: 01 Parts reviews a source chosen before the install: what it removes from the bundle as written, comments among them, confirmed for this draft alone, then saved", async () => {
+    const draft = replaced();
+    const shown = steps("parts", inline(draft));
+    const page = await render(shown.element);
+    // Moving on reviews the change first; nothing moves on, nothing is saved.
+    await fireEvent.press(screen.getByRole("button", { name: "Review source changes" }));
+    expect(shown.props.onReview).toHaveBeenCalledTimes(1);
+    expect(shown.props.onAdvance).not.toHaveBeenCalled();
+
+    const checked = steps("parts", inline(draft, { review: reviewed(draft) }));
+    await page.rerender(checked.element);
+    expect(screen.getByRole("header", { name: "Review the change" })).toBeTruthy();
+    expect(screen.getByLabelText("Current source, Direct settings in this configuration")).toBeTruthy();
+    expect(screen.getByLabelText(`New source, ${MEMORY_PROFILE}`)).toBeTruthy();
+    expect(screen.getByLabelText(/^Impact, alpha will stop using its direct settings\./)).toBeTruthy();
+    // The lines removed as written, the comment among them, by their numbers.
+    expect(screen.getByLabelText("Lines 30–32, 30  memory:\n31    # Memory as Studio keeps it\n32    plugin: default")).toBeTruthy();
+    // Not saved until what it removes is confirmed, for this draft.
+    const save = () => screen.getByRole("button", { name: "Save and continue" });
+    expect(save().props.accessibilityState).toMatchObject({ disabled: true });
+    await fireEvent.press(save());
+    expect(checked.props.onSave).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("switch", { name: "Remove these settings from the bundle" }));
+    await fireEvent.press(save());
+    expect(checked.props.onSave).toHaveBeenCalledWith({ replacing: true });
+
+    // A draft changed since (checked again): the earlier confirmation does not carry over.
+    const again = replaced(NOW + 1);
+    await page.rerender(steps("parts", inline(again, { review: reviewed(again) })).element);
+    expect(save().props.accessibilityState).toMatchObject({ disabled: true });
+  });
+
+  it("33403078 review: 01 Parts never ignores a choice it cannot take: a part changed in this Setup is undone first; a source left to decide is kept or given up here", async () => {
+    // Memory's settings changed (03): its source not offered, said so, undone as asked.
+    const changed = setValue(newDraft(FORM, NOW), FORM, ["memory", "init_config", "tool", "enabled"], false, NOW);
+    const shown = steps("parts", state({}, changed));
+    const page = await render(shown.element);
+    await fireEvent.press(screen.getByLabelText(/^Plugin configuration, /));
+    await fireEvent.press(screen.getByLabelText(/^Memory, /));
+    expect(screen.getByText("This part has unsaved changes. Save or undo them before choosing another source for it.")).toBeTruthy();
+    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    await fireEvent.press(screen.getByRole("button", { name: "Discard changes to this part" }));
+    expect(shown.props.onRevertSection).toHaveBeenCalledWith("memory");
+
+    // A newer reading left the source chosen to decide: kept as chosen, or as saved, here.
+    const mine = replaced().profiles[0]!;
+    const conflicted: Draft = { ...newDraft(INLINE, NOW), profileConflicts: [{ section: "memory", mine, theirs: "profiles/alpha/plugins/perception/memory/other" }] };
+    const deciding = steps("parts", inline(conflicted));
+    await page.rerender(deciding.element);
+    // On the part's own view, and on the step's: decided there, nothing else chosen meanwhile.
+    for (const where of ["part", "step"]) {
+      expect(screen.queryAllByRole("radio")).toHaveLength(0);
+      expect(screen.getByLabelText(`Your choice, ${MEMORY_PROFILE}`)).toBeTruthy();
+      expect(screen.getByLabelText(`Saved on ${entry.name}, alpha/plugins/perception/memory/other`)).toBeTruthy();
+      await fireEvent.press(screen.getByRole("button", { name: "Keep my choice" }));
+      expect(deciding.props.onDecideProfile).toHaveBeenLastCalledWith("memory", "mine");
+      await fireEvent.press(screen.getByRole("button", { name: "Use saved" }));
+      expect(deciding.props.onDecideProfile).toHaveBeenLastCalledWith("memory", "theirs");
+      if (where === "part") {
+        await fireEvent.press(screen.getByRole("button", { name: "Continue" })); // Back to the layer
+        await fireEvent.press(screen.getByRole("button", { name: "Continue" })); // Back to the step
+      }
+    }
+    expect(screen.getByRole("button", { name: "Continue to install" }).props.accessibilityState).toMatchObject({ disabled: true });
+  });
+
+  it("33403078 review: 03 and 04 never take a change they would not keep: a part whose new source is not saved is shown as it stands, said so", async () => {
+    const draft = replaced();
+    const caps = steps("capabilities", inline(draft));
+    const page = await render(caps.element);
+    const tool = screen.getByRole("switch", { name: "Tool memory" });
+    expect(tool.props.accessibilityState ?? {}).toMatchObject({ disabled: true });
+    await fireEvent.press(tool);
+    expect(caps.props.onSet).not.toHaveBeenCalled();
+    expect(screen.getByText("The new source of Memory isn’t saved yet, so it can’t be changed here. Go back to 01 Parts to save or undo it.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to 01 Parts" }));
+    expect(caps.props.onAdvance).toHaveBeenCalledWith("parts");
+
+    const models = steps("models", inline(draft));
+    await page.rerender(models.element);
+    expect(screen.getByText("The new source of Memory isn’t saved yet, so it can’t be changed here. Go back to 01 Parts to save or undo it.")).toBeTruthy();
+    // Changed, the models are reviewed before they are saved, never saved unchecked.
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(models.props.onReview).toHaveBeenCalledTimes(1);
+    expect(models.props.onSave).not.toHaveBeenCalled();
+
+    // 33403078 re-review: what a newer reading left to decide, decided here before going on.
+    const mine = draft.profiles[0]!;
+    const conflicted: Draft = { ...newDraft(INLINE, NOW), profileConflicts: [{ section: "memory", mine, theirs: "profiles/alpha/plugins/perception/memory/other" }] };
+    for (const stage of ["capabilities", "models"] as const) {
+      const deciding = steps(stage, inline(conflicted, { plan: { state: "planned", stage: "whole", plan: { ...PLAN, holds: true }, draft: conflicted } }));
+      await page.rerender(deciding.element);
+      expect(screen.getByText("Decide what changed on the Host first.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Continue" }).props.accessibilityState).toMatchObject({ disabled: true });
+      await fireEvent.press(screen.getByRole("button", { name: "Use saved" }));
+      expect(deciding.props.onDecideProfile).toHaveBeenCalledWith("memory", "theirs");
+    }
+  });
+
   it("01 Parts: the bundle and its Avatar ID; where each layer is written, chosen section by section; on to install, or back to Setup", async () => {
     const shown = steps("parts", state());
     const page = await render(shown.element);
@@ -158,6 +272,13 @@ describe("a first Setup's steps, each a page of its own", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
     expect(failed.props.onDone).toHaveBeenCalled();
     expect(failed.props.onPlan).toHaveBeenCalledWith("parts");
+    // 33403078 review: installing counts the packages installed, as the Host reports them.
+    const counting = install("running", { phase: "installing", progress: { completed: 128, total: 213, unit: "packages", item: "numpy-2.3.whl" } });
+    await page.rerender(steps("install", state({ asked: { step: "accepted", change: "install", operation: counting, stale: false } }, draft)).element);
+    expect(screen.getByLabelText("Packages installed, 128 of 213")).toBeTruthy();
+    expect(screen.getByLabelText("Current package, numpy-2.3.whl")).toBeTruthy();
+    expect(screen.getByRole("progressbar").props.accessibilityValue).toEqual({ min: 0, max: 213, now: 128 });
+
     const held = steps("install", state({ plan: { state: "planned", stage: "parts", plan: { ...PLAN, holds: true }, draft } }, draft));
     await page.rerender(held.element);
     expect(screen.getByText("The Host already has the packages these parts need. Nothing is downloaded.")).toBeTruthy();
@@ -250,10 +371,10 @@ describe("a first Setup's steps, each a page of its own", () => {
     expect(screen.getAllByRole("radio").length).toBeGreaterThan(0);
     await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
     await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
-    expect(changed.props.onSave).toHaveBeenCalledTimes(1);
+    expect(changed.props.onReview).toHaveBeenCalledTimes(1); // Checked first, then saved as reviewed
 
     await page.rerender(steps("models", state({ review: { state: "checking" } }, draft)).element);
-    expect(screen.getByRole("header", { name: "Saving your choices" })).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Checking the change" })).toBeTruthy();
   });
 
   it.each([

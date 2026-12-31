@@ -33,14 +33,9 @@ from alphaavatar.core.env.schemas import (
 from alphaavatar.core.media import TextPayload
 from alphaavatar.core.perception import PerceptionRuntime
 from alphaavatar.core.perception.enums import PerceptionStreamKind
-from alphaavatar.core.session import (
-    EntityKind,
-    IdentityOutcome,
-    IdentityRequest,
-    IdentitySource,
-    Participant,
-    SessionRuntime,
-)
+from alphaavatar.core.session import SessionRuntime
+from alphaavatar.core.session.enums import EntityKind, IdentityOutcome, IdentitySource
+from alphaavatar.core.session.schemas import IdentityRequest, Participant
 from alphaavatar.core.time import RuntimeTimeRange
 from alphaavatar.core.turn import TurnRuntime
 from alphaavatar.core.turn.enums import TurnInputModality

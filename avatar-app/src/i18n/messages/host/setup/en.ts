@@ -537,6 +537,7 @@ export const first = {
   underWayRow: (name: string) => `${name} · Continue setup`,
   stepNames: { parts: "Parts", install: "Install", capabilities: "Capabilities", models: "Models", credentials: "Credentials", check: "Check and enable", restart: "Restart Host", start: "Start Avatar" } as Record<string, string>,
   stepNow: "Current",
+  startedRow: "Avatar started · Finishing on this device",
   checkSettings: "Check settings",
   // The credentials step's sign-in (a first Setup): connect, or use what is saved, or look first
   // at what an earlier sign-in left; never "signed in" for credentials only saved.

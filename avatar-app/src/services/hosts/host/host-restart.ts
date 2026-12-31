@@ -148,8 +148,12 @@ export class HostRestart {
     return "checking";
   }
 
-  /** Read again what the Host runs, once back (a restart still reported needed, after a while). */
+  /** Check again, as the person asked (RStale, a restart pending verification): the same Host
+   * verified again by its connection, the original restart read back where its result is not
+   * known, and what the Host runs read again; never a restart asked. */
   recheck(): void {
+    this.#supervisor().refresh();
+    void this.#tracker.check();
     this.#ready = null;
     this.#update();
   }

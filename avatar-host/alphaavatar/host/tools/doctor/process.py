@@ -48,7 +48,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from multiprocessing.connection import Connection
 
-    from alphaavatar.host.configs import ApplicationConfig, ConfigSource
+    from alphaavatar.host.configs import ApplicationConfig
+    from alphaavatar.host.configs.schemas import ConfigSource
 
 CLOSE_SECONDS = 60.0  # Past the session's budget: closing what ran, then the group goes.
 # Its exit noticed (its pipes closed), how long it may take to be reaped: a moment, at most.

@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 
 from alphaavatar.host.cli.enums import ReportStatus
 from alphaavatar.host.cli.render import STATUS, Report
-from alphaavatar.host.tools.doctor import CheckStatus, ScenarioOutcome
+from alphaavatar.host.tools.doctor.enums import CheckStatus, ScenarioOutcome
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

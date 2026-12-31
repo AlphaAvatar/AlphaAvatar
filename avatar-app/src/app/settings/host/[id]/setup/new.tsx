@@ -112,14 +112,16 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
     void editor.done().then(() => setup.advance("capabilities"));
   }, [editor, setup, stage, installed]);
 
-  // The models saved: on to the credentials.
+  // Saved as reviewed and read again: the sources chosen on to the install, the models on to the
+  // credentials.
   const saved = asked !== null && asked.step === "ended" && asked.change === "save" && endedAs(asked) === "succeeded";
   useEffect(() => {
-    if (editor === null || stage !== "models" || !saved) return;
-    void editor.done().then(() => setup.advance("credentials"));
+    if (editor === null || (stage !== "parts" && stage !== "models") || !saved) return;
+    void editor.done().then(() => setup.advance(stage === "parts" ? "install" : "credentials"));
   }, [editor, setup, stage, saved]);
 
-  // Back from the credentials page or the sign-in, done with them: checked at once, as asked there.
+  // Back from the credentials page, where the person asked to check the settings: checked at once,
+  // as asked there (the sign-in returns to the credentials step instead, nothing checked).
   const checked = useRef(false);
   useEffect(() => {
     if (from !== "credentials" || checked.current || stage !== "check" || state.asked.step !== "idle" || state.check !== null || state.flow?.checked !== null) return;
@@ -167,6 +169,8 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
         editor={edited}
         onChoose={(section, chosen) => editor.choose(section, chosen)}
         onDecideProfile={(section, keep) => editor.decideProfile(section, keep)}
+        onDecide={(path, keep) => editor.decide(path, keep)}
+        onRevertSection={(section) => editor.revertSection(section)}
         onSet={(path, value) => editor.set(path, value)}
         onRead={() => void editor.read()}
         onPlan={(planned) => void editor.plan(planned)}
@@ -175,7 +179,8 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
         onCheckAsked={() => void editor.checkAsked()}
         onDone={() => void editor.done()}
         onInstalled={() => void editor.done().then(() => setup.advance("models"))}
-        onSave={() => void editor.checkAndSave()}
+        onReview={() => void editor.check()}
+        onSave={(options) => void editor.save(options)}
         onAdvance={(next) => void setup.advance(next)}
         onLeave={leave}
       />
@@ -220,6 +225,7 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
       onStopStart={() => void setup.stopStart()}
       onStartShown={() => void setup.startShown()}
       onOpenAvatar={() => void setup.finish().then(() => navigate.replace(paths.hostAvatar(entry.id)))}
+      onFinishStarted={() => void setup.finishStarted()}
       onDrop={() =>
         setup.finish().then((done) => {
           if (done) navigate.replace(paths.hostSetup(entry.id));

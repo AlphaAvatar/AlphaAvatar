@@ -21,7 +21,7 @@ from .reading import ConfigReferenceError
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")

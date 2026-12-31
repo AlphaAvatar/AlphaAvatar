@@ -15,7 +15,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from alphaavatar.agents.runtime.plugin import AvatarModulePlugin, ServedProvider
+from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
+from alphaavatar.agents.runtime.plugin.schemas import ServedProvider
 
 from ..version import __version__
 
@@ -30,6 +31,7 @@ OPENAI = ServedProvider(
     "OPENAI_API_KEY",
     server=True,
     models=("gpt-5.6-luna", "gpt-4o", "gpt-4o-mini"),
+    address="https://api.openai.com/v1",
 )
 
 

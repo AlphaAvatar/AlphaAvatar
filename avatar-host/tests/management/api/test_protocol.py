@@ -29,7 +29,7 @@ from alphaavatar.host.service.management.api.compatibility import relation, rele
 from alphaavatar.host.service.management.api.schemas import ErrorEnvelope
 from alphaavatar.host.service.management.config import ManagementConfig
 from alphaavatar.host.service.management.service import HostService
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 FIXTURES = Path(__file__).parents[4] / "avatar-app" / "tests" / "contract" / "fixtures"
 

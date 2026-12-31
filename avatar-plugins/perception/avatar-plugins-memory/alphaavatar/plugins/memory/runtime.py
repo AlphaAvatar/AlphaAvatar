@@ -34,8 +34,7 @@ from alphaavatar.agents.runtime.capability import AvatarCapabilityRegistry
 from alphaavatar.core.cleanup import wait_for_cleanup
 from alphaavatar.core.output import OutputJournalGap
 from alphaavatar.core.output.schemas import OutputRecordBatch
-from alphaavatar.core.session import Participant
-from alphaavatar.core.session.schemas import IdentityBasis
+from alphaavatar.core.session.schemas import IdentityBasis, Participant
 from alphaavatar.core.turn import TurnStreamGap
 from alphaavatar.core.turn.enums import TurnInputModality
 from alphaavatar.core.turn.schemas import TurnEntityRef, TurnSnapshot

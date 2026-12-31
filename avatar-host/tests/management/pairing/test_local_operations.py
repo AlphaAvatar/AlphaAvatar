@@ -30,7 +30,7 @@ from alphaavatar.host.service.management.components.pairing import Pairing, pair
 from alphaavatar.host.service.management.components.pairing.schemas import Replacing
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER, VISITOR
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 FIRST = "Zm9yLXRoZS10ZXN0LTAwMQ"
 SECOND = "Zm9yLXRoZS10ZXN0LTAwMg"

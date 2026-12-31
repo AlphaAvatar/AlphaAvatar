@@ -60,7 +60,8 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping, Sequence
 
     from alphaavatar.agents.configs.vdb_config import VectorStoreConfig
-    from alphaavatar.host.configs import ApplicationConfig, ConfigSource
+    from alphaavatar.host.configs import ApplicationConfig
+    from alphaavatar.host.configs.schemas import ConfigSource
 
 SESSION_SECONDS = 180.0  # Runners from the cache, or a session's plugins and readiness
 TURN_SECONDS = 60.0  # One scenario turn, from its first input to its outputs' end

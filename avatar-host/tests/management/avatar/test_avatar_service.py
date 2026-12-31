@@ -35,7 +35,7 @@ from alphaavatar.host.service.management.components.operations import Operations
 from alphaavatar.host.service.management.components.operations.enums import OperationState
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 
 @pytest.fixture
@@ -115,7 +115,8 @@ async def test_a_run_whose_parts_need_a_credential_holding_none_fails_before_any
     """Start's own check, as the service runs it: each credential the bundle's installed parts
     read holds a value, or the run fails naming what is missing, never a value, and builds
     nothing."""
-    from alphaavatar.host.configs import ConfigSource, load_application
+    from alphaavatar.host.configs import load_application
+    from alphaavatar.host.configs.schemas import ConfigSource
     from alphaavatar.host.configs.template import create_bundle
     from alphaavatar.host.service.application import application
     from alphaavatar.host.service.management.components.avatar.schemas import LoadedAvatar

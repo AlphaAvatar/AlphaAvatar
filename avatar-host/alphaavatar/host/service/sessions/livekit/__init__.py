@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from alphaavatar.agents.configs.schemas import CredentialNeed
+    from alphaavatar.agents.runtime.plugin.schemas import ServiceAddress
     from alphaavatar.host.configs.credentials.sign_in import SignInProvider
 
     from .backend import LiveKitBackend
@@ -56,3 +57,15 @@ class LiveKitSessionPlugin(SessionPlugin):
         from .cloud import LiveKitCloud
 
         return (LiveKitCloud(),)
+
+    def remote_services(self, env: Mapping[str, str]) -> tuple[ServiceAddress, ...]:
+        """Its server, as ``LIVEKIT_URL`` names it: a credential itself, never shown."""
+        from alphaavatar.agents.runtime.plugin.schemas import ServiceAddress
+
+        from .livekit_config import LiveKitCredentials
+
+        try:
+            url = LiveKitCredentials.from_env(env).url
+        except ValueError:
+            return ()  # Its credentials' check says what is missing
+        return (ServiceAddress("LiveKit", url, secret=True),)

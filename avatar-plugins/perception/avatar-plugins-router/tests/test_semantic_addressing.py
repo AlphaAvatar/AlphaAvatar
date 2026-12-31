@@ -45,7 +45,8 @@ from alphaavatar.core.env.schemas import (
     PerceptionSourceRef,
 )
 from alphaavatar.core.media import AudioFrame, AudioFramePayload, TextPayload
-from alphaavatar.core.session import EntityKind, SessionRuntime
+from alphaavatar.core.session import SessionRuntime
+from alphaavatar.core.session.enums import EntityKind
 from alphaavatar.core.time import RuntimeTime, RuntimeTimeRange
 from alphaavatar.core.turn.enums import TurnInputModality
 from alphaavatar.plugins.router.processors.addressing.semantic import processor as semantic

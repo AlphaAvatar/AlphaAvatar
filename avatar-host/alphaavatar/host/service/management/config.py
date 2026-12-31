@@ -64,7 +64,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .errors import ManagementError
 
 if TYPE_CHECKING:
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 
 class TLSConfig(BaseModel):

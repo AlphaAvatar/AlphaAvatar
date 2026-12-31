@@ -31,7 +31,7 @@ from alphaavatar.host.service.management.components.setup.schemas import FormSav
 from alphaavatar.host.service.management.components.sign_in import CHANGES
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -764,3 +764,44 @@ async def test_a_file_holding_an_alias_inside_what_it_names_is_refused_at_once(p
             await asyncio.wait_for(setup.review(OWNER, "alpha", _asked(paths, change)), 30)
         assert (refused.value.code, refused.value.result["file"]) == ("config_uneditable", VOICE)
     assert voice.read_bytes() == before
+
+
+async def test_a_review_shows_the_lines_a_source_chosen_removes_from_the_bundle_comments_among_them(
+    paths,
+):
+    """33403078 review: a section the bundle writes itself, a profile chosen in its place, is
+    reviewed with the lines its save removes there as written, a comment among them; the
+    save's own answer lists none."""
+    bundle = _file(paths, "bundles/alpha")
+    _edited(bundle, "  status: alpha/plugins/perception/status/main\n", "")
+    written = bundle.read_text(encoding="utf-8")
+    bundle.write_text(
+        written + "status:\n  # Studio's own status.\n  plugin: default\n", encoding="utf-8"
+    )
+    chosen = {"status": "alpha/plugins/perception/status/main"}
+    asked = _asked(paths, Change(("status",), remove=True), profiles=chosen)
+    review = await _setup(paths).review(OWNER, "alpha", asked)
+
+    (file,) = [one for one in review["files"] if one["name"] == "bundles/alpha"]
+    lines = len(written.splitlines())
+    assert file["removed"] == [
+        {"line": lines + 1, "text": "status:"},
+        {"line": lines + 2, "text": "  # Studio's own status."},
+        {"line": lines + 3, "text": "  plugin: default"},
+    ]
+
+
+def test_the_lines_a_save_removes_mask_each_credential_as_a_file_is_shown(tmp_path):
+    from alphaavatar.host.service.management.components.setup import saving
+    from alphaavatar.host.service.management.components.setup.schemas import PlannedFile
+
+    before = "a:\n  token: |\n    sk-a\n    sk-b\n  # Holds sk-known-value too.\nb: 1\n"
+    planned = PlannedFile(
+        "bundles/alpha", "bundles/alpha", tmp_path, tmp_path, "r1", "r2", "b: 1\n", (), before
+    )
+    removed = saving.removed_lines(planned, ["sk-known-value"])
+    # Each line by its number as written, a credential over several lines masked in place.
+    assert [line.line for line in removed] == [1, 2, 3, 4, 5]
+    assert not any("sk-a" in line.text or "sk-known-value" in line.text for line in removed)
+    assert removed[0].text == "a:" and removed[1].text.startswith("  token: ")
+    assert removed[4].text.startswith("  # Holds")

@@ -19,13 +19,14 @@ from enum import StrEnum
 class CheckScope(StrEnum):
     """What a check of a configuration covers: the configuration as its files compose it, one
     part (an implementation a setting selects), the models and packages the parts use together,
-    the credentials they read, or the places it keeps its data."""
+    the credentials they read, the places it keeps its data, or a service the parts reach."""
 
     CONFIGURATION = "configuration"
     PART = "part"
     MODELS = "models"
     CREDENTIALS = "credentials"
     STORAGE = "storage"
+    SERVICE = "service"
 
 
 class CheckState(StrEnum):
@@ -41,21 +42,27 @@ class CheckState(StrEnum):
 
 class CheckKind(StrEnum):
     """What a check's passing shows: the configuration as written, installed and stored is
-    valid (validation); never that a service is reached, that it runs or that a call goes
-    through, which a check of another kind would say."""
+    valid (``validation``); or a service's server answers as a client reaches it, nothing asked
+    of it (``reachability``). Never that the Avatar runs or that a call goes through: a start and
+    a call say those."""
 
     VALIDATION = "validation"
+    REACHABILITY = "reachability"
 
 
 class CheckReason(StrEnum):
     """Why a check failed or was not run: a credential with no value, a package missing, a
-    setting refused, another failure, or a check it waits for that did not pass (blocked)."""
+    setting refused, a service's server not answering, another failure; a check it waits for
+    that did not pass (``blocked``), or one kept from an earlier check over what is unchanged
+    since (``unchanged``)."""
 
     MISSING_CREDENTIALS = "missing_credentials"
     NOT_INSTALLED = "not_installed"
     REFUSED = "refused"
+    UNREACHABLE = "unreachable"
     FAILED = "failed"
     BLOCKED = "blocked"
+    UNCHANGED = "unchanged"
 
 
 class CheckRemedy(StrEnum):

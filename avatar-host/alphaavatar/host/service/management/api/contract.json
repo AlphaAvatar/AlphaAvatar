@@ -2870,7 +2870,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "ea45d5efa5db3404",
+  "protocol": "51ef213a20393b5d",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -3363,12 +3363,27 @@
           "default": false,
           "type": "boolean"
         },
+        "keep": {
+          "anyOf": [
+            {
+              "$ref": "#/schemas/KeptChecks"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "overrides": {
           "default": [],
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "reach": {
+          "default": false,
+          "type": "boolean"
         },
         "target": {
           "anyOf": [
@@ -3484,7 +3499,8 @@
     },
     "CheckKind": {
       "enum": [
-        "validation"
+        "validation",
+        "reachability"
       ],
       "type": "string"
     },
@@ -3523,8 +3539,10 @@
         "missing_credentials",
         "not_installed",
         "refused",
+        "unreachable",
         "failed",
-        "blocked"
+        "blocked",
+        "unchanged"
       ],
       "type": "string"
     },
@@ -3542,7 +3560,8 @@
         "part",
         "models",
         "credentials",
-        "storage"
+        "storage",
+        "service"
       ],
       "type": "string"
     },
@@ -4860,6 +4879,39 @@
       ],
       "type": "object"
     },
+    "KeptChecks": {
+      "additionalProperties": false,
+      "properties": {
+        "checks": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "environment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "files": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "files",
+        "environment",
+        "checks"
+      ],
+      "type": "object"
+    },
     "LastUpgrade": {
       "additionalProperties": false,
       "properties": {
@@ -6122,6 +6174,12 @@
         "name": {
           "type": "string"
         },
+        "removed": {
+          "items": {
+            "$ref": "#/schemas/RemovedLine"
+          },
+          "type": "array"
+        },
         "revision": {
           "type": "string"
         }
@@ -6131,7 +6189,8 @@
         "file",
         "base_revision",
         "revision",
-        "bundles"
+        "bundles",
+        "removed"
       ],
       "type": "object"
     },
@@ -6347,7 +6406,7 @@
           ]
         },
         "unit": {
-          "type": "string"
+          "$ref": "#/schemas/ProgressUnit"
         }
       },
       "required": [
@@ -6356,6 +6415,13 @@
         "unit"
       ],
       "type": "object"
+    },
+    "ProgressUnit": {
+      "enum": [
+        "bytes",
+        "packages"
+      ],
+      "type": "string"
     },
     "Protocol": {
       "enum": [
@@ -6918,6 +6984,22 @@
         "problem",
         "nearby",
         "relay"
+      ],
+      "type": "object"
+    },
+    "RemovedLine": {
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "line",
+        "text"
       ],
       "type": "object"
     },
@@ -8278,7 +8360,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 24,
+  "semantic_revision": 25,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

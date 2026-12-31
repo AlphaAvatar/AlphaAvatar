@@ -24,7 +24,8 @@ from typing import Any
 import pytest
 
 from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
-from alphaavatar.plugins.provider.langchain.llms.models import OPENROUTER_BASE_URL, create_llm_model
+from alphaavatar.plugins.provider.langchain import OPENROUTER
+from alphaavatar.plugins.provider.langchain.llms.models import create_llm_model
 from alphaavatar.plugins.provider.langchain.resources import ModelResources
 
 KEY = "openai-fictional-0042"
@@ -70,7 +71,8 @@ def test_the_server_and_key_variable_left_null_are_the_providers_own(
     chat: list[dict[str, Any]],
 ) -> None:
     made("openrouter", base_url=None, api_key_env=None)
-    assert chat[0]["base_url"] == OPENROUTER_BASE_URL
+    # The address its provider declares, the one a reachability check reaches.
+    assert chat[0]["base_url"] == OPENROUTER.address is not None
     assert "api_key_env" not in chat[0]
     assert chat[0]["api_key"] == KEY
 

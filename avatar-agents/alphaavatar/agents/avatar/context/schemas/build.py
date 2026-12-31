@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from alphaavatar.agents.avatar.provider.enums import ModelInputType
 from alphaavatar.agents.avatar.provider.schemas import ModelInput
-from alphaavatar.agents.avatar.vision import VisualSelection
+from alphaavatar.agents.avatar.vision.schemas import VisualSelection
 from alphaavatar.core.perception import AlignedPerception
 
 

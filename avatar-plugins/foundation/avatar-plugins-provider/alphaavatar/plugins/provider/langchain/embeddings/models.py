@@ -15,7 +15,7 @@
 import os
 
 from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
-from alphaavatar.agents.runtime.plugin import ServedProvider
+from alphaavatar.agents.runtime.plugin.schemas import ServedProvider
 from alphaavatar.agents.utils import credential
 
 from .. import EMBEDDINGS, GOOGLE_EMBEDDINGS, OPENAI_EMBEDDINGS

@@ -81,7 +81,7 @@ from .schemas import Handover, Source, Upgraded
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 LATEST = "https://github.com/AlphaAvatar/AlphaAvatar/releases/latest/download"
 MANIFEST = "alphaavatar-linux-x86_64.manifest.json"  # Beside a release's package (build.sh).

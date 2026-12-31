@@ -38,7 +38,7 @@ from alphaavatar.host.service.management.components.sign_in import CHANGES
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER
 from alphaavatar.host.tools.setup import describe
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 SECRET = "sk-stored-secret-value"
 # The environment the Host began with, as its children start from it: no bytecode written.
@@ -194,7 +194,7 @@ SENT = """
 import json, sys
 from alphaavatar.host.configs import load_application, select_bundle
 from alphaavatar.host.configs.credentials.sources import load_environment
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 paths = ApplicationPaths.from_root(sys.argv[1])
 settings = load_environment(paths=paths)
 config = load_application(select_bundle(paths, "alpha", settings), (), settings)
@@ -684,7 +684,7 @@ STARTED = """
 import sys
 from alphaavatar.host.configs import load_application, select_bundle
 from alphaavatar.host.configs.credentials.sources import load_environment
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 paths = ApplicationPaths.from_root(sys.argv[1])
 settings = load_environment(paths=paths)
 try:

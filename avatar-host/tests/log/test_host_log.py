@@ -98,7 +98,7 @@ def test_the_keys_a_configuration_names_never_reach_the_log_output(
     from alphaavatar.host.configs import load_application, select_configuration
     from alphaavatar.host.configs.credentials.sources import load_environment
     from alphaavatar.host.configs.template import create_bundle
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     values = {
         "OPENAI_API_KEY": "sk-openai-fictional-0042",

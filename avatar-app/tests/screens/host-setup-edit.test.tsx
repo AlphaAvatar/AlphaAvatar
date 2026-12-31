@@ -132,7 +132,7 @@ describe("a saved bundle's editor", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Check changes" }));
     expect(shown.props.onCheck).toHaveBeenCalledTimes(1);
 
-    const review: SaveReview = { bundle: "alpha", files: [{ name: "profiles/alpha/plugins/foundation/voice/main", file: "profiles/alpha/plugins/foundation/voice/main", base_revision: `sha256:${"1".repeat(64)}`, revision: `sha256:${"2".repeat(64)}`, bundles: ["alpha", "beta"] }], reaches: ["alpha", "beta"], unread_bundles: [], unavailable: [], dependencies: [] };
+    const review: SaveReview = { bundle: "alpha", files: [{ name: "profiles/alpha/plugins/foundation/voice/main", file: "profiles/alpha/plugins/foundation/voice/main", base_revision: `sha256:${"1".repeat(64)}`, revision: `sha256:${"2".repeat(64)}`, bundles: ["alpha", "beta"], removed: [] }], reaches: ["alpha", "beta"], unread_bundles: [], unavailable: [], dependencies: [] };
     const running = connected(entry, { avatar: current(avatarView({ state: "running", run: runOf() }), NOW) });
     const { editor: _old, connection: _was, ...handlers } = shown.props;
     await page.rerender(editor(entry, state({ review: { state: "checked", review, draft } }, draft), running, handlers).element);

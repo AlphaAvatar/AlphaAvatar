@@ -28,7 +28,7 @@ from .media import ModelMediaPart
 from .provider_item import ModelProviderItem
 
 if TYPE_CHECKING:
-    from alphaavatar.agents.avatar.vision import VisualSelection
+    from alphaavatar.agents.avatar.vision.schemas import VisualSelection
 
 
 def _empty_mapping() -> Mapping[str, Any]:

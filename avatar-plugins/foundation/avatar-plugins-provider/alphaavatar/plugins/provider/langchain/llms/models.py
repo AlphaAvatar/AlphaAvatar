@@ -19,13 +19,12 @@ from typing import Any
 import httpx
 
 from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
-from alphaavatar.agents.runtime.plugin import ServedProvider
+from alphaavatar.agents.runtime.plugin.schemas import ServedProvider
 from alphaavatar.agents.utils import credential
 
 from .. import ANTHROPIC, CHAT, GOOGLE_CHAT, OPENAI_CHAT, OPENROUTER
 from ..resources import ModelResources
 
-OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 _OWNED_FIELDS = {
     "client",
     "async_client",
@@ -77,7 +76,7 @@ def _create_openai_llm(config: ProviderTaskConfig, resources: ModelResources) ->
     openrouter = ServedProvider.find(CHAT, config.provider) is OPENROUTER
     key = _api_key(kwargs, (OPENROUTER if openrouter else OPENAI_CHAT).credential)
     if openrouter:
-        kwargs.setdefault("base_url", OPENROUTER_BASE_URL)
+        kwargs.setdefault("base_url", OPENROUTER.address)
     # Supplying transports bypasses LangChain's default cache. Handle its proxy explicitly.
     proxy = kwargs.pop("openai_proxy", None) or os.getenv("OPENAI_PROXY") or None
     client, async_client = _http_clients(resources, proxy=proxy)

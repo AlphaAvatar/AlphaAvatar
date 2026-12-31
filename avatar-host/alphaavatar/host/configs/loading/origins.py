@@ -39,7 +39,7 @@ from ..schemas.origin import Origin
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
 
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     from ..schemas import ConfigSource
 
@@ -248,7 +248,7 @@ def _from_files(
 def _paths(source: ConfigSource, document: dict[str, Any]) -> ApplicationPaths:
     """The application home ``source`` belongs to, or the one its ``application.home`` names."""
     if source.home is not None:
-        from alphaavatar.host.workspace import ApplicationPaths
+        from alphaavatar.host.workspace.schemas import ApplicationPaths
 
         return ApplicationPaths.from_root(source.home)
     application = document.get("application")

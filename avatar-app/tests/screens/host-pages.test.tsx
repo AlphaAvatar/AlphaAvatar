@@ -289,6 +289,9 @@ describe("a Host's overview while a restart asked from this device is not confir
     await shown.rerender(<HostOverviewScreen {...pageProps(entry, running)} onContinuePairing={jest.fn()} restart="checking" />);
     expect(screen.getAllByText("Checking after the restart").length).toBeGreaterThan(0);
     expect(screen.queryByText("Connected")).toBeNull();
+    // 33403078 review: its restart page, where checking again reads it back, reached from here.
+    await fireEvent.press(screen.getByLabelText("Host restart, Checking after the restart"));
+    expect(mockRouter.replace).toHaveBeenCalledWith(`/settings/host/${encodeURIComponent(entry.id)}/restart`);
 
     // Confirmed back: its readings stand again.
     await shown.rerender(<HostOverviewScreen {...pageProps(entry, running)} onContinuePairing={jest.fn()} restart={null} />);
@@ -353,12 +356,14 @@ describe("a Host's Setup (F00)", () => {
   it("review of fb986d87, item 3: lists each Setup under way kept on this device, each taken up where it stands", async () => {
     const entry = savedHost();
     const onContinue = jest.fn();
-    const flows = [{ bundle: "studio", stage: "credentials" }, { bundle: "lab", stage: "restart" }];
+    const flows = [{ bundle: "studio", stage: "credentials", started: null }, { bundle: "lab", stage: "restart", started: null }, { bundle: "home", stage: "start", started: { at: 1 } }];
     await render(<HostSetupScreen {...setupProps(entry, connected(entry), { editable: true, flows, onContinue })} />);
     // Listed on Setup home itself, as the originals' notes say (In progress on this device).
     expect(screen.getByText("In progress on this device")).toBeTruthy();
     expect(screen.getByText("Current: Credentials")).toBeTruthy();
     expect(screen.getByText("Current: Restart Host")).toBeTruthy();
+    // Started by its Setup: finished, only its record on this device left, never its start step.
+    expect(screen.getByText("Avatar started · Finishing on this device")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText(/^lab · Continue setup/));
     expect(onContinue).toHaveBeenCalledWith("lab");
   });

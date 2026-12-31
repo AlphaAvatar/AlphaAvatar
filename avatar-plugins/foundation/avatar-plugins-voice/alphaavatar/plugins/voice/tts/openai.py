@@ -78,6 +78,12 @@ class _SDKResponse:
         await wait_for_cleanup(self._close_task)
 
 
+def address(base_url: str | None) -> str:
+    """Where it synthesizes speech: a server of one's own, else the one ``OPENAI_BASE_URL``
+    names, else OpenAI's API."""
+    return base_url or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1"
+
+
 class OpenAITTS(PCMHTTPProvider):
     def __init__(
         self,
@@ -107,8 +113,7 @@ class OpenAITTS(PCMHTTPProvider):
 
         self._model, self._speaker, self._instructions = model, speaker, instructions
         self._speed = float(speed)
-        base = base_url if base_url is not None else os.getenv("OPENAI_BASE_URL")
-        base = "https://api.openai.com/v1" if base is None else base
+        base = address(base_url)
         key = api_key if api_key is not None else credential(api_key_env)
         if key is None:
             raise ValueError(f"{api_key_env} is required for OpenAI TTS")

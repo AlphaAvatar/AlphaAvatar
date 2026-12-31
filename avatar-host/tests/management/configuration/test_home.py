@@ -30,7 +30,7 @@ import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.host.configs.credentials.sources import read_stored
 from alphaavatar.host.service.management.components.configuration import files as home
 from alphaavatar.host.service.management.errors import ManagementError
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 SECRET = "sk-stored-secret-value"
 
@@ -170,7 +170,8 @@ def test_a_crlf_file_saves_over_the_revision_it_was_read_at(paths):
 
 
 def test_the_files_a_load_read_are_what_it_records_overrides_included(paths):
-    from alphaavatar.host.configs import ConfigSource, load_application
+    from alphaavatar.host.configs import load_application
+    from alphaavatar.host.configs.schemas import ConfigSource
 
     home.create_bundle(paths, "demo", "demo")
     other = paths.configs.profiles_dir / "other/plugins/foundation/voice/main.yaml"
@@ -205,7 +206,8 @@ def _linked(paths: ApplicationPaths) -> tuple[Path, bytes]:
 def test_a_bundle_reached_through_a_link_in_the_home_is_recorded_by_its_name(paths):
     """Review of 77cafd02: a bundle chosen by a link's name is that name in what a load read,
     with the bytes it read through it, as start would read it now."""
-    from alphaavatar.host.configs import ConfigSource, load_application
+    from alphaavatar.host.configs import load_application
+    from alphaavatar.host.configs.schemas import ConfigSource
 
     alias, data = _linked(paths)
     files = {}
@@ -219,7 +221,8 @@ def test_a_bundle_reached_through_a_link_in_the_home_is_recorded_by_its_name(pat
 
 def test_a_home_reached_through_an_alias_records_its_files_by_their_names(paths, tmp_path):
     """Its bundle and profiles named as start would read them now, the alias not resolved."""
-    from alphaavatar.host.configs import ConfigSource, load_application
+    from alphaavatar.host.configs import load_application
+    from alphaavatar.host.configs.schemas import ConfigSource
 
     home.create_bundle(paths, "demo", "demo")
     (tmp_path / "alias").symlink_to(paths.root)
@@ -237,7 +240,8 @@ def test_a_directory_linked_to_another_kind_never_renames_a_file_matched_as_name
     """Review of 0924e25a, item 2: with ``configs/profiles`` a link to ``configs/bundles`` inside
     the home, a bundle is ``bundles/<name>`` as named, never renamed by the profiles' resolved
     directory, and the profiles keep their names: as start would read them now."""
-    from alphaavatar.host.configs import ConfigSource, load_application
+    from alphaavatar.host.configs import load_application
+    from alphaavatar.host.configs.schemas import ConfigSource
 
     paths.configs.bundles_dir.mkdir(parents=True)
     paths.configs.profiles_dir.symlink_to("bundles")
@@ -256,7 +260,8 @@ def test_a_directory_linked_to_another_kind_never_renames_a_file_matched_as_name
 def test_a_link_repointed_while_its_bundle_loads_records_what_was_loaded(paths):
     """Review of 77cafd02: repointed after loading resolved it, the link's name keeps the bytes
     loaded, never those it leads to by the time the load is compared."""
-    from alphaavatar.host.configs import ConfigSource, load_application
+    from alphaavatar.host.configs import load_application
+    from alphaavatar.host.configs.schemas import ConfigSource
 
     alias, data = _linked(paths)
     home.create_bundle(paths, "other", "other-avatar")
@@ -345,7 +350,8 @@ def test_a_masked_value_keeps_its_anchor_so_its_aliases_resolve(paths):
 
 
 def test_a_quoted_profile_override_is_in_the_snapshot_as_loading_reads_it(paths):
-    from alphaavatar.host.configs import ConfigSource, load_application
+    from alphaavatar.host.configs import load_application
+    from alphaavatar.host.configs.schemas import ConfigSource
 
     home.create_bundle(paths, "demo", "demo")
     other = paths.configs.profiles_dir / "demo/host/host/other.yaml"

@@ -26,7 +26,7 @@ class OpenAIClientConfig(BaseModel):
 
     api_key: SecretStr | None = None
     api_key_env: str = Field(default=OPENAI.credential, min_length=1)
-    base_url: str = "https://api.openai.com/v1"
+    base_url: str = OPENAI.address or ""
     organization: str | None = None
     project: str | None = None
     proxy: str | None = None

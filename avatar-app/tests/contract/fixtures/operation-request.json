@@ -1,31 +1,32 @@
 {
   "method": "GET",
-  "path": "/api/operations/requests/p9bEHcjkcsOJSFFLczGbtQ",
+  "path": "/api/operations/requests/BXrq_p4jwRbQD3Hn87O_hQ",
   "status": 200,
   "body": {
-    "key": "p9bEHcjkcsOJSFFLczGbtQ",
+    "key": "BXrq_p4jwRbQD3Hn87O_hQ",
     "found": "operation",
     "operation": {
-      "id": "784843e71516ff65",
+      "id": "0a126fc46a1f9b89",
       "kind": "config.check",
       "target": {
         "target": "missing",
         "override_keys": [],
-        "credentials": false
+        "credentials": false,
+        "reach": false
       },
       "state": "succeeded",
       "phase": "checking",
       "progress": null,
       "cancellable": false,
       "error": null,
-      "key": "p9bEHcjkcsOJSFFLczGbtQ",
+      "key": "BXrq_p4jwRbQD3Hn87O_hQ",
       "requested_by": {
         "kind": "device",
-        "device": "75e594dacd2dc8fd"
+        "device": "fd75248fd68f24d9"
       },
-      "created_at": "2026-12-30T18:31:04.975363+00:00",
-      "started_at": "2026-12-30T18:31:04.976592+00:00",
-      "ended_at": "2026-12-30T18:31:07.420344+00:00",
+      "created_at": "2026-12-30T20:16:35.718571+00:00",
+      "started_at": "2026-12-30T20:16:35.719755+00:00",
+      "ended_at": "2026-12-30T20:16:38.162566+00:00",
       "revision": 6,
       "checks": null,
       "result": {
@@ -59,12 +60,13 @@
           ]
         },
         "files": {},
-        "files_changed": false
+        "files_changed": false,
+        "environment": null
       }
     },
     "ended": null,
     "journal": {
-      "epoch": "2d557fccc9f094d7",
+      "epoch": "92d7e725bbb8ef09",
       "sequence": 1,
       "forgotten_through": 0
     }

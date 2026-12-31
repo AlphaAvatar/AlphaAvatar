@@ -49,8 +49,7 @@ from alphaavatar.agents.memory.schemas import (
     MemoryParticipantRef,
     deduplicate_refs,
 )
-from alphaavatar.core.session import Participant, SessionSnapshot
-from alphaavatar.core.session.schemas import IdentityBasis
+from alphaavatar.core.session.schemas import IdentityBasis, Participant, SessionSnapshot
 from alphaavatar.core.turn.enums import TurnInputModality
 from alphaavatar.core.turn.schemas import TurnEntityRef, TurnSnapshot
 

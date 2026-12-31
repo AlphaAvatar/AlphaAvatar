@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .enums import InstallStage
+from .enums import InstallStage, ProgressUnit
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -64,7 +64,7 @@ def _planned(request: dict[str, Any]) -> tuple[Any, ...]:
     the most its capabilities' local inference may add (``plan_upper``)."""
     from alphaavatar.host.configs import load_selections, select_bundle
     from alphaavatar.host.configs.credentials.sources import load_environment
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     from . import choices
     from .environment import Installation, Sources
@@ -218,9 +218,23 @@ def install_additional(request: dict[str, Any], report: Report) -> dict[str, Any
         if artifact is not None and done == 0:
             report({"phase": "downloading"})
         item = artifact.file if artifact is not None else None
-        report({"count": {"completed": done, "total": total, "item": item}})
+        report(
+            {"count": {"completed": done, "total": total, "item": item, "unit": ProgressUnit.BYTES}}
+        )
         if artifact is None:
             report({"phase": "installing"})
+
+    def installing(done: int, total: int, item: str | None) -> None:
+        report(
+            {
+                "count": {
+                    "completed": done,
+                    "total": total,
+                    "item": item,
+                    "unit": ProgressUnit.PACKAGES,
+                }
+            }
+        )
 
     def replan(installed: tuple[str, ...]) -> Plan:
         return plan_install(catalog, {*needed, *installed}, base=manifest["id"])
@@ -236,6 +250,7 @@ def install_additional(request: dict[str, Any], report: Report) -> dict[str, Any
             describe=None if parts else capabilities,
             replan=replan,
             fetching=fetching,
+            installing=installing,
         )
     except KeyboardInterrupt:
         # A stop that came as current switched acts once it has: what it switched to stays.

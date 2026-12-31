@@ -74,7 +74,7 @@ MCP 在其隔离的 runner 中拥有原生 MCP 客户端会话。每个连接的
 
 配置按能力类型和名称选择每个实现：`voice.stt.plugin: openai_segment` 选择 `voice.stt` 类型下的 `openai_segment`。已安装的包在 `alphaavatar.<type>` 组中以该名称声明一个 entry point，指向其 `AvatarModulePlugin` 类；内置插件在各自的 `pyproject.toml` 中以同样方式声明，查找它们时不会导入任何包。工厂按键声明其部分中由它自己读取的设置及各自的类型（`settings`：`init_config` 用其设置模型，如 `{"init_config": SileroVADConfig}`；由它逐项读取的映射用 `dict[str, <每项的模型>]`，如 MCP 的 `{"init_config": MCPSettings, "servers": dict[str, MCPServerConfig]}`），用 `read(key, value)` 按声明读取其中一项，并给出它使用的推理 runner（`inference_runners`）；`config check`、Doctor 和 start 都在会话开始前校验每个声明的设置（出错时定位到所在部分）、解析这些选择，再根据这些 runner 规划 worker。缺失、重复或无法加载的实现会在选择它的设置处报错。工厂创建已配置的实例，不拥有任何特定于某次执行的状态。
 
-工厂还说明其实现读取什么，供 setup 和启动前的检查使用：`credentials(section)` 给出其设置使它读取的变量（设置中 `api_key_env` 指定的变量，否则是它自己的默认变量）；供应商后端的 `providers(task)` 列出其任务可以指定的供应商，每个都附有其 key 所在的变量、缺少 key 时能否工作、代替读取的变量，以及能否由自有服务器代替。每个后端各自列出自己的供应商。Host 只负责汇总，不另外维护清单。
+工厂还说明其实现读取什么，供 setup 和启动前的检查使用：`credentials(section)` 给出其设置使它读取的变量（设置中 `api_key_env` 指定的变量，否则是它自己的默认变量）；供应商后端的 `providers(task)` 列出任务的 `provider` 可以选的供应商，范围由任务的其他设置决定（setup 把它们列为选项，任务当前所选的那一家从中按名字找出），每个都附有其 key 所在的变量、缺少 key 时能否工作、代替读取的变量，以及能否由自有服务器代替。每个后端各自列出自己的供应商。Host 只负责汇总，不另外维护清单。
 
 ### setup 会询问的设置
 
@@ -107,6 +107,8 @@ class EnvironmentConfig(BaseModel):
 一种能力类型的实现，就是各个包在入口点组 `alphaavatar.<类型>` 中声明的入口点，Host 的会话后端也一样（`alphaavatar.host.rtc`）；没有任何地方按名称列出它们。选了之后、在给出某个设置之前仍不创建任何东西的部分，用其设置的 `idle` 属性说明原因（例如没有服务器的 MCP）：启动时不为它创建任何东西（不读取凭据、不打开存储、不启动 runner），Setup 和 App 在它的实现旁显示这个原因。它仍然算作已选择：Setup 会安装它，加载时会解析它并检查它已安装，表单会描述它的设置，这样才能给出它所等待的那个设置。
 
 界面向人展示一个设置、部件或部分时用什么名称，同样由模块给出：`shown(title=, purpose=, use=)` 与字段的 setup 标记并列（`asked(...) | shown(...)`；也可以单独加在包含某个部分或部件的字段上），按语言分别给出（`{"en": "Memory", "zh": "记忆"}`）标题、简短用途，以及部件所做事情的简短名称（列出某项凭据被哪些用途读取时使用）。模型按包含它的最近一层设置命名，例如它所属任务的处理器；没有任何一层给出标题时，界面按它的角色和所在部件命名，从不用路径或猜测。展示文字与 Host 返回的其他文字一样会经过输出遮蔽：不要在另一个词前写 “basic” 或 “bearer” 这类词，否则会被当作授权信息遮蔽。
+
+部件运行时通过网络连接哪些服务，同样由模块说明：它的工厂的 `remote_services(section)` 按地址给出它连接的每个远程服务（`ServiceAddress`：向人展示的名称、URL，以及这个 URL 本身是否是凭据；是凭据时从不显示）：设置中指定的服务器，否则是它自己的默认地址。供应商后端改为给出各供应商的地址（`ServedProvider.address`），任务自有的服务器优先。检查服务可达时（`config check --reach`、Setup 的检查）只解析名称、建立连接并完成 TLS 握手，不发出任何请求、不发送凭据；没有模块声明的服务不会连接。
 
 模型不需要标记：Setup 按类型 `ProviderTaskConfig` 找到每个供应商任务，无论它在部分设置的哪一层，向量库的 `embedding`（`VectorStoreConfig`）也包括在内。它列出该任务后端支持的供应商，以及每个供应商的 `ServedProvider.models` 为这类任务列出的模型；也可以自行输入其他模型。
 

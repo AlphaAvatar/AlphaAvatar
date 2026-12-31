@@ -95,11 +95,25 @@ class ChooseDefault(Body):
         return reviewed
 
 
+class KeptChecks(Body):
+    """The parts' checks that passed in an earlier check, over the files it read (each revision,
+    as its result's ``files``) and the environment installed then (its result's
+    ``environment``): each kept where the files it reads and what is installed are unchanged."""
+
+    files: dict[str, str]
+    environment: str | None
+    checks: list[str]
+
+
 class CheckConfiguration(Configuration):
     """A configuration checked as `config check` checks it, item by item; ``credentials``: that
-    each credential it needs holds a value checked too, as start reads them."""
+    each credential it needs holds a value checked too, as start reads them; ``reach``: each
+    service its parts reach as they run reached too, nothing asked of it; ``keep``, the parts'
+    checks an earlier check passed, not run again over what is unchanged since."""
 
     credentials: bool = False
+    reach: bool = False
+    keep: KeptChecks | None = None
 
 
 class DefaultBundle(Answer):

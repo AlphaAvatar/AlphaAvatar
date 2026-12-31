@@ -44,7 +44,7 @@ from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.enums import PrincipalKind, Scope
 from alphaavatar.host.service.management.security.schemas import Principal
 from alphaavatar.host.service.sessions.livekit.cloud import LiveKitCloud
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 FILLS = {"url": "LIVEKIT_URL", "api_key": "LIVEKIT_API_KEY", "api_secret": "LIVEKIT_API_SECRET"}
 DEVICE = Principal(PrincipalKind.DEVICE, device_id="d1", scopes=(Scope.MANAGE,))

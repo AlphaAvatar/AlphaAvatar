@@ -35,7 +35,7 @@ HANG_GUARD = 120
 OLD_HOST = """
 import fcntl, json, os, signal, socket, sys
 from pathlib import Path
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 paths = ApplicationPaths.from_root(Path(sys.argv[1]))
 paths.run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)

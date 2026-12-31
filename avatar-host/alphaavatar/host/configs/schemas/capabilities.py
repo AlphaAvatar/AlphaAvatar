@@ -17,7 +17,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from alphaavatar.agents.runtime.plugin import PluginError, PluginSelection
+    from alphaavatar.agents.runtime.plugin import PluginError
+    from alphaavatar.agents.runtime.plugin.schemas import PluginSelection
 
 
 @dataclass(frozen=True, slots=True)

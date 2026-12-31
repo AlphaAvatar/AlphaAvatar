@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from alphaavatar.host.configs.schemas import ConfigSource
 from alphaavatar.host.service.management.components.avatar.schemas import LoadedAvatar
 from alphaavatar.host.service.management.components.configuration.files import revision
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 
 class StandIn:

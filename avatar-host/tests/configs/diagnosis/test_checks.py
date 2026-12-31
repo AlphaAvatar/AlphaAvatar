@@ -243,3 +243,66 @@ def test_an_operation_keeps_each_check_once_by_id_its_newest_state_and_hides_the
 
     operation.state = OperationState.SUCCEEDED
     assert operation.to_dict()["checks"] is None  # Ended: what it ended with is its result's
+
+
+def test_33403078_review_each_service_the_parts_reach_is_reached_apart_its_secret_address_never_shown(
+    isolated: Path, sandbox: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from alphaavatar.host.configs.diagnosis import reach
+
+    secret = "wss://family-0123.livekit.cloud"
+    monkeypatch.setenv("LIVEKIT_URL", secret)
+    monkeypatch.setenv("LIVEKIT_API_KEY", "fictional-key")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "fictional-secret")
+    reached: list[str] = []
+
+    def reached_or_not(url: str) -> None:
+        reached.append(url)
+        if url == secret:
+            raise reach.Unreachable("it did not answer in time")
+
+    monkeypatch.setattr(reach, "reach", reached_or_not)
+    config = write(isolated / "avatar.json", CONFIG)
+    answer = ConfigCheck(str(config), [], reach=True).run()
+    services = [item for item in answer["checks"] if item["scope"] == "service"]
+    assert services and {item["kind"] for item in services} == {"reachability"}
+    by_reader = {item["id"]: item for item in services}
+
+    # The session backend's server, by its credential: reached, never named; its repair there.
+    session = by_reader["service:host.rtc.backend"]
+    assert session["state"] == "failed" and session["reason"] == "unreachable"
+    assert session["remedy"] == "credentials" and session["shown"]["title"]["en"] == "LiveKit"
+    assert secret not in json.dumps(answer) and "family-0123" not in json.dumps(answer)
+    # A provider's own address, once whatever reads it, by those reading it.
+    providers = [item for item in services if item["id"] != "service:host.rtc.backend"]
+    assert all(item["state"] == "passed" and item["locations"] for item in providers)
+    assert len(reached) == len(set(reached)) == len(services)
+    # Not reached, said so; the configuration valid all the same: that is the validation's.
+    assert answer["valid"] is True
+
+    # Not asked, nothing is reached.
+    reached.clear()
+    assert "service" not in {item["scope"] for item in ConfigCheck(str(config), []).run()["checks"]}
+    assert reached == []
+
+
+def test_33403078_review_a_parts_check_kept_from_an_earlier_one_is_not_run_and_stands_as_passed(
+    isolated: Path, sandbox: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from alphaavatar.host.configs.diagnosis import checks
+
+    run: list[str] = []
+    part = checks._part
+    monkeypatch.setattr(checks, "_part", lambda config, at: (run.append(at), part(config, at))[1])
+    config = write(isolated / "avatar.json", CONFIG)
+    needed = ConfigCheck(str(config), [], credentials=True).run()
+    (missing,) = [item for item in needed["checks"] if item["id"] == "credentials"]
+    run.clear()
+    with mock.patch.dict(os.environ, dict.fromkeys(missing["locations"], "fictional-0042")):
+        answer = ConfigCheck(str(config), [], credentials=True, keep=["part:memory.plugin"]).run()
+    by_id = {item["id"]: item for item in answer["checks"]}
+    assert by_id["part:memory.plugin"]["state"] == "skipped"
+    assert by_id["part:memory.plugin"]["reason"] == "unchanged"
+    assert "memory.plugin" not in run and "loop.plugin" in run
+    # What waits for every part is run: the kept one stands for its own.
+    assert by_id["credentials"]["state"] == "passed" and answer["valid"] is True

@@ -21,7 +21,8 @@ from ....timestamps import stamp
 from ..enums import AvatarState
 
 if TYPE_CHECKING:
-    from alphaavatar.host.configs import ApplicationConfig, ConfigSource
+    from alphaavatar.host.configs import ApplicationConfig
+    from alphaavatar.host.configs.schemas import ConfigSource
 
 
 @dataclass(frozen=True, slots=True)

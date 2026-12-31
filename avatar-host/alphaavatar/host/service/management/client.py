@@ -46,7 +46,7 @@ from .api.contract import HELLO, PROTOCOL_HEADER, VERSION_HEADER, protocol
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 RUN_FILE = "host.json"
 LOCK_FILE = "host.lock"

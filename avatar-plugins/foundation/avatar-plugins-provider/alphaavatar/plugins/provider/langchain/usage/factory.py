@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 from alphaavatar.agents.avatar.provider.schemas import ProviderUsage
-from alphaavatar.agents.runtime.plugin import ServedProvider
+from alphaavatar.agents.runtime.plugin.schemas import ServedProvider
 
 from .. import ANTHROPIC, CHAT, GOOGLE_CHAT, OPENROUTER
 from .anthropic import AnthropicUsageNormalizer

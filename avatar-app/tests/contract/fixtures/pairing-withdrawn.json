@@ -1,11 +1,11 @@
 {
   "method": "DELETE",
-  "path": "/api/pairing/requests/s2IJ8MMMUC8J0GcCv-RCEQ",
+  "path": "/api/pairing/requests/-Q451mCphcl1zLWntnMP7A",
   "status": 200,
   "body": {
-    "id": "s2IJ8MMMUC8J0GcCv-RCEQ",
+    "id": "-Q451mCphcl1zLWntnMP7A",
     "state": "withdrawn",
-    "comparison_code": "071021",
+    "comparison_code": "572724",
     "device_id": null
   }
 }

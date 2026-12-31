@@ -42,8 +42,10 @@ function Shown({ managed, bundle, method, inSetup, opening }: { readonly managed
       opening={opening}
       onReconnect={() => services.connections.of(entry.id).refresh()}
       onManual={credentials}
-      // Its credentials saved: the Setup of this bundle, moved on past them; else the credentials.
-      onFinished={() => (inSetup ? navigate.replace(paths.hostSetupNew(entry.id, bundle, "credentials")) : credentials())}
+      // Its credentials saved: the Setup of this bundle, at its credentials step; else the credentials.
+      // Finished from a Setup (CReady, CSession): back to its credentials step, read again there,
+      // the rest it needs handled there; never moved on or checked from here.
+      onFinished={() => (inSetup ? navigate.replace(paths.hostSetupNew(entry.id, bundle)) : credentials())}
       onBack={credentials}
     />
   );

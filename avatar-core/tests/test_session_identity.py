@@ -20,16 +20,14 @@ import asyncio
 import pytest
 
 from alphaavatar.core.env.schemas import PerceptionEntityRef, PerceptionSourceRef
-from alphaavatar.core.session import (
-    DefaultIdentityPolicy,
+from alphaavatar.core.session import DefaultIdentityPolicy, SessionRuntime
+from alphaavatar.core.session.enums import (
     EntityKind,
     IdentityOutcome,
-    IdentityRequest,
     IdentitySource,
     SessionEventKind,
-    SessionRuntime,
 )
-from alphaavatar.core.session.schemas import AssociationRequest
+from alphaavatar.core.session.schemas import AssociationRequest, IdentityRequest
 
 HANG_GUARD = 30
 

@@ -14,6 +14,7 @@ export const host: Messages["host"] = {
   connectionGroup: "连接",
   restarting: "正在重启",
   restartChecking: "重启后正在核对",
+  restartRow: "Host 重启",
   avatarDuringRestart: "Host 重启期间尚未确认",
   onThisHost: "这台 Host",
   avatar: "Avatar",

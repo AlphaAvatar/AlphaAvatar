@@ -133,8 +133,62 @@ describe("a Host restarted from the App", () => {
       connection.read(AFTER);
       await until(() => restarting.snapshot().back?.ready === "stale");
       connection.stale = false;
+      const refreshes = connection.refreshes;
       restarting.recheck();
       await until(() => restarting.snapshot().back?.ready === "ready");
+      // 33403078 review: checked again, the same Host verified again; no restart asked anew.
+      expect(connection.refreshes).toBe(refreshes + 1);
+      expect(connection.asked).toHaveLength(1);
+    } finally {
+      restarting.leave();
+    }
+  });
+
+  it("33403078 review: still followed, each check again as asked reads it back once more, never asks another", async () => {
+    const connection = new Connection();
+    connection.start = async () => {
+      throw new HostError("timeout", "no answer");
+    };
+    const restarting = restartOf(new MemoryRecords(), new MemorySecrets(), connection);
+    try {
+      restarting.start();
+      await restarting.ask({ stopAvatar: false });
+      const read: string[] = [];
+      connection.request = async (key) => {
+        read.push(key);
+        return { key, found: "operation", operation: restart("running", { key }), ended: null, journal: READING };
+      };
+      restarting.recheck();
+      await until(() => read.length > 0 && restarting.snapshot().asked.step === "accepted");
+      await new Promise((settle) => setTimeout(settle, 10));
+      const once = read.length;
+      restarting.recheck();
+      await until(() => read.length > once);
+      expect(connection.asked).toHaveLength(1);
+    } finally {
+      restarting.leave();
+    }
+  });
+
+  it("33403078 review: its result not known, checking again reads the original restart back by its request, never asks another", async () => {
+    const connection = new Connection();
+    connection.start = async () => {
+      throw new HostError("timeout", "no answer");
+    };
+    const restarting = restartOf(new MemoryRecords(), new MemorySecrets(), connection);
+    try {
+      restarting.start();
+      await restarting.ask({ stopAvatar: false });
+      expect(restarting.snapshot().asked).toMatchObject({ step: "unknown", change: "restart" });
+      const read: string[] = [];
+      connection.request = async (key) => {
+        read.push(key);
+        return { key, found: "operation", operation: restart("succeeded", { key }), ended: null, journal: READING };
+      };
+      restarting.recheck();
+      await until(() => restarting.snapshot().asked.step === "ended");
+      expect(read).toHaveLength(1);
+      expect(connection.asked).toHaveLength(1);
     } finally {
       restarting.leave();
     }

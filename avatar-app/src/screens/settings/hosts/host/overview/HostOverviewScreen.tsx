@@ -110,6 +110,9 @@ export function HostOverviewScreen({ entry, connection, now, client, problem, on
       ))}
       <SettingsGroup title={h.connectionGroup}>
         <RowGroup>
+          {/* A restart asked from here and not confirmed back: its page reads it again, never
+              asking another. */}
+          {restart === null ? null : <SettingRow icon="activity" label={h.restartRow} detail={restart === "restarting" ? h.restarting : h.restartChecking} onPress={() => navigate.replace(paths.hostRestart(entry.id))} />}
           <SettingRow icon="network" label={h.pages.connection} detail={connectionInUse(connection, entry, client, h.facts).join("\n")} onPress={() => navigate.replace(paths.hostConnection(entry.id))} />
         </RowGroup>
       </SettingsGroup>

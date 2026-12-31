@@ -22,7 +22,7 @@ from alphaavatar.agents.avatar.provider.base import LLMBase
 from alphaavatar.agents.avatar.provider.schemas import ModelInput, ProviderModelResult
 from alphaavatar.agents.avatar.provider.trace import to_jsonable
 from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
-from alphaavatar.agents.runtime.plugin import ServedProvider
+from alphaavatar.agents.runtime.plugin.schemas import ServedProvider
 from alphaavatar.core.cleanup import wait_for_cleanup
 
 from .. import CHAT, GOOGLE_CHAT

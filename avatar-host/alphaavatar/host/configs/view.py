@@ -200,13 +200,14 @@ def _spans(node: Any, key: str, known: Sequence[str]) -> list[tuple[int, int]]:
     return []
 
 
-def masked_credentials(text: str, known: Sequence[str] = ()) -> str:
+def masked_credentials(text: str, known: Sequence[str] = (), *, keep_lines: bool = False) -> str:
     """A configuration file's text with each credential value masked where it is written, by
     its place in the YAML: a value under a sensitive key, however written (quoted, escaped, a
     block over several lines), and any value holding one of the ``known`` credentials, whose
     literal copies are masked elsewhere too, such as in a comment. A value's anchor and tag
-    stay, so that an alias to it still resolves. A text that is not YAML raises
-    ``yaml.YAMLError``: where its credentials are cannot be told."""
+    stay, so that an alias to it still resolves; ``keep_lines``: a value over several lines
+    keeps them, empty, so that each line stands where it is written. A text that is not YAML
+    raises ``yaml.YAMLError``: where its credentials are cannot be told."""
     import yaml
 
     root = yaml.compose(text, Loader=yaml.SafeLoader)
@@ -216,6 +217,8 @@ def masked_credentials(text: str, known: Sequence[str] = ()) -> str:
         written = masked[start:end]
         kept = _PROPERTIES.match(written)[0]
         ending = "\n" if written.endswith("\n") else ""  # A block's line end
+        if keep_lines:
+            ending = "\n" * written.count("\n")
         masked = f"{masked[:start]}{kept}'{REDACTED}'{ending}{masked[end:]}"
     for secret in sorted(known, key=len, reverse=True):
         masked = masked.replace(secret, REDACTED)

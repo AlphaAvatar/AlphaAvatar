@@ -35,7 +35,7 @@ from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER, VISITOR
 from alphaavatar.host.service.management.security.enums import PrincipalKind, Scope
 from alphaavatar.host.service.management.security.schemas import Principal
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 CREDENTIAL = "synthetic-device-credential-0123456789abcdefghijk"
 OTHER = "synthetic-device-credential-of-another-device-0000"

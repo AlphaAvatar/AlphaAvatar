@@ -50,11 +50,10 @@ if TYPE_CHECKING:
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.configs.plugins.foundation.provider_config import ProviderTaskConfig
     from alphaavatar.agents.configs.schemas import CredentialNeed
-    from alphaavatar.host.configs import ConfigSource
     from alphaavatar.host.configs.application_config import ApplicationConfig
     from alphaavatar.host.configs.host_config import HostConfig
-    from alphaavatar.host.configs.schemas import Settings, Unserved
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.configs.schemas import ConfigSource, Settings, Unserved
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 
 def _shown_at(root: Any, keys: Sequence[str]) -> dict[str, dict[str, str]]:
@@ -714,7 +713,7 @@ def _form(request: dict[str, Any]) -> dict[str, Any]:
     from alphaavatar.host.configs.credentials.sources import load_environment
     from alphaavatar.host.configs.diagnosis.problems import refused_failures
     from alphaavatar.host.configs.loading.origins import locate
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     paths = ApplicationPaths.from_root(Path(request["home"]))
     started = dict(os.environ)  # The Host's, as it began: what start's read starts from.
@@ -783,7 +782,7 @@ def _save(request: dict[str, Any]) -> dict[str, Any]:
     )
     from alphaavatar.host.configs.credentials.sources import load_environment
     from alphaavatar.host.configs.diagnosis.capabilities import missing_requirements, unserved_parts
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     paths = ApplicationPaths.from_root(Path(request["home"]))
     settings = load_environment(paths=paths)
@@ -816,9 +815,9 @@ def _save(request: dict[str, Any]) -> dict[str, Any]:
 
 def _source(request: dict[str, Any]) -> ConfigSource | None:
     """The existing bundle a request names, in its home; None for a new one."""
-    from alphaavatar.host.configs import ConfigSource
     from alphaavatar.host.configs.files.names import bundle_path
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.configs.schemas import ConfigSource
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     if "bundle" not in request:
         return None

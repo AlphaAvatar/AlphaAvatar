@@ -36,7 +36,7 @@ from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security import tls
 from alphaavatar.host.service.management.security.identity import Documents, load_identity
 from alphaavatar.host.service.management.service import HostRunning, HostService
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 CREDENTIAL = "synthetic-device-credential-0123456789abcdefghijk"
 SETTINGS = """\

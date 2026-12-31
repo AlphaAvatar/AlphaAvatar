@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from alphaavatar.agents.configs.schemas import CredentialNeed
 from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
+from alphaavatar.agents.runtime.plugin.schemas import ServiceAddress
 
 from ..log import logger
 from ..version import __version__
@@ -56,6 +57,15 @@ class OpenAITTSPlugin(AvatarModulePlugin):
 
         return _credentials(self.read("init_config", section.init_config), OpenAITTS, "OpenAI")
 
+    def remote_services(self, section: Any) -> tuple[ServiceAddress, ...]:
+        from .openai import address
+
+        settings = self.read("init_config", section.init_config)
+        own = settings.base_url is not None
+        return (
+            ServiceAddress(settings.base_url or "OpenAI", address(settings.base_url), server=own),
+        )
+
     def get_plugin(self, *, init_config: dict[str, Any]) -> OpenAITTS:
         from .openai import OpenAITTS
 
@@ -81,6 +91,15 @@ class VoiceAITTSPlugin(AvatarModulePlugin):
         from .voiceai import VoiceAITTS
 
         return _credentials(self.read("init_config", section.init_config), VoiceAITTS, "Voice.ai")
+
+    def remote_services(self, section: Any) -> tuple[ServiceAddress, ...]:
+        from .voiceai import address
+
+        settings = self.read("init_config", section.init_config)
+        own = settings.base_url is not None
+        return (
+            ServiceAddress(settings.base_url or "Voice.ai", address(settings.base_url), server=own),
+        )
 
     def get_plugin(self, *, init_config: dict[str, Any]) -> VoiceAITTS:
         from .voiceai import VoiceAITTS

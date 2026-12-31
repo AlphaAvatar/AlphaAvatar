@@ -45,7 +45,7 @@ from .errors import ManagementError
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 logger = logging.getLogger(__name__)
 

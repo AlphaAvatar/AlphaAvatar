@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from alphaavatar.host.service.management.client import HostClient
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 # Exit codes beside start's: no Host runs for the home, or another already does.
 NO_HOST = 1

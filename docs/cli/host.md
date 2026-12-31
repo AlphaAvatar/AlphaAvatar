@@ -658,7 +658,7 @@ hash of all of it.
 | `GET`, `PUT /api/configs/{bundles\|profiles}/{name}` | manage | A file as written, or its text saved over the `base_revision` it was read at, as an operation; a profile's `{name}` is its whole path, such as `my-avatar/plugins/foundation/voice/main` |
 | `POST /api/configs/bundles` | manage | Create a bundle and its profiles, as `config init` does: the default where none is set; with `create_only`, never the default (`default_bundle` null where none is set), enabling it asked apart |
 | `PUT /api/configs/default` | manage | Choose the default bundle. Given `reviewed` (each file's revision as a check read it: its result's `files`), only while the files the bundle reads now are those: compared under the configuration lock every write takes, so none lands between; a name no bundle may have is refused first (`invalid_name`, 400); a file changed or added since refuses it (`configuration_changed`, 409, `details.files`), the default as it was. Without it, chosen as `config` chooses one |
-| `POST /api/configs/check` | manage | `config check` of a configuration, as an operation, item by item (`config check --report`): while it runs, its operation's `checks` hold each check as it stands (`items`, by a stable `id`, in the order first reported, each with its `sequence`), their `total` once the configuration loaded and its parts are known, and the count of changes (`sequence`); ended, they are its result's (`check.checks`) and `checks` is null. Given `credentials`, the credentials the configuration needs are checked too, as start reads them (`--credentials`); an answer is never valid with a check failed or not run. Lists and the Host's status leave `checks` out |
+| `POST /api/configs/check` | manage | `config check` of a configuration, as an operation, item by item (`config check --report`): while it runs, its operation's `checks` hold each check as it stands (`items`, by a stable `id`, in the order first reported, each with its `sequence`), their `total` once the configuration loaded and its parts are known, and the count of changes (`sequence`); ended, they are its result's (`check.checks`) and `checks` is null. Given `credentials`, the credentials the configuration needs are checked too, as start reads them (`--credentials`); given `reach`, each service its parts declare they reach as they run is reached, its server answering a connection, nothing asked of it and no credential sent (checks of kind `reachability`, an address that is a credential never shown; `--reach`); given `keep` (`files`, `environment` and `checks`, as an earlier check's result answered them), a part's check that earlier passed is not run again where the files it reads and the environment installed are unchanged (`unchanged`; `--keep`). Its result answers the environment installed as it ran (`environment`). An answer is never valid with a check of the configuration failed or not run; a service not reached is said as such and leaves that verdict to the validation. Lists and the Host's status leave `checks` out |
 | `GET /api/setup/parts` | manage | Each setting that selects an implementation, with what it can select here: each implementation, whether it is installed and the package that installs it; and the environment the Host runs, with a restart pending to use another |
 | `GET /api/setup/upgrade` | manage | How the last upgrade of the Host's installation ended (Repair after an upgrade, below) |
 | `GET /api/setup/bundles/{name}` | manage | A bundle as Setup's form shows it (Setup's form, below) |
@@ -844,7 +844,10 @@ hash of all of it.
   making it, as a new start would load the bundle with the files as the save would write them
   (`config_refused`, 422, its settings at fault located in those texts): the files it writes,
   with the revision each is written over and the one written (none where every change is already
-  written), every bundle reading one (`reaches`), the bundles that cannot be read
+  written), the lines it removes or replaces in each as written (`removed`: each by its `line`
+  and `text`, a section a profile replaces with the comments among it, credentials masked as a
+  file's text is shown; empty in a save's own result), every bundle reading one (`reaches`), the
+  bundles that cannot be read
   (`unread_bundles`, whether it reaches them not known), each selection no installed package
   serves and what the selections need installed. `.../save` checks it again and refuses it where
   it reaches a bundle its caller did not show (`reaches`, as the review answered it;
@@ -900,8 +903,9 @@ hash of all of it.
   the bundle, then `current` switched to it. Nothing is enabled, stored or written in the
   configuration; model weights are no package, fetched by each runner as it starts or by Doctor.
   It is checked first as `.../review` checks the save, then runs as an operation (`setup.install`)
-  in a process of its own, its phase and the bytes of each package fetched in its progress (`item`,
-  the package at hand), until current switches: cancelable until then, whatever it made removed and
+  in a process of its own, its phase and, in its progress, the bytes of each package fetched,
+  then the packages installed (`unit`: `bytes` or `packages`; `item`, the package at hand), until
+  current switches: cancelable until then, whatever it made removed and
   current as it was; a cancellation arriving as it switches leaves the switch, the operation ending
   with its result. Only one runs at a time (`operation_in_progress`, 409), and it shares the lock
   `alphaavatar setup`, `upgrade` and install.sh take, failing (`install_failed`) while one of them

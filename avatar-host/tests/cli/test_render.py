@@ -35,15 +35,9 @@ from alphaavatar.host.cli.commands import doctor as doctor_command
 from alphaavatar.host.cli.render import ATTENTION, COMMAND, GROUP, Report
 from alphaavatar.host.cli.schemas import Option, Span
 from alphaavatar.host.log.format import BRAND_BLUE, GREEN, RESET, SIGNAL_CYAN
-from alphaavatar.host.tools.doctor import (
-    CHECKS,
-    Check,
-    CheckStatus,
-    Metric,
-    Report as Diagnosis,
-    ScenarioOutcome,
-    ScenarioResult,
-)
+from alphaavatar.host.tools.doctor import CHECKS
+from alphaavatar.host.tools.doctor.enums import CheckStatus, ScenarioOutcome
+from alphaavatar.host.tools.doctor.schemas import Check, Metric, Report as Diagnosis, ScenarioResult
 
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 COLOR = re.compile(r"\x1b\[[0-9;]*m")  # Styles alone; line erases stay.
@@ -498,7 +492,7 @@ def test_the_width_is_columns_else_the_streams_own_terminal_else_100(color_capab
 def test_a_missing_package_too_long_for_the_line_shows_its_parts_apart(
     color_capable: object,
 ) -> None:
-    from alphaavatar.host.configs import Problem
+    from alphaavatar.host.configs.schemas import Problem
 
     item = Problem(
         "loop.plugin: no installed package provides loop 'realtime'; `alphaavatar setup alpha` "

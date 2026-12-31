@@ -10,7 +10,7 @@
  * fail, revokes the device. Credentials are synthetic, made by the App's own pairing.
  */
 import { execFile } from "node:child_process";
-import { appendFile } from "node:fs/promises";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -25,6 +25,7 @@ import Start from "../../src/app/index";
 import Interaction from "../../src/app/interaction";
 import Pair from "../../src/app/pair";
 import HostSetup from "../../src/app/settings/host/[id]/setup";
+import HostSetupNew from "../../src/app/settings/host/[id]/setup/new";
 import HostAvatarPage from "../../src/app/settings/host/[id]/avatar/index";
 import HostAvatarStart from "../../src/app/settings/host/[id]/avatar/start";
 import HostConnection from "../../src/app/settings/host/[id]/connection";
@@ -554,6 +555,58 @@ describe("the App's pages against real Hosts", () => {
     await fireEvent.press(screen.getByLabelText("Done"));
     await findLabel("Review another start");
     expect(asked()).toBe(before + 2);
+  });
+
+  it("33403078 review: the first Setup's parts step reviews a source chosen, its removal confirmed for that draft, saves and reads it again before the install; back on its credentials step, nothing is checked by itself", async () => {
+    const run = promisify(execFile);
+    const environment: NodeJS.ProcessEnv = { NODE_ENV: "test", PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? first.home, ALPHAAVATAR_HOME: first.home, ALPHAAVATAR_MODEL_OFFLINE: "1", PYTHONDONTWRITEBYTECODE: "1", NO_COLOR: "1" };
+    await run(HOST_BIN, ["config", "init", "guided", "--avatar-id", "guided"], { cwd: first.home, env: environment });
+    // Its status written in the bundle itself, a comment among it; its profile offered instead.
+    const bundle = join(first.home, "configs", "bundles", "guided.yaml");
+    const named = "  status: guided/plugins/perception/status/main\n";
+    const written = await readFile(bundle, "utf8");
+    expect(written).toContain(named);
+    await writeFile(bundle, `${written.replace(named, "")}status:\n  # Guided's own status.\n  plugin: default\n`);
+    const a = entryAt(first);
+
+    await open(<HostSetupNew />, { id: a.id, bundle: "guided" });
+    await screen.findByRole("header", { name: "01  Parts" }, { timeout: 60_000 });
+    await fireEvent.press(await findLabel(/^Plugin configuration, /));
+    await fireEvent.press(await findLabel(/^Status events, /));
+    await fireEvent.press(await findLabel(/^profiles\/guided\/plugins\/perception\/status\/main/));
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+
+    // Reviewed as the Host checks the save: the lines it removes as written, the comment among them.
+    await fireEvent.press(screen.getByRole("button", { name: "Review source changes" }));
+    await screen.findByRole("header", { name: "Review the change" }, { timeout: 60_000 });
+    expect(screen.getByLabelText("Current source, Direct settings in this configuration")).toBeTruthy();
+    expect(screen.getByLabelText(/^Lines \d+–\d+, [^]*# Guided's own status\.[^]*plugin: default$/)).toBeTruthy();
+    const save = () => screen.getByRole("button", { name: "Save and continue" });
+    expect(save().props.accessibilityState).toMatchObject({ disabled: true });
+    expect(await readFile(bundle, "utf8")).toContain("# Guided's own status."); // Nothing saved yet
+    await fireEvent.press(screen.getByRole("switch", { name: "Remove these settings from the bundle" }));
+    await fireEvent.press(save());
+
+    // Saved, read again, on to the install: the bundle names the profile, its own status gone.
+    await waitFor(async () => expect(await readFile(bundle, "utf8")).toContain(named), { timeout: 60_000 });
+    await screen.findByRole("header", { name: /^(02  Install|This Host installs no packages)$/ }, { timeout: 60_000 });
+    expect(await readFile(bundle, "utf8")).not.toContain("# Guided's own status.");
+
+    // On through its steps (this Host installs nothing; nothing changed: nothing saved) to its
+    // credentials; shown again as the sign-in returns to it: there still, nothing checked.
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("header", { name: "03  Capabilities" }, { timeout: 60_000 });
+    await fireEvent.press(await screen.findByRole("button", { name: "Continue" }, { timeout: 60_000 }));
+    await screen.findByRole("header", { name: "04  Models" }, { timeout: 60_000 });
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("header", { name: "05  Credentials" }, { timeout: 60_000 });
+    const checks = () => sent.filter((one) => one.method === "POST" && one.path === "/api/configs/check").length;
+    const before = checks();
+    await open(<HostSetupNew />, { id: a.id, bundle: "guided" });
+    await screen.findByRole("header", { name: "05  Credentials" }, { timeout: 60_000 });
+    await delay(1_000);
+    expect(checks()).toBe(before);
   });
 
   it("keep two Hosts apart: their pages, their states, their credentials, a choice left before it is written", async () => {

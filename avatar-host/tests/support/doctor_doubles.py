@@ -65,12 +65,8 @@ from alphaavatar.agents.memory.base import MemoryBase
 from alphaavatar.agents.persona.base import PersonaBase
 from alphaavatar.agents.runtime.capability.registry import AvatarCapabilityRegistry
 from alphaavatar.agents.runtime.inference.runner import InferenceRunner
-from alphaavatar.agents.runtime.plugin import (
-    AvatarModule,
-    AvatarModulePlugin,
-    ResolvedPlugin,
-    resolution,
-)
+from alphaavatar.agents.runtime.plugin import AvatarModule, AvatarModulePlugin, resolution
+from alphaavatar.agents.runtime.plugin.schemas import ResolvedPlugin
 from alphaavatar.core.log.events import log_event
 from alphaavatar.core.media import AudioFrame
 

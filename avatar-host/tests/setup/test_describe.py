@@ -29,7 +29,7 @@ from alphaavatar.host.tools.setup.environment import (
     SetupError,
     describe_bundle,
 )
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 SECRET = "sk-openai-fictional-0042"
 

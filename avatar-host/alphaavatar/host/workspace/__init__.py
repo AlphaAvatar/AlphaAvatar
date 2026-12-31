@@ -13,13 +13,8 @@
 # limitations under the License.
 from .operations import check_workspace_continuity, prepare_application
 from .resolution import platform_application_root, resolve_application_paths
-from .schemas import ApplicationPaths, CachePaths, ConfigPaths, HostPaths
 
 __all__ = [
-    "ApplicationPaths",
-    "CachePaths",
-    "ConfigPaths",
-    "HostPaths",
     "prepare_application",
     "check_workspace_continuity",
     "platform_application_root",

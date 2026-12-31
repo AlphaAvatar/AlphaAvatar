@@ -45,7 +45,7 @@ from alphaavatar.host.service.management.components.devices import digest
 from alphaavatar.host.service.management.config import ManagementConfig
 from alphaavatar.host.service.management.service import HostService
 from alphaavatar.host.version import __version__
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 CREDENTIAL = "synthetic-device-credential-0123456789abcdefghijk"
 REQUEST = "Zm9yLXRoZS10ZXN0LTAwMQ"

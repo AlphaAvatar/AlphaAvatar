@@ -112,10 +112,10 @@ def _bare_package() -> bool:
     return sys.prefix == sys.base_prefix
 
 
-def _reported(target: str | None, overrides: Sequence[str], credentials: bool) -> int:
+def _reported(target: str | None, overrides: Sequence[str], **options: Any) -> int:
     """The check of ``config check --report``: each change on its own JSON line as it comes,
     then the answer (``{"result": ...}``), alone on stdout, whatever a plugin it loads prints
-    going to stderr; the credentials the configuration needs checked too where asked."""
+    going to stderr; the credentials and services checked too where asked (``options``)."""
     from alphaavatar.host.configs.diagnosis.checks import ConfigCheck
 
     answers = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8")
@@ -125,7 +125,7 @@ def _reported(target: str | None, overrides: Sequence[str], credentials: bool) -
         answers.write(json.dumps(line, ensure_ascii=False) + "\n")
         answers.flush()
 
-    answer = ConfigCheck(target, overrides, report=said, credentials=credentials).run()
+    answer = ConfigCheck(target, overrides, report=said, **options).run()
     said({"result": answer})
     return 0 if answer["valid"] else 2
 
@@ -137,14 +137,17 @@ def check(
     as_json: bool,
     report: bool = False,
     credentials: bool = False,
+    reach: bool = False,
+    keep: Sequence[str] = (),
 ) -> int:
     from alphaavatar.host.configs import ConfigProblems, format_failure
     from alphaavatar.host.configs.diagnosis.checks import ConfigCheck
 
+    options = {"credentials": credentials, "reach": reach, "keep": keep}
     if report:
-        return _reported(target, overrides, credentials)
+        return _reported(target, overrides, **options)
 
-    checked = ConfigCheck(target, overrides, credentials=credentials)
+    checked = ConfigCheck(target, overrides, **options)
     answer = checked.run()
     if (error := checked.error) is not None:
         if as_json:
@@ -194,7 +197,6 @@ def check(
 
 def init(name: str, *, avatar_id: str) -> int:
     from alphaavatar.host.configs import (
-        ConfigSource,
         application_paths,
         create_bundle,
         format_failure,
@@ -203,6 +205,7 @@ def init(name: str, *, avatar_id: str) -> int:
     from alphaavatar.host.configs.credentials.needs import configuration_needs
     from alphaavatar.host.configs.credentials.sources import load_env_file
     from alphaavatar.host.configs.diagnosis.capabilities import MissingCapabilities, offered
+    from alphaavatar.host.configs.schemas import ConfigSource
     from alphaavatar.host.tools.setup.choices import choices, given
 
     try:

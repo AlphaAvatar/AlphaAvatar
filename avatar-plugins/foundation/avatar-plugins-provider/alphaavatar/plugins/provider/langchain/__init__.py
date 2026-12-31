@@ -16,7 +16,8 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from alphaavatar.agents.runtime.plugin import AvatarModulePlugin, ServedProvider
+from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
+from alphaavatar.agents.runtime.plugin.schemas import ServedProvider
 
 from ..version import __version__
 
@@ -33,17 +34,21 @@ OPENAI_CHAT = ServedProvider(
     "OPENAI_API_KEY",
     server=True,
     models=("gpt-5.6-luna", "gpt-4o", "gpt-4o-mini"),
+    address="https://api.openai.com/v1",
 )
 OPENAI_EMBEDDINGS = replace(
     OPENAI_CHAT, models=("text-embedding-3-small", "text-embedding-3-large")
 )
-OPENROUTER = ServedProvider("openrouter", "OpenRouter", "OPENROUTER_API_KEY")
+OPENROUTER = ServedProvider(
+    "openrouter", "OpenRouter", "OPENROUTER_API_KEY", address="https://openrouter.ai/api/v1"
+)
 ANTHROPIC = ServedProvider(
     "anthropic",
     "Anthropic",
     "ANTHROPIC_API_KEY",
     aliases=("claude",),
     models=("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"),
+    address="https://api.anthropic.com",
 )
 # Without a key, Google's chat models take application default credentials.
 GOOGLE_CHAT = ServedProvider(
@@ -53,6 +58,7 @@ GOOGLE_CHAT = ServedProvider(
     required=False,
     aliases=("gemini", "google_genai"),
     models=("gemini-2.5-flash", "gemini-2.5-pro"),
+    address="https://generativelanguage.googleapis.com",
 )
 # Its embeddings read GEMINI_API_KEY where GOOGLE_API_KEY holds none, as Google's SDK does.
 GOOGLE_EMBEDDINGS = ServedProvider(
@@ -62,6 +68,7 @@ GOOGLE_EMBEDDINGS = ServedProvider(
     fallback="GEMINI_API_KEY",
     aliases=("gemini", "google_genai"),
     models=("gemini-embedding-001",),
+    address="https://generativelanguage.googleapis.com",
 )
 
 

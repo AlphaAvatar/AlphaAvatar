@@ -32,7 +32,7 @@ from . import commands, files
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     from ...security.schemas import Principal
     from ..operations import Operations, Progress
@@ -86,20 +86,59 @@ class ConfigurationService:
             raise
         return result | await read()
 
+    def _kept(
+        self, target: str | None, overrides: Sequence[str], keep: Mapping[str, Any] | None
+    ) -> tuple[str | None, dict[str, str], list[str]]:
+        """The environment installed now, the files read now, and the parts' checks of ``keep``
+        still standing: each whose part reads the same files (the configuration's own, and its
+        section's profile) over the same environment as when it passed; none where anything
+        installed changed, or where nothing installed tells (a source checkout)."""
+        from alphaavatar.host.tools.setup.environment import running_state
+
+        state = running_state()
+        environment = state["current"] if state is not None else None
+        now, sections = files.sources(self._paths, target, overrides)
+        if keep is None or environment is None or keep.get("environment") != environment:
+            return environment, now, []
+        own = next((name for name in now if not name.startswith("profiles/")), None)
+        before = keep.get("files") or {}
+        kept = []
+        for check in keep.get("checks") or []:
+            if not check.startswith("part:") or own is None:
+                continue
+            section = check.removeprefix("part:").split(".")[0]
+            reads = {own, sections.get(section, own)}
+            if all(name in now and before.get(name) == now[name] for name in reads):
+                kept.append(check)
+        return environment, now, kept
+
     async def _checked(
-        self, target: str | None, overrides: Sequence[str], credentials: bool, progress: Progress
+        self,
+        target: str | None,
+        overrides: Sequence[str],
+        options: Mapping[str, Any],
+        progress: Progress,
     ) -> dict[str, Any]:
         scrub = await self.scrubber()
+        keep = options["keep"]
+        environment, read, kept = await asyncio.to_thread(self._kept, target, overrides, keep)
         check = partial(
             commands.check_configuration,
             target,
             overrides,
-            credentials=credentials,
+            credentials=options["credentials"],
+            reach=options["reach"],
+            keep=kept,
             environ=self._environ,
             scrub=scrub,
             progress=progress,
         )
-        return await self._snapshotted(target, overrides, check)
+        checked = await self._snapshotted(target, overrides, check)
+        if kept and checked.get("files") != read:
+            # Saved between what kept them and the check: what passed is not known to be what
+            # is saved, as for a file saved while the check read it.
+            checked = checked | {"files": None, "files_changed": True}
+        return checked | {"environment": environment}
 
     async def _diagnosed(
         self, target: str | None, overrides: Sequence[str], progress: Progress, **options: Any
@@ -187,17 +226,24 @@ class ConfigurationService:
         overrides: Sequence[str],
         *,
         credentials: bool = False,
+        reach: bool = False,
+        keep: Mapping[str, Any] | None = None,
         request: OperationRequest | None = None,
     ) -> Operation:
-        """``config check`` of a configuration, as an operation: its answer is the result, the
-        credentials it needs checked too where asked (``credentials``). The same request again
-        answers its operation."""
+        """``config check`` of a configuration, as an operation: its answer is the result, with
+        the environment installed as it ran (``environment``); the credentials it needs checked
+        too where asked (``credentials``), the services its parts reach too (``reach``), and
+        the parts' checks an earlier check passed kept where what they read is unchanged since
+        (``keep``: its files, environment and checks). The same request again answers its
+        operation."""
         permit(principal, Action.CONFIGS_CHECK)
-        work = partial(self._checked, target, list(overrides), credentials)
+        options = {"credentials": credentials, "reach": reach, "keep": keep}
+        work = partial(self._checked, target, list(overrides), options)
         asked = {
             "target": target,
             "override_keys": [o.partition("=")[0] for o in overrides],
             "credentials": credentials,
+            "reach": reach,
         }
         return await self._operations.start("config.check", work, target=asked, request=request)
 

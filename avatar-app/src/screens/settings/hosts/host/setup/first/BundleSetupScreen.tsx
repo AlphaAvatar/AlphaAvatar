@@ -30,7 +30,7 @@ import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../
 import { useText } from "../../../../../../i18n";
 import type { CheckItem } from "../../../../../../protocol";
 import type { FlowStage } from "../../../../../../services/hosts/host/setup/edit/drafts";
-import { checkRun, endedAs, startChanged, useReconnect, type BundleSetupState } from "../../../../../../services/react";
+import { callsOf, checkRun, endedAs, startChanged, useReconnect, type BundleSetupState } from "../../../../../../services/react";
 import { space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import type { HostPageProps } from "../../page";
@@ -99,9 +99,20 @@ export interface BundleSetupProps extends HostPageProps {
   readonly onStartShown: () => void;
   /** The Avatar as it runs, on its page (the Setup finished, or found running). */
   readonly onOpenAvatar: () => void;
+  /** Finish again on this device a Setup whose start succeeded: its success kept, its request
+   * and record let go; the Host asked nothing. */
+  readonly onFinishStarted: () => void;
   /** Stop this setup, as confirmed: true once its record on this device is gone. */
   readonly onDrop: () => Promise<boolean>;
   readonly onBack: () => void;
+}
+
+/** The calls an Avatar has taken, as its runtime reports them, in words. */
+function callsLine(calls: ReturnType<typeof callsOf>, g: ReturnType<typeof useText>["guided"]): string {
+  if (calls === null) return g.callsUnread;
+  if (calls.state === "none") return g.noCallYet;
+  if (calls.state === "active") return g.callsActive(calls.count);
+  return calls.state === "ended" ? g.lastCallEnded : g.lastCallFailed(calls.reason);
 }
 
 export function BundleSetupScreen(props: BundleSetupProps) {
@@ -210,11 +221,28 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   const flow = state.flow;
   const bundle = creation.name;
   if (state.record === "failed") return page(t.storageTitle, t.storageLines, [{ label: t.readAgain, primary: true, onPress: props.onReopen }, later]);
-  // Started as the Host confirmed: the Setup finished, the Avatar shown as it runs (its record on
-  // this device not let go, said so, to let go again).
-  if (state.started) {
-    const actions: ButtonProps[] = [{ label: g.openAvatar, primary: true, onPress: props.onOpenAvatar }, ...(state.unsaved ? [{ label: t.retrySaving, onPress: drop }] : [])];
-    return rows([[g.avatar, g.avatarStates.running!], [g.configuration, g.enabled(bundle)]], g.runningLine(bundle), g.runningTitle, actions);
+  // Started as the Host confirmed: the Setup finished, never a start again. Just now: the Avatar
+  // as that start left it; earlier: how it runs now is the Avatar page's. Its finish on this
+  // device not done (its success or its record not kept, its request not let go): said so, done
+  // again as asked, asking the Host nothing.
+  if (state.started !== null) {
+    // Anything of its start still held here (read back, not known, or not let go) leaves it unfinished.
+    const unfinished = state.unsaved || (state.asked.step !== "idle" && state.asked.change === "start");
+    const now = state.started === "now";
+    // Each fact apart, none standing for another: the configuration as checked, its services as
+    // reached then, the Avatar as it started, and its calls as its runtime reports them (a call
+    // made says whether one goes through; nothing here does).
+    const calls = callsOf(state.avatar.state === "read" ? state.avatar.avatar : null);
+    const facts: (readonly [string, string])[] = [
+      [g.configurationCheck, g.checkedValid(bundle)],
+      [g.services, state.reached === null ? g.servicesUnknown : state.reached.total === 0 ? g.noServices : g.servicesReached(state.reached.passed, state.reached.total)],
+      [g.avatar, !now ? g.startedBySetup : state.avatar.state === "read" ? (g.avatarStates[state.avatar.avatar.state] ?? state.avatar.avatar.state) : g.avatarStates.running!],
+      [g.calls, now ? callsLine(calls, g) : g.callsOnPage],
+      ...(unfinished ? [[g.onThisDevice, g.finishPending] as const] : []),
+    ];
+    const open: ButtonProps = { label: g.openAvatar, primary: !unfinished, onPress: props.onOpenAvatar };
+    const actions: ButtonProps[] = unfinished ? [{ label: g.retryFinishing, primary: true, onPress: props.onFinishStarted }, open] : [open];
+    return rows(facts, unfinished ? g.finishPendingNote : now ? g.runningLine(bundle) : g.startedEarlierLine, unfinished || !now ? g.startedTitle : g.runningTitle, actions);
   }
   if (flow === null) {
     // Not begun: being read, or a new Setup this device could not keep (nothing asked under it).
@@ -359,6 +387,10 @@ export function BundleSetupScreen(props: BundleSetupProps) {
       t.passedTitle(bundle),
       <View style={styles.stack}>
         {fact(t.passedTitle(bundle), t.passedLines(bundle))}
+        {/* Its services as reached then, apart from the validation: one not reached is said,
+            enabling still the person's choice. */}
+        {flow.checked.reached === null || flow.checked.reached.total === 0 ? null : <RowGroup><SettingRow label={g.services} detail={g.servicesReached(flow.checked.reached.passed, flow.checked.reached.total)} /></RowGroup>}
+        {flow.checked.reached !== null && flow.checked.reached.passed < flow.checked.reached.total ? <Notice>{g.servicesNotReached}</Notice> : null}
         <Body>{g.validationOnly}</Body>
       </View>,
       [{ label: t.enable(bundle), primary: true, onPress: props.onEnable }, { label: t.keepUnchanged, onPress: props.onKeepDefault }],

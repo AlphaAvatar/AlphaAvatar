@@ -23,8 +23,9 @@ class ServedProvider:
     variable its key is read from unless ``api_key_env`` names another (None: it reads none),
     whether it works without one, the variable read where that one holds none (``fallback``),
     whether a server of one's own speaking its API (``base_url``) can stand in for it, the
-    other names a task may give it, and the models setup offers for it, for the kind of task
-    the backend serves (any other may be typed)."""
+    other names a task may give it, the models setup offers for it, for the kind of task the
+    backend serves (any other may be typed), and the address its API is reached at where no
+    server of one's own stands in (``address``; None: not declared)."""
 
     name: str
     title: str
@@ -34,6 +35,7 @@ class ServedProvider:
     server: bool = False
     aliases: tuple[str, ...] = ()
     models: tuple[str, ...] = ()
+    address: str | None = None
 
     @staticmethod
     def find(providers: Iterable[ServedProvider], name: str) -> ServedProvider | None:

@@ -48,7 +48,7 @@ from .schemas import Device
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     from ...security.schemas import Principal
 

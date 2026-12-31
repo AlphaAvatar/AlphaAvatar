@@ -27,7 +27,7 @@ import pytest
 from configured_chain import DEVICE, Chain, configured_chain, wait_until
 
 from alphaavatar.core.env.schemas import PerceptionEntityRef, PerceptionSegmentRef
-from alphaavatar.core.session import EntityKind
+from alphaavatar.core.session.enums import EntityKind
 
 ALICE, BOB = PerceptionEntityRef("voice-alice"), PerceptionEntityRef("voice-bob")
 # Each segment: the speaker its speech names, and the one its association settles on.

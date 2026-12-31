@@ -26,7 +26,7 @@ from alphaavatar.agents.avatar.provider.schemas import (
     ModelInputPart,
     ModelTextPart,
 )
-from alphaavatar.agents.avatar.vision import SelectedVisualFrame, VisualSelection
+from alphaavatar.agents.avatar.vision.schemas import SelectedVisualFrame, VisualSelection
 from alphaavatar.core.env import EnvObservation
 from alphaavatar.core.env.enums import ObservationKind
 from alphaavatar.core.env.schemas import PerceptionSegmentRef

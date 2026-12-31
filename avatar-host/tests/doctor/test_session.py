@@ -46,7 +46,8 @@ import pytest
 import alphaavatar.plugins.persona.factory  # noqa: F401
 from alphaavatar.host.cli.app import main
 from alphaavatar.host.cli.commands import doctor as cli_doctor
-from alphaavatar.host.configs import ConfigSource, load_application
+from alphaavatar.host.configs import load_application
+from alphaavatar.host.configs.schemas import ConfigSource
 from alphaavatar.host.tools.doctor import (
     prepare,
     process as doctor_process,
@@ -1152,9 +1153,9 @@ def reference_run(tmp_path: Path, statuses) -> tuple[object, frozenset[str]]:
     whether each embeds as it starts, as a vector store's does."""
     from alphaavatar.agents.runtime.inference import plan_inference_runners
     from alphaavatar.host.configs.template import create_bundle
-    from alphaavatar.host.tools.doctor import CheckStatus
+    from alphaavatar.host.tools.doctor.enums import CheckStatus
     from alphaavatar.host.tools.doctor.schemas.session import RunnerResult
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     paths = ApplicationPaths.from_root(tmp_path / "home")
     create_bundle(paths, "ref", avatar_id="ref")
@@ -1422,7 +1423,7 @@ def test_a_figure_round_1_alone_lacks_says_why_as_that_round_does(
     """Round 1 without a figure the later rounds have: the line under the table gives round 1's
     own reason. A passed rounds' table whose round 1 did not pass says it is not in it."""
     from alphaavatar.host.cli.render import Report
-    from alphaavatar.host.tools.doctor import ScenarioOutcome
+    from alphaavatar.host.tools.doctor.enums import ScenarioOutcome
     from alphaavatar.host.tools.doctor.schemas.session import (
         FigureSummary,
         Metric,
@@ -1483,7 +1484,7 @@ def test_a_figure_round_1_alone_lacks_says_why_as_that_round_does(
 
 
 def test_a_runner_without_a_call_summary_says_so_rather_than_a_count() -> None:
-    from alphaavatar.host.tools.doctor import CheckStatus
+    from alphaavatar.host.tools.doctor.enums import CheckStatus
     from alphaavatar.host.tools.doctor.schemas.session import RunnerResult
 
     runner = RunnerResult(

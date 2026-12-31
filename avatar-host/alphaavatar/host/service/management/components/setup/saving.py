@@ -32,13 +32,13 @@ from alphaavatar.host.configs.files.reading import (
 
 from ...errors import ManagementError
 from ..configuration.files import current_files, revision
-from .schemas import PlannedFile, SavePlan
+from .schemas import PlannedFile, RemovedLine, SavePlan
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 
 def _refused(name: str, problem: str, line: int | None = None, path: Sequence[str] = ()) -> Any:
@@ -327,7 +327,7 @@ def plan_save(
             path_of = next((c.path for c in grouped[key] if c.path), ())
             raise _refused(name, error.problem, error.line, path_of) from None
         if written != text:
-            planned.append((name, path, real, base, written))
+            planned.append((name, path, real, base, text, written))
     if conflicts:
         raise _conflict(paths, revisions, conflicts)
 
@@ -342,10 +342,29 @@ def plan_save(
             revision(written.encode("utf-8")),
             written,
             impact[name][1],
+            base_text=text,
         )
-        for name, path, real, base, written in planned
+        for name, path, real, base, text, written in planned
     )
     return SavePlan(bundle, files, reaches, unread, watched=tuple(watched))
+
+
+def removed_lines(planned: PlannedFile, known: Sequence[str]) -> tuple[RemovedLine, ...]:
+    """The lines of ``planned``'s file as written that its save removes or replaces, a setting's
+    and a comment's alike, each credential masked as the file's text is shown (``known``: the
+    credential values this Host knows of), compared over the masked texts."""
+    from difflib import SequenceMatcher
+
+    from alphaavatar.host.configs.view import masked_credentials
+
+    before = masked_credentials(planned.base_text, known, keep_lines=True).splitlines()
+    after = masked_credentials(planned.text, known, keep_lines=True).splitlines()
+    removed = []
+    matcher = SequenceMatcher(None, before, after, autojunk=False)
+    for kind, start, end, _, _ in matcher.get_opcodes():
+        if kind in ("delete", "replace"):
+            removed += [RemovedLine(line + 1, before[line]) for line in range(start, end)]
+    return tuple(removed)
 
 
 def changed_texts(changes: Sequence[Change]) -> list[tuple[tuple[str, ...], str]]:

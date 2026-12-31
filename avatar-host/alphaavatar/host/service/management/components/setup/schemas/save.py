@@ -37,11 +37,24 @@ class FormSave:
 
 
 @dataclass(frozen=True, slots=True)
+class RemovedLine:
+    """A line of a file as written that a save removes or replaces: its number there and its
+    text, each credential in it masked as a file's text is shown."""
+
+    line: int
+    text: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"line": self.line, "text": self.text}
+
+
+@dataclass(frozen=True, slots=True)
 class PlannedFile:
     """A file a save writes: as the form names it (``name``), the file written, by its name in
     the home (``file``: a link's target), its path as named and its real path, the revision the
-    save is made over and the one it writes, its text, and the bundles reading the file, whom
-    the save reaches."""
+    save is made over and the one it writes, its text, the bundles reading the file, whom the
+    save reaches; its text as written before (``base_text``), and, once a review masked them,
+    the lines the save removes or replaces there (``removed``)."""
 
     name: str
     file: str
@@ -51,6 +64,8 @@ class PlannedFile:
     revision: str
     text: str = field(repr=False)  # May hold what the form does not show: never logged
     bundles: tuple[str, ...]
+    base_text: str = field(default="", repr=False)  # As text: never logged
+    removed: tuple[RemovedLine, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -59,6 +74,7 @@ class PlannedFile:
             "base_revision": self.base_revision,
             "revision": self.revision,
             "bundles": list(self.bundles),
+            "removed": [line.to_dict() for line in self.removed],
         }
 
 

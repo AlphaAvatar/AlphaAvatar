@@ -26,6 +26,7 @@ from alphaavatar.host.configs.enums import (
     CheckScope,
     CheckState,
 )
+from alphaavatar.host.tools.setup.enums import ProgressUnit
 
 from ...components.operations.enums import OperationState
 from .base import Answer, Query
@@ -52,7 +53,7 @@ class Progress(Answer):
 
     completed: int
     total: int | None
-    unit: str
+    unit: ProgressUnit
     item: str | None = None
 
 

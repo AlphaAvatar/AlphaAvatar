@@ -152,6 +152,20 @@ def _add_config(commands: argparse._SubParsersAction) -> None:
         help="Also check that each credential the configuration needs holds a value, as start "
         "reads them",
     )
+    check.add_argument(
+        "--reach",
+        action="store_true",
+        help="Also reach each service the configuration's parts reach as they run: its server "
+        "answering a connection, nothing asked of it and no credential sent",
+    )
+    check.add_argument(
+        "--keep",
+        action="append",
+        default=[],
+        metavar="CHECK",
+        help="A part's check (part:<setting>) passed earlier over files and packages unchanged "
+        "since: not run again, standing as passed",
+    )
 
 
 def _add_setup(commands: argparse._SubParsersAction) -> None:
@@ -371,6 +385,8 @@ def _run(args: argparse.Namespace) -> int:
             as_json=args.json,
             report=args.report,
             credentials=args.credentials,
+            reach=args.reach,
+            keep=args.keep,
         )
     return configuration.init(args.name, avatar_id=args.avatar_id)
 

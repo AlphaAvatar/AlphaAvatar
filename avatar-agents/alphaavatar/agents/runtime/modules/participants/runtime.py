@@ -27,12 +27,13 @@ from alphaavatar.core.env.schemas import (
     PerceptionSourceRef,
     SourceId,
 )
-from alphaavatar.core.session import Participant, SessionRuntime
+from alphaavatar.core.session import SessionRuntime
 from alphaavatar.core.session.enums import EntityKind, IdentityOutcome, IdentitySource
 from alphaavatar.core.session.schemas import (
     AssociationRequest,
     IdentityBasis,
     IdentityRequest,
+    Participant,
     ParticipantId,
     validate_identity,
 )

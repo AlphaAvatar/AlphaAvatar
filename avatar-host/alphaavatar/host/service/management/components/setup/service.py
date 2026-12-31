@@ -19,7 +19,7 @@ import json
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from alphaavatar.host.tools.setup.enums import InstallStage
+from alphaavatar.host.tools.setup.enums import InstallStage, ProgressUnit
 
 from ...errors import ManagementError
 from ...security.access import permit
@@ -31,7 +31,7 @@ from . import saving
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     from ...security.schemas import Principal
     from ..configuration import ConfigurationService
@@ -131,15 +131,16 @@ class SetupService:
         self, name: str, plan: SavePlan, stage: InstallStage, progress: Progress
     ) -> dict[str, Any]:
         """What the configuration ``plan`` would save needs installed at ``stage``, installed in a
-        child process (``tools.setup.additional``), its phases and the bytes it fetches reported
-        as they come. Canceled, the child is stopped, undoing what it made, unless current
+        child process (``tools.setup.additional``), its phases, the bytes it fetches and the
+        packages it installs reported as they come. Canceled, the child is stopped, undoing what it made, unless current
         switched first: then its result stands, the cancellation too late."""
 
         def reported(line: dict[str, Any]) -> None:
             if isinstance(phase := line.get("phase"), str):
                 progress.phase(phase)
             elif isinstance(count := line.get("count"), dict):
-                progress.count(count["completed"], count["total"], "bytes", count.get("item"))
+                unit = ProgressUnit(count.get("unit", ProgressUnit.BYTES))
+                progress.count(count["completed"], count["total"], unit, count.get("item"))
 
         texts = {str(planned.path): planned.text for planned in plan.files}
         request = {"home": str(self._paths.root), "bundle": name, "save": texts, "stage": stage}
@@ -273,9 +274,17 @@ class SetupService:
 
     async def review(self, principal: Principal, name: str, given: FormSave) -> dict[str, Any]:
         """A save of the bundle ``name``'s form, checked as ``save`` checks it, and not made: what
-        it would write, whom it reaches, and what the configuration would then need."""
+        it would write, the lines it removes or replaces in each file as written (a section a
+        profile replaces, its comments among them; credentials masked), whom it reaches, and what
+        the configuration would then need."""
         permit(principal, Action.CONFIGS_WRITE)
-        return (await self._planned(name, given)).to_dict()
+        plan = await self._planned(name, given)
+        known = await asyncio.to_thread(files.known_secrets, self._paths, self._environ)
+        shown = tuple(
+            dataclasses.replace(planned, removed=saving.removed_lines(planned, known))
+            for planned in plan.files
+        )
+        return dataclasses.replace(plan, files=shown).to_dict()
 
     async def plan(
         self,

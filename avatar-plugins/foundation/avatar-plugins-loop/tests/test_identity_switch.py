@@ -51,13 +51,9 @@ from alphaavatar.agents.workspace import WorkspacePaths
 from alphaavatar.core.env import EnvObservation
 from alphaavatar.core.media import TextPayload
 from alphaavatar.core.output.enums import OutputControlType, OutputKind
-from alphaavatar.core.session import (
-    IdentityOutcome,
-    IdentityRequest,
-    IdentitySource,
-    Participant,
-    SessionRuntime,
-)
+from alphaavatar.core.session import SessionRuntime
+from alphaavatar.core.session.enums import IdentityOutcome, IdentitySource
+from alphaavatar.core.session.schemas import IdentityRequest, Participant
 from alphaavatar.core.time import RuntimeTimeRange
 from alphaavatar.core.turn.enums import TurnInputModality
 from alphaavatar.core.turn.schemas import TurnSnapshot

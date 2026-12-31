@@ -32,7 +32,7 @@ Host 的功能是总览、访问、Avatar、Setup 和 Doctor；App 目前只有�
 | 已保存配置包的编辑页 | `/settings/host/<id>/setup/edit?bundle=<名称>`（`&focus=<位置>`：修复时打开的设置；`&setup=1`：从进行中的设置打开，返回和继续都回到那里） | Host 的 Setup，或进行中的设置 | 这台 Host：Setup |
 | 配置文件原文 | `/settings/host/<id>/setup/file?file=<名称>`（`&line=<行号>`；`&bundle=<名称>`：返回时回到那个编辑页） | 编辑页，或 Host 的 Setup | 这台 Host：Setup |
 | 升级后的修复 | `/settings/host/<id>/setup/repair` | Host 的 Setup | 这台 Host：Setup |
-| 新建配置，或进行中的设置 | `/settings/host/<id>/setup/new`（`?bundle=<名称>`：它的设置，从当前进度继续，五个步骤各是一个页面；`&from=credentials`：从凭据页或登录页返回，设置越过这一步，只向前，并开始检查） | Host 的 Setup | 这台 Host：Setup |
+| 新建配置，或进行中的设置 | `/settings/host/<id>/setup/new`（`?bundle=<名称>`：它的设置，从当前进度继续，五个步骤各是一个页面，登录完成后回到凭据一步；`&from=credentials`：在凭据页按要求检查设置后返回，设置越过这一步，只向前，并开始检查） | Host 的 Setup | 这台 Host：Setup |
 | 配置包的凭据 | `/settings/host/<id>/setup/credentials?bundle=<名称>`（`&setup=1`：从进行中的设置打开，返回和继续都回到那里） | Host 的 Setup，或进行中的设置 | 这台 Host：Setup |
 | 重启 Host | `/settings/host/<id>/restart`（`?bundle=<名称>`：从那次设置发起，结束后回到那里） | Host 的 Setup，或进行中的设置 | 这台 Host：Setup |
 

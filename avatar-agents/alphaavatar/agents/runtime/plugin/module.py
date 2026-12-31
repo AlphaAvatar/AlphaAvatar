@@ -23,7 +23,7 @@ from pydantic import TypeAdapter
 
 from alphaavatar.agents.configs.schemas import CredentialNeed
 
-from .schemas import ServedProvider
+from .schemas import ServedProvider, ServiceAddress
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -145,19 +145,29 @@ class AvatarModulePlugin(ABC):
         return ()
 
     def providers(self, task: ProviderTaskConfig | None = None) -> tuple[ServedProvider, ...]:
-        """For a provider backend, the providers its tasks may name; given ``task``, those
-        that can serve it as its other settings have it."""
+        """For a provider backend, the providers a task's ``provider`` may be set to (setup
+        offers them): given ``task``, those that can serve it as its settings other than
+        ``provider`` have it, whichever it names now. The one it uses is found among them by the
+        name it gives (``ServedProvider.find``)."""
+        return ()
+
+    def remote_services(self, section: BaseModel) -> tuple[ServiceAddress, ...]:
+        """The remote services it connects to as it runs under ``section``, the settings
+        selecting it, each by its address: a server its settings name, else its own default
+        (none declared by default). Only a reachability check contacts them, never with a
+        credential."""
         return ()
 
     def task_credentials(
         self, task: ProviderTaskConfig, purpose: str
     ) -> tuple[CredentialNeed, ...]:
         """For a provider backend, what one of its tasks reads, for ``purpose``: none where the
-        task gives its key (``extra.api_key``); else the variable it names (``api_key_env``),
-        else its provider's, with the one read in its place. A server of one's own
-        (``base_url``) is the key's service, not the provider whose API it speaks."""
+        task gives its key (``extra.api_key``) or names a provider that cannot serve it
+        (``providers``); else the variable it names (``api_key_env``), else its provider's, with
+        the one read in its place. A server of one's own (``base_url``) is the key's service, not
+        the provider whose API it speaks."""
         extra = task.extra
-        served = ServedProvider.find(self.providers(), task.provider)
+        served = ServedProvider.find(self.providers(task), task.provider)
         if served is None or served.credential is None or extra.given().get("api_key"):
             return ()
 

@@ -32,6 +32,7 @@ from .configs import (
     CreateBundle,
     CreatedBundle,
     DefaultBundle,
+    KeptChecks,
     SaveConfig,
 )
 from .credentials import (
@@ -178,6 +179,7 @@ __all__ = [
     "InvitationRoute",
     "IssuedCode",
     "Journal",
+    "KeptChecks",
     "LeftBehind",
     "LocalOperation",
     "LocalOperationBody",

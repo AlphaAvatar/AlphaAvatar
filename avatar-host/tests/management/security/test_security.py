@@ -43,7 +43,7 @@ from alphaavatar.host.service.management.security.enums import (
 )
 from alphaavatar.host.service.management.security.schemas import Principal
 from alphaavatar.host.service.management.service import HostService
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 MANAGING = Principal(PrincipalKind.DEVICE, "device-manage", (Scope.MANAGE,))
 PAIRING = Principal(PrincipalKind.DEVICE, "device-pair", (Scope.PAIR,))

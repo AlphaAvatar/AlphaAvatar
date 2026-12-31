@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
     from alphaavatar.agents.configs import AvatarConfig
     from alphaavatar.agents.workspace import WorkspacePaths
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     from .host_config import HostConfig
     from .schemas import ConfigSource

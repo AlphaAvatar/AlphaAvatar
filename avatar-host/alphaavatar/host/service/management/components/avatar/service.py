@@ -43,10 +43,11 @@ from .schemas import AvatarRun
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from alphaavatar.host.configs import ApplicationConfig, ConfigSource
+    from alphaavatar.host.configs import ApplicationConfig
+    from alphaavatar.host.configs.schemas import ConfigSource
     from alphaavatar.host.log.log_config import LogConfig
     from alphaavatar.host.log.runtime import HostLog
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     from ...security.schemas import Principal
     from ..operations import Operations, Progress

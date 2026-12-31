@@ -214,6 +214,8 @@ class ManagementAPI:
             given.target,
             given.overrides,
             credentials=given.credentials,
+            reach=given.reach,
+            keep=None if given.keep is None else given.keep.model_dump(),
             request=request,
         )
         return _operation(await checked)

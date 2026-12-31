@@ -132,3 +132,15 @@ def test_installing_counts_the_room_its_plan_said_the_stage_needs(
     with pytest.raises(environment.SetupError):
         additional.install_additional(request | {"stage": "whole"}, lambda line: None)
     assert counted == [parts, whole, most]
+
+
+def test_33403078_review_installing_reports_the_packages_installed_as_their_count(
+    installing: dict[str, Any], tmp_path: Path
+) -> None:
+    heard: list[dict[str, Any]] = []
+    request = {"home": str(tmp_path), "bundle": "alpha", "save": {}, "stage": "parts"}
+    additional.install_additional(request, heard.append)
+    installing["installing"](128, 213, "numpy-2.3.whl")
+    assert heard[-1] == {
+        "count": {"completed": 128, "total": 213, "item": "numpy-2.3.whl", "unit": "packages"}
+    }

@@ -74,7 +74,7 @@ from alphaavatar.host.service.management.security.limits import RateLimit
 from alphaavatar.host.service.management.security.schemas import Principal
 from alphaavatar.host.service.management.service import HostService
 from alphaavatar.host.version import __version__
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 OUTSIDE = "8.8.4.4"
 # A change's body: from outside only (the other access, on this network and by a relay, not).

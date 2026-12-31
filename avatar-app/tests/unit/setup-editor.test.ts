@@ -377,32 +377,21 @@ describe("editing a saved bundle", () => {
     expect(host.asked.at(-1)!.ask).toMatchObject({ endpoint: "setup.install", params: { name: "alpha" }, body: { stage: "parts" } });
   });
 
-  it("checks then saves in one go, only as that check answered, and never over a draft changed meanwhile or a check refused", async () => {
+  it("33403078 review: undoes a section's changes alone as asked, so its source can be chosen again; other sections' changes stay", async () => {
     const host = new Host();
-    host.waits = [operation("setup.save", "succeeded", 2, { result: { files: [] } })];
     const { editor } = editorOf(new MemoryRecords(), host);
     editor.open();
     await until(() => editor.snapshot().form.state === "read");
     editor.set(LANGUAGE, "en");
+    editor.set(MODEL, "whisper-1");
+    editor.set(["memory", "init_config", "tool", "enabled"], false);
+    await until(() => editor.snapshot().draft?.changes.length === 3);
+    editor.revertSection("voice");
     await until(() => editor.snapshot().draft?.changes.length === 1);
-    const checked = editor.snapshot().draft!;
-    await editor.checkAndSave();
-    expect(host.reviews).toHaveLength(1);
-    expect(host.asked).toEqual([{ key: expect.any(String), ask: { endpoint: "setup.save", params: { name: "alpha" }, body: saveOf(checked, ["alpha"]) } }]);
-
-    // Refused: shown, nothing saved.
-    const refused = new Host();
-    refused.review = async () => {
-      throw new HostError("conflict", "would not load", { status: 422, code: "config_refused" });
-    };
-    const other = editorOf(new MemoryRecords(), refused).editor;
-    other.open();
-    await until(() => other.snapshot().form.state === "read");
-    other.set(LANGUAGE, "en");
-    await until(() => other.snapshot().draft?.changes.length === 1);
-    await other.checkAndSave();
-    expect(other.snapshot().review).toMatchObject({ state: "refused", code: "config_refused" });
-    expect(refused.asked).toEqual([]);
+    expect(editor.snapshot().draft!.changes.map((change) => change.path[0])).toEqual(["memory"]);
+    // Its source can now be chosen.
+    editor.choose("voice", null);
+    await until(() => editor.snapshot().draft?.profiles.length === 1);
   });
 
   it("installs what the draft needs when asked, never saving it, and asks a cancellation the Host carries out", async () => {

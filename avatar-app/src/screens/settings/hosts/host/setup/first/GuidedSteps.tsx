@@ -12,16 +12,16 @@
 import { useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 
-import { Body, Notice, PageHeading, ProgressBar } from "../../../../../../components/content/blocks";
-import { Toggle, type ButtonProps } from "../../../../../../components/controls/inputs";
-import { RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
+import { Body, ButtonRow, Notice, PageHeading, ProgressBar } from "../../../../../../components/content/blocks";
+import { Button, Toggle, type ButtonProps } from "../../../../../../components/controls/inputs";
+import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { localized, useLanguage, useText } from "../../../../../../i18n";
 import type { AskedSetting, FormPart, InstallPlan, ServerSetting, SetupForm, Shown, TaskModel } from "../../../../../../protocol";
-import type { Draft } from "../../../../../../services/hosts/host/setup/edit/draft";
+import type { Draft, DraftProfile } from "../../../../../../services/hosts/host/setup/edit/draft";
 import type { FlowStage } from "../../../../../../services/hosts/host/setup/edit/drafts";
 import type { Path } from "../../../../../../services/hosts/host/setup/edit/form-model";
 import type { InstallStage, SetupEditorState } from "../../../../../../services/hosts/host/setup/edit/setup-editor";
-import { empty, endedAs, keyOf, shownValue } from "../../../../../../services/react";
+import { changedIn, empty, endedAs, keyOf, replacing, shownValue, switching } from "../../../../../../services/react";
 import { colors, space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import type { HostPageProps } from "../../page";
@@ -39,6 +39,10 @@ export interface GuidedStepsProps extends HostPageProps {
   readonly editor: SetupEditorState;
   readonly onChoose: (section: string, name: string | null) => void;
   readonly onDecideProfile: (section: string, keep: "mine" | "theirs") => void;
+  /** Decide a setting a newer reading left to decide: the draft's, or the file's. */
+  readonly onDecide: (path: Path, keep: "mine" | "theirs") => void;
+  /** Undo the draft's changes to a section, to choose its source again. */
+  readonly onRevertSection: (section: string) => void;
   readonly onSet: (path: Path, value: unknown) => void;
   /** Read the form again (it could not be read). */
   readonly onRead: () => void;
@@ -52,8 +56,11 @@ export interface GuidedStepsProps extends HostPageProps {
   readonly onDone: () => void;
   /** The local inference packages installed and shown: on to the models. */
   readonly onInstalled: () => void;
-  /** Save the draft: checked, then saved, as the Host answers. */
-  readonly onSave: () => void;
+  /** Check the draft as a save would be, nothing saved: what it removes and reaches, reviewed. */
+  readonly onReview: () => void;
+  /** Save the draft as its check answered it; `replacing`: what a source chosen removes from the
+   * bundle confirmed for this draft. */
+  readonly onSave: (options: { readonly replacing: boolean }) => void;
   readonly onAdvance: (stage: FlowStage) => void;
   /** Leave the Setup's pages (kept where it stands). */
   readonly onLeave: () => void;
@@ -119,22 +126,25 @@ function blocked(plan: InstallPlan, t: ReturnType<typeof useText>["guided"]): st
   return null;
 }
 
-/** An installation under way, as the Host reports it: its phase, the bytes of what it fetches and
- * the item it is at; a total only where the Host gives one. */
+/** An installation under way, as the Host reports it: its phase, then the bytes of what it fetches
+ * or the packages it has installed, and the item it is at; a count and bar only where the Host
+ * gives a total. */
 function Installing({ props, note }: { readonly props: GuidedStepsProps; readonly note: string }) {
   const t = useText().guided;
   const asked = props.editor.asked;
   const operation = asked.step === "accepted" ? asked.operation : null;
   const progress = operation?.progress ?? null;
-  const counted = progress !== null && progress.unit === "bytes" && progress.total !== null && progress.total > 0;
+  const counted = progress !== null && progress.total !== null && progress.total > 0;
+  const packages = progress?.unit === "packages";
+  const shown = counted ? (packages ? t.packagesInstalled(progress.completed, progress.total!) : t.progressOf(progress.completed, progress.total!)) : null;
   return (
     <View style={styles.stack}>
       <RowGroup>
         <SettingRow label={t.phase} detail={operation === null ? t.phases.queued! : (t.phases[operation.phase] ?? operation.phase)} />
-        {counted ? <SettingRow label={t.totalProgress} detail={t.progressOf(progress.completed, progress.total!)} /> : null}
-        {progress?.item ? <SettingRow label={t.currentDownload} detail={progress.item} /> : null}
+        {shown !== null ? <SettingRow label={packages ? t.installedPackages : t.totalProgress} detail={shown} /> : null}
+        {progress?.item ? <SettingRow label={packages ? t.currentPackage : t.currentDownload} detail={progress.item} /> : null}
       </RowGroup>
-      {counted ? <ProgressBar completed={progress.completed} total={progress.total!} label={t.totalProgress} /> : <ActivityIndicator color={colors.progress} accessibilityLabel={t.phase} />}
+      {counted ? <ProgressBar completed={progress.completed} total={progress.total!} label={packages ? t.installedPackages : t.totalProgress} /> : <ActivityIndicator color={colors.progress} accessibilityLabel={t.phase} />}
       <Body>{note}</Body>
     </View>
   );
@@ -159,12 +169,145 @@ function askedPage(props: GuidedStepsProps, t: ReturnType<typeof useText>["guide
   return null;
 }
 
+/** A section as its module names it, else its schema's title. */
+function sectionName(form: SetupForm, section: string, language: Parameters<typeof localized>[1]): string {
+  const found = form.sections.find((one) => one.section === section);
+  return named(found?.shown, language, found?.title ?? section);
+}
+
+/** Where a section is read from, as a person reads it: a profile's name, or the bundle itself. */
+function sourceName(file: string, t: ReturnType<typeof useText>["guided"]): string {
+  return file.startsWith("profiles/") ? file.replace(/^profiles\//, "") : t.directSettings;
+}
+
+/** A save of the draft under way, its end shown, or what was asked not known: as the Host answers
+ * it; null where nothing of a save is asked. */
+function saveProgress(props: GuidedStepsProps, t: ReturnType<typeof useText>["guided"]): React.ReactNode | null {
+  const { asked, review } = props.editor;
+  const leave: ButtonProps = { label: t.leave, onPress: props.onLeave };
+  if (asked.step === "sending" || (asked.step === "accepted" && asked.change === "save") || review.state === "checking") {
+    return (
+      <StepPage props={props} title={review.state === "checking" ? t.checkingChange : t.saving} actions={[leave]}>
+        <ActivityIndicator color={colors.progress} accessibilityLabel={t.saving} />
+        <Body>{review.state === "checking" ? t.checkingChangeLine : t.savingLine}</Body>
+      </StepPage>
+    );
+  }
+  if (asked.step === "ended" && asked.change === "save") {
+    if (endedAs(asked) === "succeeded") return <StepPage props={props} title={t.saving} actions={[leave]}><ActivityIndicator color={colors.progress} /></StepPage>;
+    return (
+      <StepPage props={props} title={t.saveRefused} actions={[{ label: t.tryAgain, primary: true, onPress: props.onDone }, leave]}>
+        <Body>{asked.operation?.error?.message ?? t.saveRefused}</Body>
+      </StepPage>
+    );
+  }
+  const shown = askedPage(props, t, props.onReview);
+  if (shown !== null) return <StepPage props={props} title={shown.title} actions={shown.actions}><Body>{shown.lines.join(" ")}</Body></StepPage>;
+  return null;
+}
+
+/** A save of the draft as its check answered it (ESwitch): each source chosen, from where to where
+ * and what that does, the lines it removes or replaces in each file as written (comments among
+ * them, credentials masked), whom it reaches; what a source removes from the bundle confirmed for
+ * this very draft (a draft changed since is checked again), as the editor confirms it. */
+function SaveReview({ props, form, onBack }: { readonly props: GuidedStepsProps; readonly form: SetupForm; readonly onBack: () => void }) {
+  const t = useText().guided;
+  const e = useText().editing;
+  const { language } = useLanguage();
+  const [confirmedFor, setConfirmedFor] = useState<Draft | null>(null);
+  const review = props.editor.review;
+  const back: ButtonProps = { label: t.backToStep, onPress: onBack };
+  if (review.state === "refused") {
+    return (
+      <StepPage props={props} title={t.saveRefused} actions={[{ ...back, primary: true }, { label: t.leave, onPress: props.onLeave }]}>
+        <Notice>{review.message}</Notice>
+      </StepPage>
+    );
+  }
+  if (review.state !== "checked") return null;
+  const draft = review.draft;
+  const replaced = draft.profiles.filter((profile) => replacing(draft, profile));
+  const confirmed = confirmedFor === draft;
+  const titleOf = (section: string) => named(form.sections.find((one) => one.section === section)?.shown, language, form.sections.find((one) => one.section === section)?.title ?? section);
+  const impact = (profile: DraftProfile) => {
+    const shared = profile.name === null ? [] : (form.profiles.find((one) => one.name === `profiles/${profile.name}`)?.bundles ?? []).filter((name) => name !== props.bundle);
+    return [replacing(draft, profile) ? t.stopsDirect(props.bundle) : null, profile.name === null ? t.readFromBundle : null, shared.length > 0 ? t.alreadyUsedBy(shared) : null].filter((line): line is string => line !== null).join(" ");
+  };
+  const removed = review.review.files.filter((file) => file.removed.length > 0);
+  return (
+    <StepPage props={props} title={t.reviewTitle} actions={[{ label: t.saveAndContinue, primary: true, disabled: replaced.length > 0 && !confirmed, onPress: () => props.onSave({ replacing: confirmed }) }, back]}>
+      {draft.profiles.map((profile) => (
+        <SettingsGroup key={profile.section} title={titleOf(profile.section)}>
+          <RowGroup>
+            <SettingRow label={t.currentSource} detail={sourceName(profile.base, t)} />
+            <SettingRow label={t.newSource} detail={profile.name === null ? t.directSettings : profile.name} />
+            <SettingRow label={t.impact} detail={impact(profile)} />
+          </RowGroup>
+        </SettingsGroup>
+      ))}
+      {removed.map((file) => (
+        <SettingsGroup key={file.name} title={t.removedIn(file.name)}>
+          <RowGroup>
+            <InfoRow label={e.replacingLines(file.removed[0]!.line, file.removed[file.removed.length - 1]!.line)} value="" code={file.removed.map((line) => `${line.line}  ${line.text}`).join("\n")} />
+          </RowGroup>
+        </SettingsGroup>
+      ))}
+      {replaced.length > 0 ? (
+        <SettingsGroup title={e.replacingTitle}>
+          <Body>{t.removedNote}</Body>
+          <Toggle label={e.replacingConfirm} value={confirmed} onChange={(on) => setConfirmedFor(on ? draft : null)} />
+        </SettingsGroup>
+      ) : null}
+      {review.review.reaches.length > 1 ? <Body>{t.reaches(review.review.reaches)}</Body> : null}
+    </StepPage>
+  );
+}
+
+/** What a newer reading left to decide: each setting and each source the draft changed that the
+ * file changed too, kept as the draft has it or as saved, each on its own. */
+function Conflicts({ props, draft }: { readonly props: GuidedStepsProps; readonly draft: Draft }) {
+  const t = useText().guided;
+  const e = useText().editing;
+  if (draft.conflicts.length === 0 && draft.profileConflicts.length === 0) return null;
+  return (
+    <SettingsGroup title={t.conflictsTitle(props.entry.name)}>
+      <Notice>{t.conflicts}</Notice>
+      {draft.profileConflicts.map((conflict) => (
+        <View key={conflict.section} style={styles.stack}>
+          <RowGroup>
+            <SettingRow label={t.yourChoice} detail={conflict.mine.name ?? t.directSettings} />
+            <SettingRow label={t.savedOn(props.entry.name)} detail={sourceName(conflict.theirs, t)} />
+          </RowGroup>
+          {changedIn(draft, conflict.section) ? <Notice>{e.switchBlocked}</Notice> : null}
+          <ButtonRow>
+            <Button label={t.keepMyChoice} disabled={changedIn(draft, conflict.section)} onPress={() => props.onDecideProfile(conflict.section, "mine")} />
+            <Button label={e.useSaved} onPress={() => props.onDecideProfile(conflict.section, "theirs")} />
+          </ButtonRow>
+        </View>
+      ))}
+      {draft.conflicts.map((conflict) => (
+        <View key={keyOf(conflict.path)} style={styles.stack}>
+          <RowGroup>
+            <SettingRow label={t.yourChange(conflict.path.join("."))} detail={conflict.mine.remove ? t.removedValue : String(conflict.mine.value ?? "")} />
+            <SettingRow label={t.savedOn(props.entry.name)} detail={String(conflict.theirs ?? "")} />
+          </RowGroup>
+          <ButtonRow>
+            <Button label={e.keepMine} onPress={() => props.onDecide(conflict.path, "mine")} />
+            <Button label={e.useSaved} onPress={() => props.onDecide(conflict.path, "theirs")} />
+          </ButtonRow>
+        </View>
+      ))}
+    </SettingsGroup>
+  );
+}
+
 /** 01 Parts: the bundle, and where each layer's sections are written, chosen by section. */
 function PartsStep({ props, form, draft }: { readonly props: GuidedStepsProps; readonly form: SetupForm; readonly draft: Draft }) {
   const text = useText();
   const t = text.guided;
+  const e = text.editing;
   const { language } = useLanguage();
-  const [view, setView] = useState<{ readonly layer: string } | { readonly section: string } | null>(null);
+  const [view, setView] = useState<{ readonly layer: string } | { readonly section: string } | { readonly review: true } | null>(null);
   const titleOf = (section: string) => named(form.sections.find((one) => one.section === section)?.shown, language, form.sections.find((one) => one.section === section)?.title ?? section);
   const sourceOf = (section: string) => {
     const chosen = draft.profiles.find((one) => one.section === section);
@@ -175,14 +318,33 @@ function PartsStep({ props, form, draft }: { readonly props: GuidedStepsProps; r
   const groups = [...new Set(layered.map((section) => section.layer!.split("/")[0]!))];
   const listed: ButtonProps = { label: t.continue, primary: true, onPress: () => setView(null) };
 
+  // Its sources saved, or being saved, as the Host answers: then on to the install, once read again.
+  const saving = saveProgress(props, t);
+  if (saving !== null) return saving;
+  const review = props.editor.review.state;
+  if (view !== null && "review" in view && (review === "checked" || review === "refused")) return <SaveReview props={props} form={form} onBack={() => setView(null)} />;
+
   if (view !== null && "section" in view) {
     const section = form.sections.find((one) => one.section === view.section);
     const conflict = draft.profileConflicts.find((one) => one.section === view.section);
+    // A section whose settings this Setup changed, not yet saved, takes no other source until
+    // they are saved or undone; one whose source is left to decide, until that is decided.
+    const changed = changedIn(draft, view.section);
     return (
       <StepPage props={props} inner={titleOf(view.section)} actions={[{ label: t.continue, primary: true, onPress: () => setView(section?.layer ? { layer: section.layer.split("/")[0]! } : null) }]}>
         <SettingsGroup title={t.chooseProfile}>
-          {conflict !== undefined ? <Notice>{t.conflicts}</Notice> : null}
-          <ProfilesEditor section={view.section} current={section?.file ?? ""} chosen={draft.profiles.find((one) => one.section === view.section)?.name} profiles={form.profiles} onChoose={(name) => props.onChoose(view.section, name)} />
+          {conflict !== undefined ? (
+            <Conflicts props={props} draft={{ ...draft, conflicts: [], profileConflicts: [conflict] }} />
+          ) : changed ? (
+            <View style={styles.stack}>
+              <Notice>{e.switchBlocked}</Notice>
+              <ButtonRow>
+                <Button label={t.discardSection} onPress={() => props.onRevertSection(view.section)} />
+              </ButtonRow>
+            </View>
+          ) : (
+            <ProfilesEditor section={view.section} current={section?.file ?? ""} chosen={draft.profiles.find((one) => one.section === view.section)?.name} profiles={form.profiles} onChoose={(name) => props.onChoose(view.section, name)} />
+          )}
         </SettingsGroup>
       </StepPage>
     );
@@ -202,8 +364,15 @@ function PartsStep({ props, form, draft }: { readonly props: GuidedStepsProps; r
 
   const avatarId = (form.values as { readonly avatar?: { readonly id?: unknown } }).avatar?.id;
   const undecided = draft.profileConflicts.length > 0 || draft.conflicts.length > 0;
+  // A source chosen is checked, its removal confirmed and saved, then read again, before the
+  // install: what the next steps show and change is then where it is read from.
+  const onward = () => {
+    if (draft.profiles.length === 0) return props.onAdvance("install");
+    props.onReview();
+    setView({ review: true });
+  };
   return (
-    <StepPage props={props} actions={[{ label: t.continueToInstall, primary: true, disabled: undecided, onPress: () => props.onAdvance("install") }, { label: t.backToSetup, onPress: props.onLeave }]}>
+    <StepPage props={props} actions={[{ label: draft.profiles.length > 0 ? t.reviewSources : t.continueToInstall, primary: true, disabled: undecided, onPress: onward }, { label: t.backToSetup, onPress: props.onLeave }]}>
       <SettingsGroup title={t.bundle}>
         <RowGroup>
           <SettingRow label={props.bundle} detail={typeof avatarId === "string" ? t.avatarId(avatarId) : undefined} />
@@ -219,7 +388,7 @@ function PartsStep({ props, form, draft }: { readonly props: GuidedStepsProps; r
           })}
         </RowGroup>
       </SettingsGroup>
-      {undecided ? <Notice>{t.conflicts}</Notice> : null}
+      <Conflicts props={props} draft={draft} />
     </StepPage>
   );
 }
@@ -356,6 +525,10 @@ function CapabilitiesStep({ props, form, draft }: { readonly props: GuidedStepsP
   if (shown !== null) return <StepPage props={props} title={shown.title} actions={shown.actions}><Body>{shown.lines.join(" ")}</Body></StepPage>;
 
   const sections = [...new Set(form.switches.map((one) => one.path[0]!))];
+  // A section whose new source is not saved yet is not edited here: said so, its switches shown
+  // as they stand and not changed (nothing changed would be kept).
+  const pending = sections.filter((section) => switching(draft, section) !== null);
+  const deciding = draft.conflicts.length > 0 || draft.profileConflicts.length > 0;
   const current = plan.state === "planned" && plan.stage === "whole" && plan.draft === draft ? plan.plan : null;
   // This Host's Setup installs nothing (it runs from source); a plan refused otherwise, read again.
   const unavailable = !form.installs;
@@ -367,8 +540,11 @@ function CapabilitiesStep({ props, form, draft }: { readonly props: GuidedStepsP
       : refused
         ? { label: t.tryAgain, primary: true, onPress: () => props.onPlan("whole") }
         : { label: t.continue, primary: true, disabled: current === null || blocked(current, t) !== null, busy: current === null ? t.recalculating : null, onPress: props.onInstall };
+  // What a newer reading left to decide is decided before going on; a source not saved is saved
+  // or undone on 01 Parts, reached from here.
+  const back: ButtonProps[] = pending.length > 0 ? [{ label: t.backToParts, onPress: () => props.onAdvance("parts") }] : [];
   return (
-    <StepPage props={props} actions={[onward, leave]}>
+    <StepPage props={props} actions={[{ ...onward, disabled: onward.disabled === true || deciding }, ...back, leave]}>
       {sections.map((section) => (
         <SettingsGroup key={section} title={named(form.sections.find((one) => one.section === section)?.shown, language, form.sections.find((one) => one.section === section)?.title ?? section)}>
           <RowGroup>
@@ -381,12 +557,16 @@ function CapabilitiesStep({ props, form, draft }: { readonly props: GuidedStepsP
                   label={named(one.shown, language, one.description ?? one.path.join("."))}
                   note={one.local.length > 0 ? t.runsOn(host) : (localized(one.shown.purpose, language) ?? one.description ?? undefined)}
                   value={shownValue(draft, form, one.path) === true}
+                  disabled={pending.includes(one.path[0]!)}
                   onChange={(value) => props.onSet(one.path, value)}
                 />
               ))}
           </RowGroup>
         </SettingsGroup>
       ))}
+      {pending.length > 0 ? <Notice>{t.sourcePending(pending.map((section) => sectionName(form, section, language)).join(", "))}</Notice> : null}
+      {deciding ? <Notice>{t.deciding}</Notice> : null}
+      <Conflicts props={props} draft={draft} />
       {unavailable ? null : (
         <SettingsGroup title={t.phaseTwo}>
           <RowGroup>
@@ -431,29 +611,16 @@ function ModelsStep({ props, form, draft }: { readonly props: GuidedStepsProps; 
   const t = useText().guided;
   const { language } = useLanguage();
   const [open, setOpen] = useState<string | null>(null);
-  const { asked, review } = props.editor;
+  const [reviewing, setReviewing] = useState(false);
   const leave: ButtonProps = { label: t.leave, onPress: props.onLeave };
   const valueOf = (path: Path) => shownValue(draft, form, path);
   const label = (model: TaskModel | AskedSetting | ServerSetting) => named(model.shown, language, t.roles[model.kind] ?? model.kind);
 
-  if (asked.step === "sending" || (asked.step === "accepted" && asked.change === "save") || review.state === "checking") {
-    return (
-      <StepPage props={props} title={t.saving} actions={[leave]}>
-        <ActivityIndicator color={colors.progress} accessibilityLabel={t.saving} />
-        <Body>{t.savingLine}</Body>
-      </StepPage>
-    );
-  }
-  if (asked.step === "ended" && asked.change === "save") {
-    if (endedAs(asked) === "succeeded") return <StepPage props={props} title={t.saving} actions={[leave]}><ActivityIndicator color={colors.progress} /></StepPage>;
-    return (
-      <StepPage props={props} title={t.saveRefused} actions={[{ label: t.tryAgain, primary: true, onPress: props.onDone }, leave]}>
-        <Body>{asked.operation?.error?.message ?? t.saveRefused}</Body>
-      </StepPage>
-    );
-  }
-  const shown = askedPage(props, t, props.onSave);
-  if (shown !== null) return <StepPage props={props} title={shown.title} actions={shown.actions}><Body>{shown.lines.join(" ")}</Body></StepPage>;
+  // Saved as its check answered it, reviewed first, as the Host answers: then on, once read again.
+  const saving = saveProgress(props, t);
+  if (saving !== null) return saving;
+  const review = props.editor.review.state;
+  if (reviewing && (review === "checked" || review === "refused")) return <SaveReview props={props} form={form} onBack={() => setReviewing(false)} />;
 
   const model = open === null ? null : (form.models.find((one) => keyOf(one.path) === open) ?? null);
   if (model !== null) {
@@ -478,19 +645,30 @@ function ModelsStep({ props, form, draft }: { readonly props: GuidedStepsProps; 
     if (!grouped.has(key)) grouped.set(key, { title, models: [] });
     grouped.get(key)!.models.push(one);
   }
-  const refused = review.state === "refused" ? review.message : null;
+  // A section whose new source is not saved yet is not edited here (nothing changed would be
+  // kept): said so, its rows shown and not opened.
+  const pending = [...new Set(form.models.map((one) => one.path[0]!).filter((section) => switching(draft, section) !== null))];
+  const deciding = draft.conflicts.length > 0 || draft.profileConflicts.length > 0;
+  const onward = () => {
+    if (empty(draft)) return props.onAdvance("credentials");
+    props.onReview();
+    setReviewing(true);
+  };
+  const back: ButtonProps[] = pending.length > 0 ? [{ label: t.backToParts, onPress: () => props.onAdvance("parts") }] : [];
   return (
-    <StepPage props={props} actions={[{ label: t.continue, primary: true, onPress: () => (empty(draft) ? props.onAdvance("credentials") : props.onSave()) }, leave]}>
+    <StepPage props={props} actions={[{ label: t.continue, primary: true, disabled: deciding, onPress: onward }, ...back, leave]}>
       {[...grouped.entries()].map(([key, group]) => (
         <SettingsGroup key={key} title={group.title}>
           <RowGroup>
             {group.models.map((one) => (
-              <SettingRow key={keyOf(one.path)} label={label(one)} detail={modelValue(one, draft, form, t)} onPress={() => setOpen(keyOf(one.path))} />
+              <SettingRow key={keyOf(one.path)} label={label(one)} detail={modelValue(one, draft, form, t)} onPress={switching(draft, one.path[0]!) === null ? () => setOpen(keyOf(one.path)) : undefined} />
             ))}
           </RowGroup>
         </SettingsGroup>
       ))}
-      {refused !== null ? <Notice>{`${t.saveRefused}: ${refused}`}</Notice> : null}
+      {pending.length > 0 ? <Notice>{t.sourcePending(pending.map((section) => sectionName(form, section, language)).join(", "))}</Notice> : null}
+      {deciding ? <Notice>{t.deciding}</Notice> : null}
+      <Conflicts props={props} draft={draft} />
       <Body>{t.modelsNote}</Body>
     </StepPage>
   );

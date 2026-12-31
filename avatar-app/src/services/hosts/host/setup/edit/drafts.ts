@@ -47,10 +47,12 @@ const flowSchema = z.strictObject({
   bundle: z.string(),
   origin: z.enum(["new", "existing"]),
   stage: z.enum(["parts", "install", "capabilities", "models", "credentials", "check", "restart", "start"]),
-  checked: z.strictObject({ key: z.string(), files: z.record(z.string(), z.string()) }).nullable(),
+  checked: z.strictObject({ key: z.string(), files: z.record(z.string(), z.string()), reached: z.strictObject({ passed: z.number().int(), total: z.number().int() }).nullable().default(null) }).nullable(),
   stopped: z.strictObject({ at: z.number() }).nullable(),
   enabling: z.enum(["asked", "unknown", "stopped"]).nullable().default(null),
   startStopped: z.strictObject({ at: z.number() }).nullable().default(null),
+  started: z.strictObject({ at: z.number() }).nullable().default(null),
+  lastCheck: z.strictObject({ files: z.record(z.string(), z.string()), environment: z.string().nullable(), checks: z.array(z.string()) }).nullable().default(null),
   at: z.number(),
 });
 const flowStored = z.strictObject({ version: z.literal(1), flow: flowSchema });
@@ -124,13 +126,30 @@ export interface SetupFlow {
   /** Created by this Setup, or an existing bundle set up further (features added). */
   readonly origin: "new" | "existing";
   readonly stage: FlowStage;
-  readonly checked: { readonly key: string; readonly files: Readonly<Record<string, string>> } | null;
+  /** Its own check that passed: its request, each file as it read them, and how many of the
+   * services its parts reach answered (null: none declared, or not asked). */
+  readonly checked: { readonly key: string; readonly files: Readonly<Record<string, string>>; readonly reached: Reached | null } | null;
   readonly stopped: { readonly at: number } | null;
   readonly enabling: "asked" | "unknown" | "stopped" | null;
   /** The Avatar's start this Setup asked, its tracking stopped as the person confirmed with its
    * result unknown: kept, and said, until a new start is asked over a Host read not running it. */
   readonly startStopped: { readonly at: number } | null;
+  /** The Avatar's start this Setup asked succeeded, as the Host said it: kept before its request
+   * is let go, the only evidence of it then, so the Setup is finished whatever happens after (the
+   * Avatar stopped later included) and never offers a start again; only this record is left to
+   * let go, done again as asked. */
+  readonly started: { readonly at: number } | null;
+  /** What its last check that ended read, for the next to keep the parts' checks it passed
+   * where nothing they read changed: each file's revision, the environment installed, and those
+   * checks (null: none ended, or what it read not known). */
+  readonly lastCheck: { readonly files: Readonly<Record<string, string>>; readonly environment: string | null; readonly checks: readonly string[] } | null;
   readonly at: number;
+}
+
+/** How many of the services a check reached answered, of how many its parts reach. */
+export interface Reached {
+  readonly passed: number;
+  readonly total: number;
 }
 
 /** The Setups under way of one scope (a saved Host's entry), by bundle. */

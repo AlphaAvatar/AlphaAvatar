@@ -38,7 +38,7 @@ from alphaavatar.host.service.management.components.setup.schemas import FormSav
 from alphaavatar.host.service.management.components.sign_in import CHANGES
 from alphaavatar.host.service.management.errors import ManagementError
 from alphaavatar.host.service.management.security.access import OWNER
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 if TYPE_CHECKING:
     from pathlib import Path

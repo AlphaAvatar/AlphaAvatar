@@ -427,11 +427,17 @@ def switch_current(prefix: Path, target: Path, stage: Path) -> None:
 
 
 def _create(
-    installation: Installation, environment: Path, wheels: list[Path], *, keep: bool = False
+    installation: Installation,
+    environment: Path,
+    wheels: list[Path],
+    *,
+    keep: bool = False,
+    installing: Callable[[int, int, str | None], None] | None = None,
 ) -> None:
     """The virtual environment over the base Python, each wheel in it, in the plan's order, and
     its command; the directory exists already, marked as setup's. Each wheel is removed once
     installed, unless ``keep``: another environment of this run installs it again.
+    ``installing`` hears how many of them are installed as each is, and the one at.
 
     Two wheels may hold the same file (a module a fork keeps the name of, a script of the same
     name): the later one's is kept, as pip and uv install them. A file anything else put there
@@ -470,11 +476,15 @@ def _create(
         "data": paths["data"],
     }
     destination = Destination(scheme, interpreter=str(python), script_kind="posix")
-    for wheel in wheels:
+    for done, wheel in enumerate(wheels):
+        if installing is not None:
+            installing(done, len(wheels), wheel.name)
         with WheelFile.open(wheel) as source:
             install(source, destination, additional_metadata={"INSTALLER": b"alphaavatar-setup\n"})
         if not keep:
             wheel.unlink()  # The stage's copy: space goes back as the environment grows.
+    if installing is not None:
+        installing(len(wheels), len(wheels), None)
 
     launcher = environment / "bin" / "alphaavatar"
     launcher.write_text(LAUNCHER, encoding="utf-8")
@@ -676,6 +686,7 @@ def install_locked(
     making: Callable[[Path], None] | None = None,
     progress: Callable[[str], None] = lambda line: None,
     fetching: Callable[[Artifact | None, int, int], None] | None = None,
+    installing: Callable[[int, int, str | None], None] | None = None,
 ) -> Path:
     """``install``, under the lock the caller holds. ``replacing`` is the base an upgrade
     switches from: current may run it rather than the plan's own. ``making`` hears of the
@@ -748,7 +759,7 @@ def install_locked(
                     making(environment)
                 os.rename(stage / "env", environment)
                 created = True
-            _create(installation, environment, files)
+            _create(installation, environment, files, installing=installing)
 
         progress("Checking the environment before switching to it")
         check(environment)
@@ -794,6 +805,7 @@ def install(
     replan: Callable[[tuple[str, ...]], Plan] | None = None,
     progress: Callable[[str], None] = lambda line: None,
     fetching: Callable[[Artifact | None, int, int], None] | None = None,
+    installing: Callable[[int, int, str | None], None] | None = None,
 ) -> Path:
     """Install the plan into its environment, check it, switch to it, then enable.
 
@@ -819,6 +831,7 @@ def install(
             replan=replan,
             progress=progress,
             fetching=fetching,
+            installing=installing,
         )
 
 

@@ -16,6 +16,7 @@ from typing import Any
 
 from alphaavatar.agents.configs.schemas import CredentialNeed
 from alphaavatar.agents.runtime.plugin import AvatarModulePlugin
+from alphaavatar.agents.runtime.plugin.schemas import ServiceAddress
 
 from ..log import logger
 from ..version import __version__
@@ -30,6 +31,14 @@ def _credentials(settings: OpenAISTTConfig, implementation: type) -> tuple[Crede
     default = inspect.signature(implementation).parameters["api_key_env"].default
     source = None if settings.base_url else "OpenAI"
     return (CredentialNeed(settings.api_key_env or default, "speech recognition", source=source),)
+
+
+def _remote_services(settings: OpenAISTTConfig, implementation: type) -> tuple[ServiceAddress, ...]:
+    """Where it recognizes speech: a server of one's own (``base_url``), else its own default."""
+    default = inspect.signature(implementation).parameters["base_url"].default
+    if settings.base_url is None:
+        return (ServiceAddress("OpenAI", default),)
+    return (ServiceAddress(settings.base_url, settings.base_url, server=True),)
 
 
 def _server(settings: OpenAISTTConfig) -> dict[str, str]:
@@ -47,6 +56,9 @@ class OpenAIRealtimeSTTPlugin(AvatarModulePlugin):
 
     def credentials(self, section: Any) -> tuple[CredentialNeed, ...]:
         return _credentials(self.read("init_config", section.init_config), OpenAIRealtimeSTT)
+
+    def remote_services(self, section: Any) -> tuple[ServiceAddress, ...]:
+        return _remote_services(self.read("init_config", section.init_config), OpenAIRealtimeSTT)
 
     def get_plugin(self, *, init_config: dict[str, Any]) -> OpenAIRealtimeSTT:
         settings = self.read("init_config", init_config)
@@ -67,6 +79,9 @@ class OpenAISegmentSTTPlugin(AvatarModulePlugin):
 
     def credentials(self, section: Any) -> tuple[CredentialNeed, ...]:
         return _credentials(self.read("init_config", section.init_config), OpenAISegmentSTT)
+
+    def remote_services(self, section: Any) -> tuple[ServiceAddress, ...]:
+        return _remote_services(self.read("init_config", section.init_config), OpenAISegmentSTT)
 
     def get_plugin(self, *, init_config: dict[str, Any]) -> OpenAISegmentSTT:
         settings = self.read("init_config", init_config)

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from alphaavatar.agents.configs.schemas import CredentialNeed
+    from alphaavatar.agents.runtime.plugin.schemas import ServiceAddress
     from alphaavatar.host.configs.application_config import ApplicationConfig
     from alphaavatar.host.configs.credentials.sign_in import SignInProvider
     from alphaavatar.host.service.execution.execution import HostExecution
@@ -93,4 +94,10 @@ class SessionPlugin(ABC):
     def sign_ins(self) -> tuple[SignInProvider, ...]:
         """The ways its credentials can be filled by signing in to their service instead of
         typing them (none by default); importing nothing until a sign-in asks."""
+        return ()
+
+    def remote_services(self, env: Mapping[str, str]) -> tuple[ServiceAddress, ...]:
+        """The remote services its sessions connect to, each by its address, as its credentials in ``env`` name them
+        (none declared by default): only a reachability check contacts them, with no
+        credential; one its credentials do not give is none."""
         return ()

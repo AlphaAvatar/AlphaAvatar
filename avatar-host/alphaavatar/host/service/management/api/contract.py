@@ -228,7 +228,14 @@ if TYPE_CHECKING:
 #     credential's service and the parts reading it (``service``, ``readers``). Installing for a
 #     form is asked by stage (``stage``: the parts alone, or the whole), its plan exact for the
 #     local inference of the capabilities chosen where the current environment holds the parts.
-SEMANTIC_REVISION = 24
+# 25: a save's review answers, for each file, the lines it removes or replaces as written
+#     (``removed``: a section a profile replaces, comments among them, credentials masked). A
+#     check reaches, where asked (``reach``), each service its parts declare they reach, nothing
+#     asked of it (checks of kind ``reachability``); keeps the parts' checks an earlier one passed
+#     over unchanged files and installation (``keep``; ``unchanged``); and answers the
+#     environment installed as it ran (``environment``). An installation counts the packages it
+#     installs too (``unit``: ``bytes`` or ``packages``).
+SEMANTIC_REVISION = 25
 
 HELLO = "/hello"
 PREFIX = "/api/"

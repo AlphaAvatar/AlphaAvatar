@@ -27,7 +27,7 @@ from alphaavatar.host.service.management.components.sign_in import CHANGES
 from alphaavatar.host.service.management.security.access import OWNER
 from alphaavatar.host.tools.setup.environment import Installation, SetupError
 from alphaavatar.host.tools.upgrade.handover import OUTCOME, outcome, write_outcome
-from alphaavatar.host.workspace import ApplicationPaths
+from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 if TYPE_CHECKING:
     from pathlib import Path

@@ -44,9 +44,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
-    from alphaavatar.host.configs import ApplicationConfig, ConfigSource
-    from alphaavatar.host.configs.schemas import Settings
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.configs import ApplicationConfig
+    from alphaavatar.host.configs.schemas import ConfigSource, Settings
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
     from .schemas import Plan
 

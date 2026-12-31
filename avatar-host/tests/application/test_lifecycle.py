@@ -47,9 +47,9 @@ from alphaavatar.agents.runtime.inference import (
 from alphaavatar.agents.runtime.plugin import (
     AvatarModule,
     AvatarModulePlugin,
-    ResolvedPlugin,
     resolution as plugin_resolution,
 )
+from alphaavatar.agents.runtime.plugin.schemas import ResolvedPlugin
 from alphaavatar.agents.workspace import WorkspacePaths
 from alphaavatar.core.log.records import LOG_CLIENT_ENV
 from alphaavatar.core.session import SessionRuntime

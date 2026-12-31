@@ -208,12 +208,14 @@ async def check_configuration(
     overrides: Sequence[str],
     *,
     credentials: bool,
+    reach: bool = False,
+    keep: Sequence[str] = (),
     environ: Mapping[str, str],
     scrub: Callable[[str], str],
     progress: Progress,
 ) -> dict[str, Any]:
-    """``config check --report`` (``--credentials`` where asked): each of its checks heard as it
-    changes (``progress``), then
+    """``config check --report`` (``--credentials``, ``--reach`` and ``--keep`` as asked): each
+    of its checks heard as it changes (``progress``), then
     its answer, valid or not, with every check as it ended; a check that could not run fails
     the operation."""
 
@@ -231,6 +233,8 @@ async def check_configuration(
             *configuration_arguments(target, overrides),
             "--report",
             *(["--credentials"] if credentials else []),
+            *(["--reach"] if reach else []),
+            *(argument for check in keep for argument in ("--keep", check)),
         ),
         environ=environ,
         scrub=scrub,

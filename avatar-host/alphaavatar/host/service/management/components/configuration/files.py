@@ -61,8 +61,8 @@ from ...errors import ManagementError
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
-    from alphaavatar.host.configs import ConfigSource
-    from alphaavatar.host.workspace import ApplicationPaths
+    from alphaavatar.host.configs.schemas import ConfigSource
+    from alphaavatar.host.workspace.schemas import ApplicationPaths
 
 KINDS = ("bundles", "profiles")
 MAX_TEXT = 256 * 1024  # A configuration file's bytes, far above any real one
@@ -247,11 +247,12 @@ def _current(paths: ApplicationPaths, path: Path, kind: str | None) -> str:
         return MISSING
 
 
-def snapshot(
+def sources(
     paths: ApplicationPaths, target: str | None, overrides: Sequence[str] = ()
-) -> dict[str, str]:
+) -> tuple[dict[str, str], dict[str, str]]:
     """The revision of each file the configuration ``target`` and its overrides read, as start
-    would choose them, now: the file or bundle, and the profiles it or a
+    would choose them, now, and the file each section that names a profile is read from (by
+    name; any other section is the configuration's own): the file or bundle, and the profiles it or a
     ``profiles.<section>=<name>`` override names, as loading composes them for either. Empty
     when it names nothing readable, a bundle a link leads outside the home's bundles too, never
     opened; a profile is read as loading reads one, ``outside`` and ``missing`` in place of a
@@ -269,14 +270,14 @@ def snapshot(
         else:
             name = target if target is not None else read_settings(paths).get("default_bundle")
             if name is None:
-                return {}
+                return {}, {}
 
             path, key = bundle_path(paths, name), f"bundles/{name}"
             if not _inside(paths, path, "bundles"):
-                return {}  # Refused as start selects it, before it is read
+                return {}, {}  # Refused as start selects it, before it is read
         data = _read(path)
     except (ConfigReferenceError, OSError):
-        return {}
+        return {}, {}
 
     # The profiles it names, as a YAML or JSON file names them, then those overrides choose.
     files = {key: revision(data)}
@@ -289,10 +290,20 @@ def snapshot(
     except (yaml.YAMLError, OmegaConfBaseException, AttributeError, TypeError, ValueError):
         references = {}  # A load fails on it too, reading nothing more
 
-    for profile in references.values():
+    sections = {}
+    for section, profile in references.items():
         if isinstance(profile, str) and PROFILE.fullmatch(profile):
             files[f"profiles/{profile}"] = _current(paths, profile_path(paths, profile), "profiles")
-    return files
+            sections[str(section)] = f"profiles/{profile}"
+    return files, sections
+
+
+def snapshot(
+    paths: ApplicationPaths, target: str | None, overrides: Sequence[str] = ()
+) -> dict[str, str]:
+    """The revision of each file the configuration ``target`` and its overrides read, now, as
+    ``sources`` reads them."""
+    return sources(paths, target, overrides)[0]
 
 
 def profile_revisions(paths: ApplicationPaths) -> dict[str, str | None]:

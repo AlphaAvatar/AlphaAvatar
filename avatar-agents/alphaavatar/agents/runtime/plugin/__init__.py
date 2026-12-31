@@ -20,15 +20,11 @@ from .resolution import (
     resolve_plugins,
     settings_tasks,
 )
-from .schemas import PluginSelection, ResolvedPlugin, ServedProvider
 
 __all__ = [
     "AvatarModule",
     "AvatarModulePlugin",
     "PluginError",
-    "PluginSelection",
-    "ResolvedPlugin",
-    "ServedProvider",
     "UnavailablePlugins",
     "credential_needs",
     "plugin_requirement",
