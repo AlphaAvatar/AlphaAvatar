@@ -26,6 +26,7 @@ import Interaction from "../../src/app/interaction";
 import Pair from "../../src/app/pair";
 import HostSetup from "../../src/app/settings/host/[id]/setup";
 import HostSetupNew from "../../src/app/settings/host/[id]/setup/new";
+import HostSetupEdit from "../../src/app/settings/host/[id]/setup/edit";
 import HostSetupFile from "../../src/app/settings/host/[id]/setup/file";
 import HostAvatarPage from "../../src/app/settings/host/[id]/avatar/index";
 import HostAvatarStart from "../../src/app/settings/host/[id]/avatar/start";
@@ -642,6 +643,46 @@ describe("the App's pages against real Hosts", () => {
     await fireEvent.press(await screen.findByRole("button", { name: "Done" }, { timeout: 60_000 }));
     await waitFor(() => expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${a.id}/setup/new?bundle=guided`), { timeout: 30_000 });
     expect(await readFile(join(first.home, "configs", "profiles", "guided/plugins/tools/tools/main.yaml"), "utf8")).toContain("# Repaired here");
+  });
+
+  it("6fa4c7b1 review: a Setup's MCP server not reached, its credential in the same file: its address edited on its own page, saved, let go and read again, back to that Setup with nothing checked by itself", async () => {
+    const a = entryAt(first);
+    const tools = join(first.home, "configs", "profiles", "guided/plugins/tools/tools/main.yaml");
+    const text = await readFile(tools, "utf8");
+    expect(text).toContain("  servers: {}\n");
+    const secret = "session-0042-inline-not-a-key";
+    const wrong = text.replace("  servers: {}\n", `  servers:\n    docs:\n      url: https://wrong.invalid/mcp\n      headers:\n        X-Session: "${secret}"\n`);
+    await writeFile(tools, wrong);
+    const checks = () => sent.filter((one) => one.method === "POST" && one.path === "/api/configs/check").length;
+    const before = checks();
+    mockRouter.replace.mockClear();
+    mockRouter.push.mockClear();
+
+    // Opened from the Setup's repair: its address alone, its credential nowhere on the page.
+    await open(<HostSetupEdit />, { id: a.id, bundle: "guided", focus: "tools.mcp.servers.docs.url", setup: "1", server: "1" });
+    await screen.findByRole("header", { name: "Edit server address" }, { timeout: 60_000 });
+    expect(screen.getByLabelText("Server, docs")).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Server address"), "https://right.invalid/mcp");
+    expect(JSON.stringify(screen.toJSON())).not.toContain(secret);
+    await fireEvent.press(screen.getByRole("button", { name: "Review changes" }));
+    await screen.findByRole("header", { name: "Save changes?" }, { timeout: 60_000 });
+    expect(JSON.stringify(screen.toJSON())).not.toContain(secret);
+    await fireEvent.press(screen.getByRole("button", { name: "Save changes" }));
+
+    // Saved: that line alone, the credential and every other byte kept; then let go, read again,
+    // and back to the same Setup, where a new check is the person's to ask.
+    await fireEvent.press(await screen.findByRole("button", { name: "Continue setup" }, { timeout: 60_000 }));
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${a.id}/setup/new?bundle=guided`), { timeout: 30_000 });
+    expect(await readFile(tools, "utf8")).toBe(wrong.replace("url: https://wrong.invalid/mcp", "url: https://right.invalid/mcp"));
+    expect(JSON.stringify([...records.values, ...secrets.values])).not.toContain(secret);
+    await delay(500);
+    expect(checks()).toBe(before);
+
+    // From that Setup's editor, a file's text opened is that Setup's too: back to it once saved.
+    await open(<HostSetupEdit />, { id: a.id, bundle: "guided", focus: "tools.mcp.servers.docs.transport", setup: "1" });
+    await fireEvent.press(await findLabel(/^Headers, Edit original file/));
+    expect(mockRouter.push).toHaveBeenLastCalledWith(expect.stringMatching(/\/setup\/file\?file=profiles%2Fguided%2Fplugins%2Ftools%2Ftools%2Fmain&line=\d+&bundle=guided&setup=1$/));
+    await writeFile(tools, text);
   });
 
   it("keep two Hosts apart: their pages, their states, their credentials, a choice left before it is written", async () => {

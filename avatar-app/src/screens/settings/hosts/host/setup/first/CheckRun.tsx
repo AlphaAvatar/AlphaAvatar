@@ -10,23 +10,26 @@
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 
 import { Body, ProgressBar } from "../../../../../../components/content/blocks";
-import { RowGroup } from "../../../../../../components/controls/settings-rows";
+import { RowGroup, SettingRow } from "../../../../../../components/controls/settings-rows";
 import { localized, useLanguage, useText, type Language, type Messages } from "../../../../../../i18n";
 import type { CheckItem } from "../../../../../../protocol";
 import type { CheckRun as Run } from "../../../../../../services/react";
 import { colors, fonts, space, stateColors, type } from "../../../../../../theme";
 
-/** What a check is called: a part or a service as its module names it, else as the check names it. */
+/** What a check is called: a part or a service as its module names it (what the parts reach, as
+ * the check names it, where it is none of them), else as the check names it. */
 export function checkTitle(item: CheckItem, language: Language, t: Messages["guided"]): string {
-  if (item.scope === "part" || item.scope === "service") return (item.shown && localized(item.shown.title, language)) ?? item.part ?? item.id;
+  if (item.scope === "part" || item.scope === "service") return (item.shown && localized(item.shown.title, language)) ?? item.part ?? t.checkItems[item.id] ?? item.id;
   return t.checkItems[item.scope] ?? item.id;
 }
 
 /** How a check stands, in words: a service reached, not reached or whose reaching cannot be told
- * here (never said not reached), a part kept unchanged, else as it is. */
+ * here (never said not reached), what the parts reach not read (never said not reached either),
+ * a part kept unchanged, else as it is. */
 function stateWords(item: CheckItem, t: Messages["guided"]): string {
   if (item.state === "skipped" && item.reason === "unchanged") return t.unchanged;
   if (item.kind === "reachability" && item.reason === "unverifiable") return t.reachStates.unverifiable!;
+  if (item.kind === "reachability" && item.state === "failed" && item.reason !== "unreachable") return t.reachStates.unread!;
   if (item.kind === "reachability" && (item.state === "passed" || item.state === "failed")) return t.reachStates[item.state]!;
   return t.checkStates[item.state] ?? item.state;
 }
@@ -68,8 +71,8 @@ function CheckRow({ item, language, t }: { readonly item: CheckItem; readonly la
 }
 
 /** The check's items, and where it stands: `items` the ones shown (all, or those that need
- * attention once it ended). */
-export function CheckRunBody({ run, items, rechecking, bundle }: { readonly run: Run; readonly items?: readonly CheckItem[]; readonly rechecking: boolean; readonly bundle: string }) {
+ * attention once it ended); `more`, a last row of the list (all of them shown, or those alone). */
+export function CheckRunBody({ run, items, rechecking, bundle, more }: { readonly run: Run; readonly items?: readonly CheckItem[]; readonly rechecking: boolean; readonly bundle: string; readonly more?: { readonly label: string; readonly onPress: () => void } }) {
   const t = useText().guided;
   const { language } = useLanguage();
   const shown = items ?? run.items;
@@ -97,6 +100,7 @@ export function CheckRunBody({ run, items, rechecking, bundle }: { readonly run:
           {shown.map((item) => (
             <CheckRow key={item.id} item={item} language={language} t={t} />
           ))}
+          {more !== undefined ? <SettingRow label={more.label} onPress={more.onPress} /> : null}
         </RowGroup>
       ) : null}
       {rechecking ? <Body>{kept > 0 ? t.recheckedSome(bundle, kept) : t.rechecked(bundle)}</Body> : null}

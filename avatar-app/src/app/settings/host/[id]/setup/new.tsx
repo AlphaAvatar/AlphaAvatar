@@ -140,6 +140,8 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
   };
   const leave = () => navigate.replace(paths.hostSetup(entry.id));
   const page = { entry, connection: managed.connection!, now, client: services.client, problem: managed.problem, onRetry: managed.retry, onDevicesAndAccess: () => void services.localHost.devicesAndAccess() };
+  // The bundle's form as read, where a check that needs attention is repaired (null: not read).
+  const form = edited?.form.state === "read" ? edited.form.form : null;
 
   const renderStep = (at: FlowStage) => {
     if (name === null) return null;
@@ -198,11 +200,14 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
       onRecheck={() => void setup.recheck()}
       onEdit={(saved) => navigate.go(paths.hostSetupEdit(entry.id, saved))}
       renderStep={renderStep}
+      repairable={(item) => repairAt(item, form) !== null}
       onRemedy={(item) => {
-        // Where it is repaired: a step here, or the editor or the file's text, returning here.
-        const at = repairAt(item, edited?.form.state === "read" ? edited.form.form : null);
+        // Where it is repaired: a step here, the editor at its field (a service's address on a
+        // page of its own) or a setting's file text, returning here.
+        const at = repairAt(item, form);
+        if (at === null) return;
         if (at.kind === "step") return void setup.advance(at.stage);
-        if (at.kind === "field") return navigate.go(paths.hostSetupEdit(entry.id, name!, at.location, true));
+        if (at.kind === "field") return navigate.go(paths.hostSetupEdit(entry.id, name!, at.location, true, at.server));
         navigate.go(paths.hostSetupFile(entry.id, at.file, { line: at.line, bundle: name!, setup: true }));
       }}
       onAdvance={(next) => void setup.advance(next)}

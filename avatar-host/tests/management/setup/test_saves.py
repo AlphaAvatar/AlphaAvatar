@@ -733,6 +733,51 @@ async def test_what_a_text_s_module_declares_decides_whether_it_is_written(
     assert _file(paths, tools).read_bytes() == before
 
 
+async def test_6fa4c7b1_review_an_mcp_server_s_address_is_saved_beside_its_credential_kept(
+    paths, caplog
+):
+    """An MCP server's address, saved from its form where its header's credential is written in
+    the same file (masked in the form, so its text is not edited): that line alone changed, the
+    credential kept as written and never answered; the form read again masks it still. Its
+    header sent back as the form showed it is refused, nothing written."""
+    tools = _file(paths, "profiles/alpha/plugins/tools/tools/main")
+    secret = "session-0042-inline-not-a-key"
+    server = (
+        "  servers:\n    docs:\n      url: https://wrong.invalid/mcp\n      headers:\n"
+        f'        X-Session: "{secret}"\n'
+    )
+    written = _edited(tools, "  servers: {}\n", server)
+    setup = _setup(paths)
+    form = await setup.form(OWNER, "alpha")
+    docs = form["values"]["tools"]["mcp"]["servers"]["docs"]
+    assert (docs["url"], docs["headers"]) == (
+        "https://wrong.invalid/mcp",
+        {"X-Session": "[redacted]"},
+    )
+
+    url = ("tools", "mcp", "servers", "docs", "url")
+    asked = _asked(paths, Change(url, "https://right.invalid/mcp"))
+    review, operation = await _saved(setup, asked)
+    assert operation.state == "succeeded"
+    assert [line["text"] for line in review["files"][0]["removed"]] == [
+        "      url: https://wrong.invalid/mcp"
+    ]
+    after = written.replace("https://wrong.invalid/mcp", "https://right.invalid/mcp")
+    assert tools.read_text(encoding="utf-8") == after
+    again = await setup.form(OWNER, "alpha")
+    assert again["values"]["tools"]["mcp"]["servers"]["docs"]["headers"] == {
+        "X-Session": "[redacted]"
+    }
+    answered = f"{form}{review}{operation.target}{operation.result}{again}{caplog.text}"
+    assert secret not in answered
+
+    masked = Change(("tools", "mcp", "servers", "docs", "headers", "X-Session"), "[redacted]")
+    with pytest.raises(ManagementError) as refused:
+        await setup.review(OWNER, "alpha", _asked(paths, masked))
+    assert refused.value.code == "invalid_change"
+    assert tools.read_text(encoding="utf-8") == after
+
+
 async def test_a_part_no_installed_package_serves_takes_no_text_of_its_own_settings(paths):
     """Its implementation not installed here, a part declares nothing of its settings: a text
     for them is refused, nothing written; its selection itself is changed as any setting."""

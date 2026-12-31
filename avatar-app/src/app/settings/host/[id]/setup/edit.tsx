@@ -15,12 +15,12 @@ import { useServices, useSnapshot } from "../../../../../services/react";
 import { setupEditor } from "../../../../../services/hosts/host/setup/edit/setup-editor";
 
 export default function HostSetupEdit() {
-  const { id, bundle, focus, setup } = useLocalSearchParams<{ id: string; bundle: string; focus?: string; setup?: string }>();
+  const { id, bundle, focus, setup, server } = useLocalSearchParams<{ id: string; bundle: string; focus?: string; setup?: string; server?: string }>();
   const managed = useManagedHost(id);
-  return managed.entry === null || managed.connection === null ? <HostMissing list={managed.list} /> : <Shown managed={managed} bundle={bundle} focus={focus ?? null} inSetup={setup === "1"} />;
+  return managed.entry === null || managed.connection === null ? <HostMissing list={managed.list} /> : <Shown managed={managed} bundle={bundle} focus={focus ?? null} inSetup={setup === "1"} server={server === "1" && focus !== undefined} />;
 }
 
-function Shown({ managed, bundle, focus, inSetup }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string; readonly focus: string | null; readonly inSetup: boolean }) {
+function Shown({ managed, bundle, focus, inSetup, server }: { readonly managed: ReturnType<typeof useManagedHost>; readonly bundle: string; readonly focus: string | null; readonly inSetup: boolean; readonly server: boolean }) {
   const entry = managed.entry!;
   const services = useServices();
   const navigate = useNavigate();
@@ -62,6 +62,7 @@ function Shown({ managed, bundle, focus, inSetup }: { readonly managed: ReturnTy
       bundle={bundle}
       editor={state}
       focus={focus}
+      server={server}
       onSet={(path, value) => editor.set(path, value)}
       onUnset={(path) => editor.unset(path)}
       onRevert={(path) => editor.revert(path)}
@@ -82,7 +83,7 @@ function Shown({ managed, bundle, focus, inSetup }: { readonly managed: ReturnTy
       onCredentials={() => (inSetup ? navigate.replace(paths.hostSetupCredentials(entry.id, bundle, true)) : navigate.go(paths.hostSetupCredentials(entry.id, bundle)))}
       inSetup={inSetup}
       onContinue={onward}
-      onOpenFile={(file, line) => navigate.go(paths.hostSetupFile(entry.id, file, { line, bundle }))}
+      onOpenFile={(file, line) => navigate.go(paths.hostSetupFile(entry.id, file, { line, bundle, setup: inSetup }))}
       onAvatar={() => navigate.replace(paths.hostAvatar(entry.id))}
     />
   );

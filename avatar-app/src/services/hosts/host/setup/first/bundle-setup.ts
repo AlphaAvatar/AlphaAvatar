@@ -179,28 +179,33 @@ function setupCheckOf(operation: OperationView): BundleCheck {
 
 /** Where a check that needs attention is repaired: at the step of this Setup holding it (its
  * installation, its credentials, the switch or the model it is), else where the setting it names
- * is edited (a service's server among them, by the setting its address is written at): in the
- * editor, at the field typing it, or, none typing it, in its file's text at the line writing it;
- * else, the part itself at fault, at the parts. */
-export type RepairAt = { readonly kind: "step"; readonly stage: FlowStage } | { readonly kind: "field"; readonly location: string } | { readonly kind: "file"; readonly file: string; readonly line: number };
+ * is edited: in the editor, at the field typing it (`server`: a service's address, by the
+ * setting its module says it is written at), or, a setting none types, in its file's text at the
+ * line writing it; else, the part itself at fault, at the parts. */
+export type RepairAt = { readonly kind: "step"; readonly stage: FlowStage } | { readonly kind: "field"; readonly location: string; readonly server: boolean } | { readonly kind: "file"; readonly file: string; readonly line: number };
 
-/** Where `item` is repaired (`RepairAt`), as `form`, the bundle's, says where its setting is. */
-export function repairAt(item: CheckItem, form: SetupForm | null): RepairAt {
+/** Where `item` is repaired (`RepairAt`), as `form`, the bundle's, says where its setting is;
+ * null where nothing here repairs it: a service no setting here addresses (a provider's own, one
+ * whose reaching cannot be told, or a server no field types, never sent to its file's text), or
+ * the form not read. */
+export function repairAt(item: CheckItem, form: SetupForm | null): RepairAt | null {
   // A part the configuration selects not installed is the parts' install; what a part loaded
   // still lacks, the packages its capabilities' local inference needs among it, the whole's.
   if (item.remedy === "install") return { kind: "step", stage: item.scope === "configuration" ? "install" : "capabilities" };
   if (item.remedy === "credentials") return { kind: "step", stage: "credentials" };
+  if (item.remedy === null) return null;
+  const server = item.kind === "reachability";
   const at = item.locations[0] ?? item.part ?? "";
   const under = (path: readonly string[]) => at === locationOf(path) || at.startsWith(`${locationOf(path)}.`);
   if (form?.switches.some((one) => under(one.path)) === true) return { kind: "step", stage: "capabilities" };
   if (form?.models.some((one) => under(one.path)) === true) return { kind: "step", stage: "models" };
-  if (form !== null && item.remedy === "settings" && at !== "" && at !== item.part) {
-    if (fieldAtLocation(sectionNodes(form).map((one) => one.node), at) !== null) return { kind: "field", location: at };
+  if (form !== null && at !== "" && at !== item.part) {
+    if (fieldAtLocation(sectionNodes(form).map((one) => one.node), at) !== null) return { kind: "field", location: at, server };
     const written = form.written.find((key) => locationOf(key.path) === at);
     const file = written === undefined ? null : fileOf(form, written.path);
-    if (written !== undefined && file !== null) return { kind: "file", file, line: written.line };
+    if (!server && written !== undefined && file !== null) return { kind: "file", file, line: written.line };
   }
-  return { kind: "step", stage: "parts" };
+  return server ? null : { kind: "step", stage: "parts" };
 }
 
 /** Whether `asked`, a start, failed or was refused because a file it was bound to was saved after

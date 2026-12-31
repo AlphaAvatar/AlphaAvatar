@@ -395,9 +395,11 @@ holding `manage` edits; this computer's Host is managed in the application's own
   implementation's own), the models, servers and capabilities Setup asks, each implementation a
   part can select and whether it is installed, each section's profiles. A value written outside
   the options offered is shown as written and kept; any other may be typed where the schema allows
-  it. A list or a mapping of entries no schema types here, or the settings of a part no installed
-  package serves, are edited in the file's text. Nothing of a plugin, provider, field or
-  dependency is listed by the App.
+  it. A mapping whose entries one schema types (MCP's servers) shows each entry written as
+  settings of its own, by its key, a credential among them masked and never a field. Adding or
+  removing an entry, a list or a mapping of texts no schema types here, and the settings of a part
+  no installed package serves are edited in the file's text. Nothing of a plugin, provider, field
+  or dependency is listed by the App.
 - **Profiles by their full path.** A section's choices are the profiles the Host offers for it,
   each by its whole name with where it fits and how, who else reads it and its revision; choosing
   one sends that revision with the save, so a profile changed since refuses it. Changing a file
@@ -623,15 +625,23 @@ own:
   item runs again. An item that needs attention, a package missing included, is repaired where
   it is changed: at the step that holds it (its installation, its credentials, the switch or the
   model it is); else, for a setting it names, where that setting is edited, the editor's field
-  typing it, or its file's text at the line writing it when no field does (an MCP server's URL),
-  each opened for this Setup and back to it once saved and read again, its check then asked
-  again as the person chooses; else, the part itself at fault, at the parts. One that ended without
-  saying whether it passed offers checking again or going back to the credentials step. A service
-  not reached needs attention as a part does (its repair at the credentials where its address is
-  one, at the setting its address is written at where it is a server of one's own, else checking
-  again once the Host's network is seen to); one whose reaching cannot be told here (the proxy the Host reaches it by is
-  one the check does not go through) says so, never that it is not reached, and passes no more
-  than one not reached; no check passes with either. Passing is said for what it is: the
+  typing it, or its file's text at the line writing it when no field does, each opened for this
+  Setup and back to it once saved and read again, its check then asked again as the person
+  chooses; else, the part itself at fault, at the parts. One that ended without saying whether it
+  passed offers checking again or going back to the credentials step. A service not reached needs
+  attention as a part does: its repair at the credentials where its address is one; at the field
+  typing the setting its module says the address is written at where it is a server of one's own
+  (Edit server address: that address alone on a page of its own, with the server's name and the
+  file it is saved to, reviewed and saved as any change of the form, so a credential written in
+  the same file is kept and never shown; an MCP server's URL among them, by its server's entry);
+  else, a provider's own address or a server no field types, only checking again once the Host's
+  network is seen to, never its file's text. One whose reaching cannot be told here (the proxy the
+  Host reaches it by is one the check does not go through) says so, never that it is not reached,
+  with the proxy's reason: Can't verify the connection, try another network and check again, or
+  back to setup, no address to edit; it passes no more than one not reached, and no check passes
+  with either. What the parts reach not read is said apart (couldn't read), never as not reached.
+  Ended, what needs attention is listed first, Show all results listing every item and Show
+  issues only listing those again. Passing is said for what it is: the
   configuration as written, installed and stored, and each service's server taking a connection,
   nothing asked of it, which says nothing of a key, a model call or a call; whether the Avatar
   runs and whether a call goes through are a start's and a call's to say.
@@ -653,7 +663,10 @@ own:
   Started, its page says each fact apart: the configuration as checked, the network connection
   then (how many services were reachable), the Avatar as it started, and its calls: not verified,
   since nothing the Host reports shows a call (an execution reserved, starting, running or ended
-  is none); only a real call from a client does.
+  is none); only a real call from a client does. Network connection · Details opens Check
+  details: what each fact covers (the settings check; the network tests, DNS, TCP and TLS only,
+  a connection and nothing more; the Avatar as read now), the call not yet verified, with Back to
+  results, to those facts as they were, and Back to setup.
 - **A first Setup's credentials step** (`setup/new?bundle=<name>`) reads the sign-in that fills
   the bundle's credentials, as the sign-in page does, its service first, in a group of its own
   with its own actions, then the model services the parts read, each by its service and the

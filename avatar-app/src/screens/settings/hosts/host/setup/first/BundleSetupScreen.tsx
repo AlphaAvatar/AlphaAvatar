@@ -51,7 +51,10 @@ export interface BundleSetupProps extends HostPageProps {
   readonly onEdit: (bundle: string) => void;
   /** A step's own page (01 to 05), the route's to draw. */
   readonly renderStep: (stage: FlowStage) => ReactNode;
-  /** A check that needs attention, repaired where it is: the step that holds it. */
+  /** Whether something here repairs a check that needs attention (`repairAt`): a service whose
+   * address no setting here types is checked again, nothing else. */
+  readonly repairable: (item: CheckItem) => boolean;
+  /** A check that needs attention, repaired where it is: the step or the field that holds it. */
   readonly onRemedy: (item: CheckItem) => void;
   readonly onAdvance: (stage: FlowStage) => void;
   readonly onCheck: () => void;
@@ -120,16 +123,21 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   const [ending, setEnding] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [dropping, setDropping] = useState<"no" | "asked" | "failed">("no");
+  // A check that ended: every result shown, not only what needs attention (and back to those).
+  const [all, setAll] = useState(false);
+  // The facts of a finished Setup, each with what it covers (CheckScope), back to them as asked.
+  const [details, setDetails] = useState(false);
   // A request refused as the Host stopped or restarted, while it is shown: reconnecting to it.
   const refused = state.creation.state === "refused" && state.creation.code === "host_stopping" ? "create" : state.asked.step === "refused" && state.asked.code === "host_stopping" ? "check" : state.enabling.state === "stopping" ? "enable" : null;
   const reconnect = useReconnect(props.connection, props.onReconnect, refused);
   const back: ButtonProps = { label: t.backToSetup, onPress: props.onBack };
   const later: ButtonProps = { label: t.leave, onPress: props.onBack };
 
-  const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[]) => (
+  // `lead`: what it is about under its title (the Host, else as given: the Host and the bundle).
+  const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[], lead: string = t.context(host)) => (
     <HostShell entry={entry} page="setup" inner={t.title} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
       <View style={styles.stack}>
-        <PageHeading title={title} lead={t.context(host)} />
+        <PageHeading title={title} lead={lead} />
         {state.unsaved ? <Notice>{t.notKept}</Notice> : null}
         {body}
       </View>
@@ -245,7 +253,44 @@ export function BundleSetupScreen(props: BundleSetupProps) {
       [g.call, g.notYetVerified],
     ];
     const note = [g.callNote, ...(read === null ? [g.startedEarlierLine] : [])].join(" ");
-    return rows(facts, note, read === "running" ? g.runningTitle : g.startedTitle, [{ label: g.openAvatar, primary: true, onPress: props.onOpenAvatar }]);
+    if (details) {
+      // What each covers: the settings as checked, the network as reached then (a connection
+      // only), the Avatar as read now; the call nothing reports. Back to these facts as they were.
+      const network = state.reached !== null && state.reached.total > 0 && state.reached.passed === state.reached.total ? g.reachableOnly : reached;
+      const scope: (readonly [string, string])[] = [
+        [g.settingsCheck, g.settingsValid],
+        [g.services, network],
+        [g.avatarStatus, running],
+      ];
+      return shell(
+        g.checkDetails,
+        <View style={styles.stack}>
+          <SettingsGroup title={g.scopeCaption}>
+            <RowGroup>
+              {scope.map(([label, value]) => (
+                <SettingRow key={label} label={label} detail={value} />
+              ))}
+            </RowGroup>
+          </SettingsGroup>
+          <Body>{g.scopeNote}</Body>
+        </View>,
+        [{ label: g.backToResults, primary: true, onPress: () => setDetails(false) }, back],
+        g.hostAndBundle(host, bundle),
+      );
+    }
+    return shell(
+      read === "running" ? g.runningTitle : g.startedTitle,
+      <View style={styles.stack}>
+        <SettingsGroup title={host}>
+          <RowGroup>
+            {facts.map(([label, value]) => (label === g.services ? <SettingRow key={label} label={g.servicesDetails} detail={value} onPress={() => setDetails(true)} /> : <SettingRow key={label} label={label} detail={value} />))}
+          </RowGroup>
+        </SettingsGroup>
+        <Body>{note}</Body>
+      </View>,
+      [{ label: g.openAvatar, primary: true, onPress: props.onOpenAvatar }],
+      g.hostAndBundle(host, bundle),
+    );
   }
   if (flow === null) {
     // Not begun: being read, or a new Setup this device could not keep (nothing asked under it).
@@ -287,24 +332,43 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   // What its check that ended said.
   const check = state.check;
   if (check !== null && check.state === "refused") {
-    // Each check that needs attention, with what repairs it: the step that holds it.
+    // Each check that needs attention, with what repairs it where something here does: the step
+    // or the field that holds it.
     const failed = run.items.filter((item) => item.state === "failed");
-    const first = failed.find((item) => item.remedy !== null) ?? null;
+    const first = failed.find((item) => props.repairable(item)) ?? null;
     // A service's server at fault: its address edited where it is written (BCheckFailed).
     const server = first !== null && first.kind === "reachability" && first.remedy === "settings";
     const repair: ButtonProps[] = first === null ? [] : [{ label: server ? g.editServer : (g.remedies[first.remedy!] ?? g.remedies.settings!), primary: true, onPress: () => props.onRemedy(first) }];
-    const unreached = failed.some((item) => item.kind === "reachability");
+    // Why each service was not checked, as it is: an address edited here, the Host's network (a
+    // fixed address, or one no setting here types), a connection this Host can't check here
+    // (BUnverified: only checked again), or what the parts reach not read.
+    const services = failed.filter((item) => item.kind === "reachability");
+    const unreached = services.filter((item) => item.reason === "unreachable");
+    const unverified = services.filter((item) => item.reason === "unverifiable");
+    const notes = [
+      unreached.some((item) => item.remedy === "settings" && props.repairable(item)) ? g.serviceRepairNote : null,
+      unreached.some((item) => item.remedy !== "settings" || !props.repairable(item)) ? g.networkNote(host) : null,
+      unverified.length > 0 ? g.unverifiedNote(host) : null,
+      services.some((item) => item.reason !== "unreachable" && item.reason !== "unverifiable") ? g.unreadNote : null,
+      failed.length > services.length ? g.validationOnly : null,
+    ].filter((note): note is string => note !== null);
+    const shown = all ? run.items : run.items.filter((item) => item.state === "failed" || item.state === "skipped");
     const body =
       failed.length > 0 ? (
         <View style={styles.stack}>
           <Body>{g.failedLine(failed.length)}</Body>
-          <CheckRunBody run={run} items={run.items.filter((item) => item.state === "failed" || item.state === "skipped")} rechecking={false} bundle={bundle} />
-          <Body>{unreached ? g.serviceRepairNote : g.validationOnly}</Body>
+          <CheckRunBody run={run} items={shown} rechecking={false} bundle={bundle} more={{ label: all ? g.issuesOnly : g.allResults, onPress: () => setAll(!all) }} />
+          {notes.map((note) => (
+            <Body key={note}>{note}</Body>
+          ))}
         </View>
       ) : (
         fact(t.failedTitle, [...t.failedLines, ...(check.detail === null ? [] : [check.detail])])
       );
-    return shell(failed.length > 0 ? g.failedTitle(bundle) : t.failedTitle, body, [...repair, { label: g.checkAgain, primary: repair.length === 0, onPress: props.onCheck }, later]);
+    const title = failed.length === 0 ? t.failedTitle : unverified.length === failed.length ? g.unverifiedTitle : g.failedTitle(bundle);
+    // Checked again: its results shown as each new check's are, what needs attention first.
+    const again = () => (setAll(false), props.onCheck());
+    return shell(title, body, repair.length > 0 ? [...repair, { label: g.checkAgain, onPress: again }] : [{ label: g.checkAgain, primary: true, onPress: again }, back]);
   }
   // Ended without saying whether it passed: checked again, or back to the steps to look.
   if (check !== null && check.state === "untold") return page(t.untoldTitle, [t.untoldLine(check.detail ?? "")], [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, { label: g.backToCredentials, onPress: () => props.onAdvance("credentials") }, back]);

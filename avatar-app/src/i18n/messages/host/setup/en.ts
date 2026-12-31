@@ -75,6 +75,14 @@ export const editing = {
   serverLine: "Enter the server address without a key. Credentials are checked separately.",
   keyVariable: "Variable holding its key",
   keyVariableLine: "The credential this server is sent: named here, its value set on the Host.",
+  // A service's server address, edited on a page of its own (from a check that didn't reach it).
+  editServer: "Edit server address",
+  editField: "Edit",
+  saveTo: "Save to",
+  serverNote: "Enter the address provided by this service. Other settings won’t change.",
+  reviewChanges: "Review changes",
+  cancelEdit: "Cancel",
+  serverMissing: (location: string) => `${location} can’t be edited here now. Go back to setup and check again.`,
   modelOf: (task: string) => `Model · ${task}`,
   // Capabilities.
   capabilityOff: "Its models and keys are no longer needed while it is off.",

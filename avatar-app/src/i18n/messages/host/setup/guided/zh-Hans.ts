@@ -179,9 +179,9 @@ export const guided: Messages["guided"] = {
   askingCheck: "正在请求 Host 检查",
   checkingItem: (name) => `正在检查${name}`,
   checkStates: { waiting: "等待", running: "检查中", passed: "通过", failed: "需处理", skipped: "未运行" },
-  checkItems: { configuration: "配置", models: "模型与依赖", credentials: "所需凭据", storage: "存储位置" },
+  checkItems: { configuration: "配置", models: "模型与依赖", credentials: "所需凭据", storage: "存储位置", services: "需连接的服务" },
   checkKinds: { validation: "配置校验", reachability: "网络连接" },
-  reachStates: { passed: "可连接", failed: "无法连接", unverifiable: "无法核验" },
+  reachStates: { passed: "可连接", failed: "无法连接", unverifiable: "无法核验", unread: "无法读取" },
   // 可连接：检查能做到的只是建立连接。
   reachMeaning: "可连接仅表示服务的服务器接受了连接：域名已解析，已建立连接并完成 TLS。这不代表密钥有效、模型调用成功或通话能接通。",
   unverifiableLine: "这台 Host 经由一个检查无法通过的代理连接它，所以这里无法确认它是否响应。请检查代理设置，或让它可以直接连接，然后重新检查。",
@@ -197,6 +197,21 @@ export const guided: Messages["guided"] = {
   // 其中有未能连接的服务（BCheckFailed）：要检查什么，以及修改服务器地址。
   serviceRepairNote: "请检查网络或修改服务器地址，然后重新检查。",
   editServer: "修改服务器地址",
+  // 各服务未通过的原因分开说：固定地址（不提供修改）、当前连接方式无法核验（BUnverified）、无法读取需连接的服务。
+  networkNote: (host) => `请检查“${host}”的网络，然后重新检查。`,
+  unverifiedTitle: "暂时无法核验连接",
+  unverifiedNote: (host) => `当前连接方式暂时无法核验。请在“${host}”上更换网络后重新检查。`,
+  unreadNote: "未能读取这份配置需要连接的服务，所以没有检查网络连接。请先处理其他项，然后重新检查。",
+  allResults: "查看全部结果",
+  issuesOnly: "只看待处理项",
+  // 检查详情（CheckScope）：各项覆盖的范围，返回打开它的结果页。
+  checkDetails: "检查详情",
+  scopeCaption: "网络探测范围 · DNS、TCP、TLS",
+  servicesDetails: "网络连接 · 详情",
+  settingsValid: "通过 · 已保存的设置格式正确",
+  reachableOnly: "可达 · 仅确认能建立连接",
+  scopeNote: "实际通话 · 尚未验证。网络只检查 DNS、TCP 和 TLS，未登录或调用服务。",
+  backToResults: "返回检查结果",
   blocked: "未运行：它依赖的检查项未通过",
   remedies: { settings: "修改设置", install: "安装依赖", credentials: "填写凭据" },
   checkAgain: "重新检查",

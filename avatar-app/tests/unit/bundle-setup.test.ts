@@ -203,21 +203,30 @@ describe("where a check that needs attention is repaired", () => {
   const failed = (more: Partial<CheckItem>): CheckItem => ({ id: "service:x", scope: "service", kind: "reachability", state: "failed", sequence: 1, depends: [], locations: [], part: null, remedy: "settings", reason: "unreachable", detail: null, shown: null, ...more });
   const parts = { kind: "step", stage: "parts" };
 
-  it("c2c5115c review: at the step of this Setup holding it, else where its setting is edited (the editor's field, else its file at its line), else the parts", () => {
+  it("6fa4c7b1 review: at the step of this Setup holding it, else at the field typing its setting (a service's address too, an entry of a mapping among them), never a service's file text; else the parts", () => {
     expect(repairAt(failed({ remedy: "credentials", locations: ["host.rtc.backend"] }), FORM)).toEqual({ kind: "step", stage: "credentials" });
     // A server of one's own a model reads, or a task's: the models step, where it is edited.
     expect(repairAt(failed({ locations: ["voice.stt.init_config.base_url"] }), FORM)).toEqual({ kind: "step", stage: "models" });
     expect(repairAt(failed({ locations: ["loop.init_config.model.extra.base_url"] }), FORM)).toEqual({ kind: "step", stage: "models" });
     // A setting no step holds that the editor types: its field there.
-    expect(repairAt(failed({ scope: "part", kind: "validation", part: "voice.stt.plugin", locations: ["voice.stt.init_config.language"] }), FORM)).toEqual({ kind: "field", location: "voice.stt.init_config.language" });
-    // An MCP server's URL, no step holding it nor any field typing it: its file's text at the
-    // line writing it, never the part's sources.
-    const written: SetupForm = { ...FORM, written: [...FORM.written, { path: ["tools", "mcp", "servers", "docs", "url"], line: 31, expression: false }] };
-    expect(repairAt(failed({ locations: ["tools.mcp.servers.docs.url"] }), written)).toEqual({ kind: "file", file: "profiles/alpha/plugins/tools/tools/main", line: 31 });
+    expect(repairAt(failed({ scope: "part", kind: "validation", part: "voice.stt.plugin", locations: ["voice.stt.init_config.language"] }), FORM)).toEqual({ kind: "field", location: "voice.stt.init_config.language", server: false });
+    // An MCP server's URL, where its module says it is written: the field its entry's schema
+    // types, its credential masked beside it (never its file's text, nor the part's sources).
+    const tools = FORM.values["tools"] as Record<string, Record<string, unknown>>;
+    const docs = { url: "https://wrong.invalid/mcp", headers: { "X-Session": "[redacted]" }, transport: "streamable_http" };
+    const served: SetupForm = { ...FORM, values: { ...FORM.values, tools: { ...tools, mcp: { ...tools["mcp"], servers: { docs } } } }, written: [...FORM.written, { path: ["tools", "mcp", "servers", "docs", "url"], line: 31, expression: false }] };
+    expect(repairAt(failed({ locations: ["tools.mcp.servers.docs.url"] }), served)).toEqual({ kind: "field", location: "tools.mcp.servers.docs.url", server: true });
+    // A server no field types (its entry not read as written), the form not read, or nothing here
+    // repairing it (a provider's own, one whose reaching cannot be told): checked again only.
+    const written: SetupForm = { ...FORM, written: served.written };
+    expect(repairAt(failed({ locations: ["tools.mcp.servers.docs.url"] }), written)).toBeNull();
+    expect(repairAt(failed({ locations: ["tools.mcp.servers.docs.url"] }), null)).toBeNull();
+    expect(repairAt(failed({ remedy: null, reason: "unverifiable", locations: ["tools.mcp.servers.docs.url"] }), served)).toBeNull();
+    // A setting refused that no field types: its file's text at the line writing it.
+    expect(repairAt(failed({ scope: "part", kind: "validation", reason: "refused", part: "tools.mcp.plugin", locations: ["tools.mcp.servers.docs.url"] }), written)).toEqual({ kind: "file", file: "profiles/alpha/plugins/tools/tools/main", line: 31 });
     // The part itself at fault, or where its setting is cannot be told: the parts.
     expect(repairAt(failed({ scope: "part", kind: "validation", part: "tools.mcp.plugin", locations: ["tools.mcp.plugin"] }), written)).toEqual(parts);
-    expect(repairAt(failed({ locations: ["tools.mcp.servers.docs.url"] }), null)).toEqual(parts);
-    expect(repairAt(failed({ locations: ["tools.mcp.servers.docs.url"] }), FORM)).toEqual(parts);
+    expect(repairAt(failed({ scope: "part", kind: "validation", part: "voice.stt.plugin", locations: ["voice.stt.init_config.language"] }), null)).toEqual(parts);
   });
 });
 

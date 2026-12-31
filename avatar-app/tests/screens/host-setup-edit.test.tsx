@@ -43,6 +43,15 @@ beforeEach(() => {
 
 const FORM = (JSON.parse(readFileSync(join(__dirname, "../contract/fixtures/setup-form.json"), "utf8")) as { readonly body: SetupForm }).body;
 const LANGUAGE = ["voice", "stt", "init_config", "language"];
+const SERVER = ["tools", "mcp", "servers", "docs", "url"];
+
+/** The recorded form with an MCP server written, its address wrong and its header's credential
+ * written in the same file (masked, as the Host answers it). */
+function served(): SetupForm {
+  const tools = FORM.values["tools"] as Record<string, Record<string, unknown>>;
+  const docs = { url: "https://wrong.invalid/mcp", headers: { "X-Session": "[redacted]" }, transport: "streamable_http" };
+  return { ...FORM, values: { ...FORM.values, tools: { ...tools, mcp: { ...tools["mcp"], servers: { docs } } } } };
+}
 const SIZES = [
   [1920, 1],
   [1440, 1],
@@ -219,6 +228,59 @@ describe("a saved bundle's editor", () => {
     await page.rerender(editor(entry, state({ ...read, plan: { state: "planned", stage: "whole", plan: { ...plan, room_bytes: 8_600_000_000 }, draft } }, draft), connected(entry), handlers).element);
     await fireEvent.press(screen.getByRole("button", { name: "Install packages" }));
     expect(shown.props.onInstall).toHaveBeenCalledTimes(1);
+  });
+
+  it("6fa4c7b1 review (ServerAddress): a service's address, typed by its mapping entry's schema, on a page of its own, its credential never shown; reviewed and back, or cancelled to the Setup", async () => {
+    const entry = savedHost();
+    const form = served();
+    const read = { form: { state: "read" as const, form, at: NOW } };
+    const opened = editor(entry, { ...state({}, newDraft(form, NOW)), ...read }, connected(entry), { focus: SERVER.join("."), server: true, inSetup: true });
+    const page = await render(opened.element);
+    expect(screen.getByRole("header", { name: "Edit server address" })).toBeTruthy();
+    expect(screen.getByText("My Mac · alpha")).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Tools · alpha" })).toBeTruthy();
+    expect(screen.getByLabelText("Server, docs")).toBeTruthy();
+    expect(screen.getByLabelText("Save to, My Mac · profiles/alpha/plugins/tools/tools/main")).toBeTruthy();
+    expect(screen.getByText("Enter the address provided by this service. Other settings won’t change.")).toBeTruthy();
+    // The address alone: none of its entry's other settings, its credential above all.
+    expect(screen.queryByText(/X-Session|redacted|Headers|Transport/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Review changes" }).props.accessibilityState.disabled).toBe(true);
+    await fireEvent.changeText(screen.getByLabelText("Server address"), "https://right.invalid/mcp");
+    expect(opened.props.onSet).toHaveBeenCalledWith(SERVER, "https://right.invalid/mcp");
+
+    // Changed: reviewed as any save of the draft, back to this page from the review.
+    const draft = setValue(newDraft(form, NOW), form, SERVER, "https://right.invalid/mcp", NOW);
+    const { editor: _old, connection: _was, ...handlers } = opened.props;
+    await page.rerender(editor(entry, { ...state({}, draft), ...read }, connected(entry), handlers).element);
+    await fireEvent.press(screen.getByRole("button", { name: "Review changes" }));
+    expect(opened.props.onCheck).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByRole("button", { name: "Back to editing" }));
+    expect(screen.getByRole("header", { name: "Edit server address" })).toBeTruthy();
+    // Cancelled: this address as read, back to the Setup; nothing else of the draft let go.
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(opened.props.onRevert).toHaveBeenCalledWith(SERVER);
+    expect(opened.props.onBack).toHaveBeenCalled();
+    expect(opened.props.onDiscard).not.toHaveBeenCalled();
+
+    // In Chinese, no English left but what the form gives.
+    await page.rerender(zh(editor(entry, { ...state({}, draft), ...read }, connected(entry), handlers).element));
+    expect(screen.getByRole("header", { name: "修改服务器地址" })).toBeTruthy();
+    expect(screen.getByRole("header", { name: "工具 · alpha" })).toBeTruthy();
+    expect(englishShown(["docs", "alpha", "profiles/alpha/plugins/tools/tools/main", "https://right.invalid/mcp"])).toEqual([]);
+  });
+
+  it("6fa4c7b1 review: a mapping whose entries one schema types shows each entry's settings by its key; the entries themselves, and a mapping of texts, in the file's text", async () => {
+    const entry = savedHost();
+    const form = served();
+    await render(editor(entry, { ...state({}, newDraft(form, NOW)), form: { state: "read", form, at: NOW } }, connected(entry), { focus: "tools.mcp.servers.docs.transport" }).element);
+    expect(screen.getByRole("header", { name: "docs" })).toBeTruthy();
+    expect(screen.getByTestId("field:tools.mcp.servers.docs.url")).toBeTruthy();
+    expect(screen.getByTestId("field:tools.mcp.servers.docs.transport")).toBeTruthy();
+    // Its headers, a credential's mapping of texts: never a field, never shown.
+    expect(screen.queryByTestId("field:tools.mcp.servers.docs.headers")).toBeNull();
+    expect(screen.getByLabelText(/^Headers, Edit original file/)).toBeTruthy();
+    expect(screen.getByLabelText(/^servers, Edit original file/)).toBeTruthy();
+    expect(screen.queryByText(/redacted/)).toBeNull();
   });
 
   it("refused by the check: each setting at fault located, a form field shown, any other its file's text", async () => {

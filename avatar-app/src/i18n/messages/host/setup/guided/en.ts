@@ -184,9 +184,9 @@ export const guided = {
   askingCheck: "Asking the Host to check",
   checkingItem: (name: string) => `Checking ${name}`,
   checkStates: { waiting: "Waiting", running: "Checking", passed: "Passed", failed: "Needs attention", skipped: "Not run" } as Record<string, string>,
-  checkItems: { configuration: "Configuration", models: "Models and packages", credentials: "Credentials needed", storage: "Storage" } as Record<string, string>,
+  checkItems: { configuration: "Configuration", models: "Models and packages", credentials: "Credentials needed", storage: "Storage", services: "Services to reach" } as Record<string, string>,
   checkKinds: { validation: "Configuration check", reachability: "Network connection" } as Record<string, string>,
-  reachStates: { passed: "Reachable", failed: "Not reached", unverifiable: "Can’t verify" } as Record<string, string>,
+  reachStates: { passed: "Reachable", failed: "Not reached", unverifiable: "Can’t verify", unread: "Couldn’t read" } as Record<string, string>,
   // Reachable, as the check reaches a service: never more than a connection taken.
   reachMeaning: "Reachable means the service’s server took a connection: its name resolved, a connection and TLS made. It doesn’t confirm a key, a model call or a call.",
   unverifiableLine: "This Host reaches it through a proxy the check can’t go through, so whether it answers isn’t known here. Check the proxy, or let it be reached directly, then check again.",
@@ -202,6 +202,22 @@ export const guided = {
   // A service not reached among them (BCheckFailed): what to look at, and its server's repair.
   serviceRepairNote: "Check the network or edit the server address, then check again.",
   editServer: "Edit server address",
+  // Why a service wasn't checked, each as it is: a fixed address (no edit), a connection this Host
+  // can't check here (BUnverified), what the parts reach not read.
+  networkNote: (host: string) => `Check ${host}’s network, then check again.`,
+  unverifiedTitle: "Can’t verify the connection",
+  unverifiedNote: (host: string) => `${host} can’t check this type of connection. Try another network, then check again.`,
+  unreadNote: "The services this setup reaches couldn’t be read, so no connection was checked. Fix the other items, then check again.",
+  allResults: "Show all results",
+  issuesOnly: "Show issues only",
+  // Check details (CheckScope): what each fact covers, back to the results it was opened from.
+  checkDetails: "Check details",
+  scopeCaption: "Network tests · DNS, TCP and TLS only",
+  servicesDetails: "Network connection · Details",
+  settingsValid: "Passed · Saved settings are valid",
+  reachableOnly: "Reachable · Connection only",
+  scopeNote: "Call · Not yet verified. Network checks only test DNS, TCP and TLS. They don’t sign in or use the service.",
+  backToResults: "Back to results",
   blocked: "Not run: an item it depends on didn’t pass",
   remedies: { settings: "Change settings", install: "Install packages", credentials: "Add credentials" } as Record<string, string>,
   checkAgain: "Check again",

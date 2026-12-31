@@ -43,8 +43,11 @@ export const paths = {
   /** A Host's Connection: a page of its overview's. */
   hostConnection: (id: string) => `/settings/host/${encodeURIComponent(id)}/connection`,
   hostSetup: (id: string) => `/settings/host/${encodeURIComponent(id)}/setup`,
-  /** A saved bundle's editor; `focus`, a setting to show first (a repair's location). */
-  hostSetupEdit: (id: string, bundle: string, focus?: string, inSetup = false) => `/settings/host/${encodeURIComponent(id)}/setup/edit?bundle=${encodeURIComponent(bundle)}${focus === undefined ? "" : `&focus=${encodeURIComponent(focus)}`}${inSetup ? "&setup=1" : ""}`,
+  /** A saved bundle's editor; `focus`, a setting to show first (a repair's location); `inSetup`,
+   * opened from that bundle's Setup, returned to; `server`, the focus a service's address, edited
+   * on a page of its own. */
+  hostSetupEdit: (id: string, bundle: string, focus?: string, inSetup = false, server = false) =>
+    `/settings/host/${encodeURIComponent(id)}/setup/edit?bundle=${encodeURIComponent(bundle)}${focus === undefined ? "" : `&focus=${encodeURIComponent(focus)}`}${inSetup ? "&setup=1" : ""}${server ? "&server=1" : ""}`,
   /** A configuration file's text (`profiles/…`, `bundles/…`); `line`, one a check located; `bundle`,
    * the form it was opened from; `setup`, from that bundle's Setup, returned to once saved. */
   hostSetupFile: (id: string, file: string, { line, bundle, setup = false }: { readonly line?: number | null; readonly bundle?: string; readonly setup?: boolean } = {}) =>

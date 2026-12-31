@@ -67,6 +67,8 @@ function setup(entry: ReturnType<typeof savedHost>, state: Partial<BundleSetupSt
     onRecheck: jest.fn(),
     onEdit: jest.fn(),
     renderStep: jest.fn((stage: string) => <Text>{`Step page: ${stage}`}</Text>),
+    // Something here repairs what says how: a step, or a field of the bundle's form.
+    repairable: jest.fn((item: CheckItem) => item.remedy !== null),
     onRemedy: jest.fn(),
     onAdvance: jest.fn(),
     onCheck: jest.fn(),
@@ -419,15 +421,60 @@ describe("a configuration set up from the App", () => {
     expect(screen.getByText(/^Reachable means the service’s server took a connection[^]*doesn’t confirm a key, a model call or a call\.$/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add credentials" })).toBeNull();
     expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
-    expect(screen.getByText("Check the network or edit the server address, then check again.")).toBeTruthy();
+    // 6fa4c7b1 review: each reason said as it is, an address to edit suggested for neither: a
+    // provider's own address is the Host's network; a connection it can't check, another network.
+    expect(screen.queryByText("Check the network or edit the server address, then check again.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit server address" })).toBeNull();
+    expect(screen.getByText("Check My Mac’s network, then check again.")).toBeTruthy();
+    expect(screen.getByText("My Mac can’t check this type of connection. Try another network, then check again.")).toBeTruthy();
 
     // c2c5115c review: a server of one's own not reached, its address edited where it is written.
     const own = item("service:tools.mcp.servers.docs.url", "failed", 8, { scope: "service", kind: "reachability", reason: "unreachable", remedy: "settings", locations: ["tools.mcp.servers.docs.url"], shown: shown("docs · https://mcp.example") });
     const ownEnded: OperationView = { ...operation(null), state: "succeeded", ended_at: "", result: { check: { valid: false, error: {}, checks: [item("configuration", "passed", 3), own] } } };
     const repairing = setup(entry, { ...flow({ stage: "check" }), asked: { step: "ended", change: "check", operation: ownEnded, summary: null }, check: { state: "refused", problems: [], detail: null } });
     await page.rerender(repairing.element);
+    expect(screen.getByText("Check the network or edit the server address, then check again.")).toBeTruthy();
+    expect(buttons().slice(-3)).toEqual(["Show all results", "Edit server address", "Check again"]);
     await fireEvent.press(screen.getByRole("button", { name: "Edit server address" }));
     expect(repairing.props.onRemedy).toHaveBeenCalledWith(own);
+    // 6fa4c7b1 review: no field here typing it, nothing offered but checking again (never its
+    // file's text), the Host's network said.
+    const unfielded = setup(entry, { ...flow({ stage: "check" }), asked: { step: "ended", change: "check", operation: ownEnded, summary: null }, check: { state: "refused", problems: [], detail: null } }, { repairable: jest.fn(() => false) });
+    await page.rerender(unfielded.element);
+    expect(buttons().slice(-3)).toEqual(["Show all results", "Check again", "Back to setup"]);
+    expect(screen.getByText("Check My Mac’s network, then check again.")).toBeTruthy();
+
+    // 6fa4c7b1 review (BUnverified): only a connection this Host can't check here: said as that,
+    // the proxy's reason beside it; checked again or back to setup, nothing to edit.
+    const proxied: OperationView = { ...operation(null), state: "succeeded", ended_at: "", result: { check: { valid: false, error: {}, checks: [item("configuration", "passed", 3), item("part:memory.plugin", "skipped", 5, { reason: "blocked" }), unverified] } } };
+    const unverifiable = setup(entry, { ...flow({ stage: "check" }), asked: { step: "ended", change: "check", operation: proxied, summary: null }, check: { state: "refused", problems: [], detail: null } });
+    await page.rerender(unverifiable.element);
+    expect(screen.getByRole("header", { name: "Can’t verify the connection" })).toBeTruthy();
+    expect(screen.getByText("1 item needs attention")).toBeTruthy();
+    expect(screen.getByLabelText(/^https:\/\/mcp\.example, Network connection, Can’t verify, [^]*its proxy asks for credentials/)).toBeTruthy();
+    expect(screen.getByText("My Mac can’t check this type of connection. Try another network, then check again.")).toBeTruthy();
+    expect(screen.queryByText(/edit the server address/)).toBeNull();
+    expect(buttons().slice(-3)).toEqual(["Show all results", "Check again", "Back to setup"]);
+    // Every result, then back to what needs attention alone, as it was.
+    expect(screen.queryByLabelText(/^Configuration, /)).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Show all results"));
+    expect(screen.getByLabelText("Configuration, Configuration check, Passed")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Show issues only"));
+    expect(screen.queryByLabelText(/^Configuration, /)).toBeNull();
+    expect(screen.getByLabelText("Show all results")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to setup" }));
+    expect(unverifiable.props.onBack).toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
+    expect(unverifiable.props.onCheck).toHaveBeenCalled();
+
+    // What the parts reach not read: said as that, never as a service not reached.
+    const unread = item("services", "failed", 4, { scope: "service", kind: "reachability", reason: "failed", detail: "what the parts reach could not be read" });
+    const undeclared: OperationView = { ...operation(null), state: "succeeded", ended_at: "", result: { check: { valid: false, error: {}, checks: [item("configuration", "passed", 3), unread] } } };
+    await page.rerender(setup(entry, { ...flow({ stage: "check" }), asked: { step: "ended", change: "check", operation: undeclared, summary: null }, check: { state: "refused", problems: [], detail: null } }).element);
+    expect(screen.getByRole("header", { name: "studio needs attention" })).toBeTruthy();
+    expect(screen.getByLabelText("Services to reach, Network connection, Couldn’t read, what the parts reach could not be read")).toBeTruthy();
+    expect(screen.getByText(/^The services this setup reaches couldn’t be read, so no connection was checked\./)).toBeTruthy();
+    expect(screen.queryByText(/Not reached|edit the server address/)).toBeNull();
   });
 
   it("its start, tracked as the Host answers it: checked again, never sent anew; no reading can tell, tracking stopped as confirmed, kept first; the Host read before a new start (05I)", async () => {
@@ -526,9 +573,21 @@ describe("a configuration set up from the App", () => {
     await page.rerender(facts.element);
     // a7c08e6e review (RActive): each fact its own row, the call not yet verified.
     expect(screen.getByLabelText("Settings check, Passed at last check")).toBeTruthy();
-    expect(screen.getByLabelText("Network connection, Reachable at last check")).toBeTruthy();
+    expect(screen.getByLabelText("Network connection · Details, Reachable at last check")).toBeTruthy();
     expect(screen.getByLabelText("Avatar status, Running · studio")).toBeTruthy();
     expect(screen.getByText("A network connection does not confirm sign-in or a service request.")).toBeTruthy();
+    // 6fa4c7b1 review (CheckScope): what each fact covers, back to the facts as they were.
+    await fireEvent.press(screen.getByLabelText("Network connection · Details, Reachable at last check"));
+    expect(screen.getByRole("header", { name: "Check details" })).toBeTruthy();
+    expect(screen.getByText("My Mac · studio")).toBeTruthy();
+    expect(screen.getByLabelText("Settings check, Passed · Saved settings are valid")).toBeTruthy();
+    expect(screen.getByLabelText("Network connection, Reachable · Connection only")).toBeTruthy();
+    expect(screen.getByLabelText("Avatar status, Running · studio")).toBeTruthy();
+    expect(screen.getByText(/^Call · Not yet verified\. Network checks only test DNS, TCP and TLS/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to setup" }));
+    expect(facts.props.onBack).toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to results" }));
+    expect(screen.getByRole("header", { name: "Avatar is running" })).toBeTruthy();
     // a7c08e6e review: no execution the runtime reports stands for a call, whatever its state.
     const unverified = "Actual call, Not yet verified";
     expect(screen.getByLabelText(unverified)).toBeTruthy();
@@ -538,10 +597,10 @@ describe("a configuration set up from the App", () => {
     }
     const called = { ...running, status: { active_executions: 0, recent_executions: [{ state: "failed", reason: "The room closed" }] } };
     await page.rerender(setup(entry, { creation: { state: "created", name: "studio" }, flow: null, record: "none", started: "now", reached: { passed: 0, total: 0 }, avatar: { state: "read", avatar: called } }).element);
-    expect(screen.getByLabelText("Network connection, No service address declared to reach")).toBeTruthy();
+    expect(screen.getByLabelText("Network connection · Details, No service address declared to reach")).toBeTruthy();
     // Not known (its check not kept here): said so, never taken for none declared.
     await page.rerender(setup(entry, { creation: { state: "created", name: "studio" }, flow: null, record: "none", started: "now", reached: null, avatar: { state: "read", avatar: called } }).element);
-    expect(screen.getByLabelText("Network connection, Not known: the check isn’t kept here")).toBeTruthy();
+    expect(screen.getByLabelText("Network connection · Details, Not known: the check isn’t kept here")).toBeTruthy();
     expect(screen.getByLabelText(unverified)).toBeTruthy();
 
     // Its finish on this device not done: said so, finished again as asked; never a start again.

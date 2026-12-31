@@ -22,6 +22,7 @@ import { RestartNeedReader } from "../../src/services/hosts/host/host-restart";
 import { HeldOperations } from "../../src/services/hosts/host/operations/held-operations";
 import { HostOperations, type OperationsPort } from "../../src/services/hosts/host/operations/host-operations";
 import { SetupDrafts } from "../../src/services/hosts/host/setup/edit/drafts";
+import { SetupEditor } from "../../src/services/hosts/host/setup/edit/setup-editor";
 import { BundleSetup, checkRun, repairAt } from "../../src/services/hosts/host/setup/first/bundle-setup";
 import { MemoryRecords, MemorySecrets } from "../support/stores";
 import { startHost, type RunningHost } from "./support/host";
@@ -71,6 +72,12 @@ describe("a configuration set up from the App on a real Host", () => {
     locks += 1;
     const store = new HeldOperations({ records, secrets, lock: runtimeLock(`first-it-${locks}`), sha256: hash });
     return new HostOperations(port, store.scope("entry", "remembered"), { sha256: hash });
+  }
+
+  /** The editor page of `bundle` on this device, made anew as a page shown again is. */
+  function editorOf(bundle: string): SetupEditor {
+    const drafts = new SetupDrafts({ secrets }).scope("entry", "remembered");
+    return new SetupEditor({ port, operations: operationsOf(), drafts, bundle, hostId: () => hostId, ended: () => undefined });
   }
 
   /** The Setup page of `bundle` (null: a new one), made anew as a page shown again is. */
@@ -174,10 +181,13 @@ describe("a configuration set up from the App on a real Host", () => {
       while (!written) written = (await paired.operations("credentials.write")).operations.every((one) => one.ended_at !== null);
     };
     await store(`ws://127.0.0.1:${closed}`);
-    // c2c5115c review: an MCP server of its tools where nothing answers, too.
+    // c2c5115c review: an MCP server of its tools where nothing answers, too; 6fa4c7b1 review: its
+    // header's credential written in the same file (read, masked and kept all the same).
     const toolsText = await readFile(tools, "utf8");
     expect(toolsText).toContain("  servers: {}\n");
-    await writeFile(tools, toolsText.replace("  servers: {}\n", `  servers:\n    docs:\n      url: http://127.0.0.1:${closed}/mcp\n`));
+    const session = "session-0042-inline-not-a-key";
+    const wrong = toolsText.replace("  servers: {}\n", `  servers:\n    docs:\n      url: http://127.0.0.1:${closed}/mcp\n      headers:\n        X-Session: "${session}"\n`);
+    await writeFile(tools, wrong);
 
     // Checked again: its session server not reached, so it needs attention, repaired at the
     // credentials; never kept as passed, never offered to enable.
@@ -187,15 +197,48 @@ describe("a configuration set up from the App on a real Host", () => {
     const unreached = items.find((item) => item.id === "service:host.rtc.backend")!;
     expect(unreached).toMatchObject({ state: "failed", reason: "unreachable", remedy: "credentials", kind: "reachability" });
     expect(setup.snapshot().flow?.checked).toBeNull();
-    // The MCP server's, by the setting its URL is written at, repaired there: in its file's text
-    // at the line writing it, as the Host's form says, never at the part's sources.
     const server = items.find((item) => item.id === "service:tools.mcp.servers.docs.url")!;
     expect(server).toMatchObject({ state: "failed", reason: "unreachable", remedy: "settings", locations: ["tools.mcp.servers.docs.url"] });
-    const asForm = await paired.setupForm("studio");
-    const line = asForm.written.find((key) => key.path.join(".") === "tools.mcp.servers.docs.url")!.line;
-    expect(repairAt(server, asForm)).toEqual({ kind: "file", file: "profiles/studio/plugins/tools/tools/main", line });
-    expect((await readFile(tools, "utf8")).split("\n")[line - 1]).toContain(`url: http://127.0.0.1:${closed}/mcp`);
-    await writeFile(tools, toolsText);
+
+    // 6fa4c7b1 review: the MCP server's address, by the setting its module says it is written at,
+    // repaired at the field its entry's schema types (never its file's text, which its credential
+    // keeps from being edited): the address alone saved, the credential and every other byte of
+    // the file kept, its revision checked.
+    const checks = async () => (await paired.operations("config.check")).operations.filter((one) => (one.target as { target?: string }).target === "studio").length;
+    const checked = await checks();
+    const editor = editorOf("studio");
+    editor.open();
+    await until(() => editor.snapshot().form.state === "read");
+    const asForm = editor.snapshot().form;
+    if (asForm.state !== "read") throw new Error("Not read");
+    expect(repairAt(server, asForm.form)).toEqual({ kind: "field", location: "tools.mcp.servers.docs.url", server: true });
+    const address = ["tools", "mcp", "servers", "docs", "url"];
+    editor.set(address, `http://127.0.0.1:${listening.port}/mcp`);
+    await until(() => editor.snapshot().draft?.changes.length === 1);
+    await editor.check();
+    expect(editor.snapshot().review).toMatchObject({ state: "checked", review: { files: [{ name: "profiles/studio/plugins/tools/tools/main" }] } });
+    await editor.save();
+    await until(() => editor.snapshot().asked.step === "ended");
+    expect(editor.snapshot().asked).toMatchObject({ step: "ended", change: "save", operation: { state: "succeeded" } });
+    const repaired = wrong.replace(`url: http://127.0.0.1:${closed}/mcp`, `url: http://127.0.0.1:${listening.port}/mcp`);
+    expect(await readFile(tools, "utf8")).toBe(repaired);
+    // Its credential never shown on a page, nor kept on this device.
+    const kept = () => JSON.stringify([editor.snapshot(), [...records.values], [...secrets.values]]);
+    expect(kept()).not.toContain(session);
+    // Let go, then read back, as the page does before it returns to the Setup.
+    expect(await editor.done()).toBe(true);
+    await until(() => editor.snapshot().form.state === "read" && editor.snapshot().asked.step === "idle");
+    expect(editor.snapshot().draft?.changes).toEqual([]);
+    expect(kept()).not.toContain(session);
+    editor.leave();
+    // The same Setup taken up again: its check as it ended, none asked again on its own.
+    const back = setupOf("studio");
+    back.open();
+    await until(() => back.snapshot().flow !== null && back.snapshot().check !== null);
+    await new Promise((settle) => setTimeout(settle, 200));
+    expect(back.snapshot()).toMatchObject({ flow: { bundle: "studio", stage: "check" }, check: { state: "refused" } });
+    expect(await checks()).toBe(checked);
+    back.leave();
 
     // Its address one that answers: checked again, passed on this Host: kept, enabling it the
     // person's choice (MChecked).

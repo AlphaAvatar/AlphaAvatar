@@ -12,11 +12,11 @@ import { StyleSheet, Text, View } from "react-native";
 import { ButtonRow, FactCard, Notice, PageHeading } from "../../../../../../components/content/blocks";
 import { Button, Toggle, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
-import { useText, type Messages } from "../../../../../../i18n";
+import { localized, useLanguage, useText, type Messages } from "../../../../../../i18n";
 import type { OperationView, SaveReview, SetupForm } from "../../../../../../protocol";
 import type { Draft } from "../../../../../../services/hosts/host/setup/edit/draft";
 import type { FormNode, Path } from "../../../../../../services/hosts/host/setup/edit/form-model";
-import { changeAt, changedIn, empty, endedAs, fieldAtLocation, keyOf, locationOf, replacing, sectionNodes, shownValue, switching, undecided, useReconnect, writtenAt } from "../../../../../../services/react";
+import { changeAt, changedIn, empty, endedAs, fieldAtLocation, groupOf, keyOf, locationOf, replacing, sectionNodes, shownValue, switching, undecided, useReconnect, writtenAt } from "../../../../../../services/react";
 import type { SetupEditorState } from "../../../../../../services/hosts/host/setup/edit/setup-editor";
 import { colors, space, type } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
@@ -33,6 +33,8 @@ type EditorView =
   | { readonly kind: "part"; readonly location: string }
   | { readonly kind: "profiles"; readonly section: string }
   | { readonly kind: "section"; readonly section: string }
+  /** A service's address, on a page of its own (ServerAddress): the field typing it alone. */
+  | { readonly kind: "server"; readonly location: string }
   | { readonly kind: "conflicts" }
   | { readonly kind: "review" }
   | { readonly kind: "plan" }
@@ -46,6 +48,8 @@ export interface BundleEditorProps extends HostPageProps {
   readonly editor: SetupEditorState;
   /** A setting to show first (a repair's location), by its location. */
   readonly focus: string | null;
+  /** The focus a service's address: edited on a page of its own, back to it from the review. */
+  readonly server?: boolean;
   readonly onSet: (path: Path, value: unknown) => void;
   readonly onUnset: (path: Path) => void;
   readonly onRevert: (path: Path) => void;
@@ -475,14 +479,17 @@ function Saved({ operation, props, t }: { readonly operation: OperationView | nu
 
 export function BundleEditorScreen(props: BundleEditorProps) {
   const text = useText();
+  const { language } = useLanguage();
   const t = text.editing;
   const { entry, editor, bundle, focus } = props;
-  const [view, setView] = useState<EditorView>(() => (focus === null ? { kind: "overview" } : { kind: "section", section: focus.split(".")[0]! }));
+  // Where it opens and its views return to: a service's address alone, else the overview.
+  const home: EditorView = focus !== null && props.server === true ? { kind: "server", location: focus } : { kind: "overview" };
+  const [view, setView] = useState<EditorView>(() => (focus === null || home.kind === "server" ? home : { kind: "section", section: focus.split(".")[0]! }));
   // What choosing a profile removes from the bundle, confirmed for the draft checked (null: not).
   const [confirmedFor, setConfirmedFor] = useState<Draft | null>(null);
   const form = editor.form.state === "read" ? editor.form.form : null;
   const draft = editor.draft;
-  const back = (): void => setView({ kind: "overview" });
+  const back = (): void => setView(home);
   const asked = editor.asked;
   const pending = draft !== null && (draft.conflicts.length > 0 || draft.profileConflicts.length > 0);
   // Refused as the Host stopped or restarted: reconnecting to the same Host, then reviewed again.
@@ -621,6 +628,65 @@ export function BundleEditorScreen(props: BundleEditorProps) {
         </View>
       );
       actions = [done];
+      break;
+    }
+    case "server": {
+      // The address alone, at the field typing the setting its module says it is written at, the
+      // rest of the draft and the files kept as they are; no field types it (the files changed
+      // since the check), said so, back to the Setup to check again.
+      const nodes = sectionNodes(form).map((one) => one.node);
+      const field = fieldAtLocation(nodes, view.location);
+      if (field === null) {
+        title = sectionTitle(form, view.location.split(".")[0]!);
+        body = <Notice>{t.serverMissing(view.location)}</Notice>;
+        actions = [{ label: t.backToSetup, primary: true, onPress: props.onBack }];
+        break;
+      }
+      const section = field.path[0]!;
+      const held = form.sections.find((one) => one.section === section);
+      const file = held?.file ?? bundle;
+      const shownOf = held?.shown;
+      const waiting = switching(draft, section);
+      title = t.editServer;
+      lead = `${entry.name} · ${bundle}`;
+      body =
+        waiting !== null ? (
+          <SwitchNotice draft={draft} section={section} t={t} />
+        ) : (
+          <View style={styles.stack}>
+            <SettingsGroup title={`${(shownOf && localized(shownOf.title, language)) ?? sectionTitle(form, section)} · ${bundle}`}>
+              <RowGroup>
+                <InfoRow label={t.server} value={groupOf(nodes, field.path)?.title ?? sectionTitle(form, section)} />
+              </RowGroup>
+              <FieldEditor
+                node={{ ...field, title: t.serverAddress, description: null }}
+                value={shownValue(draft, form, field.path)}
+                changed={changeAt(draft, field.path) !== null}
+                onSet={(value) => props.onSet(field.path, value)}
+                onUnset={() => props.onUnset(field.path)}
+                onRevert={() => props.onRevert(field.path)}
+              />
+              <RowGroup>
+                <InfoRow label={t.saveTo} value={`${entry.name} · ${file}`} />
+              </RowGroup>
+            </SettingsGroup>
+            <Text style={styles.note}>{t.serverNote}</Text>
+          </View>
+        );
+      actions = [
+        {
+          label: t.reviewChanges,
+          primary: true,
+          disabled: empty(draft) || pending,
+          hint: empty(draft) ? t.noChanges : undefined,
+          onPress: () => {
+            props.onCheck();
+            setView({ kind: "review" });
+          },
+        },
+        // Cancelled: this address as read, nothing else of the draft let go.
+        { label: t.cancelEdit, onPress: () => (props.onRevert(field.path), props.onBack()) },
+      ];
       break;
     }
     case "section": {

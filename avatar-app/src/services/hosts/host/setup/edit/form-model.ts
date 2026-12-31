@@ -7,7 +7,9 @@
  *
  * - **Declared, not known here.** A field is what its schema declares: its title, description,
  *   type, options, bounds and default; a value outside the options shown is shown as written. A
- *   setting no schema types (a list, a mapping of entries) is edited in its file's text.
+ *   mapping whose entries one schema types (MCP's servers) shows each entry written as settings
+ *   of its own, by its key; adding or removing an entry, and a setting no schema types (a list,
+ *   a mapping of texts), are edited in its file's text.
  * - **Masked is not a value.** A value the Host masked (a credential's, a text in a mapping no
  *   model types) is shown as hidden, never as text to edit or send back.
  */
@@ -116,11 +118,18 @@ function variants(schema: Schema, root: Schema): { readonly nullable: boolean; r
   return { nullable: kinds.some((one) => one["type"] === "null"), kinds: kinds.filter((one) => one["type"] !== "null") };
 }
 
+/** The entries `value` holds where it is a mapping as read (none where it is not one: unset, or
+ * masked as a whole). */
+function entriesOf(value: unknown): readonly string[] {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [];
+}
+
 /** The node a setting at `path` is, by its schema; `parts` its implementations' own settings
- * where they are (their schemas in place of the untyped mapping their section declares). */
-function nodeOf(schema: Schema, root: Schema, path: Path, parts: ReadonlyMap<string, PartSettings>): FormNode {
+ * where they are (their schemas in place of the untyped mapping their section declares);
+ * `values`, the configuration as read, for the entries of a mapping each typed alike. */
+function nodeOf(schema: Schema, root: Schema, path: Path, parts: ReadonlyMap<string, PartSettings>, values: unknown): FormNode {
   const own = parts.get(keyOf(path));
-  if (own !== undefined && own.schema !== null) return nodeOf(own.schema as Schema, own.schema as Schema, path, new Map([...parts].filter(([key]) => key !== keyOf(path))));
+  if (own !== undefined && own.schema !== null) return nodeOf(own.schema as Schema, own.schema as Schema, path, new Map([...parts].filter(([key]) => key !== keyOf(path))), values);
   const at = resolved(schema, root);
   const title = text(at["title"]) ?? path[path.length - 1] ?? "";
   const description = text(at["description"]);
@@ -130,8 +139,19 @@ function nodeOf(schema: Schema, root: Schema, path: Path, parts: ReadonlyMap<str
   if (one === null) return { kind: "opaque", path, title, description };
   const properties = one["properties"] as Record<string, Schema> | undefined;
   if (one["type"] === "object" && properties !== undefined) {
-    const children = Object.entries(properties).map(([key, child]) => nodeOf(child, root, [...path, key], parts));
+    const children = Object.entries(properties).map(([key, child]) => nodeOf(child, root, [...path, key], parts, values));
     return { kind: "group", path, title, description, children };
+  }
+  // A mapping whose entries one model types: each entry written, by its key, as settings of its
+  // own; the mapping itself (an entry added or removed) in its file's text.
+  const item = typeof one["additionalProperties"] === "object" ? resolved(one["additionalProperties"] as Schema, root) : null;
+  const written = entriesOf(valueAt(values, path));
+  if (one["type"] === "object" && item?.["type"] === "object" && item["properties"] !== undefined && written.length > 0) {
+    const entries = written.map((key): FormNode => {
+      const entry = nodeOf(item, root, [...path, key], parts, values);
+      return entry.kind === "group" ? { ...entry, title: key, description: null } : entry;
+    });
+    return { kind: "group", path, title, description, children: [...entries, { kind: "opaque", path, title, description }] };
   }
   const options = (one["enum"] ?? (one["const"] !== undefined ? [one["const"]] : one["options"])) as readonly (string | number | boolean)[] | undefined;
   const type: FieldType | null =
@@ -175,7 +195,7 @@ export function sectionNodes(form: SetupForm): readonly { readonly section: Form
     const root = section.section === "host" ? host : avatar;
     const schema = section.section === "host" ? host : (avatar?.["properties"] as Record<string, Schema> | undefined)?.[section.section];
     if (root === undefined || schema === undefined) return [];
-    return [{ section, node: nodeOf(schema, root, [section.section], parts) }];
+    return [{ section, node: nodeOf(schema, root, [section.section], parts, form.values) }];
   });
 }
 
@@ -205,6 +225,18 @@ export function fieldAtLocation(nodes: readonly FormNode[], location: string): F
       const found = fieldAtLocation(node.children, location);
       if (found !== null) return found;
     }
+  }
+  return null;
+}
+
+/** The group among `nodes` that holds the setting at `path` itself (an entry of a mapping, by its
+ * key; null: none holds it). */
+export function groupOf(nodes: readonly FormNode[], path: Path): GroupNode | null {
+  for (const node of nodes) {
+    if (node.kind !== "group" || !under(path, node.path)) continue;
+    if (node.children.some((child) => child.kind === "field" && keyOf(child.path) === keyOf(path))) return node;
+    const found = groupOf(node.children, path);
+    if (found !== null) return found;
   }
   return null;
 }
