@@ -243,7 +243,7 @@ function factsPage(c: Ctx, entry: HostEntry, connection: ConnectionState, outsid
     ],
     cards: network === null ? [] : [network],
     note: f.note(host),
-    actions: [{ label: f.check, onPress: () => void c.remote.check(), primary: true, busy: check.step === "checking" ? r.checking.busy : null }],
+    actions: [{ label: f.check, onPress: () => c.remote.check(), primary: true, busy: check.step === "checking" ? r.checking.busy : null }],
   };
 }
 
@@ -256,7 +256,7 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
   const kept = keptOpen(c);
   const cards = network === null ? [] : [network];
   const check = state.check;
-  const checkAction = (label: string, primary = true): ButtonProps => ({ label, onPress: () => void remote.check(), primary, busy: check.step === "checking" ? r.checking.busy : null });
+  const checkAction = (label: string, primary = true): ButtonProps => ({ label, onPress: () => remote.check(), primary, busy: check.step === "checking" ? r.checking.busy : null });
 
   // RA15: sent, not answered yet.
   if (change.step === "sending") {
@@ -289,7 +289,7 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
       notice: change.unread ? u.unread(host) : undefined,
       cards: [{ caption: u.tag, title: u.value(r.parts.names[change.held.what], change.held.access[change.held.what]), tone: "waiting", lines: [u.reading(host)], testID: "remote-unknown" }],
       note: u.note,
-      actions: [{ label: u.action, onPress: () => void remote.checkOriginal(), primary: true, busy: change.checking ? u.busy : null }],
+      actions: [{ label: u.action, onPress: () => remote.checkOriginal(), primary: true, busy: change.checking ? u.busy : null }],
     };
   }
   // RA10: this device may not change it.
@@ -305,7 +305,7 @@ function mainPage(c: Ctx, connection: ConnectionState, outside: Outside, ask: (d
       title: r.page,
       lead: failed ? r.unreadable(host, state.problem) : r.lead(host),
       status: failed ? undefined : r.reading,
-      actions: failed ? [{ label: r.tryAgain, onPress: () => void remote.load(), primary: true }] : [],
+      actions: failed ? [{ label: r.tryAgain, onPress: () => remote.load(), primary: true }] : [],
     };
   }
   // Read before and not since: shown as last confirmed, and changing it waits for a reading.
@@ -483,7 +483,7 @@ function partPage(c: Ctx, what: "nearby" | "relay", ask: (dialog: Asked) => void
   const lead = lines.join(" ");
   // Read again wherever what a change rests on is not current (the setting, or the Host's report
   // on the service: as last read, or not known), or the Host is still settling it.
-  const refresh: ButtonProps = { label: v.refresh, onPress: () => void remote.load(), primary: true };
+  const refresh: ButtonProps = { label: v.refresh, onPress: () => remote.load(), primary: true };
   const again: ButtonProps[] = setting.freshness !== "current" || status.freshness !== "current" || settling || before || (!on && running) ? [refresh] : [];
   const change: ButtonProps[] = !may || setting.freshness === "unknown" ? [] : [on ? { label: what === "nearby" ? v.turnOffNearby : v.turnOffRelay, onPress: () => ask(what === "nearby" ? "nearbyOff" : "relayOff"), disabled: !free } : { label: what === "nearby" ? r.partDialog.nearbyOn.confirm : v.turnOnRelay, onPress: () => ask(what === "nearby" ? "nearbyOn" : "relayOn"), primary: again.length === 0, disabled: !free }];
   // Changing it waiting: which evidence it waits for, the confirmed setting never said otherwise.
@@ -587,7 +587,7 @@ export function RemoteAccessScreen({
   // A part switched: the page shows the change (sending, done, not known) where it stands.
   const part = (what: AccessPart, on: boolean) => {
     main();
-    void remote.change(what, on);
+    return remote.change(what, on);
   };
   // RA06: this very connection is a remote route: it may close before the answer comes; routes
   // the Host's settings keep open stay so.
@@ -607,7 +607,7 @@ export function RemoteAccessScreen({
     if (one === "nearby" || one === "relay") return partPage(c, one, open);
     if (one !== "main") {
       const asked = one;
-      const confirm = asked === "enable" ? () => void enable() : asked === "disable" ? () => part("outside", false) : () => part(asked.replace(/(On|Off)$/, "") as AccessPart, asked.endsWith("On"));
+      const confirm = asked === "enable" ? () => enable() : asked === "disable" ? () => part("outside", false) : () => part(asked.replace(/(On|Off)$/, "") as AccessPart, asked.endsWith("On"));
       return askPage(c, asked, overRemote, stays, up ?? main, confirm, changeable(state, remote.mayChange, partAsked(asked)));
     }
     const page = mainPage(c, connection, outside, open);

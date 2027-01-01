@@ -62,14 +62,14 @@ function Shown({ managed, setup }: { readonly managed: ReturnType<typeof useMana
       client={services.client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => void services.localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => services.localHost.devicesAndAccess()}
       state={state}
       needed={needed}
       avatarActive={active}
-      onRestart={() => void restart.ask({ stopAvatar: active })}
+      onRestart={() => restart.ask({ stopAvatar: active })}
       onCheck={() => {
         services.connections.of(entry.id).refresh();
-        void restart.check();
+        return restart.check();
       }}
       onRecheck={() => restart.recheck()}
       onReview={() => {

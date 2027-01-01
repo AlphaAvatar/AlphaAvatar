@@ -74,7 +74,7 @@ function changeShown(state: SwitchState, r: Text, host: string, actions: HostRem
       const u = r.unknown;
       const { held } = change;
       const notice = `${u.value(named(held.what), held.access[held.what])}. ${change.unread ? u.unread(host) : u.reading(host)}`;
-      return { notice, action: { label: u.action, onPress: () => void actions.checkOriginal(), primary: true, busy: change.checking ? u.busy : null } };
+      return { notice, action: { label: u.action, onPress: () => actions.checkOriginal(), primary: true, busy: change.checking ? u.busy : null } };
     }
     case "not_applied":
       return { notice: r.unknown.notApplied(host) };
@@ -146,7 +146,7 @@ export function HostRemoteScreen({
     }
     const title = state.read === "not_verified" ? o.notVerified : o.unreadable(host);
     const lead = state.read === "not_verified" ? o.notVerifiedLead : o.lead;
-    const footer = state.read === "not_verified" ? { actions: [verify] } : { actions: [{ label: o.tryAgain, onPress: () => void actions.load(), primary: true }] };
+    const footer = state.read === "not_verified" ? { actions: [verify] } : { actions: [{ label: o.tryAgain, onPress: () => actions.load(), primary: true }] };
     return frame({ footer, children: <PageHeading title={title} lead={lead} /> });
   }
 
@@ -211,7 +211,7 @@ export function HostRemoteScreen({
   // way to change anything until read again.
   if (offLast && open === null) {
     const l = o.offLast;
-    const footerActions: ButtonProps[] = [...(change.action === undefined ? [] : [change.action]), { label: l.refresh, onPress: () => void actions.load(), primary: true }, { label: l.change, onPress: () => undefined, disabled: true }];
+    const footerActions: ButtonProps[] = [...(change.action === undefined ? [] : [change.action]), { label: l.refresh, onPress: () => actions.load(), primary: true }, { label: l.change, onPress: () => undefined, disabled: true }];
     return frame({
       footer: { status: change.status, actions: footerActions },
       children: (
@@ -243,7 +243,7 @@ export function HostRemoteScreen({
       onPress: () => {
         setOpen(null);
         setAsked(open);
-        void actions.set(open, !on);
+        return actions.set(open, !on);
       },
       primary: true,
       disabled: !free,

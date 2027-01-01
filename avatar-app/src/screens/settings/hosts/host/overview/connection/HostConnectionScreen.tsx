@@ -263,9 +263,9 @@ function ConnectionPage({
     const { step, held } = forget;
     const back = { label: f.back, onPress: () => setForget({ step: "ask", held: entry.credential.state !== "none", unreadable: false }) };
     const forgetting = runningOf("forget", local ? w.removing : w.forgetting);
-    const retry = (label: string): ButtonProps => ({ label, primary: true, disabled: busy, busy: forgetting, onPress: () => void forgetNow(held) });
-    const confirm = (label: string): ButtonProps => ({ label, danger: "confirm", disabled: busy, busy: forgetting, onPress: () => void forgetNow(held) });
-    const again = (label: string, left: ForgetLeft): ButtonProps => ({ label, primary: true, disabled: busy, busy: runningOf("reload", w.checking), onPress: () => void reload(held, left) });
+    const retry = (label: string): ButtonProps => ({ label, primary: true, disabled: busy, busy: forgetting, onPress: () => forgetNow(held) });
+    const confirm = (label: string): ButtonProps => ({ label, danger: "confirm", disabled: busy, busy: forgetting, onPress: () => forgetNow(held) });
+    const again = (label: string, left: ForgetLeft): ButtonProps => ({ label, primary: true, disabled: busy, busy: runningOf("reload", w.checking), onPress: () => reload(held, left) });
     const unreadable = forget.unreadable ? <Body>{f.unreadable}</Body> : null;
     switch (step) {
       case "ask":
@@ -388,7 +388,7 @@ function ConnectionPage({
             {unreadable ? <Body>{f.unreadable}</Body> : null}
           </SettingsGroup>
           <ButtonRow>
-            <Button label={f.recordUnknown.action} primary disabled={busy} busy={runningOf("reload", w.checking)} onPress={() => void recheck()} />
+            <Button label={f.recordUnknown.action} primary disabled={busy} busy={runningOf("reload", w.checking)} onPress={() => recheck()} />
           </ButtonRow>
         </View>
       ) : null}
@@ -402,7 +402,7 @@ function ConnectionPage({
             {unreadable ? <Body>{c.checking.unreadable}</Body> : null}
           </SettingsGroup>
           <ButtonRow>
-            <Button label={c.checking.action} primary disabled={busy} busy={runningOf("check", c.checking.busy)} onPress={() => void check(change)} />
+            <Button label={c.checking.action} primary disabled={busy} busy={runningOf("check", c.checking.busy)} onPress={() => check(change)} />
           </ButtonRow>
         </View>
       ) : null}
@@ -447,7 +447,7 @@ function ConnectionPage({
         </SettingsGroup>
         <ButtonColumn>
           {change !== null ? null : entry.disconnected ? (
-            <Button label={c.reconnect} primary disabled={busy} busy={runningOf("reconnect", w.reconnecting)} onPress={() => void connect(true)} />
+            <Button label={c.reconnect} primary disabled={busy} busy={runningOf("reconnect", w.reconnecting)} onPress={() => connect(true)} />
           ) : (
             <Button
               label={c.disconnect}
@@ -496,13 +496,13 @@ function ConnectionPage({
                   label={c.remove(route.address)}
                   disabled={busy}
                   busy={runningOf("route", w.saving, route.address)}
-                  onPress={() => void changeRoute(() => onRemoveRoute(route.address), undefined, route.address)}
+                  onPress={() => changeRoute(() => onRemoveRoute(route.address), undefined, route.address)}
                 />
               ))}
           </ButtonRow>
           <Field label={c.addRoute} value={address} onChange={setAddress} placeholder="https://my-computer.local:8092" note={c.addRouteNote} problem={routeProblem} />
           <ButtonRow>
-            <Button label={c.addRouteButton} disabled={busy || address.trim() === ""} busy={runningOf("route", w.saving)} onPress={() => void changeRoute(() => onAddRoute(address.trim()), () => setAddress(""))} />
+            <Button label={c.addRouteButton} disabled={busy || address.trim() === ""} busy={runningOf("route", w.saving)} onPress={() => changeRoute(() => onAddRoute(address.trim()), () => setAddress(""))} />
           </ButtonRow>
         </View>
       )}
@@ -512,7 +512,7 @@ function ConnectionPage({
         title={local ? c.dialog.localTitle : c.dialog.title(name)}
         lead={local ? c.dialog.localLead(name) : c.dialog.lead}
         onCancel={{ label: local ? c.dialog.localKeep : c.dialog.keep, onPress: () => setDisconnecting(false) }}
-        actions={[{ label: c.dialog.confirm, disabled: busy, busy: runningOf("disconnect", w.disconnecting), onPress: () => void connect(false) }]}
+        actions={[{ label: c.dialog.confirm, disabled: busy, busy: runningOf("disconnect", w.disconnecting), onPress: () => connect(false) }]}
       >
         {local ? (
           <>

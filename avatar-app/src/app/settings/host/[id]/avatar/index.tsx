@@ -45,14 +45,14 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       client={client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => void localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => localHost.devicesAndAccess()}
       control={state}
-      onCheck={() => void control.check()}
-      onDone={() => void control.done()}
+      onCheck={() => control.check()}
+      onDone={() => control.done()}
       onReconnect={() => services.connections.of(entry.id).refresh()}
       onReviewStart={() => {
         // After a failure shown: let it go first; one this device could not let go stays shown.
-        void control.done().then(() => (control.snapshot().step === "idle" ? navigate.replace(paths.hostAvatarStart(entry.id)) : undefined));
+        return control.done().then(() => (control.snapshot().step === "idle" ? navigate.replace(paths.hostAvatarStart(entry.id)) : undefined));
       }}
       onReviewStop={() => navigate.replace(paths.hostAvatarStop(entry.id))}
       onSetup={() => navigate.replace(paths.hostSetup(entry.id))}

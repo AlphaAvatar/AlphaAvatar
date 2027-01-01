@@ -73,7 +73,7 @@ function decidedPage(step: Extract<RecoveryStep, { step: "decided" }>, host: str
           shown,
         ],
         note: r.notConfirmedNote,
-        actions: [{ label: r.checkAccess, onPress: () => void actions.check(), primary: true }, devices],
+        actions: [{ label: r.checkAccess, onPress: () => actions.check(), primary: true }, devices],
       };
     }
     const now: FactModel =
@@ -98,8 +98,8 @@ function decidedPage(step: Extract<RecoveryStep, { step: "decided" }>, host: str
 
 function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: HostRecoveryActions, host: string, now: number, onReview: () => void, onDevices: (invite: boolean) => void, onReturn: (() => void) | undefined, w: Messages["hostWindow"]): Page {
   const r = w.recovery;
-  const verify: ButtonProps = { label: r.verify, onPress: () => void actions.verify(), primary: true };
-  const check = (label: string): ButtonProps => ({ label, onPress: () => void actions.check(), primary: true });
+  const verify: ButtonProps = { label: r.verify, onPress: () => actions.verify(), primary: true };
+  const check = (label: string): ButtonProps => ({ label, onPress: () => actions.check(), primary: true });
   switch (step.step) {
     case "entry":
       return { title: r.entry, lead: r.entryLead, facts: [{ caption: r.owner, title: r.ownerTitle(host), lines: [r.ownerLine] }], note: r.entryNote, actions: [verify] };
@@ -121,7 +121,7 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
         lead: r.failedLead,
         facts: [{ caption: r.failedCaption, title: r.locked, tone: "failed", lines: [r.unchangedLocal] }],
         note: r.failedNote,
-        actions: [{ label: w.tryAgain, onPress: () => void actions.verify(), primary: true }],
+        actions: [{ label: w.tryAgain, onPress: () => actions.verify(), primary: true }],
       };
     case "verified":
       return {
@@ -134,7 +134,7 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
         actions: [
           ...(onReturn === undefined ? [{ label: r.invite, onPress: () => onDevices(true), primary: true }] : [{ label: r.backToMac, onPress: onReturn, primary: true }]),
           { label: r.reviewDevices, onPress: () => onDevices(false) },
-          { label: r.browser, onPress: () => void actions.allowBrowser() },
+          { label: r.browser, onPress: () => actions.allowBrowser() },
           ...(onReturn === undefined ? [] : [{ label: r.invite, onPress: () => onDevices(true) }]),
         ],
       };
@@ -155,7 +155,7 @@ function pageOf(step: Exclude<RecoveryStep, { step: "unavailable" }>, actions: H
             : { caption: r.windowOpen, title: remaining(step.window.expires_at, now, r), tone: "running", lines: [r.windowOpenLine] },
         ],
         note: first ? r.initialNote : r.readyNote,
-        actions: step.waiting !== null ? [review] : first ? [check(r.checkForRequest)] : [check(r.checkForRequest), { label: r.closeWindow, onPress: () => void actions.closeWindow() }],
+        actions: step.waiting !== null ? [review] : first ? [check(r.checkForRequest)] : [check(r.checkForRequest), { label: r.closeWindow, onPress: () => actions.closeWindow() }],
       };
     }
     case "closing":

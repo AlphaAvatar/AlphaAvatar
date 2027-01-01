@@ -73,7 +73,7 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       client={client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => void localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => localHost.devicesAndAccess()}
       drafts={kept}
       editable={canManage({ entry })}
       onEdit={(bundle) => navigate.go(paths.hostSetupEdit(entry.id, bundle))}

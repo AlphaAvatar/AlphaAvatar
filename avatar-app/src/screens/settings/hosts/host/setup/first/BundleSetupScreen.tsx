@@ -201,7 +201,7 @@ export function BundleSetupScreen(props: BundleSetupProps) {
       actions,
     );
   // Stopping this setup, confirmed: its guidance on this device ends, nothing on the Host changes.
-  const drop = () => void props.onDrop().then((done) => (done ? undefined : setDropping("failed")));
+  const drop = () => props.onDrop().then((done) => (done ? undefined : setDropping("failed")));
   const dropPage = (bundle: string) =>
     dropping === "failed"
       ? page(t.dropFailTitle, t.dropFailLines(host, bundle), [{ label: t.continueSetup, primary: true, onPress: () => setDropping("no") }, { label: t.tryStopAgain, onPress: drop }])

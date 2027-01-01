@@ -749,6 +749,8 @@ export const signIn = {
   backToKeys: "Back to credentials",
   retrySaving: "Retry saving",
   readAgain: "Read again",
+  // A press's own request under way, in the button's place.
+  working: { checking: "Checking…", reading: "Reading…", requesting: "Requesting a link…", opening: "Opening…", saving: "Saving…", canceling: "Canceling…" },
   calls: "Calls",
   // Reading what the Host offers.
   reading: "Reading sign-in options",

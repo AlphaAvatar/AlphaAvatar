@@ -63,28 +63,28 @@ function signIn(entry: ReturnType<typeof savedHost>, state: Partial<CredentialSi
     bundle: "studio",
     method: "livekit_cloud",
     state: { offer: OFFER, asked: { step: "idle" }, step: { state: "none" }, picked: null, choice: { state: "none" }, history: { state: "read", stopped: null }, kept: true, current: { state: "none" }, ...state },
-    onRead: jest.fn(),
-    onReadHistory: jest.fn(),
-    onStart: jest.fn(),
+    onRead: jest.fn(async () => undefined),
+    onReadHistory: jest.fn(async () => undefined),
+    onStart: jest.fn(async () => undefined),
     onOpen: jest.fn(async (_: string) => true),
-    onReadStep: jest.fn(),
+    onReadStep: jest.fn(async () => undefined),
     onPick: jest.fn(),
-    onChoose: jest.fn(),
-    onCancel: jest.fn(),
-    onCheck: jest.fn(),
-    onDone: jest.fn(),
-    onCleanUp: jest.fn(),
-    onRetryCleanup: jest.fn(),
-    onReadAfterForget: jest.fn(),
-    onKeepLetGo: jest.fn(),
-    onCheckCredentials: jest.fn(),
-    onStopTracking: jest.fn(),
-    onReadCurrent: jest.fn(),
-    onNewAction: jest.fn(),
+    onChoose: jest.fn(async () => undefined),
+    onCancel: jest.fn(async () => undefined),
+    onCheck: jest.fn(async () => undefined),
+    onDone: jest.fn(async () => undefined),
+    onCleanUp: jest.fn(async () => undefined),
+    onRetryCleanup: jest.fn(async () => undefined),
+    onReadAfterForget: jest.fn(async () => undefined),
+    onKeepLetGo: jest.fn(async () => undefined),
+    onCheckCredentials: jest.fn(async () => undefined),
+    onStopTracking: jest.fn(async () => undefined),
+    onReadCurrent: jest.fn(async () => undefined),
+    onNewAction: jest.fn(async () => undefined),
     onReconnect: jest.fn(),
     onManual: jest.fn(),
     inSetup: true,
-    onFinished: jest.fn(),
+    onFinished: jest.fn(async () => undefined),
     onBack: jest.fn(),
     ...more,
   };
@@ -171,6 +171,53 @@ describe("credentials filled by signing in on the Host", () => {
     await page.rerender(signIn(entry, { asked: accepted({ phase: "signing_in", state: "cancel_requested" }) }).element);
     header("Canceling connection");
     field("Project key", "Save and removal not confirmed");
+  });
+
+  it("review of e1034311 (a real Host): each button is under way while its own request is, said on it and pressed once, the page's other ways left open; a cancel asked stays on its page until the Host answers", async () => {
+    const entry = savedHost();
+    const pending = () => {
+      let settle: () => void = () => undefined;
+      const promise = new Promise<void>((resolve) => (settle = resolve));
+      return { promise, settle };
+    };
+    const state = (name: string) => screen.getByRole("button", { name }).props.accessibilityState as Record<string, unknown>;
+
+    // CSaving: its status read again, Leave for now still open.
+    const reading = pending();
+    const saving = signIn(entry, { asked: accepted({ phase: "saving" }), step: step({ phase: "saving", projects: PROJECTS, chosen: "p1" }) }, { onReadStep: jest.fn(() => reading.promise) });
+    const page = await render(saving.element);
+    header("Saving credentials");
+    await act(async () => press("Check status"));
+    expect(state("Checking…")).toMatchObject({ disabled: true, busy: true });
+    await act(async () => press("Checking…"));
+    expect(saving.props.onReadStep).toHaveBeenCalledTimes(1);
+    expect(state("Leave for now")).toMatchObject({ disabled: false });
+    await act(async () => reading.settle());
+    expect(state("Check status")).toMatchObject({ disabled: false, busy: false });
+
+    // CReview: the project confirmed, saved once.
+    const choosing = pending();
+    const review = signIn(entry, { asked: accepted({ phase: "choosing" }), picked: "p1", step: step({ projects: PROJECTS, existing: [] }) }, { onChoose: jest.fn(() => choosing.promise) });
+    await page.rerender(review.element);
+    await act(async () => press(`Save on ${entry.name}`));
+    expect(state("Saving…")).toMatchObject({ disabled: true, busy: true });
+    await act(async () => press("Saving…"));
+    expect(review.props.onChoose).toHaveBeenCalledTimes(1);
+    await act(async () => choosing.settle());
+
+    // CCancel: asked once, the page kept until the Host answered, then as the sign-in stands.
+    const canceling = pending();
+    const link = signIn(entry, { asked: accepted({ phase: "signing_in" }), step: step({ phase: "signing_in", link: null }) }, { onCancel: jest.fn(() => canceling.promise) });
+    await page.rerender(link.element);
+    await act(async () => press("Cancel connection"));
+    header("Cancel this connection?");
+    await act(async () => press("Cancel connection"));
+    header("Cancel this connection?");
+    expect(state("Canceling…")).toMatchObject({ disabled: true, busy: true });
+    await act(async () => press("Canceling…"));
+    expect(link.props.onCancel).toHaveBeenCalledTimes(1);
+    await act(async () => canceling.settle());
+    header("Getting a sign-in link");
   });
 
   it("lists the projects with their servers (CLoading, CProjects), then confirms one (CReview) saying what its key is for the account, replacing saved credentials apart (CReplace) or keeping them (CKeep)", async () => {

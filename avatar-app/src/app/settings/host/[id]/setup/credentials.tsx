@@ -39,18 +39,18 @@ function Shown({ managed, bundle, inSetup }: { readonly managed: ReturnType<type
       client={services.client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => void services.localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => services.localHost.devicesAndAccess()}
       bundle={bundle}
       state={state}
       inSetup={inSetup}
-      onRead={() => void credentials.read()}
+      onRead={() => credentials.read()}
       onEdit={(edit) => credentials.edit(edit)}
-      onWrite={(set, remove) => void credentials.write(set, remove)}
-      onCheck={() => void credentials.check()}
-      onDone={() => void credentials.done()}
+      onWrite={(set, remove) => credentials.write(set, remove)}
+      onCheck={() => credentials.check()}
+      onDone={() => credentials.done()}
       onReconnect={() => services.connections.of(entry.id).refresh()}
-      onStop={() => void credentials.stop()}
-      onKeep={() => void credentials.keep()}
+      onStop={() => credentials.stop()}
+      onKeep={() => credentials.keep()}
       onSignIn={(method) => navigate.replace(paths.hostSetupSignIn(entry.id, bundle, method, inSetup))}
       // Its credentials gone through: the Setup of this bundle, moved on to its check (begun there
       // where none is kept); the Setup keeps that itself, and says when it cannot.

@@ -233,7 +233,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
 
     case "unreachable": {
       const host = hostOf(step.target.address);
-      const retry = (label: string): ButtonProps => ({ label, onPress: () => void actions.begin(step.target), primary: true });
+      const retry = (label: string): ButtonProps => ({ label, onPress: () => actions.begin(step.target), primary: true });
       if (step.reason === "blocked") {
         // Not a network failure: this page's own policy allows no connection there.
         return {
@@ -249,7 +249,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         return { stage: 0, eyebrow: x.connection(host), title: x.unsupported.title, lead: x.unsupported[client.kind] };
       }
       // Where the platform has a Local Network setting (iOS) and a route is on this network.
-      const openSettings: ButtonProps[] = context.settings === null || step.localNetwork === undefined ? [] : [{ label: x.openSettings, onPress: () => void context.settings?.open() }];
+      const openSettings: ButtonProps[] = context.settings === null || step.localNetwork === undefined ? [] : [{ label: x.openSettings, onPress: () => context.settings?.open() }];
       const others = { title: x.otherMethods, items: [{ label: x.openInvitation, detail: x.otherInvitation, onPress: () => context.entry("invite") }] };
       if (step.localNetwork === "blocked") {
         // C18: iOS says the App may not reach it now; whether the person decided it cannot say
@@ -354,9 +354,9 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
       const { target, entryId } = step;
       const retry: ButtonProps | null =
         entryId !== null
-          ? { label: x.tryAgain, onPress: () => void actions.resume(entryId), primary: true }
+          ? { label: x.tryAgain, onPress: () => actions.resume(entryId), primary: true }
           : target !== null
-            ? { label: x.tryAgain, onPress: () => void actions.begin(target), primary: true }
+            ? { label: x.tryAgain, onPress: () => actions.begin(target), primary: true }
             : null;
       return {
         stage: 1,
@@ -376,7 +376,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         title: advice.title,
         lead: advice.text,
         facts: [entryId !== null ? { caption: x.incompatible.keptCaption, title: x.incompatible.kept, lines: [x.incompatible.keptLine] } : { caption: x.incompatible.sentCaption, title: x.incompatible.sent, lines: [x.incompatible.sentLine] }],
-        actions: entryId !== null ? [{ label: x.checkAgain, onPress: () => void actions.resume(entryId), primary: true }] : [restart(step.target, context)],
+        actions: entryId !== null ? [{ label: x.checkAgain, onPress: () => actions.resume(entryId), primary: true }] : [restart(step.target, context)],
       };
     }
 
@@ -396,7 +396,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         title: x.paired.title,
         lead: x.paired.lead,
         notes: [{ title: x.paired.againTitle, text: x.paired.again }],
-        actions: [{ label: x.paired.goOn, onPress: () => void actions.resume(step.entryId), primary: true }],
+        actions: [{ label: x.paired.goOn, onPress: () => actions.resume(step.entryId), primary: true }],
       };
 
     case "local_unavailable":
@@ -413,7 +413,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
             stage: 1,
             title: x.busy.title,
             lead: x.busy.lead,
-            actions: [{ label: x.checkAgain, onPress: () => void actions.begin(step.target), primary: true }],
+            actions: [{ label: x.checkAgain, onPress: () => actions.begin(step.target), primary: true }],
           };
 
     case "confirm": {
@@ -430,7 +430,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
             { caption: x.requested, title: x.local.access, lines: [x.local.accessLine] },
           ],
           note: x.local.note,
-          actions: [{ label: x.local.open, onPress: () => void actions.request(), primary: true }],
+          actions: [{ label: x.local.open, onPress: () => actions.request(), primary: true }],
         };
       }
       // Figma KV: the device by its address, what is asked, the identity a row away (KI: the Host
@@ -452,7 +452,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           { caption: x.confirm.version, title: step.host.version, lines: [x.confirm.nothingSent] },
         ],
         actions: [
-          { label: x.confirm.request, onPress: () => void actions.request(), primary: true },
+          { label: x.confirm.request, onPress: () => actions.request(), primary: true },
           { label: x.confirm.cancel, onPress: context.addHost },
         ],
       };
@@ -473,7 +473,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           lead: x.unknownRequest.lead,
           facts: [{ caption: x.unknownRequest.caption, title: x.unknownRequest.fact, tone: "waiting", lines: [x.unknownRequest.line] }],
           note: x.unknownRequest.note,
-          actions: [{ label: x.continueChecking, onPress: () => void actions.resume(entryId), primary: true }, ...withdraw(entryId, context.requestOf(entryId))],
+          actions: [{ label: x.continueChecking, onPress: () => actions.resume(entryId), primary: true }, ...withdraw(entryId, context.requestOf(entryId))],
         };
       }
       if (step.reason === "relay_off") {
@@ -490,7 +490,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           actions:
             entryId === null
               ? [restart(target, context)]
-              : [{ label: x.relayOff.direct, onPress: () => void actions.resume(entryId), primary: true }, { label: x.relayOff.allowAgain, onPress: () => context.onOpenHost(entryId) }],
+              : [{ label: x.relayOff.direct, onPress: () => actions.resume(entryId), primary: true }, { label: x.relayOff.allowAgain, onPress: () => context.onOpenHost(entryId) }],
         };
       }
       if (step.reason === "storage") {
@@ -502,7 +502,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
             ? null
             : client.sessionSecrets
               ? { label: x.storage.choose, onPress: () => context.chooseSaveMode(target), primary: true }
-              : { label: x.tryAgain, onPress: () => void actions.begin(target), primary: true };
+              : { label: x.tryAgain, onPress: () => actions.begin(target), primary: true };
         return {
           stage: 1,
           title: x.storage.title,
@@ -516,7 +516,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         };
       }
       const { title, lead } = x.refusals[step.reason === "unknown" ? "lost" : step.reason];
-      return { stage: 1, title, lead, actions: target !== null ? [{ label: x.askAgain, onPress: () => void actions.begin(target), primary: true }, restart(target, context)] : [restart(null, context)] };
+      return { stage: 1, title, lead, actions: target !== null ? [{ label: x.askAgain, onPress: () => actions.begin(target), primary: true }, restart(target, context)] : [restart(null, context)] };
     }
 
     case "waiting": {
@@ -543,7 +543,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           facts: [{ caption: x.closedWindow.caption, title: x.closedWindow.fact, tone: "waiting", lines: [x.closedWindow.line] }, ...facts],
           note: x.closedWindow.note,
           details,
-          actions: [{ label: x.continueChecking, onPress: () => void actions.resume(request.entryId), primary: true }, { label: x.local.cancel, onPress: () => context.askWithdraw(request.entryId) }],
+          actions: [{ label: x.continueChecking, onPress: () => actions.resume(request.entryId), primary: true }, { label: x.local.cancel, onPress: () => context.askWithdraw(request.entryId) }],
         };
       }
       if (here) {
@@ -556,7 +556,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           facts: [{ caption: x.waiting.caption, title: x.local.decision, tone, lines: [x.local.decisionLine, left] }, ...facts],
           note: x.local.leave,
           details,
-          actions: [{ label: x.continueChecking, onPress: () => void actions.resume(request.entryId), primary: true }, { label: x.local.cancel, onPress: () => context.askWithdraw(request.entryId) }],
+          actions: [{ label: x.continueChecking, onPress: () => actions.resume(request.entryId), primary: true }, { label: x.local.cancel, onPress: () => context.askWithdraw(request.entryId) }],
         };
       }
       // Figma KW (C23): pausing stops checks here only; withdrawing asks the Host, asked first
@@ -585,7 +585,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         lead: x.stopped.lead(host),
         facts: [{ caption: host, title: x.stopped.fact, lines: [x.stopped.underWay, x.stopped.line] }],
         details: requestDetails(step.request.requestId, x),
-        actions: [{ label: x.stopped.resume, onPress: () => void actions.resume(), primary: true }, ...withdraw(step.request.entryId, step.request.requestId)],
+        actions: [{ label: x.stopped.resume, onPress: () => actions.resume(), primary: true }, ...withdraw(step.request.entryId, step.request.requestId)],
       };
     }
 
@@ -653,7 +653,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           lead: x.cancelUnknown.lead,
           facts: [{ caption: x.unknown, title: x.cancelUnknown.fact, tone: "waiting", lines: [x.cancelUnknown.line] }],
           details: requestDetails(step.of.requestId, x),
-          actions: [{ label: x.continueChecking, onPress: () => void actions.withdraw(step.entryId), primary: true }],
+          actions: [{ label: x.continueChecking, onPress: () => actions.withdraw(step.entryId), primary: true }],
         };
       }
       return step.interrupted
@@ -663,7 +663,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
             title: x.withdrawUnknown.title,
             lead: x.withdrawUnknown.lead,
             facts: [{ caption: x.unknown, title: x.withdrawUnknown.fact, tone: "waiting", lines: [x.withdrawUnknown.line] }],
-            actions: [{ label: x.withdrawUnknown.check, onPress: () => void actions.withdraw(step.entryId), primary: true }],
+            actions: [{ label: x.withdrawUnknown.check, onPress: () => actions.withdraw(step.entryId), primary: true }],
           }
         : { stage: 1, title: x.withdrawing.title, lead: x.withdrawing.lead, status: x.withdrawing.status };
 
@@ -689,7 +689,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
           ],
           note: x.saving.note,
           actions: [
-            { label: x.saving.retry, onPress: () => void actions.resume(step.entryId), primary: true },
+            { label: x.saving.retry, onPress: () => actions.resume(step.entryId), primary: true },
             ...(context.onSaveMode === undefined ? [] : [{ label: context.changeSaveMode, onPress: () => context.onSaveMode!(step.entryId) }]),
           ],
         };
@@ -703,7 +703,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
             { caption: x.interrupted.answer, title: x.interrupted.notProblem, lines: [x.interrupted.stopped] },
             { caption: x.interrupted.storage, title: x.storageFailures[step.storage], lines: [step.outcome === null ? x.left.unknown : x.left[step.outcome]] },
           ],
-          actions: [{ label: x.tryAgain, onPress: () => void actions.resume(step.entryId), primary: true }, ...withdraw(step.entryId, context.requestOf(step.entryId))],
+          actions: [{ label: x.tryAgain, onPress: () => actions.resume(step.entryId), primary: true }, ...withdraw(step.entryId, context.requestOf(step.entryId))],
         };
       }
       // O23, O21, O26: what is not known yet is checked again; nothing is asked a second time.
@@ -713,7 +713,7 @@ function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context):
         title: of.title,
         lead: of.lead,
         facts: [{ caption: x.unknown, title: x.interrupted.kept, tone: "waiting", lines: [x.interrupted.keptLine] }],
-        actions: [{ label: x.continueChecking, onPress: () => void actions.resume(step.entryId), primary: true }, ...withdraw(step.entryId, context.requestOf(step.entryId))],
+        actions: [{ label: x.continueChecking, onPress: () => actions.resume(step.entryId), primary: true }, ...withdraw(step.entryId, context.requestOf(step.entryId))],
       };
     }
 
@@ -877,7 +877,7 @@ export function PairingScreen(props: PairingScreenProps) {
   const banner = queued ? <Notice>{x.queued}</Notice> : undefined;
   const begin = (target: Omit<PairingTarget, "persistence">, persistence: "session" | "remembered") => {
     try {
-      void actions.begin({ ...target, persistence });
+      return actions.begin({ ...target, persistence });
     } catch (error) {
       if (error instanceof HostAddressError) setProblem("address");
       else throw error;
@@ -994,7 +994,7 @@ export function PairingScreen(props: PairingScreenProps) {
     // Checked again as confirmed: the request asked about, still the one shown.
     const confirmed = same(asked, withdrawable(step, props.requestOf)) ? asked : null;
     setAsked(null);
-    if (confirmed !== null) void actions.withdraw(confirmed.entryId, confirmed.requestId);
+    if (confirmed !== null) return actions.withdraw(confirmed.entryId, confirmed.requestId);
   };
   const rowOf = (row: NonNullable<Page["rows"]>["items"][number]) => <SettingRow key={row.label} icon={row.icon} label={row.label} detail={row.detail} onPress={row.onPress} />;
   // The design's Rows / Information card: each fact a row (its name, what it says, its evidence),
@@ -1081,7 +1081,7 @@ export function PairingScreen(props: PairingScreenProps) {
             primary: true,
             onPress: () => {
               setRelayOf(null);
-              void actions.connectThroughRelay();
+              return actions.connectThroughRelay();
             },
           },
         ]}

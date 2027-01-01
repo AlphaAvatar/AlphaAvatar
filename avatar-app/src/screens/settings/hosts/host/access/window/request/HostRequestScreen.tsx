@@ -75,10 +75,10 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
       return { title: r.reading, status: w.reading };
 
     case "unreadable":
-      return { title: w.unreadable, lead: r.unreadableLead, actions: [{ label: w.tryAgain, onPress: () => void actions.load(), primary: true }] };
+      return { title: w.unreadable, lead: r.unreadableLead, actions: [{ label: w.tryAgain, onPress: () => actions.load(), primary: true }] };
 
     case "none":
-      return { title: r.none, lead: r.noneLead, actions: [{ label: r.checkAgain, onPress: () => void actions.load(), primary: true }] };
+      return { title: r.none, lead: r.noneLead, actions: [{ label: r.checkAgain, onPress: () => actions.load(), primary: true }] };
 
     case "review": {
       const { request } = step;
@@ -120,8 +120,8 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
         ],
         notes: [{ title: r.untilRevoked, text: r.untilRevokedLine }],
         actions: [
-          { label: r.approve, onPress: () => void actions.approve(), primary: true },
-          { label: r.reject, onPress: () => void actions.reject() },
+          { label: r.approve, onPress: () => actions.approve(), primary: true },
+          { label: r.reject, onPress: () => actions.reject() },
         ],
         request,
       };
@@ -205,7 +205,7 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
         facts: [{ caption: r.failedCaption, title: r.noDecision, tone: "failed", lines: [r.failedLine] }],
         notes: [{ title: r.stillPendingNote, text: r.failedNote }],
         actions: [
-          { label: r.tryAuth, onPress: () => void actions.approve(), primary: true },
+          { label: r.tryAuth, onPress: () => actions.approve(), primary: true },
           { label: r.review, onPress: () => actions.review() },
         ],
         request: step.request,
@@ -228,7 +228,7 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
           { caption: r.operation, title: r.operationTitle, lines: [r.operationLine] },
         ],
         notes: step.newer === null ? [] : [{ title: r.viewOnly, text: r.viewOnlyLine }],
-        actions: [{ label: w.continueChecking, onPress: () => void actions.check(), primary: true }],
+        actions: [{ label: w.continueChecking, onPress: () => actions.check(), primary: true }],
         request: step.request,
       };
 
@@ -237,7 +237,7 @@ function pageOf(step: Exclude<HostWindowStep, { step: "unavailable" }>, actions:
       return {
         title: titles[step.code] ?? r.notRecorded,
         lead: step.code === "other_host" ? r.otherHostLead : r.notRecordedLead,
-        actions: [{ label: r.checkRequest, onPress: () => void actions.check(), primary: true }],
+        actions: [{ label: r.checkRequest, onPress: () => actions.check(), primary: true }],
         request: step.request,
       };
     }

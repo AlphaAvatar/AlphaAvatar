@@ -5354,3 +5354,115 @@ macOS native 未触发。修复后的新 SHA 的 CI 要在用户提交后按那�
 - `ci-2c43ea36.txt`；
 - `mac/rebuild-report-2c43ea36-zh.md`；
 - `kd70.diff`。
+
+### 19.36 e1034311 之后：LiveKit 登录授权完成与清理，发现 KD-71（2027-01-02）
+
+用户提交并推送 e1034311，它与 §19.35 交付的改动逐字节相同。本节以它为基线。
+
+**一、e1034311 的 CI（逐项核对了运行的 SHA、步骤和结果）。**
+
+| 工作流 | 运行 | 结果 |
+| --- | --- | --- |
+| Quality | 53133405941，第 1 次 | 成功：scope 5/5、lint 13/13、build 11/11、install 15/15；这次没有改 App，app 作业按范围跳过 |
+| Linux package | 53133405943，第 1 次 | 成功：app 10/10、build 10/10、verify 14/14 |
+| macOS native | 53133405938，第 1 次 | 成功：9/9。HostCore 测试执行 86 项，0 失败，新增的 `PageFilesTests` 通过；传输测试 15 项，1 项按设计跳过（同 §19.35） |
+| macOS bundle | 53133405937，第 1 次 | 成功：15/15 |
+| Docs site | 53133406144，第 1 次 | 成功：20/20 |
+| iOS App | 53133437382，第 1 次 | 成功：18/19。这次提交按路径不会触发它，由我手动在 dev/v0.7.0 上运行，核对了运行的 SHA |
+
+**二、真实远程验证（Mac 用 e1034311 构建的 App，沙箱 Host 用 26c38cff 的构建）。**
+- **KD-70 已验证：** 第 5 步按 Connect → Request link → Open browser，系统浏览器打开了 LiveKit Cloud 的批准页。
+- **登录与保存（操作 edd3a152a4a155df，16:08:24–16:09:16 UTC）：**
+  - 用户在浏览器批准，App 列出项目；
+  - 用户选了指定的测试项目 alpha_avatar_demo，确认后保存到沙箱 Host；
+  - Host 上操作成功，写入三项变量；
+  - 清理结果：key `kept`（保存了），临时登录 `confirmed`（已退出），临时目录 `confirmed`（已删除）；
+  - 没有待清理的遗留。
+- **之后的一次配置检查（操作 78d2bb9deeffdadc，16:11:05 UTC，由这台 Mac 发起）：**
+  - LiveKit 及其他服务的连通检查 4 项都通过；
+  - 因为 `livekit-test` 需要的 OPENAI_API_KEY 和 TAVILY_API_KEY 没有设置，凭据检查没有通过。
+  - 这超出了本轮范围（本轮不做检查）。具体是哪次按键发起的没有核实。
+  - 按代码推断的路径：
+    1. 用户按保存成功页的 Back to setup，这个按钮在 Setup 中打开的是配置的凭据页，不是第 5 步；
+    2. 凭据页的主按钮 Continue setup 前往 `setup/new?from=credentials`，Setup 会立即开始检查（`navigation.md` 的规则）。
+
+    所以检查是按键触发的，但按钮文字没有说会检查。已列入给设计的确认项；保存成功页的 Continue setup 回到第 5 步，不检查。
+- **本轮没有验证的（留到 0.7.0 收尾的完整手动验证）：**
+  - 批准之后再取消：临时登录的退出、这次新建 key 的删除；
+  - 中途离开后回来，接着同一个请求；
+  - 回到第 5 步时状态重新读取、之前的选择保留、不自动开始检查。
+  - 批准之前取消的情况已在 §19.35 验证过。
+
+**三、KD-71：按钮按下后不进入进行中状态。**
+- **现象（用户发现）：**
+  - 按下后页面或按钮的文字变成 “…ing”，但主按钮仍然可以点，没有进度条，其他按钮也都可以点；
+  - 按 Back to setup 之后的 “Checking” 页面也是这样。
+- **归属：**
+  - **设计稿：** 对照了登录的 CPrepare、CWait、CLoading、CSaving、CStopping、CQuery 和第 5 步的 KeyReading、KeyWriting。这些进行中的状态帧都没有进度指示，等待页的主按钮 Check status 常亮。设计稿就是这样画的，所以页面层是设计的缺口，已交给设计 agent。
+  - **实现（我的问题）：** 组件库 App / Host / Button 的 Loading 状态写明“不响应点击，显示操作名称，保持取消可用，阻止重复按下”，代码里的 `Button` 也支持 `busy`。但大多数页面和路由写成 `() => void request()`，把请求丢掉了，按钮拿不到它，所以从不进入 Loading。
+- **修复（未提交，全 App）：**
+  - `Button` 的 `onPress` 可以返回 promise。按下后到这个 promise 结束之前，按钮处于进行中：显示 `working` 给的文字，没有就用通用的 Working… / 正在处理…；有移动的进度条，不能再按。请求失败照旧交给发出它的一方处理。
+  - 页面和路由共约 40 个文件，改为把请求交给按钮。页面内部吞掉请求的几处一并改了：登录的取消、停止跟踪、清理，Access 的撤销和邀请，配对的开始和撤回，远程访问的开关，Avatar 的启动和停止，以及 Setup 的前进、创建和删除。
+  - 登录页用具体的说法：正在检查、正在读取、正在获取链接、正在打开、正在保存、正在取消。确认取消后，页面保持到 Host 回复为止。
+  - 跟进类操作（`tracker.ask`、`check`）的 promise 会一直跟到操作结束，所以按钮在它发起的操作进行期间都处于进行中；页面换掉后按钮也就不在了。
+  - `docs/app/architecture*.md` 写明了这条规则；`docs/bugs*.md` 新增 KD-71，并把 KD-70 标为已验证。
+- **测试：**
+  - 按钮的 3 项：进行中的文字、不能重复按、结束后恢复；没有给文字时用通用说法，中文界面也是；不返回 promise 的按下不会进入等待；请求失败后恢复。
+  - 登录页 1 项：CSaving 的 Check status；CReview 的保存只发一次；确认取消时页面保持到 Host 回复；其他去路仍然可用。
+  - 变异检查：让按钮不再等 promise，有 4 项失败；让取消先离开确认页，有 1 项失败。
+- **检查：**
+  - App：`pnpm typecheck`、`pnpm lint` 通过，`jest` 89 个套件、1733 项全部通过，`pnpm build:web` 通过；
+  - 文档检查 108 篇，0 问题；`git diff --check` 通过。
+- **待设计确认后再对齐：**
+  - 进行中页面的页面级进度指示；
+  - App 自动跟进时，Check status 还要不要作为主按钮；
+  - Loading 时按钮上的用词；
+  - 保存成功页的 Back to setup 目前打开配置的凭据页，不是第 5 步，请确认去向。
+
+**四、测试 key 与临时登录的清理。**
+- **测试 key：**
+  - 用固定版本的 lk 3.0.2，在一个隔离的临时目录里另开一次 CLI 登录，由用户在浏览器批准；
+  - 按 Host 写的描述 “AlphaAvatar Host · edd3a152a4a155df” 找到 1 个 key，核对它就是沙箱保存的那一个，然后删除（退出码 0）；
+  - 项目里原来 2 个 key，删除后 1 个；带这个描述的 key 为 0，另一个 key 没有变化。
+- **清理用的临时登录：** `lk cloud auth --revoke` 退出码 0，配置里已没有用户和会话令牌；临时目录已删除。
+- **沙箱 Host：**
+  - 用 Host 自己的写入删除了 LIVEKIT_URL、LIVEKIT_API_KEY、LIVEKIT_API_SECRET（操作 6d3e9b5a5a227bad 成功）；之后三项都是未保存，存储文件里也没有了，没有待清理的登录；
+  - 用 `alphaavatar host stop` 停止，端口 8191、8193 已关闭；
+  - 删除沙箱目录（5.5 GB）；真实的 `~/.bashrc`、`~/.profile` 没有被改过。
+- **登录会话：**
+  - 产品那次登录的临时会话，在保存 key 后由 Host 退出（`confirmed`）；
+  - 删除 key 用的临时会话，由我退出并核对过。
+- **Mac（Mac Claude 执行，我核对了报告）：**
+  - 已删除：App、构建用的克隆（HEAD 为 e1034311，没有改动）、3 个构建日志、2 个探测脚本、Application Support/AlphaAvatar；
+  - 钥匙串里服务名 AlphaAvatar 的 3 条条目已删除：配对凭据、livekit-test 的 Setup 进度、索引；
+  - 这次装的 uv 0.14.0 和 node@24 已卸载，brew 同时移除了随 node@24 一起装的 13 个依赖；
+  - 上面这些都是 2027-01-01 建的，没有读取或打印任何值。
+- **我给 Mac 的消息有三处错误：**
+  - 漏了 3 个 `-web.log`，已另发消息删除；
+  - 第 4 步的通配符在 zsh 下没有匹配就整条报错，Mac Claude 改为逐个路径核对；
+  - `pgrep AlphaAvatar` 匹配到了用户自己的 VS Code 远程会话（SSH 主机别名叫 AlphaAvatar），Mac Claude 没有动这些进程。
+- **D4 的线索：**
+  - Application Support 里有本机 Host 的 identity.key、operations/journal.json 和 run/host/host.lock，说明 App 自带的本机 Host 至少启动过一次；
+  - 这些材料已随清理删除，D4 留到 0.7.0 收尾时在全新安装上诊断。
+- **追加清理（Mac Claude 执行，我核对了报告）：**
+  - Mac Claude 说 3 个 web 日志已删除。逐个文件的输出在它的上一条报告里，那条报告我没有看到。
+  - ~/livekit-cli-check（95M）和 ~/livekit-oauth-check（384K）：2026-12-29 LiveKit CLI 验证留下的，按用户的确认删除。删除前核对过，两个目录里都没有 cli-config.yaml，2026-12-31 之后也没有改动。
+  - ~/.livekit 不存在，所以 Mac 上没有残留的 LiveKit CLI 登录。
+- **安全组：** 用户已删除为 8193 端口临时加的规则（2027-01-02 用户确认）。
+
+**剩余问题。**
+- KD-71 的页面层部分：等设计改完再对齐。
+- 仍然只报告、不修：
+  - D3；
+  - 界面对安全连接失败的说法；
+  - 桌面上“另一台设备”的分享是否可用，未核实。
+- 待诊断：D4（Mac App 打开后本机 Host 没有运行）。
+
+**证据。** `/home/ecs-user/alphaavatar-ci-evidence/2027-01-01-review-26c38cff/`：
+- `ci-e1034311.txt`；
+- `livekit-signin-e1034311.txt`（操作与清理的摘要，不含链接、地址、账号和任何值）；
+- `lk_key_cleanup.py`；
+- `kd71.diff`；
+- `sandbox/`；
+- `design/busy-states-handoff-zh.md`，以及合并了 26c38cff 交接的完整设计消息 `design/design-fixes-zh.md`；
+- `mac/cleanup-message-zh.md`、`mac/cleanup-report-zh.md`、`mac/cleanup-followup-message-zh.md`、`mac/cleanup-followup-report-zh.md`。

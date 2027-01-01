@@ -45,7 +45,7 @@ export const en = {
     pages: "Pages",
   },
   /** Words a control shows of its own: a switch's state. */
-  controls: { on: "On", off: "Off" },
+  controls: { on: "On", off: "Off", working: "Working…" },
   settings: {
     /** Settings itself: its overview's title, the first crumb of every path. */
     title: "Settings",

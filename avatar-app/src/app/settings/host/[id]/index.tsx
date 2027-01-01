@@ -43,7 +43,7 @@ function Shown({ managed, entry }: { readonly managed: ReturnType<typeof useMana
         void pairing.resume(entry.id);
         navigate.go(paths.pair());
       }}
-      onDevicesAndAccess={() => void localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => localHost.devicesAndAccess()}
     />
   );
 }

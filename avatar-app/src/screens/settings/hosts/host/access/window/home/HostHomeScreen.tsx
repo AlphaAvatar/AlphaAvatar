@@ -62,7 +62,7 @@ export function HostHomeScreen({
   if (step.step !== "ready") {
     const unreadable = step.step === "unreadable";
     return (
-      <Shell section="host_window" location={location} close={close} footer={unreadable ? { actions: [{ label: w.tryAgain, onPress: () => void actions.load(), primary: true }] } : { status: w.reading, actions: [] }}>
+      <Shell section="host_window" location={location} close={close} footer={unreadable ? { actions: [{ label: w.tryAgain, onPress: () => actions.load(), primary: true }] } : { status: w.reading, actions: [] }}>
         <PageHeading eyebrow={w.eyebrow} title={unreadable ? w.unreadable : h.reading} />
       </Shell>
     );
@@ -72,8 +72,8 @@ export function HostHomeScreen({
   const running = host.service.state === "running";
   const control: ButtonProps =
     running || host.service.state === "other_version"
-      ? { label: h.stop, onPress: () => void actions.service("stop"), disabled: busy, busy: busy ? h.stopping : null }
-      : { label: h.start, onPress: () => void actions.service("start"), primary: true, disabled: busy || (host.service.state !== "stopped" && host.service.state !== "failed"), busy: busy ? h.starting : null };
+      ? { label: h.stop, onPress: () => actions.service("stop"), disabled: busy, busy: busy ? h.stopping : null }
+      : { label: h.start, onPress: () => actions.service("start"), primary: true, disabled: busy || (host.service.state !== "stopped" && host.service.state !== "failed"), busy: busy ? h.starting : null };
   // The main task first: starting the Host while it is stopped, then a request waiting, else
   // opening the App while it runs; then the others in their order.
   const openApp: ButtonProps = { label: h.openApp, onPress: actions.openApp, primary: running && waiting === null };

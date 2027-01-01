@@ -699,6 +699,8 @@ export const signIn: typeof import("./en").signIn = {
   backToKeys: "返回凭据",
   retrySaving: "重试保存",
   readAgain: "重新读取",
+  // 按下后这次请求进行中，显示在按钮上。
+  working: { checking: "正在检查…", reading: "正在读取…", requesting: "正在获取链接…", opening: "正在打开…", saving: "正在保存…", canceling: "正在取消…" },
   calls: "通话",
   reading: "正在读取登录选项",
   readingCard: (host) => card([["已选 Host", host]], "正在读取可用的登录方式，不会发送任何请求。"),

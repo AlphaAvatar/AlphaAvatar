@@ -37,7 +37,7 @@ export function InstallScreen({ client, onAuthorizeHere, share }: InstallScreenP
   const [shareFailed, setShareFailed] = useState(false);
   const downloads = () => void Linking.openURL(QUICK_START).catch(() => undefined);
   const invitation: ButtonProps = { label: i.openInvitation, onPress: () => navigate.replace(paths.pair()), primary: true };
-  const shared: ButtonProps[] = share === null ? [{ label: i.downloads, onPress: downloads }] : [{ label: i.shareLink, onPress: () => void share(QUICK_START, i.shareTitle).then((done) => setShareFailed(done === "failed")) }];
+  const shared: ButtonProps[] = share === null ? [{ label: i.downloads, onPress: downloads }] : [{ label: i.shareLink, onPress: () => share(QUICK_START, i.shareTitle).then((done) => setShareFailed(done === "failed")) }];
   const phone = client === "mobile";
   const here = !phone && where === "here";
 

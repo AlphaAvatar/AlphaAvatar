@@ -54,7 +54,7 @@ function Shown({
   // where its check is asked again as the person chooses (never on before both are done).
   const done = () => {
     const saved = endedAs(control.snapshot().asked) === "succeeded";
-    void control.done().then((finished) => finished && saved && inSetup && back());
+    return control.done().then((finished) => finished && saved && inSetup && back());
   };
   return (
     <OriginalFileScreen
@@ -64,16 +64,16 @@ function Shown({
       client={services.client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => void services.localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => services.localHost.devicesAndAccess()}
       name={file}
       line={line}
       state={state}
       onEdit={(text) => control.edit(text)}
       onDecide={(index, keep) => control.decide(index, keep)}
       onDiscard={() => control.discard()}
-      onSave={() => void control.save()}
-      onRead={() => void control.read()}
-      onCheckAsked={() => void control.checkAsked()}
+      onSave={() => control.save()}
+      onRead={() => control.read()}
+      onCheckAsked={() => control.checkAsked()}
       onDone={done}
       onReconnect={() => services.connections.of(entry.id).refresh()}
       onBack={back}

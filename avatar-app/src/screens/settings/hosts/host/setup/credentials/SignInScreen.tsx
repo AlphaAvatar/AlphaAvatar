@@ -39,43 +39,43 @@ export interface SignInProps extends HostPageProps {
   readonly bundle: string;
   readonly method: string;
   readonly state: CredentialSignInState;
-  readonly onRead: () => void;
+  readonly onRead: () => Promise<unknown>;
   /** This device's record of earlier sign-ins, read again. */
-  readonly onReadHistory: () => void;
-  readonly onStart: () => void;
+  readonly onReadHistory: () => Promise<unknown>;
+  readonly onStart: () => Promise<unknown>;
   /** Open the page to approve the sign-in at, on this device: whether it opened. */
   readonly onOpen: (link: string) => Promise<boolean>;
-  readonly onReadStep: () => void;
+  readonly onReadStep: () => Promise<unknown>;
   readonly onPick: (project: string | null) => void;
-  readonly onChoose: () => void;
-  readonly onCancel: () => void;
-  readonly onCheck: () => void;
-  readonly onDone: () => void;
+  readonly onChoose: () => Promise<unknown>;
+  readonly onCancel: () => Promise<unknown>;
+  readonly onCheck: () => Promise<unknown>;
+  readonly onDone: () => Promise<unknown>;
   /** What earlier sign-ins left checked again, letting go of those named (as shown, confirmed). */
-  readonly onCleanUp: (forget: readonly string[]) => void;
+  readonly onCleanUp: (forget: readonly string[]) => Promise<unknown>;
   /** What the ended request left checked again, its shown end let go first. */
-  readonly onRetryCleanup: () => void;
+  readonly onRetryCleanup: () => Promise<unknown>;
   /** Follow-up stopped: kept unknown here, the end let go, the Host's credentials read. */
-  readonly onReadAfterForget: () => void;
+  readonly onReadAfterForget: () => Promise<unknown>;
   /** The unknown of records a check let go kept here again, where it could not be. */
-  readonly onKeepLetGo: () => void;
-  readonly onStopTracking: () => void;
-  readonly onReadCurrent: () => void;
+  readonly onKeepLetGo: () => Promise<unknown>;
+  readonly onStopTracking: () => Promise<unknown>;
+  readonly onReadCurrent: () => Promise<unknown>;
   /** A new action confirmed after one stopped unknown: then connecting is offered again. */
-  readonly onNewAction: () => void;
+  readonly onNewAction: () => Promise<unknown>;
   /** The Host's connection checked again (a request refused as it stopped or restarted). */
   readonly onReconnect: () => void;
   /** The details typed by hand instead (the credentials page's manual entry). */
   readonly onManual: () => void;
   /** Its end let go, then the credentials page, to check what is saved there. */
-  readonly onCheckCredentials: () => void;
+  readonly onCheckCredentials: () => Promise<unknown>;
   /** Opened from a Setup under way: going on returns to it. */
   readonly inSetup?: boolean;
   /** Opened to connect at once (a Setup's credentials step): what connecting does is said first
    * (CStart), wherever nothing earlier is to be looked at first. */
   readonly opening?: "start";
   /** Its end shown and let go: back to the Setup under way (`inSetup`), else the credentials. */
-  readonly onFinished: () => void;
+  readonly onFinished: () => Promise<unknown>;
   readonly onBack: () => void;
 }
 
@@ -85,7 +85,7 @@ type Local = "none" | "start" | "opened" | "openFailed" | "other" | "cancel" | "
 type Cleanup = Readonly<Record<string, string>>;
 type Rows = readonly (readonly [string, string])[];
 /** A row of the card that opens what it names (Figma's "›"), placed after the field rows or at `at`. */
-type Link = { readonly label: string; readonly detail: string; readonly onPress: () => void; readonly at?: number };
+type Link = { readonly label: string; readonly detail: string; readonly onPress: () => unknown; readonly at?: number };
 type Pending = Extract<CredentialSignInState["offer"], { readonly state: "read" }>["pending"][number];
 
 /** What leaves nothing to do: done, kept as saved, never needed, or let go as the person asked. */
@@ -117,8 +117,32 @@ export function SignInScreen(props: SignInProps) {
   const backToSetup: ButtonProps = { label: props.inSetup === true ? t.backToSetup : t.backToKeys, onPress: props.onBack };
   const earlier: ButtonProps = { label: t.earlierSignIns, onPress: props.onDone };
 
+  // What an action's own request under way is said as, on its button (the controls' general
+  // words for the others).
+  const w = t.working;
+  const words = new Map<string, string>([
+    [t.checkStatus, w.checking],
+    [t.checkProgress, w.checking],
+    [t.checkAgain, w.checking],
+    [t.checkRequest, w.checking],
+    [t.checkResults, w.checking],
+    [t.retryChecks, w.checking],
+    [t.refresh, w.reading],
+    [t.readAgain, w.reading],
+    [t.readLeft, w.reading],
+    [t.readCurrent, w.reading],
+    [t.readCredentials, w.reading],
+    [t.requestLink, w.requesting],
+    [t.openBrowser, w.opening],
+    [t.openAgain, w.opening],
+    [t.saveOn(host), w.saving],
+    [t.replace, w.saving],
+    [t.retrySaving, w.saving],
+    [t.cancelConnection, w.canceling],
+  ]);
+  const worded = (action: ButtonProps): ButtonProps => (action.working !== undefined ? action : { ...action, working: words.get(action.label) });
   const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[]) => (
-    <HostShell entry={entry} page="setup" inner={t.title(service)} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
+    <HostShell entry={entry} page="setup" inner={t.title(service)} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions: actions.map(worded) }}>
       <View style={{ gap: space.lg }}>
         <PageHeading title={title} lead={t.context(host, bundle)} />
         {body}
@@ -182,10 +206,7 @@ export function SignInScreen(props: SignInProps) {
     if (!asked.final) return page(t.queryTitle, t.queryCard(host, bundle, t.waitingReply), [{ label: t.checkStatus, primary: true, onPress: props.onCheck }, later]);
     if (!state.kept) return page(t.stopFailTitle, t.stopFailCard, [{ label: t.retrySaving, primary: true, onPress: props.onStopTracking }, { label: t.keepTracking, onPress: to("none") }]);
     if (local === "end") {
-      const stop = () => {
-        setLocal("none");
-        props.onStopTracking();
-      };
+      const stop = () => props.onStopTracking().finally(() => setLocal("none"));
       return page(t.endTitle, t.endCard(host, service), [{ label: t.stopTracking, primary: true, onPress: stop }, { label: t.keepTracking, onPress: to("none") }]);
     }
     return page(t.unknownTitle, t.unknownCard(host), [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, { label: t.stopTracking, onPress: to("end") }]);
@@ -321,10 +342,8 @@ export function SignInScreen(props: SignInProps) {
     const cancel: ButtonProps = { label: t.cancelConnection, onPress: to("cancel") };
     if (operation.state === "cancel_requested") return page(t.stoppingTitle, t.stoppingCard(host), [{ label: t.checkProgress, primary: true, onPress: props.onReadStep }, away]);
     if (local === "cancel") {
-      const confirmed = () => {
-        setLocal("none");
-        props.onCancel();
-      };
+      // Asked to stop: this page, its button under way, until the Host answered.
+      const confirmed = () => props.onCancel().finally(() => setLocal("none"));
       return page(t.cancelTitle, t.cancelCard(host), [{ label: t.cancelConnection, primary: true, onPress: confirmed }, { label: t.goBack, onPress: to("opened") }]);
     }
     if (phase === "signing_in") {
@@ -332,8 +351,8 @@ export function SignInScreen(props: SignInProps) {
       if (link === null) return page(t.prepareTitle, t.prepareCard(host, service), [{ label: t.checkProgress, primary: true, onPress: props.onReadStep }, cancel]);
       // Opened at a press of its own (a browser opens a page only then); one that did not open
       // is said, the same link kept to open again or use on another device.
-      const opened = () => void props.onOpen(link).then((done) => setLocal(done ? "opened" : "openFailed"));
-      const share = () => void Share.share({ message: link }).catch(() => undefined);
+      const opened = () => props.onOpen(link).then((done) => setLocal(done ? "opened" : "openFailed"));
+      const share = () => Share.share({ message: link }).catch(() => undefined);
       if (local === "other") return page(t.otherTitle, t.otherCard(host), [{ label: t.share, primary: true, onPress: share }, { label: t.returnToSetup, onPress: to("opened") }]);
       if (local === "openFailed") return page(t.openFailedTitle, t.openFailedCard(host), [{ label: t.openAgain, primary: true, onPress: opened }, { label: t.otherDevice, onPress: to("other") }]);
       if (local === "opened") {
@@ -358,10 +377,7 @@ export function SignInScreen(props: SignInProps) {
         // Saved credentials it would replace: confirmed apart (CReplace), or kept (CKeep).
         const replaces = (read.existing ?? []).some((one) => one.source !== null);
         if (local === "keep") {
-          const keep = () => {
-            setLocal("none");
-            props.onCancel();
-          };
+          const keep = () => props.onCancel().finally(() => setLocal("none"));
           return page(t.keepTitle, t.keepCard(host), [{ label: t.keepExisting, primary: true, onPress: keep }, { label: t.goBack, onPress: to("replace") }]);
         }
         if (local === "replace") return page(t.replaceTitle, extended(t.replaceCard(host, bundle, picked.name, kind === "personal"), failed), [{ label: t.replace, primary: true, disabled: sending, onPress: props.onChoose }, { label: t.keepCurrent, onPress: to("keep") }]);
@@ -407,7 +423,7 @@ export function SignInScreen(props: SignInProps) {
     if (local === "new" && current.state === "read") {
       const again = () => {
         setLocal("start");
-        props.onNewAction();
+        return props.onNewAction();
       };
       return page(t.newTitle, t.newCard(host, service), [{ label: t.newConnection, primary: true, onPress: again }, manual]);
     }
@@ -435,10 +451,7 @@ export function SignInScreen(props: SignInProps) {
     const rows = pending.map(pendingRow);
     if (local === "forget") {
       const shown = pending.map((one) => one.operation);
-      const confirmed = () => {
-        setLocal("none");
-        props.onCleanUp(shown);
-      };
+      const confirmed = () => props.onCleanUp(shown).finally(() => setLocal("none"));
       const actions: readonly ButtonProps[] = [{ label: t.forget(n), primary: true, onPress: confirmed }, { label: t.goBack, onPress: to("none") }];
       // COne: the one record, its key and sign-out as they stand.
       if (n === 1) {

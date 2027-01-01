@@ -172,6 +172,7 @@ With Reduce Transparency, the system's (iOS, or a browser's `prefers-reduced-tra
 Motion answers a change and never plays by itself: what opens over a page rises 12 points and fades in, in 240 ms; with Reduce Motion, the system's or the App's own, it only fades, in 100 ms, and nothing travels or scales. A control takes presses from its first frame, and closing never waits for a motion.
 
 Every control is at least 44 by 44 points, says its role and name to assistive technology, and shows keyboard focus: a light blue ring around a button, the same ring inside a row or menu item where one outside would be cut off, a brand blue outline inside a navigation text link. A scrolling area (a page, a dialog's body) that the browser gives a Tab stop of its own, where nothing in it takes focus, shows the same ring inside its edge while it has that focus; its arrows and Page Down still scroll it.
+A button whose press sends a request or asks for a reading is under way from the press until that request is answered: the task in words in its label's place (the page's words, else Working…), a moving bar under it, and no second press; the page's other ways on, such as leaving or cancelling, stay open.
 Escape closes the menu or dialog open, which keeps focus inside while open and gives it back to what opened it; a status that changes is announced without taking focus.
 Text grows with the system's size: the layout reflows by the width the text has, so 200% text on a laptop gives the tablet's or the phone's layout.
 

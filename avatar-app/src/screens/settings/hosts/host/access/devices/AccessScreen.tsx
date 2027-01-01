@@ -503,10 +503,10 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
       // P02 (Figma P2): the code first, handing it on right under it; the link said only where it
       // can be handed on no other way, or where asked for.
       const hand: ButtonProps[] = [
-        ...(out.copy === null ? [] : [{ label: s.copy, onPress: () => void out.copy!(step.link).then((done) => setHanded(done === "copied" ? "copied" : "copy_failed")), primary: true }]),
+        ...(out.copy === null ? [] : [{ label: s.copy, onPress: () => out.copy!(step.link).then((done) => setHanded(done === "copied" ? "copied" : "copy_failed")), primary: true }]),
         // Each result replaces the one before: a sheet closed without sharing says nothing; one that
         // failed says so, the link shown to copy by hand.
-        ...(out.share === null ? [] : [{ label: s.share, onPress: () => void out.share!(step.link, s.shareTitle(host)).then((done) => setHanded(done === "failed" ? "share_failed" : null)) }]),
+        ...(out.share === null ? [] : [{ label: s.share, onPress: () => out.share!(step.link, s.shareTitle(host)).then((done) => setHanded(done === "failed" ? "share_failed" : null)) }]),
       ];
       const failed = handed === "copy_failed" || handed === "share_failed";
       // The whole link, always to be found: shown by asking, and by itself once handing on failed.
@@ -604,7 +604,7 @@ function requestPage(c: Ctx, request: PairingRequest, step: DecisionStep | undef
         top: <ComparisonCode caption={r.code} code={request.comparison_code} />,
         facts: [{ caption: r.access, title: grants(request.scopes, a), lines: [r.forHost(host)] }],
         rows: [details],
-        actions: blocked ? [] : [{ label: r.approve, onPress: () => void access.approve(request), primary: true }, { label: r.reject, onPress: () => void access.reject(request) }],
+        actions: blocked ? [] : [{ label: r.approve, onPress: () => access.approve(request), primary: true }, { label: r.reject, onPress: () => access.reject(request) }],
       };
     }
     case "deciding":
@@ -708,7 +708,7 @@ function devicePage(c: Ctx, device: DeviceView, step: RevokeStep | undefined, se
               label: v.requestAgain,
               onPress: () => {
                 c.setConfirming(false);
-                void access.revoke(device.id);
+                return access.revoke(device.id);
               },
               danger: "confirm",
             },
@@ -721,7 +721,7 @@ function devicePage(c: Ctx, device: DeviceView, step: RevokeStep | undefined, se
         lead: step.listed ? v.listedLead(host, device.name) : v.checkingLead(host, device.name),
         notice: step.attempt !== null ? `${attemptSaid(step.attempt, host, a)} ${v.stillChecked}` : step.unread ? v.unreadNotice : step.listed ? v.listedNotice(host) : undefined,
         actions: [
-          { label: a.continueChecking, onPress: () => void access.checkRevoke(device.id), primary: true },
+          { label: a.continueChecking, onPress: () => access.checkRevoke(device.id), primary: true },
           ...(step.listed ? [{ label: v.again, onPress: () => c.setConfirming(true), danger: "quiet" as const }] : []),
         ],
       };
@@ -740,7 +740,7 @@ function devicePage(c: Ctx, device: DeviceView, step: RevokeStep | undefined, se
           label: v.revoke,
           onPress: () => {
             c.setConfirming(false);
-            void access.revoke(device.id);
+            return access.revoke(device.id);
           },
           danger: "confirm",
         },
@@ -784,7 +784,7 @@ function recordPage(c: Ctx, device: DeviceView): Shown {
  * at this computer is verified. */
 function lockPage(lock: LockStep, host: string, access: HostAccess, a: Text): Shown {
   const l = a.lock;
-  const verify: ButtonProps = { label: l.verify, onPress: () => void access.verify(), primary: true };
+  const verify: ButtonProps = { label: l.verify, onPress: () => access.verify(), primary: true };
   switch (lock) {
     case "needed":
       return { title: l.needed, lead: l.neededLead(host), facts: [{ caption: l.protected, title: l.neededTitle, lines: [l.neededLine] }], note: l.neededNote, actions: [verify] };
@@ -974,7 +974,7 @@ export function AccessScreen({
   // service reads it once however often asked).
   const check = (key: string, run: () => Promise<void>) => {
     setChecking(key);
-    void run().finally(() => setChecking((now) => (now === key ? null : now)));
+    return run().finally(() => setChecking((now) => (now === key ? null : now)));
   };
   // An invitation not settled (not known, made but not confirmed current, held beside, or one the
   // Host can no longer make): its page first; another only when asked for and confirmed there.
@@ -993,7 +993,7 @@ export function AccessScreen({
   const create = () => {
     const another = form === "another";
     setForm(null);
-    void (another ? access.inviteAnother() : access.invite());
+    return another ? access.inviteAnother() : access.invite();
   };
 
   // Read by any paired device, whatever it may manage (RA00): said even where devices are not.
@@ -1008,7 +1008,7 @@ export function AccessScreen({
   if (state.load === "forbidden") return <Page shown={{ title: a.forbidden.title, lead: a.forbidden.lead, note: a.forbidden.note, body: remoteRow }} frame={frame} />;
   if (state.load === "elsewhere") {
     const e = a.elsewhere;
-    return <Page shown={{ title: e.title, lead: e.lead(host), note: e.note, actions: [{ label: e.follow, onPress: () => void access.follow(), primary: true }] }} frame={frame} />;
+    return <Page shown={{ title: e.title, lead: e.lead(host), note: e.note, actions: [{ label: e.follow, onPress: () => access.follow(), primary: true }] }} frame={frame} />;
   }
   // The protected review ends with the verification, whatever the last reading said.
   const ended = state.verifiedUntil !== null && now >= state.verifiedUntil;
@@ -1016,14 +1016,14 @@ export function AccessScreen({
   if (state.load === "reading" || state.load === "unreadable") {
     const unreadable = state.load === "unreadable";
     const shown: Shown = unreadable
-      ? { title: a.load.failed, lead: a.load.failedLead(host, state.problem), actions: [{ label: a.tryAgain, onPress: () => void access.load(), primary: true }] }
+      ? { title: a.load.failed, lead: a.load.failedLead(host, state.problem), actions: [{ label: a.tryAgain, onPress: () => access.load(), primary: true }] }
       : { title: a.load.reading(host), lead: a.load.readingLead(host), status: a.load.status, actions: [] };
     return <Page shown={shown} frame={frame} />;
   }
 
   const staleNotice = stale(state, host, a);
   // Shown as last confirmed: read again when asked (Figma "Last seen" pages).
-  const retry = (shown: Shown, again = () => void access.load()): Shown => (state.current || staleNotice === undefined ? shown : { ...shown, actions: [...(shown.actions ?? []), { label: a.tryAgain, onPress: again }] });
+  const retry = (shown: Shown, again = (): unknown => access.load()): Shown => (state.current || staleNotice === undefined ? shown : { ...shown, actions: [...(shown.actions ?? []), { label: a.tryAgain, onPress: again }] });
   // What a view shows (null: nothing of it to show now; the list instead). `current`: the view
   // shown, with its own question (a revocation being confirmed, devices nearby asked about); one
   // behind it is shown without (Back returns to it as it was).
@@ -1036,7 +1036,7 @@ export function AccessScreen({
       const shown = invitePage(v, form === "new" && unsettled ? null : form, out, handing, openForm, create);
       const noticed = { ...shown, notice: shown.notice ?? staleNotice };
       const checks = (shown.actions ?? []).some((action) => action.label === a.continueChecking);
-      return checks ? noticed : retry(noticed, () => void access.checkInvite());
+      return checks ? noticed : retry(noticed, () => access.checkInvite());
     }
     if (f.view === "request" || f.view === "details") {
       const request = state.requests.find((found) => found.id === f.id) ?? state.decided[f.id];
@@ -1069,8 +1069,8 @@ export function AccessScreen({
   }
   // PX: no actions of its own (each row is its way on), but reading again once what is shown is
   // as last confirmed, and clearing again what could not be.
-  const clear: ButtonProps[] = state.clearing ? [{ label: a.tryAgain, onPress: () => void access.clear() }] : [];
-  const actions: ButtonProps[] = !state.current && staleNotice !== undefined ? [{ label: a.tryAgain, onPress: () => void access.load(), primary: true }, ...clear] : clear;
+  const clear: ButtonProps[] = state.clearing ? [{ label: a.tryAgain, onPress: () => access.clear() }] : [];
+  const actions: ButtonProps[] = !state.current && staleNotice !== undefined ? [{ label: a.tryAgain, onPress: () => access.load(), primary: true }, ...clear] : clear;
   const shown: Shown = {
     title: t.host.pages.access,
     lead: access.kind === "owner" ? a.home.lead(host) : a.home.pairedLead(host),

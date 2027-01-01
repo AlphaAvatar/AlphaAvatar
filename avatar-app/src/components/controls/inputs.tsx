@@ -3,7 +3,7 @@
  * points to touch, a 2-point blue ring around the one with keyboard focus, a label read by
  * assistive technology, and a disabled state that says so.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { useText } from "../../i18n";
@@ -74,12 +74,19 @@ export function useScrollFocus() {
 
 export interface ButtonProps {
   readonly label: string;
-  readonly onPress: () => void;
+  /** What a press does. A promise it answers is the work the page waits on (a request sent, a
+   * reading asked): the button is under way, as with `busy`, from the press until that promise
+   * settles, said in `working`'s words. A page's action is passed on with its promise, never
+   * dropped (`() => void request()`), so that every press of a button waits the same way. */
+  readonly onPress: () => unknown;
   readonly primary?: boolean;
   readonly disabled?: boolean;
   /** Under way: the task in words ("Saving…", "Checking…") in the label's place, a moving bar
    * under it, and no second press until it ends. Cancelling it is an action of its own. */
   readonly busy?: string | null;
+  /** The task in words while the work its own press answered runs (the controls' general words
+   * where none are given). */
+  readonly working?: string;
   readonly icon?: IconName;
   /** Fills its row (a phone's footer). */
   readonly wide?: boolean;
@@ -117,15 +124,46 @@ function Indeterminate() {
   );
 }
 
+/** The work a press answered (a promise): under way until it settles, one at a time; a press
+ * while it runs does nothing. Its failure is left to whoever sent it, as before the press waited. */
+function usePressWork() {
+  const [under, setUnder] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const run = (press: () => unknown) => {
+    if (under) return;
+    const work = press();
+    if (!(work instanceof Promise)) return;
+    setUnder(true);
+    const end = () => {
+      if (mounted.current) setUnder(false);
+    };
+    void work.then(end, (error: unknown) => {
+      end();
+      throw error;
+    });
+  };
+  return { under, run };
+}
+
 /**
  * An action (Figma App / Button): Primary, Secondary, DangerQuiet or Danger (`danger`), each
  * at rest, hovered (a light edge), pressed (a shade and a dark edge) and focused (the ring),
- * disabled (dimmed) or under way (`busy`). Its edges are drawn over its fill, so that none moves
- * its label; a long label wraps and the button grows, at any text size.
+ * disabled (dimmed) or under way (`busy`, or while the work its press answered runs: Loading, which
+ * never dispatches). Its edges are drawn over its fill, so that none moves its label; a long label
+ * wraps and the button grows, at any text size.
  */
-export function Button({ label, onPress, primary = false, disabled = false, busy, icon, wide = false, hint, current = false, danger, expanded, testID }: ButtonProps) {
+export function Button({ label, onPress, primary = false, disabled = false, busy, working: words, icon, wide = false, hint, current = false, danger, expanded, testID }: ButtonProps) {
+  const t = useText();
   const { focused, hovered, handlers } = useInteraction();
-  const working = busy !== undefined && busy !== null;
+  const running = usePressWork();
+  const told = busy !== undefined && busy !== null ? busy : running.under ? (words ?? t.controls.working) : null;
+  const working = told !== null;
   const inactive = disabled || working;
   const confirm = danger === "confirm";
   const fill = working ? colors.actionHover : primary ? colors.primary : confirm ? colors.destructive : hovered && !inactive ? colors.actionHover : colors.action;
@@ -140,12 +178,12 @@ export function Button({ label, onPress, primary = false, disabled = false, busy
           : confirm
             ? styles.edgeDestructive
             : null;
-  const shown = working ? busy : label;
+  const shown = told ?? label;
   return (
     <Pressable
       {...handlers}
       testID={testID}
-      onPress={onPress}
+      onPress={() => running.run(onPress)}
       disabled={inactive}
       accessibilityRole="button"
       accessibilityLabel={shown}

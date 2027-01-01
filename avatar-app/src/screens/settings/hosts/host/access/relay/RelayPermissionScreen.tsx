@@ -142,7 +142,7 @@ export function RelayPermissionScreen({
         title={r.dialog.title(name)}
         lead={r.dialog.lead}
         onCancel={{ label: r.dialog.keep, onPress: () => setAsked(null) }}
-        actions={[{ label: p.allow, primary: true, disabled: saving, busy, onPress: () => void save(true) }]}
+        actions={[{ label: p.allow, primary: true, disabled: saving, busy, onPress: () => save(true) }]}
       >
         <FactCard fact={{ caption: r.dialog.seesCaption, title: r.dialog.seesTitle, lines: [r.dialog.seesLine] }} />
         {failed ? <Body>{r.failed}</Body> : null}
@@ -152,7 +152,7 @@ export function RelayPermissionScreen({
         title={p.stopTitle}
         lead={p.stopLead(name)}
         onCancel={{ label: p.keep, onPress: () => setAsked(null) }}
-        actions={[{ label: p.turnOff, danger: "confirm", disabled: saving, busy, onPress: () => void save(false) }]}
+        actions={[{ label: p.turnOff, danger: "confirm", disabled: saving, busy, onPress: () => save(false) }]}
       >
         <Body>{r.withdrawNote}</Body>
         {failed ? <Body>{r.failed}</Body> : null}

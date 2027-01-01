@@ -34,7 +34,7 @@ export function SignInPage({ signIn, inSetup, opening, onReconnect, onManual, on
     return () => signIn.leave();
   }, [signIn]);
   // Onward only once let go: not let go (this device could not write it), the page says so.
-  const onward = (then: () => void) => () => void signIn.done().then(() => (signIn.snapshot().asked.step === "idle" ? then() : undefined));
+  const onward = (then: () => void) => () => signIn.done().then(() => (signIn.snapshot().asked.step === "idle" ? then() : undefined));
   return (
     <SignInScreen
       {...page}
@@ -43,26 +43,26 @@ export function SignInPage({ signIn, inSetup, opening, onReconnect, onManual, on
       state={state}
       inSetup={inSetup}
       opening={opening}
-      onRead={() => void signIn.read()}
-      onReadHistory={() => void signIn.readHistory()}
-      onStart={() => void signIn.start()}
+      onRead={() => signIn.read()}
+      onReadHistory={() => signIn.readHistory()}
+      onStart={() => signIn.start()}
       onOpen={(link) => Linking.openURL(link).then(
         () => true,
         () => false,
       )}
-      onReadStep={() => void signIn.readStep()}
+      onReadStep={() => signIn.readStep()}
       onPick={(project) => signIn.pick(project)}
-      onChoose={() => void signIn.choose()}
-      onCancel={() => void signIn.cancel()}
-      onCheck={() => void signIn.checkAsked()}
-      onDone={() => void signIn.done()}
-      onCleanUp={(forget) => void signIn.cleanUp(forget)}
-      onRetryCleanup={() => void signIn.retryCleanup()}
-      onReadAfterForget={() => void signIn.afterForgotten()}
-      onKeepLetGo={() => void signIn.keepLetGo()}
-      onStopTracking={() => void signIn.stopTracking()}
-      onReadCurrent={() => void signIn.readCurrent()}
-      onNewAction={() => void signIn.newAction()}
+      onChoose={() => signIn.choose()}
+      onCancel={() => signIn.cancel()}
+      onCheck={() => signIn.checkAsked()}
+      onDone={() => signIn.done()}
+      onCleanUp={(forget) => signIn.cleanUp(forget)}
+      onRetryCleanup={() => signIn.retryCleanup()}
+      onReadAfterForget={() => signIn.afterForgotten()}
+      onKeepLetGo={() => signIn.keepLetGo()}
+      onStopTracking={() => signIn.stopTracking()}
+      onReadCurrent={() => signIn.readCurrent()}
+      onNewAction={() => signIn.newAction()}
       onReconnect={onReconnect}
       onManual={onManual}
       onCheckCredentials={onward(onBack)}

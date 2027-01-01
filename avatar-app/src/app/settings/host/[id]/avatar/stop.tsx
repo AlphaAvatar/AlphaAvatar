@@ -43,17 +43,17 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       client={client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => void localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => localHost.devicesAndAccess()}
       change="stop"
       control={state}
       onKeep={back}
-      onDone={() => void control.done().then(back)}
-      onReview={() => void control.done()}
+      onDone={() => control.done().then(back)}
+      onReview={() => control.done()}
       onReconnect={() => services.connections.of(entry.id).refresh()}
       onConfirm={() => {
         // The run as reviewed: another run started meanwhile is never stopped by it.
         const run = connection.avatar.freshness === "unknown" ? null : connection.avatar.value.run;
-        if (run !== null) void control.ask("stop", { run: run.id });
+        if (run !== null) return control.ask("stop", { run: run.id });
       }}
     />
   );

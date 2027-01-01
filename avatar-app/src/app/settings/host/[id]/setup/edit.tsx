@@ -49,9 +49,7 @@ function Shown({ managed, bundle, focus, inSetup, server }: { readonly managed: 
   // Saved or installed from a Setup: the Setup of this bundle taken up (or begun) where it stands.
   // What was asked is let go first, its end shown: not let go, or the form not read, the editor
   // says so where it stands, nothing left behind.
-  const onward = () => {
-    void editor.done().then((finished) => finished && navigate.replace(paths.hostSetupNew(entry.id, bundle)));
-  };
+  const onward = () => editor.done().then((finished) => finished && navigate.replace(paths.hostSetupNew(entry.id, bundle)));
   return (
     <BundleEditorScreen
       entry={entry}
@@ -60,7 +58,7 @@ function Shown({ managed, bundle, focus, inSetup, server }: { readonly managed: 
       client={services.client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => void services.localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => services.localHost.devicesAndAccess()}
       bundle={bundle}
       editor={state}
       focus={focus}
@@ -72,17 +70,17 @@ function Shown({ managed, bundle, focus, inSetup, server }: { readonly managed: 
       onChoose={(section, name) => editor.choose(section, name)}
       onDecide={(path, keep) => editor.decide(path, keep)}
       onDecideProfile={(section, keep) => editor.decideProfile(section, keep)}
-      onDiscard={() => void editor.discard()}
-      onRead={() => void editor.read()}
-      onCheck={() => void editor.check()}
-      onSave={(options) => void editor.save(options)}
-      onInstall={() => void editor.install()}
-      onCancel={() => void editor.cancel()}
-      onCheckAsked={() => void editor.checkAsked()}
-      onDone={() => void editor.done()}
+      onDiscard={() => editor.discard()}
+      onRead={() => editor.read()}
+      onCheck={() => editor.check()}
+      onSave={(options) => editor.save(options)}
+      onInstall={() => editor.install()}
+      onCancel={() => editor.cancel()}
+      onCheckAsked={() => editor.checkAsked()}
+      onDone={() => editor.done()}
       onReconnect={() => services.connections.of(entry.id).refresh()}
       onBack={back}
-      onPlan={() => void editor.plan()}
+      onPlan={() => editor.plan()}
       onCredentials={() => (inSetup ? navigate.replace(paths.hostSetupCredentials(entry.id, bundle, true)) : navigate.go(paths.hostSetupCredentials(entry.id, bundle)))}
       inSetup={inSetup}
       onContinue={onward}

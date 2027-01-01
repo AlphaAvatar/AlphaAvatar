@@ -48,7 +48,7 @@ export default function HostConnection() {
       problem={managed.problem}
       onRetry={managed.retry}
       onRefresh={supervisor.refresh.bind(supervisor)}
-      onDevicesAndAccess={() => void localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => localHost.devicesAndAccess()}
       onConnected={async (connected) => {
         await registry.setConnected(id, connected);
       }}

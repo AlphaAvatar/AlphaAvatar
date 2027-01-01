@@ -49,7 +49,7 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
   const needed = need.state === "read" && need.needed;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the restart is known needed
   useEffect(() => (needed && state.step === "idle" ? navigate.replace(paths.hostRestart(entry.id)) : undefined), [needed]);
-  const held = need.state === "failed" ? { state: "failed" as const, onRead: () => void reader.read() } : need.state === "reading" || needed ? { state: "reading" as const } : null;
+  const held = need.state === "failed" ? { state: "failed" as const, onRead: () => reader.read() } : need.state === "reading" || needed ? { state: "reading" as const } : null;
   return (
     <AvatarReviewScreen
       entry={entry}
@@ -58,23 +58,22 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       client={client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => void localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => localHost.devicesAndAccess()}
       change="start"
       control={state}
       held={held}
       onKeep={back}
-      onDone={() => void control.done().then(back)}
+      onDone={() => control.done().then(back)}
       onReview={() => {
         // Reviewed again only once the environment is read again (whether a restart is needed).
-        void control.done();
-        void reader.read();
+        return Promise.all([control.done(), reader.read()]);
       }}
       onReconnect={() => services.connections.of(entry.id).refresh()}
       onConfirm={() => {
         // The bundle as reviewed, named and bound to its revision: one saved after, even once the
         // Host accepted the start, fails it before anything runs.
         const input = startInput(connection);
-        if (input.kind === "ready" && need.state === "read" && !need.needed) void control.ask("start", { target: input.name, revision: input.revision });
+        if (input.kind === "ready" && need.state === "read" && !need.needed) return control.ask("start", { target: input.name, revision: input.revision });
       }}
     />
   );

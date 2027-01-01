@@ -96,7 +96,7 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
   // not read, its step offers reading it, and goes on once it is read.
   const [onward, setOnward] = useState<{ readonly from: FlowStage; readonly next: FlowStage } | null>(null);
   const goOn = (from: FlowStage, next: FlowStage) => (finished: boolean) => {
-    if (finished) return void setup.advance(next);
+    if (finished) return setup.advance(next);
     if (editor?.snapshot().asked.step === "idle") setOnward({ from, next });
   };
   const reloading = onward !== null && onward.from === stage;
@@ -139,7 +139,7 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
     navigate.replace(method === "" ? paths.hostSetupCredentials(entry.id, name, true) : paths.hostSetupSignIn(entry.id, name, method, true, start));
   };
   const leave = () => navigate.replace(paths.hostSetup(entry.id));
-  const page = { entry, connection: managed.connection!, now, client: services.client, problem: managed.problem, onRetry: managed.retry, onDevicesAndAccess: () => void services.localHost.devicesAndAccess() };
+  const page = { entry, connection: managed.connection!, now, client: services.client, problem: managed.problem, onRetry: managed.retry, onDevicesAndAccess: () => services.localHost.devicesAndAccess() };
   // The bundle's form as read, where a check that needs attention is repaired (null: not read).
   const form = edited?.form.state === "read" ? edited.form.form : null;
 
@@ -156,8 +156,8 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
           onReviewSignIn={() => toSignIn(false)}
           onReadAgain={() => signIn?.open()}
           onCredentials={() => navigate.replace(paths.hostSetupCredentials(entry.id, name, true))}
-          onCheck={() => void setup.check()}
-          onBackToModels={() => void setup.advance("models")}
+          onCheck={() => setup.check()}
+          onBackToModels={() => setup.advance("models")}
           onReconnect={() => services.connections.of(entry.id).refresh()}
           onCheckHost={() => navigate.go(paths.hostConnection(entry.id))}
           onLeave={leave}
@@ -176,17 +176,17 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
         onDecide={(path, keep) => editor.decide(path, keep)}
         onRevertSection={(section) => editor.revertSection(section)}
         onSet={(path, value) => editor.set(path, value)}
-        onRead={() => void editor.read()}
+        onRead={() => editor.read()}
         reloading={reloading}
-        onPlan={(planned) => void editor.plan(planned)}
-        onInstall={() => void editor.install()}
-        onCancel={() => void editor.cancel()}
-        onCheckAsked={() => void editor.checkAsked()}
-        onDone={() => void editor.done()}
-        onInstalled={() => void editor.done().then(goOn("capabilities", "models"))}
-        onReview={() => void editor.check()}
-        onSave={(options) => void editor.save(options)}
-        onAdvance={(next) => void setup.advance(next)}
+        onPlan={(planned) => editor.plan(planned)}
+        onInstall={() => editor.install()}
+        onCancel={() => editor.cancel()}
+        onCheckAsked={() => editor.checkAsked()}
+        onDone={() => editor.done()}
+        onInstalled={() => editor.done().then(goOn("capabilities", "models"))}
+        onReview={() => editor.check()}
+        onSave={(options) => editor.save(options)}
+        onAdvance={(next) => setup.advance(next)}
         onLeave={leave}
       />
     );
@@ -196,8 +196,8 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
     <BundleSetupScreen
       {...page}
       state={state}
-      onCreate={(created, avatarId) => void setup.create(created, avatarId)}
-      onRecheck={() => void setup.recheck()}
+      onCreate={(created, avatarId) => setup.create(created, avatarId)}
+      onRecheck={() => setup.recheck()}
       onEdit={(saved) => navigate.go(paths.hostSetupEdit(entry.id, saved))}
       renderStep={renderStep}
       repairable={(item) => repairAt(item, form) !== null}
@@ -206,40 +206,40 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
         // page of its own) or a setting's file text, returning here.
         const at = repairAt(item, form);
         if (at === null) return;
-        if (at.kind === "step") return void setup.advance(at.stage);
+        if (at.kind === "step") return setup.advance(at.stage);
         if (at.kind === "field") return navigate.go(paths.hostSetupEdit(entry.id, name!, at.location, true, at.server));
         navigate.go(paths.hostSetupFile(entry.id, at.file, { line: at.line, bundle: name!, setup: true }));
       }}
-      onAdvance={(next) => void setup.advance(next)}
-      onCheck={() => void setup.check()}
-      onCheckAsked={() => void setup.checkAsked()}
-      onStopCheck={() => void setup.stopCheck()}
-      onReadAgain={() => void setup.readAgain()}
+      onAdvance={(next) => setup.advance(next)}
+      onCheck={() => setup.check()}
+      onCheckAsked={() => setup.checkAsked()}
+      onStopCheck={() => setup.stopCheck()}
+      onReadAgain={() => setup.readAgain()}
       onNotNow={() => setup.notNow()}
-      onNewCheck={() => void setup.newCheck()}
+      onNewCheck={() => setup.newCheck()}
       onReconnect={() => services.connections.of(entry.id).refresh()}
-      onEnable={() => void setup.enable()}
-      onSaveRefusal={() => void setup.saveRefusal()}
-      onKeepDefault={() => void setup.keepDefault().then((kept) => kept && navigate.replace(paths.hostSetup(entry.id)))}
+      onEnable={() => setup.enable()}
+      onSaveRefusal={() => setup.saveRefusal()}
+      onKeepDefault={() => setup.keepDefault().then((kept) => kept && navigate.replace(paths.hostSetup(entry.id)))}
       onReopen={() => setup.open(from)}
-      onReadDefault={() => void setup.readDefault()}
-      onStopEnable={() => void setup.stopEnable()}
-      onSaveEnabled={() => void setup.saveEnabled()}
-      onContinueEnabled={() => void setup.continueEnabled()}
-      onRecover={() => void setup.recover()}
-      onKeepMoved={() => void setup.keepMoved().then((kept) => kept && navigate.replace(paths.hostSetup(entry.id)))}
-      onReviewCheck={() => void setup.reviewCheck()}
+      onReadDefault={() => setup.readDefault()}
+      onStopEnable={() => setup.stopEnable()}
+      onSaveEnabled={() => setup.saveEnabled()}
+      onContinueEnabled={() => setup.continueEnabled()}
+      onRecover={() => setup.recover()}
+      onKeepMoved={() => setup.keepMoved().then((kept) => kept && navigate.replace(paths.hostSetup(entry.id)))}
+      onReviewCheck={() => setup.reviewCheck()}
       onReviewEnable={() => setup.reviewEnable()}
       onReviewCreate={() => setup.reviewCreate()}
       canDrop={setup.canFinish()}
-      onReadRestart={() => void setup.readRestart()}
+      onReadRestart={() => setup.readRestart()}
       onRestart={() => name !== null && navigate.replace(paths.hostRestart(entry.id, name))}
-      onReadBeforeStart={() => void setup.readBeforeStart()}
-      onStartAvatar={() => void setup.start()}
-      onStopStart={() => void setup.stopStart()}
-      onStartShown={() => void setup.startShown()}
-      onOpenAvatar={() => void setup.finish().then(() => navigate.replace(paths.hostAvatar(entry.id)))}
-      onFinishStarted={() => void setup.finishStarted()}
+      onReadBeforeStart={() => setup.readBeforeStart()}
+      onStartAvatar={() => setup.start()}
+      onStopStart={() => setup.stopStart()}
+      onStartShown={() => setup.startShown()}
+      onOpenAvatar={() => setup.finish().then(() => navigate.replace(paths.hostAvatar(entry.id)))}
+      onFinishStarted={() => setup.finishStarted()}
       onDrop={() =>
         setup.finish().then((done) => {
           if (done) navigate.replace(paths.hostSetup(entry.id));

@@ -30,10 +30,10 @@ export default function Welcome() {
         step={computer}
         name={saved.hosts.find((host) => host.local)?.name ?? null}
         entryId={computer.step === "saved" ? computer.entryId : null}
-        onStart={() => void localHost.startService()}
-        onRetry={() => void localHost.find()}
-        onUseRunning={(reviewed) => void localHost.useRunning(reviewed)}
-        onCheckReplacement={() => void localHost.checkReplacement()}
+        onStart={() => localHost.startService()}
+        onRetry={() => localHost.find()}
+        onUseRunning={(reviewed) => localHost.useRunning(reviewed)}
+        onCheckReplacement={() => localHost.checkReplacement()}
         onContinue={() => navigate.replace(paths.interaction)}
       />
     );

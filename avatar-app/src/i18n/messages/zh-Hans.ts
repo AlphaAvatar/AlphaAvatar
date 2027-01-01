@@ -44,7 +44,7 @@ export const zhHans: Messages = {
     closeMenu: "关闭菜单",
     pages: "页面",
   },
-  controls: { on: "开", off: "关" },
+  controls: { on: "开", off: "关", working: "正在处理…" },
   settings: {
     title: "设置",
     backToApp: "返回 App",

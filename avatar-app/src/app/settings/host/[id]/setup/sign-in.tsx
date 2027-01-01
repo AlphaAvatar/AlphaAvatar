@@ -36,7 +36,7 @@ function Shown({ managed, bundle, method, inSetup, opening }: { readonly managed
       client={services.client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => void services.localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => services.localHost.devicesAndAccess()}
       signIn={signIn}
       inSetup={inSetup}
       opening={opening}

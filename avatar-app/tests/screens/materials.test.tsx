@@ -6,12 +6,12 @@
  * reduced, edges and shadows kept; what opens rising and fading in, or only fading, briefly.
  */
 import { afterEach, describe, expect, it, jest } from "@jest/globals";
-import { act, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { AccessibilityInfo, Platform, StyleSheet, Text, type ViewStyle } from "react-native";
 
 import { Panel } from "../../src/components/content/blocks";
 import { Dialog } from "../../src/components/controls/dialog";
-import { Toggle } from "../../src/components/controls/inputs";
+import { Button, Toggle } from "../../src/components/controls/inputs";
 import { OwnReductionsProvider } from "../../src/components/shell/layout";
 import { TextProvider } from "../../src/i18n";
 import { material, materials, motion } from "../../src/theme";
@@ -149,5 +149,72 @@ describe("the switch (Figma App / Settings / Toggle control 4474:13952)", () => 
     expect(style(parts().track)).toMatchObject({ backgroundColor: "#2563eb" });
     expect(style(parts().knob)).toMatchObject({ transform: [{ translateX: 18 }] });
     expect(parts().word.props.children).toBe("On");
+  });
+});
+
+describe("a button whose press the page waits on (Figma App / Button, Loading)", () => {
+  /** A request under way until the test settles it. */
+  const deferred = () => {
+    let settle: () => void = () => undefined;
+    const promise = new Promise<void>((resolve) => (settle = resolve));
+    return { promise, settle };
+  };
+  const state = (name: string) => screen.getByRole("button", { name }).props.accessibilityState as Record<string, unknown>;
+
+  it("is under way from the press until its request settles: the task in words, no second press; then as it was", async () => {
+    const request = deferred();
+    const onPress = jest.fn(() => request.promise);
+    await render(
+      <TextProvider language="en" system="en">
+        <Button label="Check status" working="Checking…" primary onPress={onPress} />
+      </TextProvider>,
+    );
+    await act(async () => fireEvent.press(screen.getByRole("button", { name: "Check status" })));
+    expect(state("Checking…")).toMatchObject({ disabled: true, busy: true });
+    await act(async () => fireEvent.press(screen.getByRole("button", { name: "Checking…" })));
+    expect(onPress).toHaveBeenCalledTimes(1);
+    await act(async () => request.settle());
+    expect(state("Check status")).toMatchObject({ disabled: false, busy: false });
+    await act(async () => fireEvent.press(screen.getByRole("button", { name: "Check status" })));
+    expect(onPress).toHaveBeenCalledTimes(2);
+  });
+
+  it("says the controls' general words where the page gives none, in the page's language; a press answering nothing never waits", async () => {
+    const request = deferred();
+    const page = await render(
+      <TextProvider language="zh-Hans" system="en">
+        <Button label="保存" onPress={() => request.promise} />
+      </TextProvider>,
+    );
+    await act(async () => fireEvent.press(screen.getByRole("button", { name: "保存" })));
+    expect(state("正在处理…")).toMatchObject({ disabled: true, busy: true });
+    await act(async () => request.settle());
+    const onPress = jest.fn();
+    await page.rerender(
+      <TextProvider language="en" system="en">
+        <Button label="Leave for now" onPress={onPress} />
+      </TextProvider>,
+    );
+    await act(async () => fireEvent.press(screen.getByRole("button", { name: "Leave for now" })));
+    await act(async () => fireEvent.press(screen.getByRole("button", { name: "Leave for now" })));
+    expect(onPress).toHaveBeenCalledTimes(2);
+    expect(state("Leave for now")).toMatchObject({ disabled: false, busy: false });
+  });
+
+  it("is as it was once its request failed, the failure left to whoever sent it", async () => {
+    let fail: (error: Error) => void = () => undefined;
+    const failing = new Promise<void>((_, reject) => (fail = reject));
+    const caught = jest.fn();
+    const onPress = () => failing.catch(caught);
+    await render(
+      <TextProvider language="en" system="en">
+        <Button label="Save" working="Saving…" onPress={onPress} />
+      </TextProvider>,
+    );
+    await act(async () => fireEvent.press(screen.getByRole("button", { name: "Save" })));
+    expect(state("Saving…")).toMatchObject({ busy: true });
+    await act(async () => fail(new Error("refused")));
+    expect(caught).toHaveBeenCalledTimes(1);
+    expect(state("Save")).toMatchObject({ disabled: false, busy: false });
   });
 });
