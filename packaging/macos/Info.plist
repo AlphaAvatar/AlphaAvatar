@@ -24,11 +24,13 @@
   <true/>
   <key>NSLocalNetworkUsageDescription</key>
   <string>AlphaAvatar connects to AlphaAvatar Hosts on your network, and finds the ones announced there.</string>
-  <!-- As the iOS App's (avatar-app/app.config.ts, where it is explained): a Host on the local
-       network reached by its own certificate, pinned; one behind a relay named
+  <!-- As the iOS App's (avatar-app/app.config.ts, where it is explained): local networking,
+       for plain HTTP to a Host on the local network; a Host behind a relay named
        <host_id>.relay.invalid inside the relay's tunnel, the one domain where the pin may judge a
        certificate the system does not trust. TLS 1.2 and forward secrecy kept; plain HTTP to it
-       refused by the transport (Shared/PinningTransport.swift). -->
+       refused by the transport (Shared/PinningTransport.swift). A Host reached directly by its
+       own certificate, pinned, needs no key here: ATS does not govern that connection
+       (Shared/DirectRoute.swift). -->
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key>

@@ -1,5 +1,6 @@
 /**
- * The native side of the App's Host transport on iOS: URLSession, redirects never followed,
+ * The native side of the App's Host transport on iOS: URLSession and Network.framework (a direct
+ * route judged by a pin, or observed: apple/DirectRoute.swift), redirects never followed,
  * certificates trusted by the system or by the SPKI pin the user confirmed. Its Swift is in
  * apple/ (shared with the macOS desktop application: the transport, SPKI pins, identity
  * signatures, the network path) and ios/ (this module's alone: its Expo registration, the Local
@@ -70,8 +71,9 @@ export interface NativeTransportModule {
   /**
    * An observing exchange of `owner`, named `id`: a GET of `url`, whose path must be `/hello` or
    * `/api/host/identity` (anything else resolves `aborted` unsent), with no header but the two
-   * version headers, no body, no cookie and no redirect, over an ephemeral URLSession that
-   * accepts any certificate only to report its SPKI pin, and is invalidated once it answers.
+   * version headers, no body, no cookie and no redirect, over a connection of its own (directly
+   * over HTTPS, Network.framework; otherwise an ephemeral URLSession) that accepts any
+   * certificate only to report its SPKI pin, and ends once it answers.
    */
   observe(owner: string, id: string, request: NativeObserve): Promise<NativeOutcome>;
   /** Whether `signature` (P1363, base64url) is the P-256 key `spki`'s (DER, base64url) over

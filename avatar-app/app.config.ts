@@ -24,10 +24,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       // Asked when the App first reaches a Host on the local network (plan §13.11).
       NSLocalNetworkUsageDescription:
         "AlphaAvatar connects to the AlphaAvatar Host on your computer over your network.",
-      // A Host on the local network serves its own certificate, trusted by the key the user
-      // confirmed (modules/alphaavatar-transport); elsewhere a certificate the system trusts.
-      // Through a relay (KD-63) the Host is named `<host_id>.relay.invalid` inside the relay's
-      // tunnel: a qualified name, where ATS lets no delegate loosen trust, so its pin could
+      // A Host reached directly serves its own certificate, trusted by the key the user
+      // confirmed, over a connection ATS does not govern (modules/alphaavatar-transport,
+      // apple/DirectRoute.swift); local networking is for plain HTTP to a Host on the local
+      // network. Through a relay (KD-63) the Host is named `<host_id>.relay.invalid` inside the
+      // relay's tunnel: a qualified name, where ATS lets no delegate loosen trust, so its pin could
       // never accept the Host's own certificate without this exception (Apple's
       // NSExceptionAllowsInsecureHTTPLoads: "...or to be able to loosen the server trust
       // evaluation requirements for HTTPS connections to the domain"). Only that domain, one

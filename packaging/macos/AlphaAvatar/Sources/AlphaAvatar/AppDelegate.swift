@@ -2,7 +2,7 @@
 import AppKit
 import HostCore
 
-/// The application: its two windows, its menu, and what it owns (log §68.10).
+/// The application: its two windows, its menus, and what it owns (log §68.10).
 ///
 /// Opening it shows the App, which connects this computer's Host by itself: the application
 /// uses the management service running for this user, or starts its own, and links the App to it
@@ -121,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         network.start { [weak self] kind in
             DispatchQueue.main.async { [self] in self?.app.dispatch(["type": "network", "kind": kind]) }
         }
+        makeMainMenu()
         makeMenu()
         app.show("/")
         watching = Task {
@@ -161,8 +162,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // The menu (a further way in; the App window is the application's own)
+    // The menus
 
+    /// The menu bar's: the application's own (Hide, Quit) and Edit, without which a window's text
+    /// fields take no editing shortcut (⌘X ⌘C ⌘V ⌘A ⌘Z): AppKit sends a key equivalent only through
+    /// a menu item, whose action goes to the focused field (WebKit's among them) by the responder
+    /// chain (KD-69).
+    private func makeMainMenu() {
+        let main = NSMenu()
+        let application = NSMenu()
+        application.addItem(withTitle: "Hide AlphaAvatar", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        application.addItem(.separator())
+        application.addItem(withTitle: "Quit AlphaAvatar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        main.addItem(withTitle: "AlphaAvatar", action: nil, keyEquivalent: "").submenu = application
+
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        main.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
+        NSApplication.shared.mainMenu = main
+    }
+
+    /// The status item's (a further way in; the App window is the application's own).
     private func makeMenu() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.title = "AlphaAvatar"

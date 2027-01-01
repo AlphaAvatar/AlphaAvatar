@@ -72,7 +72,7 @@ struct Trust {
   let spki: String?
 }
 
-/// How a session (or a named route's exchange) judges the certificates its connections show: one
+/// How a session (or a direct route's exchange) judges the certificates its connections show: one
 /// policy per session, never two.
 enum Policy: Equatable {
   /// Only a certificate with this key, whoever vouches for it.
@@ -269,7 +269,7 @@ private enum Admission {
 }
 
 /// An exchange under way: what it learns, how it is ended (its URLSession task cancelled, or its
-/// named route's connection), and its name in diagnostics.
+/// direct route's connection), and its name in diagnostics.
 private struct Running {
   let exchange: Exchange
   let cancel: () -> Void
@@ -297,10 +297,10 @@ private final class Owner {
 /// its exchanges and URLSessions. One JS runtime runs at a time, so a new one opening means
 /// every other runtime is gone (reloaded): its owners are reclaimed, not left to a cleanup its
 /// JS can no longer run. A second owner of the same runtime leaves the first alone. An exchange
-/// pinned to, or observing, a direct route whose address is a DNS name goes by a TLS connection
-/// of its own instead of a URLSession (`NamedRoute`, KD-64: ATS lets no pin accept the Host's own
-/// certificate there). Its owners are read and written under its lock only, hence
-/// `@unchecked Sendable`.
+/// pinned to, or observing, a direct route over HTTPS goes by a TLS connection of its own instead
+/// of a URLSession, whatever its address (`DirectRoute`, KD-64, KD-68: under ATS a pin cannot be
+/// relied on to accept the Host's own certificate). Its owners are read and written under its
+/// lock only, hence `@unchecked Sendable`.
 final class PinningTransport: @unchecked Sendable {
   static let shared = PinningTransport()
 
@@ -432,17 +432,17 @@ final class PinningTransport: @unchecked Sendable {
     return nil
   }
 
-  /// An exchange by a named route (`NamedRoute`, KD-64) for `owner`, named `id`: over its own
-  /// TLS connection, its certificate judged by `policy` in the handshake, under the same owner,
+  /// An exchange by a direct route (`DirectRoute`) for `owner`, named `id`: over its own TLS
+  /// connection, its certificate judged by `policy` in the handshake, under the same owner,
   /// cancellation, deadline and outcomes as one by URLSession. `observing`: its answer is the key
   /// it saw, never a trust.
-  private func named(
+  private func direct(
     owner ownerId: String, id: String, url: URL, method: String, headers: [String: String], body: Data?,
     policy: Policy, timeoutMs: Double
   ) async -> TransportOutcome {
     let exchange = Exchange()
     guard
-      let named = NamedRouteExchange(
+      let direct = DirectExchange(
         url: url, method: method, headers: headers, body: body, policy: policy, exchange: exchange)
     else { return .failed("network", "The request cannot be written for this Host's address") }
 
@@ -450,7 +450,7 @@ final class PinningTransport: @unchecked Sendable {
       let admission = lock.withLock { () -> Admission? in
         guard let owner = owners[ownerId] else { return .unknownOwner }
         if owner.cancelledEarly.remove(id) != nil { return .cancelledEarly }
-        owner.running[id] = Running(exchange: exchange, cancel: { named.cancel() }, label: "named")
+        owner.running[id] = Running(exchange: exchange, cancel: { direct.cancel() }, label: "direct")
         return nil
       }
       switch admission {
@@ -463,12 +463,12 @@ final class PinningTransport: @unchecked Sendable {
       default:
         break
       }
-      Diagnostics.note("named id=\(id) observing=\(policy == .observing)")
+      Diagnostics.note("direct id=\(id) observing=\(policy == .observing)")
       exchange.start(deadline: timeoutMs) {
         Diagnostics.note("deadline id=\(id)")
-        named.cancel()
+        direct.cancel()
       }
-      named.start { [weak self] data, response, error in
+      direct.start { [weak self] data, response, error in
         Self.finished(id, -1, response, error)
         exchange.finished()
         self?.lock.withLock { _ = self?.owners[ownerId]?.running.removeValue(forKey: id) }
@@ -496,9 +496,10 @@ final class PinningTransport: @unchecked Sendable {
     else { return .failed("network", "The Host's address cannot be used") }
     let relay = request.relayEndpoint
     if let refused = Self.refusal(relay, scheme: scheme, host: host) { return refused }
-    // Pinned, direct, to a name ATS guards: by the named route, where the pin can judge (KD-64).
-    if relay == nil, scheme == "https", let pin = request.pin, NamedRoute.takes(host) {
-      return await named(
+    // Pinned and direct: by its own connection, where the pin judges whatever ATS says of the
+    // address (KD-64, KD-68).
+    if relay == nil, scheme == "https", let pin = request.pin {
+      return await direct(
         owner: ownerId, id: id, url: url, method: request.method, headers: request.headers,
         body: request.body.map { Data($0.utf8) }, policy: .pinned(pin), timeoutMs: request.timeoutMs)
     }
@@ -571,8 +572,9 @@ final class PinningTransport: @unchecked Sendable {
 
   /// An observing exchange of `owner`, named `id`: a GET of one of the two paths a Host is
   /// identified by, with no header but the two version headers, no body, no cookie and no
-  /// redirect, over a URLSession of its own that accepts any certificate only to report its key,
-  /// and is invalidated once it answers. Nothing secret can go on it: none is given.
+  /// redirect, accepting any certificate only to report its key: directly over HTTPS by its own
+  /// connection (`DirectRoute`), otherwise over a URLSession of its own, invalidated once it
+  /// answers. Nothing secret can go on it: none is given.
   func observe(owner ownerId: String, id: String, request: ObserveRequest) async -> TransportOutcome {
     guard let url = URL(string: request.url), let scheme = url.scheme?.lowercased(),
       scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty,
@@ -580,9 +582,10 @@ final class PinningTransport: @unchecked Sendable {
     else { return .failed("aborted", "Only a Host's identity is observed") }
     let relay = request.relayEndpoint
     if let refused = Self.refusal(relay, scheme: scheme, host: host) { return refused }
-    // Observing, direct, a name ATS guards: by the named route, where its key can be read (KD-64).
-    if relay == nil, scheme == "https", NamedRoute.takes(host) {
-      return await named(
+    // Observing and direct: by its own connection, where its key is read whatever ATS says of the
+    // address (KD-64, KD-68).
+    if relay == nil, scheme == "https" {
+      return await direct(
         owner: ownerId, id: id, url: url, method: "GET",
         headers: ["AlphaAvatar-Version": request.version, "AlphaAvatar-Protocol": request.protocol], body: nil,
         policy: .observing, timeoutMs: request.timeoutMs)

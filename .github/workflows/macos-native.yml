@@ -3,8 +3,8 @@ name: macOS native
 # The macOS desktop application's Swift and the transport it shares with the iOS App
 # (avatar-app/modules/alphaavatar-transport/apple), compiled and tested on a GitHub-hosted macOS
 # runner whenever either changes: HostCore's and ResponseReading's tests, then the shared
-# transport's connections through a relay and by name. Nothing is bundled, signed or notarized
-# here (macos-bundle.yml checks the bundle; macos-release.yml builds a release's).
+# transport's connections through a relay and by direct routes. Nothing is bundled, signed or
+# notarized here (macos-bundle.yml checks the bundle; macos-release.yml builds a release's).
 on:
   push:
     branches: ["main", "dev/**"]
@@ -37,15 +37,15 @@ jobs:
       - name: HostCore's tests
         run: swift test --package-path packaging/macos/AlphaAvatar
       # The shared transport's connections as the App makes them, through a relay (KD-63, K2) and
-      # by a direct route whose address is a name (KD-64): the probe run from application
-      # bundles carrying the App's Info.plist (and the one it had before), over TLS on loopback
-      # to relay_servers.py. For the run, the relay's authority is trusted by this system, and a
+      # by direct routes, by address and by name (KD-64, KD-68): the probe run from application
+      # bundles carrying the App's Info.plist (and others), over TLS on loopback to
+      # relay_servers.py. For the run, the relay's authority is trusted by this system, and a
       # name (host.alphaavatar.test, RFC 6761's .test) points at 127.0.0.1 in /etc/hosts; each
       # verified before the tests, and every case required (ALPHAAVATAR_TRANSPORT_TESTS_REQUIRED):
       # one that cannot run fails, never skips. Every security and sudo call is bounded
       # (bounded.pl: SIGKILL past its limit), and only what was done is undone, by the markers it
       # leaves (trusted, right-changed, hosts-entry).
-      - name: The shared transport through a relay and by name, under the App's App Transport Security
+      - name: The shared transport through a relay and by direct routes, under the App's App Transport Security
         timeout-minutes: 12
         run: |
           set -euo pipefail
@@ -73,10 +73,10 @@ jobs:
           touch "$dir/hosts-entry"
           resolved=$(bounded 20 python3 -I -c 'import socket, sys; print(socket.gethostbyname(sys.argv[1]))' "$name")
           if [[ "$resolved" != 127.0.0.1 ]]; then
-            echo "::error::$name resolves to '$resolved', not 127.0.0.1: the named-route cases cannot run"
+            echo "::error::$name resolves to '$resolved', not 127.0.0.1: the cases by name cannot run"
             exit 1
           fi
-          echo "$name resolves to 127.0.0.1 for this run: the named-route cases run" >> "$GITHUB_STEP_SUMMARY"
+          echo "$name resolves to 127.0.0.1 for this run: the cases by name run" >> "$GITHUB_STEP_SUMMARY"
           echo "::endgroup::"
 
           echo "::group::The relay authority trusted for the run, where it can be"
@@ -106,7 +106,7 @@ jobs:
           status=0
           ALPHAAVATAR_RELAY_TEST_DIR="$dir" ALPHAAVATAR_RELAY_TEST_TRUSTED="$trusted" \
             ALPHAAVATAR_NAMED_TEST_HOST="$name" ALPHAAVATAR_TRANSPORT_TESTS_REQUIRED=1 \
-            swift test --package-path packaging/macos/AlphaAvatar --filter "RelayTransportTests|NamedRouteTests" 2>&1 \
+            swift test --package-path packaging/macos/AlphaAvatar --filter "RelayTransportTests|DirectRouteTests" 2>&1 \
             | tee "$RUNNER_TEMP/relay-tests.log" || status=$?
           grep -E "Test Case .* (passed|failed|skipped)" "$RUNNER_TEMP/relay-tests.log" >> "$GITHUB_STEP_SUMMARY" || true
           exit "$status"

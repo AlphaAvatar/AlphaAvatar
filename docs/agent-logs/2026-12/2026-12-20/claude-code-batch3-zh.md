@@ -5173,3 +5173,108 @@ macOS native 未触发。修复后的新 SHA 的 CI 要在用户提交后按那�
 - 最终提交后，iOS App、macOS bundle 两个工作流不在路径过滤内，需手动运行，并核对运行的实际 SHA、运行记录和执行结果；之后才开始真实远程 LiveKit 验证。
 
 **证据。** `/home/ecs-user/alphaavatar-ci-evidence/2027-01-01-review-34702547/`。
+
+### 19.34 26c38cff 之后：交接与返回路径、最终 SHA 的 CI、真实远程验证中发现的两个缺陷（KD-68、KD-69）（2027-01-01）
+
+用户提交并推送 26c38cff，它与 §19.33 交付的改动完全相同，本节以它为基线。复审结论：没有新增 P1/P2。本轮有三件事：
+- 完成交接，核对返回路径；
+- 核对最终 SHA 的 CI；
+- 真实远程 LiveKit 登录授权验证。完整的端到端手动验证留到 0.7.0 收尾。
+
+**一、交接与返回路径。**
+- 代码已经符合规则，没有改代码：
+  - 在进行中的 Setup 里，进入地址编辑、草稿读取或本机收尾页，返回同一 Host、同一配置原来的 Setup，保留所在步骤；其他入口返回该 Host 的 Setup 首页；
+  - 返回不清除草稿、原请求或恢复记录，也不自动保存、检查、启用或启动。
+- 交接清单在证据目录的 `design/handoff-zh.md`：
+  - 关闭“P3 工程待修”和“缺原件”的旧表述；
+  - 列出按钮与返回目标；
+  - 请设计 agent 把“暂时离开”的目标改为按入口区分。
+
+**二、26c38cff 的 CI（逐项核对了运行的 SHA、步骤和结果）。**
+
+| 工作流 | 运行 | 触发 | 结果 |
+| --- | --- | --- | --- |
+| Quality | 53013216114 | 推送 | 成功：scope 5/5、build 11/11、lint 13/13、app 14/14；install 按范围跳过 |
+| Linux package | 53013216144 | 推送 | 成功：app 10/10、build 10/10、verify 14/14 |
+| macOS bundle | 53015264995 | 手动 | 成功：15/15 |
+| iOS App | 53015261144 | 手动 | 成功：18/19，跳过的一步只在失败时运行 |
+
+**三、远程验证的准备。**
+- 沙箱：`/home/ecs-user/alphaavatar-livekit-sandbox/`，HOME、安装和存储的凭据都在其中，不读取真实 Host 的配置和现有凭据。
+- Host：由 26c38cff 的 Linux 安装包安装，以 `host start --bind 0.0.0.0 --port 8193 --url https://8.219.221.140:8193` 运行，使用 Host 自己的证书。
+- 接入方式（用户选择）：
+  - 安全组临时放行 TCP 8193，只允许用户的 IP；
+  - 用户的 Mac 从 26c38cff 构建 macOS 桌面 App（ad hoc 签名）；
+  - 不用 SSH 隧道。
+- 测试项目：用户指定的专用测试项目。到本节结束，还没有开始 LiveKit 登录，也没有创建 key。
+
+**四、配对时发现的两个缺陷。**
+- **KD-69，无法粘贴邀请。**
+  - 现象：Mac App 只有状态栏菜单，没有菜单栏菜单。AppKit 只经由菜单项发送快捷键，所以文本框不响应 ⌘V 等快捷键。
+  - 用户只能改用“输入详细信息”，手动填写地址和配对码。
+- **KD-68，连不上公网 IP 上的 Host。**
+  - 现象：App 显示 “Cannot reach 8.219.221.140:8193 · Nothing answered at its addresses”，失败很快。
+  - 服务器上能看到 TCP 连接已经建立，但 Host 没有收到任何请求。
+  - Mac 上的排查：系统代理全关；nc 连通；`curl -k` 返回 200；不加 `-k` 时报自签名证书。
+  - 用 TransportProbe 复现（两个 bundle：App 自己的 ATS，和关闭 ATS 的对照）：
+    - App 的 ATS 下，observe 和单用 URLSession 都失败；
+    - 单用 URLSession 时，委托被调用，公钥也匹配（`asked: true`、`matched: true`），ATS 仍以 `NSURLErrorDomain -1200` 拒绝；
+    - 关闭 ATS 后两者都返回 200，读到的公钥与邀请一致。
+  - 结论：`NSAllowsLocalNetworking` 不覆盖公网 IP 地址。§117（App 批次 2 日志）依据 Apple 文档认为这个键覆盖“IP 地址”，这个说法在公网地址上不成立；KD-64 和 `docs/app/hosts*.md` 依据的正是它。已在 KD-64 中加了更正说明。
+  - 我先前的推断（ATS 在公钥固定逻辑生效之前就拒绝）也不对：固定逻辑生效了，而且匹配。
+- **用户的决定：** 不用域名或别的方式绕过，要找对任何普通用户都有效的办法；这已经属于缺陷，可以改代码，之后重新提交验证。
+
+**五、修复（未提交）。**
+- **KD-68：**
+  - 直连路线上、由固定公钥判断或只观察的 HTTPS 交换，不论地址是 IP、本地名称还是 DNS 名称，一律改经 Network.framework，ATS 不管辖它。
+  - `apple/NamedRoute.swift` 改为 `apple/DirectRoute.swift`（`DirectRoute`、`DirectExchange`）。`NamedRoute.takes` 删去：中继名称不经中继时，`refusal` 本来就会拒绝。
+  - 地址不作为 SNI 发送（RFC 6066）。IPv6 地址在 Host 字段中加方括号；URL 的主机名如果带方括号，先去掉再连接。
+  - URLSession 只保留三类：中继路线（`relay.invalid` 例外）、明文 HTTP，以及由系统信任判断的交换。ATS 键不变：明文 HTTP 到本地网络仍然需要 `NSAllowsLocalNetworking`。
+  - 代价：每次固定公钥的直连请求都新建一次 TLS 连接，不再复用连接。按名称的路线从 KD-64 起就是这样。
+- **KD-69：**
+  - 应用启动时设置菜单栏（`AppDelegate.swift` 的 `makeMainMenu`）：应用菜单有隐藏和退出；编辑菜单有撤销、重做、剪切、拷贝、粘贴和全选。
+  - 这些动作经响应链交给获得焦点的文本框。
+- **测试（只在 macOS CI 运行）：**
+  - `NamedRouteTests` 改为 `DirectRouteTests`，共 9 项，原 5 项。
+  - 按名称的 3 项和 KD-64 的原因不变。
+  - “地址仍走 URLSession”改为“地址走交换自己的连接”：Host 收到的请求带 `Connection: close` 和 `Accept-Encoding: identity`，Host 字段为 `127.0.0.1:端口`。
+  - 新增四项：
+    - 地址上公钥不对时，握手之后什么都不发送；
+    - IPv6 地址：`relay_servers.py` 的 Host 入口同时在 `::1` 上监听，Host 字段为 `[::1]:端口`；
+    - 去掉 `NSAllowsLocalNetworking` 的 bundle（模拟 App 的 ATS 对公网地址的处理），send 和 observe 按地址都能访问；
+    - 在同一个 bundle 里单用 URLSession 复现原因。ATS 在回环地址上放行时，这一项跳过并写明原因：修复本身不依赖它。
+  - 工作流的筛选条件改为 `RelayTransportTests|DirectRouteTests`。
+- **文档与注释：**
+  - `docs/bugs*.md`：新增 KD-68、KD-69，KD-64 加更正；
+  - `docs/app/hosts*.md`：传输信任一段按现在的路由重写；
+  - `docs/app/architecture*.md`：写明使用 Network.framework；
+  - `app.config.ts`、`Info.plist`、podspec、`index.ts`：相应注释。
+- **没有改的：**
+  - D3（非中继的 URLSession 没有关掉系统代理，和注释不符）：修复后配对和固定公钥的请求都不经过它，所以只报告。
+  - 界面把安全连接失败说成“没有应答”：同样只报告。
+  - D4（Mac App 打开后本机 Host 没有运行）：原因还没查，之后只读诊断。
+
+**检查（本地，针对未提交的改动）。**
+- App：类型检查和 lint 通过。样式检查和相关测试（`app-pages`、`accessibility`、`native-transport`、`platform-transport`、`layers`）共 5 组 98 项，全部通过。
+- 工作流测试：`test_ci_workflows.py` 60 项通过。未选 1 项，它测量运行中的 Host 加载哪些模块，与本次改动无关。
+- 测试服务器脚本：
+  - `relay_servers.py` 通过 ruff 检查和格式检查；
+  - 在本机实际启动一次，`::1` 入口用 curl 访问返回 200，Host 字段记录为 `[::1]:端口`。
+- 文档：
+  - 文档检查 108 篇，0 问题；`git diff --check` 通过；
+  - 文档站本地构建（快照提交 144aca4c，含本节全部改动）：测试 76 项通过，check-export 858 个地址。
+- **没有运行的：**
+  - Swift 编译：本机的 Swift 工具链已被清理，这一轮没有在 Linux 上做类型检查；
+  - macOS 和 iOS 测试：只在 CI 上运行；
+  - 桌面或真机核验。
+
+**剩余问题。**
+- 提交后：
+  - 核对新 SHA 的 CI：Quality、Linux package、macOS native（含 `DirectRouteTests`）、macOS bundle、iOS App、Docs site。这次改了 `apple/`、`modules/` 和 `app.config.ts`，三个 Apple 工作流都会按路径触发；
+  - 然后 Mac 从新 SHA 重新构建，粘贴邀请配对，再做 LiveKit 登录授权验证。
+- 交接清单待设计 agent 确认。
+
+**证据。** `/home/ecs-user/alphaavatar-ci-evidence/2027-01-01-review-26c38cff/`：
+- `mac/probe-results-zh.md`：探测结果原样；
+- `mac/remote-pairing-findings-zh.md`：排查记录和更正；
+- `kd68-kd69.diff`：本次改动。

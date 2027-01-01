@@ -15,7 +15,7 @@ avatar-app/
 │       ├── controls/    # App / Icon，16 点：控件的作用（back/、check/、close/……）
 │       └── symbols/     # Settings / Symbol，20 点：行的主题（network/、setup/ 等）
 ├── modules/
-│   └── alphaavatar-transport/  # 原生 Host 传输（Swift，URLSession）
+│   └── alphaavatar-transport/  # 原生 Host 传输（Swift，URLSession 和 Network.framework）
 │       ├── apple/       # 与 macOS 桌面应用共用：传输、公钥固定、签名
 │       └── ios/         # 仅 iOS：Expo 注册、本地网络检查
 ├── scripts/
@@ -110,7 +110,7 @@ JS 重载后，新运行环境打开的第一个传输实例会回收上一个�
 ### 重定向与原生传输层
 
 App 从不跟随 Host 地址返回的重定向，因此发给这台 Host 的内容不会到达另一台。
-React Native 自带的 `fetch` 会在 App 能拒绝之前就跟随重定向，所以在 iOS 和桌面应用中，Host 请求经由 App 自己的传输层（`modules/alphaavatar-transport`，URLSession），它在跟随之前就拒绝重定向；在这些平台上 `fetchTransport()` 拒绝创建。
+React Native 自带的 `fetch` 会在 App 能拒绝之前就跟随重定向，所以在 iOS 和桌面应用中，Host 请求经由 App 自己的传输层（`modules/alphaavatar-transport`，URLSession 和 Network.framework），它在跟随之前就拒绝重定向；在这些平台上 `fetchTransport()` 拒绝创建。
 用 `ALPHAAVATAR_DIAGNOSTICS=1` 构建的 iOS 版本，还会在系统日志中记录每次路线尝试和每次原生请求（`platform/environment/diagnostics`）；其他构建不记录。
 
 ### 桌面应用的桥接

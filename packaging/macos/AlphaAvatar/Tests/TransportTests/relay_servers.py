@@ -13,22 +13,22 @@
 # limitations under the License.
 """The servers RelayTransportTests.swift connects the shared transport to, over loopback.
 
-A Host's TLS entry with its own self-signed certificate (``host``), answering any request with
-one small JSON body, reached by its address or by a name the workflow points at loopback
-(NamedRouteTests); and two relays speaking HTTP CONNECT over TLS, as a relay service does:
-``relay``, its certificate signed by the authority the workflow trusts for the run, and
-``rogue``, its certificate signed by one no system trusts. A relay accepts only
-``CONNECT <name>.relay.invalid:443`` and splices it to the Host's entry, carrying bytes it cannot
-read. Python's standard library only.
+A Host's TLS entry with its own self-signed certificate (``host``, and ``host6`` on IPv6's
+loopback), answering any request with one small JSON body, reached by its address or by a name
+the workflow points at loopback (DirectRouteTests); and two relays speaking HTTP CONNECT over
+TLS, as a relay service does: ``relay``, its certificate signed by the authority the workflow
+trusts for the run, and ``rogue``, its certificate signed by one no system trusts. A relay
+accepts only ``CONNECT <name>.relay.invalid:443`` and splices it to the Host's entry, carrying
+bytes it cannot read. Python's standard library only.
 
     python3 -I relay_servers.py DIR LOG
 
-DIR holds the certificates (relay_certificates.sh). Once all three listen on 127.0.0.1, their
-ports are printed as one JSON line; what each saw is written to LOG, one JSON object per line,
-flushed at once: a relay's handshakes and CONNECT lines, and every byte count the Host's entry
-received after its handshake (so a test can say nothing reached it). They run until stdin
-closes, or LIFETIME at most. Every read is bounded: a head within WAIT, a tunnel idle in one
-direction past IDLE ends it.
+DIR holds the certificates (relay_certificates.sh). Once all listen on loopback (127.0.0.1, the
+Host's entry on ::1 too), their ports are printed as one JSON line; what each saw is written to
+LOG, one JSON object per line, flushed at once: a relay's handshakes and CONNECT lines, and every
+byte count the Host's entry received after its handshake (so a test can say nothing reached
+it). They run until stdin closes, or LIFETIME at most. Every read is bounded: a head within
+WAIT, a tunnel idle in one direction past IDLE ends it.
 """
 
 from __future__ import annotations
@@ -175,6 +175,7 @@ class Servers:
         loop.set_exception_handler(self._failed)
         host = await asyncio.start_server(self._host, "127.0.0.1", 0, ssl=self._context("host"))
         self._host_port = host.sockets[0].getsockname()[1]
+        host6 = await asyncio.start_server(self._host, "::1", 0, ssl=self._context("host"))
         relay = await asyncio.start_server(
             self._relay("relay"), "127.0.0.1", 0, ssl=self._context("relay")
         )
@@ -183,6 +184,7 @@ class Servers:
         )
         ports = {
             "host": self._host_port,
+            "host6": host6.sockets[0].getsockname()[1],
             "relay": relay.sockets[0].getsockname()[1],
             "rogue": rogue.sockets[0].getsockname()[1],
         }
@@ -201,7 +203,7 @@ class Servers:
             await asyncio.wait_for(closed.wait(), LIFETIME)
         except TimeoutError:
             self._note(kind="lifetime", seconds=LIFETIME)
-        for server in (host, relay, rogue):
+        for server in (host, host6, relay, rogue):
             server.close()
 
 

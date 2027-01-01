@@ -13,8 +13,9 @@ import Foundation
 //   TransportProbe session URL --pin-of CERT.pem
 //
 // `session` is test code only, never the App's path: one exchange by URLSession alone, pinned in
-// its delegate, as the transport made every exchange before KD-64, to show what App Transport
-// Security does with it at a qualified name.
+// its delegate, as the transport made every exchange before KD-64 (and every one to an address
+// before KD-68), to show what App Transport Security does with it: at a qualified name, or at an
+// address the bundle's ATS dictionary leaves to ATS.
 
 /// The pin of the certificate in the PEM file at `path`, as the App pins a Host's.
 private func pin(ofCertificateAt path: String) -> String? {

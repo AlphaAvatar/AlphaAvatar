@@ -15,7 +15,7 @@ avatar-app/
 │       ├── controls/    # App / Icon, 16 points: what a control does (back/, check/, close/, …)
 │       └── symbols/     # Settings / Symbol, 20 points: what a row is about (network/, setup/, …)
 ├── modules/
-│   └── alphaavatar-transport/  # The native Host transport (Swift, URLSession)
+│   └── alphaavatar-transport/  # The native Host transport (Swift, URLSession and Network.framework)
 │       ├── apple/       # Shared with the macOS desktop application: transport, pins, signatures
 │       └── ios/         # iOS only: its Expo registration, the Local Network check
 ├── scripts/
@@ -110,7 +110,7 @@ The first transport a reloaded JS runtime opens reclaims everything the previous
 ### Redirects and the native transport
 
 The App never follows a redirect from a Host's address, so nothing meant for that Host reaches another one.
-React Native's own `fetch` follows redirects before the App can refuse them, so on iOS and in the desktop application Host calls go through the App's own transport (`modules/alphaavatar-transport`, URLSession), which refuses a redirect before it is followed; `fetchTransport()` refuses to be made there.
+React Native's own `fetch` follows redirects before the App can refuse them, so on iOS and in the desktop application Host calls go through the App's own transport (`modules/alphaavatar-transport`, URLSession and Network.framework), which refuses a redirect before it is followed; `fetchTransport()` refuses to be made there.
 An iOS build made with `ALPHAAVATAR_DIAGNOSTICS=1` also notes each route attempt and native exchange in the system log (`platform/environment/diagnostics`); other builds note nothing.
 
 ### The desktop application's bridges

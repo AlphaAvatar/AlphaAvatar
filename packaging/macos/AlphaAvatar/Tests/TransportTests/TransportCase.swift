@@ -78,7 +78,7 @@ private struct Ran {
   }
 }
 
-/// What the transport's connection tests share (RelayTransportTests, NamedRouteTests): the
+/// What the transport's connection tests share (RelayTransportTests, DirectRouteTests): the
 /// servers they connect to (relay_servers.py, its certificates relay_certificates.sh's, in
 /// ALPHAAVATAR_RELAY_TEST_DIR), what those saw, and TransportProbe run from an application bundle
 /// carrying the App's Info.plist. A case that cannot run says why: skipped where nothing requires

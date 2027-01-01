@@ -4,25 +4,27 @@ import Security
 
 // Shared by the iOS App and the macOS desktop application, as all of apple/ is.
 
-/// A direct route by DNS name (KD-64): its address a qualified name (a Host's `management.url`, a
-/// dynamic DNS name) where the Host serves its own certificate. App Transport Security guards such
-/// a name: under it URLSession lets a delegate tighten trust, never loosen it, so a pin cannot
-/// accept the Host's own certificate there (Apple: "You cannot loosen server trust requirements
-/// for an ATS-protected domain"). ATS does not apply to Network.framework: an exchange pinned to,
-/// or observing, such a name is made here, over NWConnection with TLS whose verify block is the
-/// pin (or, observing, only reads the key); every other exchange stays with URLSession: an IP
-/// address, an unqualified or `.local` name (NSAllowsLocalNetworking), a relay's name (its own
-/// exception), and any exchange the system's trust judges.
-enum NamedRoute {
-  /// Whether a direct route to `host` is made here: a qualified DNS name, not an IP address, not
-  /// unqualified, not under `.local`, not a relay's name.
-  static func takes(_ host: String) -> Bool {
-    var name = host.lowercased()
-    if name.hasSuffix(".") { name.removeLast() }
-    guard !name.isEmpty, !name.contains(":"), IPv4Address(name) == nil, IPv6Address(name) == nil else { return false }
-    guard name.contains(".") else { return false }  // Unqualified
-    if name == "local" || name.hasSuffix(".local") { return false }
-    return !RelayEndpoint.under(name)
+/// A direct route (no relay) over HTTPS whose certificate the exchange's pin judges, or that an
+/// observing exchange only reads, whatever its address: an IP address, a local name, a qualified
+/// DNS name. App Transport Security cannot be relied on to let a pin accept the Host's own
+/// certificate under URLSession: at a qualified name it lets a delegate tighten trust, never
+/// loosen it (KD-64; Apple: "You cannot loosen server trust requirements for an ATS-protected
+/// domain"), and at a public IP address it refused that certificate after the pin had matched,
+/// NSAllowsLocalNetworking notwithstanding (KD-68). ATS does not apply to Network.framework: such
+/// an exchange is made here, over NWConnection with TLS whose verify block is the pin (or,
+/// observing, only reads the key). URLSession keeps a relay's routes (their own exception,
+/// `relay.invalid`), plain HTTP, and the exchanges the system's trust judges.
+enum DirectRoute {
+  /// `url`'s host as a connection names it: an IPv6 address without its brackets.
+  static func host(_ url: URL) -> String? {
+    guard var host = url.host, !host.isEmpty else { return nil }
+    if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
+    return host.isEmpty ? nil : host
+  }
+
+  /// Whether `host` is an IP address, not a name.
+  static func address(_ host: String) -> Bool {
+    IPv4Address(host) != nil || IPv6Address(host) != nil
   }
 
   /// The request line's target: the URL's own path and query, as written.
@@ -40,13 +42,15 @@ enum NamedRoute {
 
   /// The HTTP/1.1 request of `method` to `url` with `headers` and `body`, as written on the
   /// connection; nil when it cannot be written as asked (a field with a line break, say). The
-  /// fields this exchange owns are its own, whatever the caller gives: the Host addressed, the
-  /// body's length, no content coding, the connection closed after its answer.
+  /// fields this exchange owns are its own, whatever the caller gives: the Host addressed (an
+  /// IPv6 address in brackets, as in a URL), the body's length, no content coding, the
+  /// connection closed after its answer.
   static func request(_ url: URL, method: String, headers: [String: String], body: Data?) -> Data? {
-    guard let host = url.host, !method.isEmpty, plain(method), !method.contains(" ") else { return nil }
+    guard let host = DirectRoute.host(url), !method.isEmpty, plain(method), !method.contains(" ") else { return nil }
     let owned: Set<String> = ["host", "connection", "content-length", "transfer-encoding", "accept-encoding"]
+    let written = IPv6Address(host) != nil ? "[\(host)]" : host
     var head = "\(method) \(target(url)) HTTP/1.1\r\n"
-    head += "Host: \(host)\(url.port.map { ":\($0)" } ?? "")\r\n"
+    head += "Host: \(written)\(url.port.map { ":\($0)" } ?? "")\r\n"
     for (name, value) in headers.sorted(by: { $0.key < $1.key }) where !owned.contains(name.lowercased()) {
       guard !name.isEmpty, plain(name), !name.contains(":"), !name.contains(" "), plain(value) else { return nil }
       head += "\(name): \(value)\r\n"
@@ -61,35 +65,35 @@ enum NamedRoute {
   }
 }
 
-/// One exchange by a named route (`NamedRoute`): one TLS connection of its own (no other
+/// One exchange by a direct route (`DirectRoute`): one TLS connection of its own (no other
 /// exchange's, never reused), one HTTP/1.1 request on it once the handshake is done, and its
 /// answer, then closed. The connection's certificate is judged in the handshake by the exchange's
 /// policy: the pin (the Host's key, whoever vouches for it, or else refused: nothing is sent), or,
-/// observing, any certificate, only to read its key. TLS 1.2 at least, ATS's cipher suites, the
-/// name as the server name; no proxy, no cookie, no redirect followed (a 3xx is the answer), no
-/// retry: what is sent is sent once. While it runs its connection's handlers hold it (nothing
-/// else need: its owner may be closed meanwhile), until it ends and lets them go. Its mutable
-/// state is read and written under its lock only, hence `@unchecked Sendable`.
-final class NamedRouteExchange: @unchecked Sendable {
+/// observing, any certificate, only to read its key. TLS 1.2 at least, ATS's cipher suites, a
+/// name (never an address) as the server name; no proxy, no cookie, no redirect followed (a 3xx
+/// is the answer), no retry: what is sent is sent once. While it runs its connection's handlers
+/// hold it (nothing else need: its owner may be closed meanwhile), until it ends and lets them
+/// go. Its mutable state is read and written under its lock only, hence `@unchecked Sendable`.
+final class DirectExchange: @unchecked Sendable {
   typealias Finished = @Sendable (Data?, HTTPURLResponse?, Error?) -> Void
 
   private let url: URL
   private let request: Data
   private let connection: NWConnection
-  private let queue = DispatchQueue(label: "alphaavatar.named-route")
+  private let queue = DispatchQueue(label: "alphaavatar.direct-route")
   private let lock = NSLock()
   private var reading: HTTPResponseReading
   private var finished: Finished?
   private var started = false
   private var cancelled = false
 
-  /// The exchange of `method` to `url` (HTTPS, a named route) with `headers` and `body`, its
+  /// The exchange of `method` to `url` (HTTPS, a direct route) with `headers` and `body`, its
   /// certificate judged by `policy` and what it learns kept in `exchange`; nil when its request
   /// cannot be written (a field with a line break, say): then nothing is sent.
   init?(url: URL, method: String, headers: [String: String], body: Data?, policy: Policy, exchange: Exchange) {
-    guard let host = url.host, url.scheme?.lowercased() == "https",
+    guard let host = DirectRoute.host(url), url.scheme?.lowercased() == "https",
       let port = NWEndpoint.Port(rawValue: UInt16(clamping: url.port ?? 443)), port.rawValue != 0,
-      let request = NamedRoute.request(url, method: method, headers: headers, body: body)
+      let request = DirectRoute.request(url, method: method, headers: headers, body: body)
     else { return nil }
     self.url = url
     self.request = request
@@ -97,7 +101,8 @@ final class NamedRouteExchange: @unchecked Sendable {
 
     let tls = NWProtocolTLS.Options()
     let security = tls.securityProtocolOptions
-    sec_protocol_options_set_tls_server_name(security, host)
+    // SNI carries a name only (RFC 6066): an address is sent none.
+    if !DirectRoute.address(host) { sec_protocol_options_set_tls_server_name(security, host) }
     sec_protocol_options_set_min_tls_protocol_version(security, .TLSv12)
     sec_protocol_options_append_tls_ciphersuite_group(security, .ats)
     sec_protocol_options_add_tls_application_protocol(security, "http/1.1")
