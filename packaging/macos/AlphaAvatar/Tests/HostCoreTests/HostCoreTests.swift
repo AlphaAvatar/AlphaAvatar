@@ -634,6 +634,19 @@ final class PageFilesTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("escape.txt"), withDestinationURL: root.deletingLastPathComponent().appendingPathComponent("secret-\(root.lastPathComponent)"))
         XCTAssertNil(pages.file(for: "/escape.txt"))
     }
+
+    func testOnlyAnHTTPSLinkLeavesForTheBrowser() {
+        let link = "https://cloud.livekit.io/cli/confirm-auth?t=abc"
+        XCTAssertEqual(PageFiles.external(URL(string: link))?.absoluteString, link)
+        XCTAssertNotNil(PageFiles.external(URL(string: "HTTPS://docs.alphaavatar.io/en/v0.7.0/quickstart")))
+        for refused in [
+            "http://cloud.livekit.io/cli/confirm-auth", "alphaavatar-app://app/", "alphaavatar-host://app/", "alphaavatar://pair?v=2",
+            "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "https:///no-host", "https://user:pass@example.com/",
+        ] {
+            XCTAssertNil(PageFiles.external(URL(string: refused)), refused)
+        }
+        XCTAssertNil(PageFiles.external(nil))
+    }
 }
 
 final class LocalLinkTests: XCTestCase {

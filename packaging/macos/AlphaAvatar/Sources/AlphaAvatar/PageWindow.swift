@@ -4,8 +4,9 @@ import HostCore
 import WebKit
 
 /// One of the application's two windows, each a WKWebView of the App's own pages from this
-/// bundle, under a scheme of its own, going nowhere else, keeping no browser storage, with one
-/// message handler of its own that answers its main frame only:
+/// bundle, under a scheme of its own, going nowhere else (a link they open in a new window goes
+/// to the system's browser, HTTPS only: `PageFiles.external`), keeping no browser storage, with
+/// one message handler of its own that answers its main frame only:
 ///
 /// - `app`: the App (`alphaavatar-app://`, handler `alphaavatarApp`): the App window's bridge
 ///   (`AppBridgeRouter`): storage, the native transport, this computer's Host's link.
@@ -20,7 +21,7 @@ import WebKit
 /// handlers): `decidePolicyFor` is optional, so a signature that only nearly matched would be
 /// left uncalled, and navigation not restricted.
 @MainActor
-final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply, WKURLSchemeHandler {
+final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply, WKURLSchemeHandler {
     struct Kind {
         let scheme: String
         let handler: String
@@ -95,6 +96,7 @@ final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScri
         configuration.websiteDataStore = .nonPersistent() // No browser storage: the App's is the application's
         let view = WKWebView(frame: NSRect(origin: .zero, size: kind.size), configuration: configuration)
         view.navigationDelegate = self
+        view.uiDelegate = self
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = kind.title
         window.contentView = view
@@ -114,6 +116,13 @@ final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKScri
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
         decisionHandler(action.request.url?.scheme == kind.scheme ? .allow : .cancel)
+    }
+
+    /// A link a page opens in a new window (`window.open`, as the App opens a link, at a press):
+    /// the system's browser, HTTPS only; never a window of this application (KD-70).
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = PageFiles.external(action.request.url) { _ = NSWorkspace.shared.open(url) }
+        return nil
     }
 
     // The bridge

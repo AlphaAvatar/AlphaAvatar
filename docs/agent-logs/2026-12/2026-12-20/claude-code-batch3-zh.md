@@ -5278,3 +5278,79 @@ macOS native 未触发。修复后的新 SHA 的 CI 要在用户提交后按那�
 - `mac/probe-results-zh.md`：探测结果原样；
 - `mac/remote-pairing-findings-zh.md`：排查记录和更正；
 - `kd68-kd69.diff`：本次改动。
+
+### 19.35 2c43ea36 之后：KD-68、KD-69 真实验证通过，LiveKit 登录时发现 KD-70（2027-01-01）
+
+用户提交并推送 2c43ea36，它与 §19.34 交付的改动逐字节相同。本节以它为基线。
+
+**一、2c43ea36 的 CI（逐项核对了运行的 SHA、步骤和结果）。**
+
+| 工作流 | 运行 | 结果 |
+| --- | --- | --- |
+| Quality | 53123455467，第 1 次 | 成功：lint 13/13、scope 5/5、build 11/11、install 15/15、app 14/14 |
+| Linux package | 53123455526，第 1 次 | 成功：app 10/10、build 10/10、verify 14/14 |
+| macOS native | 53123455482，第 1 次 | 成功：9/9。传输测试共 15 项：14 项通过，1 项跳过，0 项失败 |
+| macOS bundle | 53123455474，第 1 次 | 成功：15/15 |
+| Docs site | 53123455845，第 1 次 | 成功：20/20 |
+| iOS App | 53123455605，第 2 次 | 成功：18/19，未执行的一步只在构建失败时运行 |
+
+- **iOS 第 1 次失败：** 失败在安装依赖那一步，corepack 从 npm 下载 pnpm 10.26.2 时连接被对方关闭，没有编译任何内容。我只重跑了失败的作业。
+- **macOS 跳过的一项：** 直连用例 9 项中 8 项通过。跳过的是“在回环地址上复现 KD-68 的原因”：CI 运行器是 macOS 15.8.3，即使去掉 `NSAllowsLocalNetworking`，ATS 也放行回环地址。所以公网 IP 上的拒绝只能由 Mac 上的探测证明。
+
+**二、真实远程验证（Mac 用 2c43ea36 构建的 App，沙箱 Host 用 26c38cff 的构建；这次只改了 App 端）。**
+- **探测（Mac Claude 运行）：** 用 App 自己的 Info.plist 访问 `https://8.219.221.140:8193/hello`：
+  - observe 和 send（已固定公钥）都返回 200，公钥与邀请一致；
+  - 单用 URLSession 的对照仍是 -1200。
+  - 结论：KD-68 在公网 IP 上已修好。
+- **配对：** 用户在 Add Host 粘贴邀请，⌘V 正常（KD-69）。App 显示的比较码 077299 与 Host 上唯一的待处理请求一致（代次相同，权限为 `manage`），批准后配对成功。
+- **首次 Setup：** 第 1–4 步按默认选择完成。Host 上建了配置 `livekit-test`，两次 `setup.install` 都成功，没有设为默认配置。
+  - 第 5 步显示 “LiveKit Cloud · Not set up”；
+  - Host 上 LiveKit 三项凭据都没有存储，也不来自环境变量；
+  - 登录方式 `livekit_cloud` 可用（CLI 3.0.2），没有待清理的遗留。
+- **第一次登录：Open browser 没有反应（KD-70）。**
+  - App 已经进入 “Check status” 的等待页，但浏览器没有打开。
+  - 等待页上 “Reopen the same link” 一行同样没有反应。
+- **批准之前取消：** 用户按 Cancel connection，App 显示 “Connection canceled · 8.219.221.140 · livekit-test”。Host 上的结果：
+  - 操作 41bb9b1c 为 `canceled`；
+  - 清理结果：key `not_needed`，临时登录 `not_needed`（还没批准，所以没有登录），临时目录 `confirmed`（已删除）；
+  - 没有待清理的遗留，凭据仍然都没有存储。
+- **还没有做的：** 批准登录、读取项目、中途离开后的恢复、保存到测试项目、回到第 5 步。所以至今没有创建任何 key。
+
+**三、KD-70 的原因与修复（未提交）。**
+- **原因：**
+  - App 用 `Linking.openURL` 打开链接，在 Web 上就是 `window.open`。
+  - Mac 应用的窗口没有设置 `WKUIDelegate`，导航策略又只允许 App 自己的协议，所以 `window.open` 被悄悄丢掉。
+  - `window.open` 不报错，App 就当链接已经打开。
+  - “另一台设备”用的是系统分享，在桌面窗口中也没有提供。所以在 Mac 上无法完成登录，安装帮助的链接也打不开。
+- **修复：**
+  - HostCore 的 `PageFiles.external`：只有带主机名、不带用户信息的 HTTPS 地址才交给系统浏览器，其他一律返回 nil。
+  - `PageWindow` 设置 `uiDelegate`，并实现 `webView(_:createWebViewWith:for:windowFeatures:)`：按上面的规则用 `NSWorkspace` 打开链接，始终返回 nil，不在应用内新开窗口。两个窗口都适用。
+- **测试：** `PageFilesTests.testOnlyAnHTTPSLinkLeavesForTheBrowser`，覆盖：
+  - LiveKit 的批准页链接和大写的 `HTTPS` 都放行；
+  - 拒绝：`http`、应用自己的两个协议、`alphaavatar://`、`file`、`javascript`、`data`、没有主机名、带用户信息，以及空值。
+- **文档：**
+  - `docs/bugs*.md` 新增 KD-70；
+  - `docs/app/architecture*.md` 的“桌面应用的桥接”补一句：页面打开的链接在系统浏览器中打开，只限 HTTPS。
+
+**检查（本地，针对未提交的改动）。**
+- 文档检查 108 篇，0 问题；`git diff --check` 通过。
+- 文档站本地构建（快照提交 189c83a8）：测试 76 项通过，check-export 858 个地址。
+- **没有运行的：**
+  - Swift 编译和 HostCore 测试：本机没有 Swift 工具链，要等提交后的 macOS native CI；
+  - 桌面核验：改为提交后在真实验证中按 Open browser 确认。
+
+**剩余问题。**
+- 提交后：
+  - 核对新 SHA 的 CI（macOS native 和 macOS bundle 会按路径触发）；
+  - Mac 重新构建后，从第 5 步继续：批准登录、读取项目、中途离开后恢复、保存到测试项目、回到第 5 步；
+  - 然后清理测试 key 和沙箱凭据。
+- 仍然只报告、不修：
+  - D3；
+  - 界面对安全连接失败的说法；
+  - 桌面上“另一台设备”的分享是否可用，未核实。
+- 待诊断：D4（Mac App 打开后本机 Host 没有运行）。
+
+**证据。** `/home/ecs-user/alphaavatar-ci-evidence/2027-01-01-review-26c38cff/`：
+- `ci-2c43ea36.txt`；
+- `mac/rebuild-report-2c43ea36-zh.md`；
+- `kd70.diff`。

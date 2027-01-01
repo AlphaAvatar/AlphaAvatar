@@ -22,6 +22,16 @@ public struct PageFiles {
         return candidate.pathExtension.isEmpty ? base.appendingPathComponent("index.html") : nil
     }
 
+    /// Where a link the pages open in a new window may go (the sign-in's approval page,
+    /// Installation help): the system's browser, for an HTTPS address with a host and no user
+    /// information; nil for anything else (another scheme, a file, the application's own), which
+    /// goes nowhere.
+    public static func external(_ url: URL?) -> URL? {
+        guard let url, url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty, url.user == nil, url.password == nil
+        else { return nil }
+        return url
+    }
+
     public static func type(of file: URL) -> String {
         switch file.pathExtension.lowercased() {
         case "html": return "text/html"

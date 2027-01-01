@@ -121,6 +121,7 @@ AlphaAvatar for macOS (`packaging/macos`) is this App in a desktop application o
 - The Host window (`alphaavatar-host://`, `platform/desktop/host-window.ts`) alone has Access decisions, the local pairing window and the system's authentication of whoever is at the Mac.
 
 Each window registers only its own handler and answers only its own scheme's main frame, so a Host window page decides nothing anywhere else (a browser, the App window).
+A link a page opens (a sign-in's approval page, Installation help) opens in the system's browser, HTTPS only; nothing else leaves a window.
 What the App is (`services.client`: a browser, the desktop application, a device) comes from what its platform does, never from what it renders with: whether remembering a secret is a choice, the name it pairs under and what is said of a connection's transport follow it.
 
 The desktop application is built by CI; it is not yet accepted on a real Mac, nor signed and notarized for installing.
