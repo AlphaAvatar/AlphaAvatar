@@ -61,7 +61,7 @@ export function ActivityMark({ activity }: { readonly activity: Activity }) {
   }, [moving, pulse]);
   // With reduced motion, work under way is a still mark of its own, nothing looping.
   const source = (activity === "read" || activity === "run") && reduced ? ACTIVITY.reduced : ACTIVITY[activity];
-  return <Animated.Image source={source} style={[styles.activity, { opacity: pulse }]} accessible={false} accessibilityElementsHidden importantForAccessibility="no" />;
+  return <Animated.Image source={source} style={[styles.activity, { opacity: pulse }]} accessible={false} accessibilityElementsHidden importantForAccessibility="no" testID={`activity:${activity}`} />;
 }
 
 /** The page's title and lead; `action`, the page's own action (Figma C04 Add Host), beside the

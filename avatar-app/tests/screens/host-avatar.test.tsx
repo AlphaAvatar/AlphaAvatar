@@ -162,15 +162,20 @@ describe("a Host's Avatar page", () => {
     expect(screen.queryByRole("button", { name: /^Review / })).toBeNull();
   });
 
-  it("a start accepted: under way, leaving cancels nothing, a check of the same request offered", async () => {
+  it("a start accepted: under way, followed by itself (nothing to check by hand, the heading's mark processing), leaving cancels nothing; its following interrupted, a check of the same request offered (review of ad7a96fc)", async () => {
     const entry = savedHost();
     const shown = page(entry, connected(entry, withDefault), { step: "accepted", change: "start", operation: op("running"), stale: false });
-    await render(shown.element);
+    const view = await render(shown.element);
     expect(screen.getByText("Starting Avatar")).toBeTruthy();
     expect(screen.getByText("Following the original request. Leaving this page will not cancel it.")).toBeTruthy();
-    await fireEvent.press(screen.getByRole("button", { name: "Check start result" }));
-    expect(shown.props.onCheck).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Check start result" })).toBeNull();
+    expect(screen.getByTestId("activity:run", { includeHiddenElements: true })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Review / })).toBeNull();
+    const stale = page(entry, connected(entry, withDefault), { step: "accepted", change: "start", operation: op("running"), stale: true });
+    await view.rerender(stale.element);
+    expect(screen.getByTestId("activity:interrupted", { includeHiddenElements: true })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Check start result" }));
+    expect(stale.props.onCheck).toHaveBeenCalledTimes(1);
   });
 
   it("a start not known: never taken for one that did not run; only a check of the same request, no other start", async () => {

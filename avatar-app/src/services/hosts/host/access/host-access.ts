@@ -43,6 +43,14 @@
  *   invitation; one made at the Host's own computer is its own user's): any other is shown, and
  *   nothing is sent for it. A change refused as not this device's (`forbidden`) ends that change
  *   as refused; whether this device still may manage access is the reading after it's to say.
+ * - What this device may do is the Host's to say as it reads, never what this device saved of its
+ *   own access: a reading refused as not this device's is `forbidden`, one whose credential the
+ *   Host refused is `revoked`. A change is sent only while what is shown is the Host as read now
+ *   (not as last confirmed after a reading that failed, the review not ended), read recently
+ *   enough to stand for it (else read again first), the request still waiting and not expired,
+ *   the device still listed (`not_current`, `expired`, `gone` otherwise, nothing sent). A form or a confirmation left open while a reading failed sends
+ *   nothing either. Reading again as the person asks is said as a reading (`reading`) until its
+ *   answer; what failed is kept as the Host's code (`problem`), the page's words its own.
  * - A revocation whose answer was lost is settled by the device gone from the list; still listed
  *   says nothing: it is sent again only when asked, the same revocation. That attempt refused
  *   (another Host, the verification ended) says nothing of the first, which stays held.
@@ -67,6 +75,9 @@ import type { AccessPort } from "./ports";
 
 /** How often the page reads the Host again while it is shown. */
 const POLL_MS = 4_000;
+/** How long what was read stands for the Host now, for a change sent from it: older (its
+ * readings stalled), the Host is read again first. */
+const FRESH_MS = 10_000;
 /** Changes are sent on a signal no page ends: a page left does not cut one short. */
 const UNENDING = new AbortController().signal;
 
@@ -79,10 +90,11 @@ export type InviteStep =
    * making it); only then is it said current or ended, before not confirmed yet. */
   | { readonly step: "shown"; readonly issued: IssuedCode; readonly link: string; readonly operation: string; readonly confirmed: boolean }
   /** Made (its creation confirmed, `operation` what made it), but naming no route another device
-   * can use: said so, not offered (`problem`). Its result is known: its record is let go at the
-   * reading after, as a shown one's is, and it is never counted as an invitation not settled
-   * beside itself; one whose creation is not known stays `unknown` and is read back. */
-  | { readonly step: "unreachable"; readonly problem: string; readonly operation: string }
+   * can use: said so, not offered (`problem`: `no_route`, with the Host's own words, `detail`;
+   * `local_only`; `unreadable`). Its result is known: its record is let go at the reading after,
+   * as a shown one's is, and it is never counted as an invitation not settled beside itself; one
+   * whose creation is not known stays `unknown` and is read back. */
+  | { readonly step: "unreachable"; readonly problem: "no_route" | "local_only" | "unreadable"; readonly detail: string | null; readonly operation: string }
   /** P18: sent, no answer: asked about by its `operation`, replacing the code generation
    * `before`. `pending`: the Host still makes it; `unread`: the last asking found no Host;
    * `elsewhere`: another Host answered it (kept, its own Host's to say); `missing`: the Host has no
@@ -151,7 +163,8 @@ export interface AccessState {
    * until then only. */
   readonly verifiedUntil: number | null;
   /** Whether what is shown is what the Host said at the last read; false after one that failed
-   * (`problem`), what is shown being as confirmed at `confirmedAt`. */
+   * (`problem`: the Host's code, or `unreachable`), what is shown being as confirmed at
+   * `confirmedAt`. */
   readonly current: boolean;
   readonly confirmedAt: number | null;
   readonly problem: string | null;
@@ -316,7 +329,7 @@ export class HostAccess {
     this.#port = port;
     this.#clock = clock;
     this.#newOperation = newOperation;
-    this.#state = port.allowed ? INITIAL : { ...INITIAL, load: "forbidden" };
+    this.#state = INITIAL;
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -386,6 +399,23 @@ export class HostAccess {
     return error instanceof HostError && error.kind === "unauthorized";
   }
 
+  /** What is shown may be acted on: the Host as read now (not as last confirmed after a reading
+   * that failed), the owner's review not ended. */
+  #current(): boolean {
+    const state = this.#state;
+    return state.load === "ready" && state.current && (state.verifiedUntil === null || this.#clock.now() < state.verifiedUntil);
+  }
+
+  /** Before a change is sent: what is shown is current, read recently enough to stand for the
+   * Host now, else read again first (this device still let read it, the same Host). False:
+   * nothing is to be sent. */
+  async #confirmed(): Promise<boolean> {
+    if (!this.#current()) return false;
+    const at = this.#state.confirmedAt;
+    if (at !== null && this.#clock.now() - at < FRESH_MS) return true;
+    return (await this.#fresh()) && this.#current();
+  }
+
   /** Read again after a change, while the page it was made on is shown (and not refused: this
    * device's access refused stays said until the page is left): a reading begun after its
    * answer, never one under way, begun before. */
@@ -445,13 +475,11 @@ export class HostAccess {
 
   #issued(issued: IssuedCode, operation: string, confirmed: boolean): InviteStep {
     const link = issued.invitation;
-    if (link === null) return { step: "unreachable", problem: issued.invitation_problem ?? "No address another device can reach is known", operation };
+    if (link === null) return { step: "unreachable", problem: "no_route", detail: issued.invitation_problem, operation };
     try {
-      if (!reachesOtherDevices(parseInvitation(link))) {
-        return { step: "unreachable", problem: "This Host can be reached on its own computer only: another device needs it on your network.", operation };
-      }
+      if (!reachesOtherDevices(parseInvitation(link))) return { step: "unreachable", problem: "local_only", detail: null, operation };
     } catch (error) {
-      return { step: "unreachable", problem: error instanceof InvitationError ? error.message : "The Host's invitation could not be read", operation };
+      return { step: "unreachable", problem: "unreadable", detail: error instanceof InvitationError ? error.message : null, operation };
     }
     return { step: "shown", issued, link, operation, confirmed };
   }
@@ -691,7 +719,7 @@ export class HostAccess {
    * held for it here; the owner's verification first, asked of no Host. True when this read is
    * what is shown now. */
   async #read(): Promise<boolean> {
-    if (!this.#port.allowed || this.#state.load === "forbidden" || this.#state.lock === "verifying") return false;
+    if (this.#state.load === "forbidden" || this.#state.lock === "verifying") return false;
     const show = this.#on();
     if (!(await this.#verified(show))) return false;
     const epoch = this.#epoch;
@@ -755,7 +783,7 @@ export class HostAccess {
       return applied;
     } catch (error) {
       if (signal.aborted) return false;
-      const problem = error instanceof Error ? error.message : "The Host could not be read";
+      const problem = error instanceof HostError ? (error.detail.code ?? error.kind) : "unreachable";
       // Read before: kept, said to be as last confirmed, not as the Host now.
       // Its access revoked: nothing it showed before is kept (no list, no control), whatever was read.
       shownNow((state) => (this.#revoked(error) ? { load: "revoked", requests: [], devices: [], current: false } : this.#forbidden(error) ? { load: "forbidden" } : state.load === "ready" ? { current: false, problem } : { load: "unreadable", problem }));
@@ -767,6 +795,14 @@ export class HostAccess {
   load(): Promise<boolean> {
     this.#reading ??= this.#read().finally(() => (this.#reading = null));
     return this.#reading;
+  }
+
+  /** Read again as the person asks, after a reading failed: said as a reading until its answer
+   * (nothing of what was shown acted on meanwhile), then as the Host answers. */
+  retry(): Promise<boolean> {
+    const load = this.#state.load;
+    if (load === "unreadable" || (load === "ready" && !this.#state.current)) this.#show({ load: "reading" });
+    return this.#fresh();
   }
 
   /** A read begun after this call (one under way began before it: it says nothing of what
@@ -805,6 +841,14 @@ export class HostAccess {
     if (hostId === null || now === "creating" || (unsettled && !another)) return;
     const show = this.#on();
     const page = this.#page;
+    // Confirmed again first: a reading begun now, which may find one held meanwhile (then that one).
+    if (!(await this.#confirmed())) {
+      show({ invite: { step: "refused", code: "not_current" } });
+      return;
+    }
+    const read = this.snapshot(); // As read now
+    const found = read.invite;
+    if (read.hostId !== hostId || found.step === "creating" || (!another && (found.step === "unknown" || (found.step === "shown" && !found.confirmed) || read.heldInvites > 0))) return;
     if (!(await this.#clear())) {
       show({ invite: { step: "refused", code: "clearing" } });
       return;
@@ -982,7 +1026,7 @@ export class HostAccess {
     // What stopped the asking about another, said of the page as a reading's would be; the rest
     // held, counted, asked about again at the next check: no Host answered, shown as last
     // confirmed; another Host answered; the verification ended, locked.
-    if (stopped === "unread") show((state) => (state.load === "ready" ? { current: false, problem: "The Host didn't answer while another invitation was being checked" } : {}));
+    if (stopped === "unread") show((state) => (state.load === "ready" ? { current: false, problem: "unreachable" } : {}));
     else if (stopped === "elsewhere") show({ load: "elsewhere" });
     else if (stopped !== null) this.#lockOn(show, stopped === "lapsed" ? "lapsed" : "needed");
     await this.#countHeld(show, hostId);
@@ -1017,6 +1061,13 @@ export class HostAccess {
     const show = this.#on();
     const page = this.#page;
     const refused = (code: string) => show((state) => ({ decisions: { ...state.decisions, [request.id]: { step: "refused", code } } }));
+    const expired = () => this.#clock.now() >= Date.parse(request.expires_at);
+    if (expired()) return void refused("expired");
+    // Confirmed again first: a reading begun now, the request still waiting there and not expired.
+    if (!(await this.#confirmed())) return void refused("not_current");
+    if (!this.#state.requests.some((one) => one.id === request.id)) return void refused("gone");
+    if (expired()) return void refused("expired");
+    if (!this.decidable(request.id)) return;
     if (!(await this.#clear())) {
       refused("clearing");
       return;
@@ -1089,6 +1140,17 @@ export class HostAccess {
     const show = this.#on();
     const page = this.#page;
     const change: HeldChange = { kind: "revoke", hostId, deviceId };
+    // Confirmed again first: a reading begun now, the device still listed (gone: what was asked;
+    // one held already is settled so).
+    if (!(await this.#confirmed())) {
+      show((state) => ({ revocations: { ...state.revocations, [deviceId]: now?.step === "unknown" ? now : { step: "refused", code: "not_current" } } }));
+      return;
+    }
+    if (!this.#state.devices.some((device) => device.id === deviceId)) {
+      if (now?.step === "unknown") await this.#settle(change);
+      show((state) => ({ revocations: { ...state.revocations, [deviceId]: { step: "revoked" } } }));
+      return;
+    }
     if (now?.step !== "unknown" && !(await this.#clear())) {
       show((state) => ({ revocations: { ...state.revocations, [deviceId]: { step: "refused", code: "clearing" } } }));
       return;
@@ -1169,6 +1231,6 @@ export class HostAccess {
     this.#known.clear();
     this.#clearing.clear();
     this.#reading = null;
-    this.#state = this.#port.allowed ? INITIAL : { ...INITIAL, load: "forbidden" };
+    this.#state = INITIAL;
   }
 }

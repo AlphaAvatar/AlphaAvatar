@@ -19,7 +19,7 @@ import { useText } from "../../../../../../i18n";
 import { basisOf, endedAs, useReconnect, writtenOf, type CredentialEdit, type CredentialNeed, type HostCredentialsState } from "../../../../../../services/react";
 import { space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
-import type { HostPageProps } from "../../page";
+import { trackedActivity, type HostPageProps } from "../../page";
 import { stoppedPage } from "../../stopped";
 
 export interface CredentialsProps extends HostPageProps {
@@ -77,7 +77,7 @@ export function CredentialsScreen(props: CredentialsProps) {
   const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[], lead?: string) => (
     <HostShell entry={entry} page="setup" inner={t.title} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
       <Stack>
-        <PageHeading title={title} lead={lead ?? t.context(host, bundle)} />
+        <PageHeading title={title} lead={lead ?? t.context(host, bundle)} activity={trackedActivity(state.asked)} />
         {state.kept ? null : <Notice>{t.notKept}</Notice>}
         {body}
       </Stack>

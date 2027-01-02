@@ -21,7 +21,7 @@ import type { ConnectionState } from "../../../../../services/hosts/host/connect
 import { useReconnect } from "../../../../../services/react";
 import { space } from "../../../../../theme";
 import { HostShell } from "../../../shells";
-import type { HostPageProps } from "../page";
+import { trackedActivity, type HostPageProps } from "../page";
 import { StoppedCard, stoppedPage } from "../stopped";
 
 type Text = Messages["avatar"];
@@ -108,18 +108,21 @@ function Asked({ state, host, t, onCheck, onDone, onReviewStart, stopped }: { re
     case "accepted":
       return (
         <Stack>
-          <PageHeading title={t.pendingTitle(change)} lead={t.pendingLead(host)} />
+          <PageHeading title={t.pendingTitle(change)} lead={t.pendingLead(host)} activity={trackedActivity(state)} />
           <FactCard outlined fact={{ caption: t.request(change), title: t.waitingTitle, lines: [state.stale ? t.staleLine : t.waitingLine] }} />
-          <ButtonRow>
-            <Button label={t.check(change)} wide={compact} onPress={onCheck} />
-          </ButtonRow>
+          {/* Followed by itself: checked by hand only once its following was interrupted. */}
+          {state.stale ? (
+            <ButtonRow>
+              <Button label={t.check(change)} wide={compact} onPress={onCheck} />
+            </ButtonRow>
+          ) : null}
           {request(state.operation, t.noFinal)}
         </Stack>
       );
     case "unknown":
       return (
         <Stack>
-          <PageHeading title={t.unknownResult(change)} lead={t.unknownLead} />
+          <PageHeading title={t.unknownResult(change)} lead={t.unknownLead} activity={trackedActivity(state)} />
           <FactCard outlined fact={{ caption: t.request(change), title: t.doNotRepeat(change), lines: state.final ? [t.notKnown[state.why], t.letGo] : [t.notKnown[state.why]] }} />
           <ButtonRow>
             {/* For good: checking cannot tell, so it can be let go (not designed yet). */}
@@ -299,7 +302,7 @@ export function AvatarReviewScreen(props: AvatarReviewProps) {
       {control.step === "sending" ? (
         // Sent: leaving stops only the waiting, and the request may still run; returning goes on
         // checking what became of this request (read back, never asked anew).
-        <PageHeading title={t.sendingTitle(change)} lead={t.sendingLead} />
+        <PageHeading title={t.sendingTitle(change)} lead={t.sendingLead} activity="run" />
       ) : (
         <PageHeading title={change === "start" ? t.startTitle(entry.name) : t.stopTitle(entry.name)} lead={change === "start" ? t.startLead : t.stopLead} />
       )}

@@ -24,7 +24,7 @@ import type { InstallStage, SetupEditorState } from "../../../../../../services/
 import { changedIn, empty, endedAs, keyOf, replacing, shownValue, switching } from "../../../../../../services/react";
 import { colors, space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
-import type { HostPageProps } from "../../page";
+import { trackedActivity, type HostPageProps } from "../../page";
 import { AskedEditor, ProfilesEditor, ServerEditor, TaskModelEditor } from "../edit/fields";
 
 /** The steps these pages are, by their place among a Setup's five. */
@@ -91,7 +91,7 @@ function StepPage({ props, title, children, actions, inner }: { readonly props: 
   return (
     <HostShell entry={entry} page="setup" inner={inner ?? name} up={props.onLeave} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
       <Stack>
-        <PageHeading title={title ?? t.stepTitle(n, name)} lead={t.stepOf(n, STEP_COUNT, bundle)} />
+        <PageHeading title={title ?? t.stepTitle(n, name)} lead={t.stepOf(n, STEP_COUNT, bundle)} activity={trackedActivity(props.editor.asked)} />
         {props.editor.kept === "unwritable" ? <Notice>{t.notKept}</Notice> : null}
         {children}
       </Stack>
@@ -658,20 +658,17 @@ function ModelsStep({ props, form, draft }: { readonly props: GuidedStepsProps; 
   const review = props.editor.review.state;
   if (reviewing && (review === "checked" || review === "refused")) return <SaveReview props={props} form={form} onBack={() => setReviewing(false)} />;
 
+  // A server address is edited on a page of its own (a task's own server, or a server setting);
+  // every other choice in the shared picker, on this step.
   const model = open === null ? null : (form.models.find((one) => keyOf(one.path) === open) ?? null);
-  if (model !== null) {
+  if (model !== null && model.kind !== "setting") {
     return (
       <StepPage props={props} inner={label(model)} actions={[{ label: t.continue, primary: true, onPress: () => setOpen(null) }]}>
-        {model.kind === "setting" ? (
-          <AskedEditor setting={model} value={valueOf(model.path)} onSet={(value) => props.onSet(model.path, value)} />
-        ) : model.kind === "server" ? (
-          <ServerEditor setting={model} value={valueOf(model.path)} keyValue={valueOf(model.key_path)} onSet={props.onSet} />
-        ) : (
-          <TaskModelEditor model={model} valueOf={valueOf} onSet={props.onSet} />
-        )}
+        {model.kind === "server" ? <ServerEditor setting={model} value={valueOf(model.path)} keyValue={valueOf(model.key_path)} onSet={props.onSet} /> : <TaskModelEditor model={model} label={label(model)} valueOf={valueOf} onSet={props.onSet} />}
       </StepPage>
     );
   }
+  const ownServer = (one: TaskModel) => one.providers.find((provider) => provider.name === String(valueOf([...one.path, "provider"]) ?? one.provider))?.server === true;
 
   const grouped = new Map<string, { readonly title: string; readonly models: (TaskModel | AskedSetting | ServerSetting)[] }>();
   for (const one of form.models) {
@@ -695,11 +692,29 @@ function ModelsStep({ props, form, draft }: { readonly props: GuidedStepsProps; 
     <StepPage props={props} actions={[{ label: t.continue, primary: true, disabled: deciding, onPress: onward }, ...back, leave]}>
       {[...grouped.entries()].map(([key, group]) => (
         <SettingsGroup key={key} title={group.title}>
-          <RowGroup>
-            {group.models.map((one) => (
-              <SettingRow key={keyOf(one.path)} label={label(one)} detail={modelValue(one, draft, form, t)} onPress={switching(draft, one.path[0]!) === null ? () => setOpen(keyOf(one.path)) : undefined} />
-            ))}
-          </RowGroup>
+          <View style={styles.fields}>
+            {group.models.map((one) => {
+              const free = switching(draft, one.path[0]!) === null;
+              if (!free || one.kind === "server") {
+                return (
+                  <RowGroup key={keyOf(one.path)}>
+                    <SettingRow label={label(one)} detail={modelValue(one, draft, form, t)} onPress={free ? () => setOpen(keyOf(one.path)) : undefined} />
+                  </RowGroup>
+                );
+              }
+              if (one.kind === "setting") return <AskedEditor key={keyOf(one.path)} setting={one} label={label(one)} value={valueOf(one.path)} onSet={(value) => props.onSet(one.path, value)} />;
+              return (
+                <View key={keyOf(one.path)} style={styles.fields}>
+                  <TaskModelEditor model={one} label={label(one)} valueOf={valueOf} onSet={props.onSet} withServer={false} />
+                  {ownServer(one) ? (
+                    <RowGroup>
+                      <SettingRow label={t.serverOf(label(one))} detail={t.ownServer(typeof valueOf(one.server_path) === "string" ? String(valueOf(one.server_path)) : null)} onPress={() => setOpen(keyOf(one.path))} />
+                    </RowGroup>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
         </SettingsGroup>
       ))}
       {pending.length > 0 ? <Notice>{t.sourcePending(pending.map((section) => sectionName(form, section, language)).join(", "))}</Notice> : null}
@@ -760,4 +775,5 @@ export function GuidedSteps(props: GuidedStepsProps) {
 
 const styles = StyleSheet.create({
   stack: { gap: space.lg },
+  fields: { gap: space.sm },
 });

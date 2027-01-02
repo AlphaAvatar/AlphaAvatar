@@ -40,7 +40,6 @@ import {
   refusal,
   relayRoute,
   type RelayRoute,
-  type RemoteAccess,
   type RemoteSetting,
   type RemoteStatus,
   type RestartHost,
@@ -740,14 +739,6 @@ export class HostClient {
   remoteSetting(request: { readonly id: string; readonly baseRevision: number } | null, options: CallOptions = {}): Promise<RemoteSetting> {
     const query = request === null ? undefined : { request_id: request.id, base_revision: String(request.baseRevision) };
     return this.#call("remote.setting", this.#timeouts.read, { ...options, auth: true, ...(query === undefined ? {} : { query }) });
-  }
-
-  /** `PUT /api/remote/setting`: enable remote access or not, over the revision read, under a
-   * request ID of this App's (22 base64url characters), sent once. */
-  changeRemote(change: { readonly access: RemoteAccess; readonly baseRevision: number; readonly requestId: string }, options: CallOptions = {}): Promise<RemoteSetting> {
-    const { nearby, outside, relay } = change.access;
-    const body = { nearby, outside, relay, base_revision: change.baseRevision, request_id: change.requestId };
-    return this.#call("remote.change", this.#timeouts.pairing, { ...options, auth: true, body });
   }
 
   /** `GET /api/remote/status`: how remote access stands, as the Host can tell it (never that

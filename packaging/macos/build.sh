@@ -123,6 +123,7 @@ PY
 echo "==> The application"
 swift build -c release --arch arm64 --product AlphaAvatar --package-path "$here/AlphaAvatar" --scratch-path "$work/swift"
 cp "$work/swift/arm64-apple-macosx/release/AlphaAvatar" "$contents/MacOS/AlphaAvatar"
+cp "$here/Resources/AlphaAvatar.icns" "$contents/Resources/AlphaAvatar.icns"
 "$py" -I "$info" plist "$here/Info.plist" "$contents/Info.plist" \
   --bundle-id "$bundle_id" --version "$version" --build "$build_number" \
   || die "the build information is not what Apple accepts (bundle_info.py)"

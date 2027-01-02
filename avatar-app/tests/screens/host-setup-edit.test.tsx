@@ -288,6 +288,8 @@ describe("a saved bundle's editor", () => {
     expect(screen.queryByText(/X-Session|redacted|Headers|Transport|language/)).toBeNull();
     expect(screen.getByRole("button", { name: "Review changes" }).props.accessibilityState.disabled).toBe(true);
     await fireEvent.changeText(screen.getByLabelText("Server address"), "https://right.invalid/mcp");
+    expect(opened.props.onSet).not.toHaveBeenCalled(); // Typed, not confirmed: nothing written
+    await fireEvent(screen.getByLabelText("Server address"), "submitEditing");
     expect(opened.props.onSet).toHaveBeenCalledWith(SERVER, "https://right.invalid/mcp");
 
     // Typed: checked as this address alone, back to this page from the review.
@@ -424,6 +426,18 @@ describe("a saved bundle's editor", () => {
     expect(screen.getByText(/Current download · onnxruntime-1\.20\.whl/)).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Cancel installation" }));
     expect(shown.props.onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["an installation counted", { step: "accepted", change: "install", operation: operation("setup.install", "running", { phase: "downloading", progress: { completed: 1, total: 4, unit: "bytes", item: null } }), stale: false }, null, false],
+    ["a save followed", { step: "accepted", change: "save", operation: operation("setup.save", "running"), stale: false }, "run", false],
+    ["its tracking interrupted", { step: "accepted", change: "save", operation: operation("setup.save", "running"), stale: true }, "interrupted", true],
+    ["its result not known", { step: "unknown", change: "save", why: "no_answer", final: false }, "unknown", true],
+  ] as const)("review of ad7a96fc: %s: the heading's status mark says so (none beside a count of its own); Check status only where it is not followed", async (_, asked, mark, check) => {
+    await render(editor(savedHost(), state({ asked: asked as SetupEditorState["asked"] })).element);
+    const marks = screen.queryAllByTestId(/^activity:/, { includeHiddenElements: true }).map((one) => one.props.testID as string);
+    expect(marks).toEqual(mark === null ? [] : [`activity:${mark}`]);
+    expect(screen.queryAllByRole("button", { name: "Check status" }).length > 0).toBe(check);
   });
 
   it("a save not known for good: checked again, or let go without being taken for failed", async () => {

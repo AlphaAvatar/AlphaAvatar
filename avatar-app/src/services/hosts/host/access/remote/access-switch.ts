@@ -54,8 +54,8 @@ const INITIAL: SwitchState = { setting: null, status: null, readAt: null, stale:
  * network allowed when an invitation names no route another device can use. The setting is
  * written whole, the other parts as read, written down first and sent once (`held`); a change not
  * known is read back by its request, never sent again; one held from an earlier page is taken up
- * as not known. The same contract as the Remote access page's, over the page's own port: the
- * owner's window (verified only) or a paired device holding `pair`.
+ * as not known. Changed by the Host's own user alone, over the owner's port (its window, verified
+ * only); over a device's port (which has no way to change it) only read, nothing held or taken up.
  */
 export class AccessSwitch {
   readonly #port: AccessPort;
@@ -156,7 +156,8 @@ export class AccessSwitch {
     const order = (this.#begun += 1);
     const read = await this.#port.remote(hostId, null, new AbortController().signal);
     this.#show(this.#answer(order, read));
-    if (this.#state.change.step === "idle") await this.#takeUp(hostId);
+    // Only a side that changes it holds changes of it.
+    if (this.#state.change.step === "idle" && this.#port.changeRemote !== null) await this.#takeUp(hostId);
   }
 
   /** A reading begun from now on: the one under way began before now, so another is begun once
@@ -201,6 +202,8 @@ export class AccessSwitch {
   async set(what: AccessPart, on: boolean): Promise<void> {
     const hostId = this.#hostId();
     const step = this.#state.change.step;
+    const send = this.#port.changeRemote;
+    if (send === null) return; // A device reads it only
     if (step === "verifying" || step === "sending" || step === "unknown") return; // One at a time: that one first
     if (hostId === null || this.#state.setting === null) {
       this.#show({ change: { step: "refused", code: "not_read" } });
@@ -224,7 +227,7 @@ export class AccessSwitch {
     this.#show({ change: { step: "sending", what, on } });
     let sent;
     try {
-      sent = await this.#port.held.send(change, () => this.#port.changeRemote(hostId, { access, baseRevision: change.baseRevision, requestId: change.requestId }, new AbortController().signal));
+      sent = await this.#port.held.send(change, () => send(hostId, { access, baseRevision: change.baseRevision, requestId: change.requestId }, new AbortController().signal));
     } catch {
       this.#show({ change: { step: "refused", code: "storage" } }); // Not written down: nothing sent
       return;

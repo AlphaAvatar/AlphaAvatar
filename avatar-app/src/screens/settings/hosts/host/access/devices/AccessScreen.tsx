@@ -11,10 +11,11 @@
 import { useState, type ReactNode } from "react";
 import { StyleSheet, Text as Line, View } from "react-native";
 
-import { ButtonColumn, ComparisonCode, FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../../components/content/blocks";
+import { ButtonColumn, ComparisonCode, FactCard, Note, Notice, PageHeading, Panel, type Activity, type FactModel } from "../../../../../../components/content/blocks";
 import { QrCode } from "../../../../../../components/content/qr-code";
 import { Button, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
+import { clockTime, dateTime } from "../../../../../../components/host/facts";
 import { useText, type Messages } from "../../../../../../i18n";
 import type { DeviceView, PairingRequest } from "../../../../../../protocol";
 import type { AccessState, DecisionStep, HostAccess, InviteStep, LockStep, RevokeStep } from "../../../../../../services/hosts/host/access/host-access";
@@ -99,6 +100,14 @@ interface Shown {
   readonly progress?: string;
   readonly actions?: readonly ButtonProps[];
   readonly card?: boolean;
+  /** What the heading's status mark says (the shared status mark): where none is given, a view
+   * with work under way (`status`, `progress`) is processing. */
+  readonly activity?: Activity;
+}
+
+/** The status mark a view's heading shows. */
+function activityOf(shown: Shown): Activity | undefined {
+  return shown.activity ?? (shown.progress !== undefined || shown.status !== undefined ? "run" : undefined);
 }
 
 /** What every view is built from. */
@@ -139,9 +148,9 @@ interface NearbyOffer {
   readonly setReviewed: (reviewed: boolean) => void;
 }
 
-/** A time as this device shows it. */
+/** A time as the page shows it, whatever this device's own locale. */
 function clock(at: number | null): string | null {
-  return at === null ? null : new Date(at).toLocaleTimeString();
+  return at === null ? null : clockTime(at);
 }
 
 /** No address another device can use yet (Figma PI 5989:117448 and its states): devices on this
@@ -168,7 +177,7 @@ function nearbyPage(c: Ctx, problem: string, again: () => void): Shown {
   const review: ButtonProps = { label: n.review, onPress: () => offer.setReviewed(true), primary: true };
   if (change.step === "sending") return { card: true, title: n.allowingTitle, lead: n.allowingLead(host), progress: n.saving };
   if (change.step === "unknown") {
-    if (change.checking) return { card: true, title: n.checkingTitle, lead: n.checkingLead, progress: n.checking };
+    if (change.checking) return { card: true, title: n.checkingTitle, lead: n.checkingLead, progress: n.checking, activity: "read" };
     return {
       card: true,
       title: n.unknownTitle,
@@ -212,6 +221,8 @@ function nearbyPage(c: Ctx, problem: string, again: () => void): Shown {
   const notice = change.step === "refused" ? n.refused(change.code) : undefined;
   // Allowed as read, and still no address another device can reach: made again once it has one.
   if (on) return { card: true, title: n.addressTitle, lead: n.addressLead(host), notice, facts: [setting(n.pending)], actions: [{ label: n.again, onPress: again, primary: true }] };
+  // A device reads it only: remote access is the Host's own user's to change, on its computer.
+  if (c.access.kind !== "owner") return { card: true, title: n.title, lead: problem, notice, facts: [setting(n.off)], note: i.unreachableNote };
   // PIc (Figma 5989:117492, 5989:110689): asked first on a page of its own; Cancel and the path's
   // Back return here, nothing sent; only its Allow sends.
   if (offer.asking) {
@@ -248,13 +259,13 @@ function left(until: string, now: number): string {
 }
 
 function when(at: string | null, a: Text): string {
-  return at === null ? a.notYet : new Date(at).toLocaleString();
+  return at === null ? a.notYet : dateTime(at);
 }
 
 /** What is shown, when the last read failed: as last confirmed, not as the Host now. */
 function stale(state: AccessState, host: string, a: Text): string | undefined {
   if (state.current || state.confirmedAt === null) return undefined;
-  return a.stale(host, state.problem, new Date(state.confirmedAt).toLocaleTimeString());
+  return a.stale(host, a.problem(state.problem), clockTime(state.confirmedAt));
 }
 
 /** A change not sent, or refused, in words. Refused as not this device's to do (`forbidden`):
@@ -262,6 +273,9 @@ function stale(state: AccessState, host: string, a: Text): string | undefined {
  * after it's to say (P08 then, the whole page), never taken from one refusal. */
 function refusal(code: string, host: string, what: "create" | "decide" | "revoke", a: Text): string {
   const r = a.refusal;
+  if (code === "not_current") return r.notCurrent(host);
+  if (code === "expired") return r.expired;
+  if (code === "gone") return r.gone(host);
   if (code === "held") return r.held(host);
   if (code === "storage") return r.storage;
   if (code === "clearing") return r.clearing;
@@ -293,7 +307,7 @@ function Page({ shown, frame, up, parent, home }: { readonly shown: Shown; reado
       children: (
         <>
           {shown.notice !== undefined ? <Notice>{shown.notice}</Notice> : null}
-          <PageHeading title={shown.title} lead={shown.lead} />
+          <PageHeading title={shown.title} lead={shown.lead} activity={activityOf(shown)} />
           {shown.top !== undefined ? <View style={styles.block}>{shown.top}</View> : null}
           {facts.length + rows.length > 0 ? (
             <View style={styles.block}>
@@ -331,7 +345,7 @@ function Page({ shown, frame, up, parent, home }: { readonly shown: Shown; reado
     children: (
       <>
         {shown.notice !== undefined ? <Notice>{shown.notice}</Notice> : null}
-        <PageHeading title={shown.title} lead={shown.lead} />
+        <PageHeading title={shown.title} lead={shown.lead} activity={activityOf(shown)} />
         {boxed ? (
           <Panel side={shown.note === undefined ? undefined : <Note title={a.goodToKnow}>{shown.note}</Note>}>
             {shown.top}
@@ -366,7 +380,8 @@ function formPage(c: Ctx, another: boolean, create: () => void): Shown {
       { caption: f.expiry, title: f.minutes, lines: [f.setBy(c.host)] },
     ],
     note: f.impact,
-    actions: [{ label: f.create, onPress: create, primary: true }, { label: f.cancel, onPress: c.home }],
+    // Created only from the Host as read now: after a reading that failed, read again first.
+    actions: c.state.current ? [{ label: f.create, onPress: create, primary: true }, { label: f.cancel, onPress: c.home }] : [{ label: f.cancel, onPress: c.home }],
   };
 }
 
@@ -409,7 +424,7 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
   const { a, host, now, access } = c;
   const i = a.invite;
   // Figma 6064:132026, 132031: the same operation read, said so while it is; nothing made.
-  const reading: Shown = { card: true, title: i.checkingTitle, lead: i.checkingLead, progress: i.checking };
+  const reading: Shown = { card: true, title: i.checkingTitle, lead: i.checkingLead, progress: i.checking, activity: "read" };
   const check: ButtonProps = { label: i.check, onPress: () => c.check("invite", () => access.checkInvite()), primary: true };
   const another: ButtonProps = { label: i.startAnother, onPress: () => c.setConfirming(true) };
   switch (step.step) {
@@ -427,7 +442,7 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
         actions: [{ label: i.leave, onPress: c.home }],
       };
     case "unreachable":
-      return nearbyPage(c, step.problem, () => openForm("new"));
+      return nearbyPage(c, i.unreachableWhy(step.problem, step.detail), () => openForm("new"));
     case "unknown": {
       // P18 (Figma 6064:132026), and what the last check could not do (no answer; another Host,
       // or the verification ended); no record yet (`missing`): it may still arrive (the code it
@@ -436,6 +451,7 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
       if (c.checking === "invite") return reading;
       return {
         card: true,
+        activity: step.unread ? "failed" : "unknown",
         title: i.unconfirmedTitle,
         lead: i.unknownLead(host),
         notice: step.unread ? i.unreadNotice(host) : step.elsewhere ? i.elsewhereNotice(host) : step.missing ? i.missingNotice(host) : step.pending ? i.pendingNotice(host) : undefined,
@@ -512,8 +528,10 @@ function invitationPage(c: Ctx, step: InviteStep, again: readonly ButtonProps[] 
       // The whole link, always to be found: shown by asking, and by itself once handing on failed.
       const linked = hand.length === 0 || failed || linkShown;
       const requests = requestsRow(c);
+      // Waiting on the other device to use it: a person's step, elsewhere.
       return {
         card: true,
+        activity: "wait",
         title: s.title(host),
         lead: s.lead,
         notice: handed === "copy_failed" ? s.copyFailed : handed === "share_failed" ? s.shareFailed : undefined,
@@ -552,7 +570,7 @@ function invitePage(c: Ctx, form: Form | null, out: TextOut, handing: Handing, o
   if (step.step === "none" && beside === 0) return formPage(c, false, create);
   if (beside === 0 || step.step === "unknown") return invitationPage(c, step, null, out, handing, openForm);
   if (c.confirming) return separatePage(c, openForm);
-  if (c.checking === "invite") return { card: true, title: c.a.invite.checkingTitle, lead: c.a.invite.checkingLead, progress: c.a.invite.checking };
+  if (c.checking === "invite") return { card: true, title: c.a.invite.checkingTitle, lead: c.a.invite.checkingLead, progress: c.a.invite.checking, activity: "read" };
   const check: ButtonProps = { label: c.a.invite.check, onPress: () => c.check("invite", () => c.access.checkInvite()), primary: true };
   const shown = invitationPage(c, step, [check, { label: c.a.invite.startAnother, onPress: () => c.setConfirming(true) }], out, handing, openForm);
   const actions = shown.actions ?? [];
@@ -643,9 +661,10 @@ function requestPage(c: Ctx, request: PairingRequest, step: DecisionStep | undef
       return { card: true, title: r.rejectedTitle, lead: r.rejectedLead(device), rows: [{ id: "invite", label: r.inviteRow, detail: r.inviteRowLine, onPress: c.startInvite }], actions: [{ label: r.done, onPress: c.home }] };
     case "unknown":
       // P13 (Figma 6064:132011, 132016): read by its request, never decided again.
-      if (c.checking === `decide:${request.id}`) return { card: true, title: r.checkingTitle, lead: r.checkingLead, progress: r.checking };
+      if (c.checking === `decide:${request.id}`) return { card: true, title: r.checkingTitle, lead: r.checkingLead, progress: r.checking, activity: "read" };
       return {
         card: true,
+        activity: step.unread ? "failed" : "unknown",
         title: r.unknownTitle,
         lead: r.unknownLead(host),
         notice: step.unread ? r.unread : step.pending ? r.pendingNotice : undefined,
@@ -675,7 +694,7 @@ function detailsPage(c: Ctx, request: PairingRequest, onConnection: (() => void)
   const id: FactModel = { caption: d.id, title: d.providedBy(host), code: request.id, lines: [d.fingerprint(request.fingerprint), a.expiresIn(left(request.expires_at, now)), d.idLine] };
   const back: ButtonProps = { label: d.back, onPress: () => c.open({ view: "request", id: request.id }) };
   if (request.kind === "local") return { card: true, title: d.browserTitle, lead: d.browserLead, facts: [id], note: d.browserNote(code, request.device_name), actions: [back] };
-  const read = state.confirmedAt === null ? d.identity : d.read(host, new Date(state.confirmedAt).toLocaleTimeString());
+  const read = state.confirmedAt === null ? d.identity : d.read(host, clockTime(state.confirmedAt));
   return {
     card: true,
     title: d.title,
@@ -705,22 +724,28 @@ function devicePage(c: Ctx, device: DeviceView, step: RevokeStep | undefined, se
         return {
           title: v.againTitle,
           lead: v.againLead(host, device.name),
+          notice: staleNotice,
           facts: [{ caption: v.earlier, title: v.earlierTitle, tone: "waiting", lines: [`${host} · ${device.name}`, v.earlierLine] }],
           actions: [
             { label: v.keepChecking, onPress: () => c.setConfirming(false) },
-            {
-              label: v.requestAgain,
-              onPress: () => {
-                c.setConfirming(false);
-                return access.revoke(device.id);
-              },
-              danger: "confirm",
-            },
+            ...(c.state.current
+              ? [
+                  {
+                    label: v.requestAgain,
+                    onPress: () => {
+                      c.setConfirming(false);
+                      return access.revoke(device.id);
+                    },
+                    danger: "confirm" as const,
+                  },
+                ]
+              : []),
           ],
         };
       }
       const declined = step.attempt !== null && !["not_verified", "other_host", "unreachable"].includes(step.attempt);
       return {
+        activity: step.unread ? "failed" : "unknown",
         title: declined ? v.declined(host) : step.unread ? v.unread : step.listed ? v.listed : v.checking,
         lead: step.listed ? v.listedLead(host, device.name) : v.checkingLead(host, device.name),
         notice: step.attempt !== null ? `${attemptSaid(step.attempt, host, a)} ${v.stillChecked}` : step.unread ? v.unreadNotice : step.listed ? v.listedNotice(host) : undefined,
@@ -737,17 +762,23 @@ function devicePage(c: Ctx, device: DeviceView, step: RevokeStep | undefined, se
     return {
       title: v.confirmTitle,
       lead: v.confirmLead(host, device.name),
+      notice: staleNotice,
       facts: [{ caption: v.information, title: v.forget, lines: [v.forgetLine] }],
+      // Revoked only from the Host as read now: after a reading that failed, read again first.
       actions: [
         { label: v.keep, onPress: () => c.setConfirming(false) },
-        {
-          label: v.revoke,
-          onPress: () => {
-            c.setConfirming(false);
-            return access.revoke(device.id);
-          },
-          danger: "confirm",
-        },
+        ...(c.state.current
+          ? [
+              {
+                label: v.revoke,
+                onPress: () => {
+                  c.setConfirming(false);
+                  return access.revoke(device.id);
+                },
+                danger: "confirm" as const,
+              },
+            ]
+          : []),
       ],
     };
   }
@@ -859,11 +890,10 @@ function Home({ c, onReview, onRemote }: { readonly c: Ctx; readonly onReview?: 
   const { a, state, access, now, host, open } = c;
   const h = a.home;
   const shownInvite = state.invite.step === "shown" && access.invitation(now) === "active" ? state.invite : null;
-  // Not settled: decisions (held across pages), the invitation, removals, a remote change.
+  // Not settled: decisions (held across pages), the invitation, removals.
   const decisions = Object.entries(state.decisions).filter(([, step]) => step.step === "unknown" || step.step === "deciding");
   const invitation = state.invite.step === "unknown" || (state.invite.step === "shown" && access.invitation(now) === "unconfirmed") || state.heldInvites > 0;
   const removals = Object.entries(state.revocations).filter(([, step]) => step.step === "unknown");
-  const remote = c.nearby?.state.change.step === "unknown" && access.kind !== "owner" && onRemote !== undefined;
   const waiting = state.requests;
   const only = waiting.length === 1 ? waiting[0]! : null;
   const openRequests = () => (only === null ? open({ view: "requests" }) : onReview !== undefined ? onReview(only.id) : open({ view: "request", id: only.id }));
@@ -878,7 +908,6 @@ function Home({ c, onReview, onRemote }: { readonly c: Ctx; readonly onReview?: 
           {removals.map(([id]) => (
             <SettingRow key={`removal:${id}`} icon="shield" label={h.removal} detail={h.removalLine} onPress={() => open({ view: "device", id })} />
           ))}
-          {remote ? <SettingRow icon="network" label={h.remote} detail={h.remoteLine} onPress={() => onRemote()} /> : null}
           {waiting.length > 0 ? <SettingRow icon="shield" label={h.pending} detail={h.pendingCount(waiting.length)} onPress={openRequests} /> : null}
           {/* The current invitation once confirmed (6064:132001); inviting stays beside it, the one
               way to a new one (the form says it ends the current one). Not settled: its row only. */}
@@ -1027,14 +1056,14 @@ export function AccessScreen({
   if (state.load === "reading" || state.load === "unreadable") {
     const unreadable = state.load === "unreadable";
     const shown: Shown = unreadable
-      ? { title: a.load.failed, lead: a.load.failedLead(host, state.problem), actions: [{ label: a.tryAgain, onPress: () => access.load(), primary: true }] }
-      : { title: a.load.reading(host), lead: a.load.readingLead(host), status: a.load.status, actions: [] };
+      ? { title: a.load.failed, lead: a.load.failedLead(host, a.problem(state.problem)), actions: [{ label: a.tryAgain, onPress: () => access.retry(), primary: true }], activity: "failed" }
+      : { title: a.load.reading(host), lead: a.load.readingLead(host), status: a.load.status, actions: [], activity: "read" };
     return <Page shown={shown} frame={frame} />;
   }
 
   const staleNotice = stale(state, host, a);
   // Shown as last confirmed: read again when asked (Figma "Last seen" pages).
-  const retry = (shown: Shown, again = (): unknown => access.load()): Shown => (state.current || staleNotice === undefined ? shown : { ...shown, actions: [...(shown.actions ?? []), { label: a.tryAgain, onPress: again }] });
+  const retry = (shown: Shown, again = (): unknown => access.retry()): Shown => (state.current || staleNotice === undefined ? shown : { ...shown, actions: [...(shown.actions ?? []), { label: a.tryAgain, onPress: again }] });
   // What a view shows (null: nothing of it to show now; the list instead). `current`: the view
   // shown, with its own question (a revocation being confirmed, devices nearby asked about); one
   // behind it is shown without (Back returns to it as it was).
@@ -1047,7 +1076,8 @@ export function AccessScreen({
       const shown = invitePage(v, form === "new" && unsettled ? null : form, out, handing, openForm, create);
       const noticed = { ...shown, notice: shown.notice ?? staleNotice };
       const checks = (shown.actions ?? []).some((action) => action.label === a.continueChecking);
-      return checks ? noticed : retry(noticed, () => access.checkInvite());
+      const held = state.heldInvites > 0 || state.invite.step === "unknown";
+      return checks ? noticed : held ? retry(noticed, () => access.checkInvite()) : retry(noticed);
     }
     if (f.view === "request" || f.view === "details") {
       const request = state.requests.find((found) => found.id === f.id) ?? state.decided[f.id];
@@ -1081,7 +1111,7 @@ export function AccessScreen({
   // PX: no actions of its own (each row is its way on), but reading again once what is shown is
   // as last confirmed, and clearing again what could not be.
   const clear: ButtonProps[] = state.clearing ? [{ label: a.tryAgain, onPress: () => access.clear() }] : [];
-  const actions: ButtonProps[] = !state.current && staleNotice !== undefined ? [{ label: a.tryAgain, onPress: () => access.load(), primary: true }, ...clear] : clear;
+  const actions: ButtonProps[] = !state.current && staleNotice !== undefined ? [{ label: a.tryAgain, onPress: () => access.retry(), primary: true }, ...clear] : clear;
   const shown: Shown = {
     title: t.host.pages.access,
     lead: access.kind === "owner" ? a.home.lead(host) : a.home.pairedLead(host),

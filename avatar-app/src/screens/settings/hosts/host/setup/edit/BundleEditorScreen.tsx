@@ -20,7 +20,7 @@ import { changeAt, changedIn, empty, endedAs, fieldAtLocation, formValue, groupO
 import type { SetupEditorState } from "../../../../../../services/hosts/host/setup/edit/setup-editor";
 import { colors, space, type } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
-import type { HostPageProps } from "../../page";
+import { trackedActivity, type HostPageProps } from "../../page";
 import { stoppedPage } from "../../stopped";
 import { AskedEditor, FieldEditor, ProfilesEditor, ServerEditor, SwitchEditor, TaskModelEditor, shown } from "./fields";
 
@@ -575,7 +575,14 @@ export function BundleEditorScreen(props: BundleEditorProps) {
     ];
     // Saved, its draft not updated on this device yet: only that done again, nothing sent again.
     if (saved && editor.finish === "failed") actions = [{ label: t.updateDraftAgain, primary: true, onPress: props.onRead }, { label: t.backToSetup, onPress: props.onBack }];
-    return shell(bundle, <Asked state={asked} props={props} t={t} />, actions);
+    return shell(
+      bundle,
+      <Stack>
+        <PageHeading title={t.title} lead={t.lead(bundle)} activity={trackedActivity(asked)} />
+        <Asked state={asked} props={props} t={t} />
+      </Stack>,
+      actions,
+    );
   }
 
   if (form !== null && draft === null && editor.kept === "unreadable") {

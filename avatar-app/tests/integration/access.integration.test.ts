@@ -198,8 +198,6 @@ describe("Devices & access with a real Host", () => {
       const supervisor = new ConnectionSupervisor({ registry, entryId: saved.id, transport: fetchTransport(), crypto: webTestCrypto, newKey });
       supervisor.start();
       for (let waited = 0; waited < 10_000 && supervisor.snapshot().authorization.freshness !== "current"; waited += 50) await delay(50);
-      const phonePort = devicePort(saved, supervisor, heldOf());
-      expect(phonePort.allowed).toBe(false);
       await expect(supervisor.operate((client) => client.newCode(randomBytes(16).toString("base64url"), null))).rejects.toMatchObject({ kind: "forbidden" });
       await expect(supervisor.operate((client) => client.revokeDevice(admin.id))).rejects.toMatchObject({ kind: "forbidden" });
       expect(await supervisor.operate((client) => client.pairing().then(() => "read", (error: HostError) => error.kind))).toBe("forbidden");
@@ -884,7 +882,7 @@ describe("a Host reachable on this computer's network", () => {
     await reopened.checkInvite();
     await host.resume();
     expect(reopened.snapshot()).toMatchObject({ load: "ready", current: false });
-    expect(reopened.snapshot().problem).toMatch(/didn't answer/);
+    expect(reopened.snapshot().problem).toBe("unreachable");
     // B made, not confirmed current (review of ba93b774): shown so, both kept
     expect(reopened.snapshot().invite).toMatchObject({ step: "shown", confirmed: false, issued: { generation: made.generation } });
     expect(await kept()).toEqual([opA, opB]);

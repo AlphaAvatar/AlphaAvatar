@@ -116,6 +116,7 @@ export const guided = {
   // 04 Models.
   roles: { llm: "Model", embedding: "Embedding", setting: "Setting", server: "Use your own server" } as Record<string, string>,
   ownServer: (url: string | null) => (url === null ? "No" : url),
+  serverOf: (task: string) => `${task} · own server`,
   modelsNote: "Only the selected implementations and enabled capabilities are shown.",
   saving: "Saving your choices",
   savingLine: "Saving to the Host. You can leave and return to this request.",

@@ -13,7 +13,7 @@ import { describe, expect, it } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { StorageError } from "../../src/platform/storage/types";
-import { HostError, type EndedOperationView, type Journal, type OperationRequestAnswer, type OperationView, type SaveForm, type SaveReview, type SetupForm } from "../../src/protocol";
+import { HostError, type EndedOperationView, type InstallPlan, type Journal, type OperationRequestAnswer, type OperationView, type SaveForm, type SaveReview, type SetupForm } from "../../src/protocol";
 import type { HostClient, OperationAsk } from "../../src/services/hosts/host/connection/host-client";
 import { HeldOperations } from "../../src/services/hosts/host/operations/held-operations";
 import { HostOperations } from "../../src/services/hosts/host/operations/host-operations";
@@ -163,6 +163,9 @@ class Host {
   form: SetupForm = FORM;
   /** Its form not read: the Host answers a read of it with a failure. */
   formFails = false;
+  /** Readings of the form, and plans, each answered when the test settles it (none left: at once). */
+  formAnswers: Promise<SetupForm>[] = [];
+  planAnswers: Promise<InstallPlan>[] = [];
   reviews: SaveForm[] = [];
   review: (body: SaveForm) => Promise<SaveReview> = async (body) => ({ bundle: "alpha", files: [], reaches: ["alpha"], unread_bundles: [], unavailable: [], dependencies: [], ...(body ? {} : {}) });
   readonly asked: { readonly key: string; readonly ask: OperationAsk }[] = [];
@@ -179,10 +182,13 @@ class Host {
     return {
       setupForm: async () => {
         if (this.formFails) throw new HostError("unreachable", "no route");
-        return this.form;
+        const answer = this.formAnswers.shift();
+        return answer === undefined ? this.form : await answer;
       },
       setupPlan: async (_name: string, body: SaveForm) => {
         this.plans.push(body);
+        const answer = this.planAnswers.shift();
+        if (answer !== undefined) return await answer;
         return { holds: false, packages: 4, download_bytes: 32_000_000, local_inference_packages: 0, local_inference_up_to_bytes: 0, local_inference_exact: false, room_bytes: 8_600_000_000, needs_bytes: 128_000_000, machine: [], unpublished: false };
       },
       setupParts: async () => ({ installs: true, parts: [], environment: null }),
@@ -458,6 +464,47 @@ describe("editing a saved bundle", () => {
     expect(host.canceled).toEqual(["op1"]);
     expect(editor.snapshot().asked).toMatchObject({ step: "ended", change: "install", operation: { state: "canceled" } });
     expect((await drafts.get("alpha"))?.changes).toHaveLength(1);
+  });
+});
+
+describe("answers arriving late (review of ad7a96fc)", () => {
+  /** A promise the test settles. */
+  const later = <T,>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => (resolve = done));
+    return { promise, resolve };
+  };
+
+  it("a reading of the form answering after a newer one was asked never takes its place; nor a plan read for an older draft", async () => {
+    const host = new Host();
+    const { editor } = editorOf(new MemoryRecords(), host);
+    editor.open();
+    await until(() => editor.snapshot().form.state === "read");
+    const older = later<SetupForm>();
+    const newer = later<SetupForm>();
+    host.formAnswers = [older.promise, newer.promise];
+    const first = editor.read();
+    const second = editor.read();
+    const renamed = { ...FORM, values: { ...FORM.values, renamed: true } } as SetupForm;
+    newer.resolve(renamed);
+    await second;
+    older.resolve(FORM);
+    await first;
+    expect(editor.snapshot().form).toMatchObject({ state: "read", form: renamed });
+
+    editor.set(LANGUAGE, "en");
+    await until(() => editor.snapshot().draft?.changes.length === 1);
+    const slow = later<InstallPlan>();
+    const quick = later<InstallPlan>();
+    host.planAnswers = [slow.promise, quick.promise];
+    const planned = (packages: number): InstallPlan => ({ holds: false, packages, download_bytes: 0, local_inference_packages: 0, local_inference_up_to_bytes: 0, local_inference_exact: false, room_bytes: 1, needs_bytes: 0, machine: [], unpublished: false });
+    const one = editor.plan("parts");
+    const two = editor.plan("whole");
+    quick.resolve(planned(2));
+    await two;
+    slow.resolve(planned(9));
+    await one;
+    expect(editor.snapshot().plan).toMatchObject({ state: "planned", stage: "whole", plan: { packages: 2 } });
   });
 });
 

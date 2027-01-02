@@ -15,6 +15,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   platforms: ["ios", "web"],
   userInterfaceStyle: "automatic",
   ios: {
+    // The App icon (Brand System's): one opaque 1024-point square, its rounded outline the
+    // system's; the iOS App workflow checks the icon set prebuild makes of it.
+    icon: "./assets/app-icon/AppIcon-1024.png",
     // A development identifier until the signing decision is made (plan §17).
     bundleIdentifier: process.env.ALPHAAVATAR_IOS_BUNDLE_ID ?? "io.alphaavatar.app.dev",
     // CFBundleVersion: rising with each build made (a CI run number); Expo's default otherwise.

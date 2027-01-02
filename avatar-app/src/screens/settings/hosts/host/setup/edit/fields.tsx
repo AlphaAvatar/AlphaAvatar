@@ -5,12 +5,18 @@
  * server of one's own with the variable holding its key, a capability, a section's profile. What
  * is typed is checked here only as its schema says; whether it loads is the Host's check. A
  * masked value is shown as hidden, never as text to edit.
+ *
+ * A choice is made in the shared picker (`PickerField`): the field's own options only, written
+ * once one is chosen, nothing as the panel is browsed or closed; a model by its provider first,
+ * written with it once one of that provider's models is chosen. What is typed is written once it
+ * is confirmed (Return, the field left, or Use in the picker), never as it is typed.
  */
 import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { ButtonRow } from "../../../../../../components/content/blocks";
 import { Button, Field, Toggle } from "../../../../../../components/controls/inputs";
+import { PickerField, type PickLevel } from "../../../../../../components/controls/picker";
 import { ChoiceGroup, ChoiceRow, InfoRow, RowGroup } from "../../../../../../components/controls/settings-rows";
 import { useText, type Messages } from "../../../../../../i18n";
 import type { AskedSetting, ProfileChoice, ServerSetting, SetupSwitch, TaskModel } from "../../../../../../protocol";
@@ -80,22 +86,20 @@ export function variableProblem(text: string, t: Words): string | null {
 }
 
 /** A text typed, set once it is one the setting takes; its problem said beside it. */
+/** No value: a choice's "Not set", apart from any option's own ID. */
+const UNSET = "\u0000unset";
+
+/** A text typed, written once confirmed (Return, or the field left) and only as its check allows. */
 function TypedField({ label, initial, note, problem, onCommit, secure = false }: { readonly label: string; readonly initial: string; readonly note?: string; readonly problem: (text: string) => string | null; readonly onCommit: (text: string) => void; readonly secure?: boolean }) {
   const [text, setText] = useState(initial);
+  const [kept, setKept] = useState(initial);
   const wrong = problem(text);
-  return (
-    <Field
-      label={label}
-      value={text}
-      note={note}
-      secure={secure}
-      problem={wrong}
-      onChange={(next) => {
-        setText(next);
-        if (problem(next) === null) onCommit(next);
-      }}
-    />
-  );
+  const done = () => {
+    if (wrong !== null || text === kept) return;
+    setKept(text);
+    onCommit(text);
+  };
+  return <Field label={label} value={text} note={note} secure={secure} problem={wrong} onChange={setText} onDone={done} />;
 }
 
 /** A field by its schema, its value as the draft shows it (`value`), set (`onSet`), back to the
@@ -108,18 +112,21 @@ export function FieldEditor({ node, value, changed, onSet, onUnset, onRevert }: 
     if ((node.type === "choice" || node.options.length > 0) && !hidden) {
       const current = value === undefined ? node.default : value;
       const outside = current !== null && current !== undefined && !node.options.includes(current as string | number | boolean);
-      return (
-        <View style={styles.stack}>
-          <ChoiceGroup label={node.title}>
-            {node.options.map((option) => (
-              <ChoiceRow key={String(option)} label={String(option)} chosen={current === option} onPress={() => onSet(option)} />
-            ))}
-            {outside ? <ChoiceRow label={t.asWritten(String(current))} chosen onPress={() => onSet(current)} /> : null}
-            {node.nullable ? <ChoiceRow label={t.unset} chosen={current === null} onPress={() => onSet(null)} /> : null}
-          </ChoiceGroup>
-          {node.custom ? <TypedField label={t.custom} initial={outside ? String(current) : ""} note={t.customLine} problem={(text) => (text === "" ? null : fieldProblem(node, text, t))} onCommit={(text) => (text === "" ? undefined : onSet(text))} /> : null}
-        </View>
-      );
+      const options = [...node.options.map((option) => ({ id: String(option), label: String(option) })), ...(node.nullable ? [{ id: UNSET, label: t.unset }] : [])];
+      const level: PickLevel = {
+        key: node.path.join("."),
+        title: node.title,
+        list: { state: "ready", options },
+        chosen: current === null ? UNSET : current === undefined ? null : String(current),
+        ...(outside ? { kept: String(current) } : {}),
+        empty: t.noOptions,
+        onPick: (id, close) => {
+          onSet(id === UNSET ? null : node.options.find((option) => String(option) === id));
+          close();
+        },
+        ...(node.custom ? { custom: { label: t.custom, note: t.customLine, initial: outside ? String(current) : "", problem: (text: string) => fieldProblem(node, text, t), onUse: (text: string, close: () => void) => (onSet(text), close()) } } : {}),
+      };
+      return <PickerField label={node.title} value={current === null ? t.unset : shown(current, t)} levels={[level]} testID={`pick:${node.path.join(".")}`} />;
     }
     const initial = hidden || value === undefined || value === null ? "" : String(value);
     return <TypedField label={node.title} initial={initial} note={hidden ? t.hidden : (node.description ?? undefined)} problem={(text) => fieldProblem(node, text, t)} onCommit={(text) => onSet(parsed(node, text))} />;
@@ -147,22 +154,43 @@ export function FieldEditor({ node, value, changed, onSet, onUnset, onRevert }: 
  * path, never another field's choice). A provider chosen only opens its models (`browsing`): the
  * field is written once one of them is chosen, provider and model together; left before that,
  * nothing changes (the handoff's §12.2). */
-export function TaskModelEditor({ model, valueOf, onSet }: { readonly model: TaskModel; readonly valueOf: (path: Path) => unknown; readonly onSet: (path: Path, value: unknown) => void }) {
+export function TaskModelEditor({ model, label, valueOf, onSet, withServer = true }: { readonly model: TaskModel; readonly label?: string; readonly valueOf: (path: Path) => unknown; readonly onSet: (path: Path, value: unknown) => void; readonly withServer?: boolean }) {
   const t = useText().editing;
   const providerPath = [...model.path, "provider"];
   const modelPath = [...model.path, "model"];
   const provider = String(valueOf(providerPath) ?? model.provider);
   const chosen = String(valueOf(modelPath) ?? model.model);
-  // The provider whose models are shown: the field's own, or one opened and not yet chosen from.
+  // The provider whose models are listed in the picker, once one is opened (null: its providers).
   const [browsing, setBrowsing] = useState<string | null>(null);
-  const shown = browsing ?? provider;
-  const served = model.providers.find((one) => one.name === shown);
-  const offered = served?.models ?? [];
+  const served = model.providers.find((one) => one.name === provider);
   // A model chosen: with the provider it was opened from, where that is another than the field's.
-  const choose = (name: string) => {
-    if (shown !== provider) onSet(providerPath, shown);
+  const choose = (opened: string, name: string) => {
+    if (opened !== provider) onSet(providerPath, opened);
     onSet(modelPath, name);
-    setBrowsing(null);
+  };
+  const titleOf = (name: string) => model.providers.find((one) => one.name === name)?.title ?? name;
+  const providers: PickLevel = {
+    key: "providers",
+    title: t.provider,
+    list: { state: "ready", options: model.providers.map((one) => ({ id: one.name, label: one.title })) },
+    chosen: provider,
+    ...(served === undefined ? { kept: provider } : {}),
+    empty: t.noOptions,
+    onPick: (name) => setBrowsing(name),
+  };
+  const models = (opened: string): PickLevel => {
+    const offered = model.providers.find((one) => one.name === opened)?.models ?? [];
+    const own = opened === provider;
+    return {
+      key: `models:${opened}`,
+      title: t.modelsOf(titleOf(opened)),
+      list: { state: "ready", options: offered.map((name) => ({ id: name, label: name })) },
+      chosen: own ? chosen : null,
+      ...(own && !offered.includes(chosen) ? { kept: chosen } : {}),
+      empty: t.noModels(titleOf(opened)),
+      onPick: (name, close) => (choose(opened, name), close()),
+      custom: { label: t.anotherModel, note: t.anotherModelLine, initial: "", problem: () => null, onUse: (name, close) => (choose(opened, name), close()) },
+    };
   };
   const serverPath = model.server_path;
   const keyPath = model.key_path;
@@ -171,20 +199,15 @@ export function TaskModelEditor({ model, valueOf, onSet }: { readonly model: Tas
   const [ownServer, setOwnServer] = useState(own !== null);
   return (
     <View style={styles.stack}>
-      <ChoiceGroup label={t.provider}>
-        {model.providers.map((one) => (
-          <ChoiceRow key={one.name} label={one.title} chosen={provider === one.name} onPress={() => setBrowsing(one.name === provider ? null : one.name)} />
-        ))}
-        {model.providers.every((one) => one.name !== provider) ? <ChoiceRow label={t.asWritten(provider)} chosen onPress={() => setBrowsing(null)} /> : null}
-      </ChoiceGroup>
-      <ChoiceGroup label={t.model}>
-        {offered.map((name) => (
-          <ChoiceRow key={name} label={name} chosen={shown === provider && chosen === name} onPress={() => choose(name)} />
-        ))}
-        {shown === provider && !offered.includes(chosen) ? <ChoiceRow label={t.asWritten(chosen)} chosen onPress={() => undefined} /> : null}
-      </ChoiceGroup>
-      <TypedField key={shown} label={t.anotherModel} initial={shown === provider && !offered.includes(chosen) ? chosen : ""} note={t.anotherModelLine} problem={() => null} onCommit={(text) => (text.trim() === "" ? undefined : choose(text.trim()))} />
-      {served?.server === true ? (
+      <PickerField
+        label={label ?? t.model}
+        value={`${titleOf(provider)} · ${chosen}`}
+        levels={browsing === null ? [providers] : [providers, models(browsing)]}
+        onBack={() => setBrowsing(null)}
+        onClosed={() => setBrowsing(null)}
+        testID={`pick:${model.path.join(".")}`}
+      />
+      {withServer && served?.server === true ? (
         <View style={styles.stack}>
           <Toggle label={t.ownServer} value={ownServer} note={t.serverLine} onChange={setOwnServer} />
           {ownServer ? (
@@ -204,21 +227,24 @@ export function TaskModelEditor({ model, valueOf, onSet }: { readonly model: Tas
 }
 
 /** A value Setup asks (its options, any other where `custom`, none where `optional`). */
-export function AskedEditor({ setting, value, onSet }: { readonly setting: AskedSetting; readonly value: unknown; readonly onSet: (value: unknown) => void }) {
+export function AskedEditor({ setting, label, value, onSet }: { readonly setting: AskedSetting; readonly label?: string; readonly value: unknown; readonly onSet: (value: unknown) => void }) {
   const t = useText().editing;
   const current = value === undefined ? setting.value : value;
   const outside = typeof current === "string" && !setting.options.includes(current);
+  const level: PickLevel = {
+    key: setting.path.join("."),
+    title: label ?? setting.path.join("."),
+    list: { state: "ready", options: [...setting.options.map((option) => ({ id: option, label: option === setting.default ? `${option} · ${t.current}` : option })), ...(setting.optional ? [{ id: UNSET, label: t.unset }] : [])] },
+    chosen: current === null ? UNSET : typeof current === "string" ? current : null,
+    ...(outside ? { kept: current } : {}),
+    empty: t.noOptions,
+    onPick: (id, close) => (onSet(id === UNSET ? null : id), close()),
+    ...(setting.custom ? { custom: { label: t.custom, note: t.customLine, initial: outside ? current : "", problem: () => null, onUse: (text: string, close: () => void) => (onSet(text), close()) } } : {}),
+  };
   return (
     <View style={styles.stack}>
       {setting.description !== null ? <Text style={styles.note}>{setting.description}</Text> : null}
-      <ChoiceGroup label={setting.path.join(".")}>
-        {setting.options.map((option) => (
-          <ChoiceRow key={option} label={option === setting.default ? `${option} · ${t.current}` : option} chosen={current === option} onPress={() => onSet(option)} />
-        ))}
-        {outside ? <ChoiceRow label={t.asWritten(current)} chosen onPress={() => undefined} /> : null}
-        {setting.optional ? <ChoiceRow label={t.unset} chosen={current === null} onPress={() => onSet(null)} /> : null}
-      </ChoiceGroup>
-      {setting.custom ? <TypedField label={t.custom} initial={outside ? current : ""} note={t.customLine} problem={() => null} onCommit={(text) => (text.trim() === "" ? undefined : onSet(text.trim()))} /> : null}
+      <PickerField label={label ?? setting.path.join(".")} value={current === null || current === undefined ? t.unset : String(current)} levels={[level]} testID={`pick:${setting.path.join(".")}`} />
     </View>
   );
 }

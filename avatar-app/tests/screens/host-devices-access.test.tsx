@@ -13,6 +13,7 @@ import { colors } from "../../src/theme";
 import { rowGroupOf } from "../support/screens";
 import type { OwnerSession } from "../../src/platform/desktop";
 import { TextProvider } from "../../src/i18n";
+import { clockTime } from "../../src/components/host/facts";
 import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingRequest, type PairingView, type RemoteSetting } from "../../src/protocol";
 import { AccessScreen, type AccessFrame, type TextOut } from "../../src/screens/settings/hosts/host/access/devices/AccessScreen";
 import { runtimeLock } from "../../src/platform/storage/lock";
@@ -53,7 +54,6 @@ function port(overrides: Partial<AccessPort> = {}, records = new MemoryRecords()
   locks += 1;
   const base = {
     kind: "device" as "device" | "owner",
-    allowed: true,
     selfId: "d0",
     held: new HeldChanges({ records, lock: runtimeLock(`page-${locks}`) }).scope("entry-1"),
     pairing: jest.fn(async (_signal: AbortSignal): Promise<PairingView | "other_host"> => view([request("r1", "Studio iPhone"), request("r2", "Kitchen iPad")])),
@@ -62,7 +62,7 @@ function port(overrides: Partial<AccessPort> = {}, records = new MemoryRecords()
     recover: jest.fn(async (_hostId: string, operation: string, _signal: AbortSignal): Promise<CodeOperation | null | "other_host" | "unverified" | "lapsed"> => ({ host_id: HOST, operation, state: "done", issued: issued() })),
     revoke: jest.fn(async (deviceId: string, _hostId: string, _signal: AbortSignal): Promise<Change<DeviceView>> => ({ outcome: "done", value: device(deviceId, "Old laptop") })),
     remote: jest.fn(async (_hostId: string, _request: { readonly id: string; readonly baseRevision: number } | null, _signal: AbortSignal): Promise<Change<RemoteRead>> => ({ outcome: "unknown" })),
-    changeRemote: jest.fn(async (_hostId: string, _change: RemoteChange, _signal: AbortSignal): Promise<Change<RemoteSetting>> => ({ outcome: "unknown" })),
+    changeRemote: null as AccessPort["changeRemote"], // A device reads remote access only
     decides: {
       kinds: ["invitation"] as readonly ("invitation" | "local")[],
       approve: jest.fn(async (_request: PairingRequest, _signal: AbortSignal): Promise<Change<DeviceView>> => ({ outcome: "done", value: device("d2", "Studio iPhone") })),
@@ -72,6 +72,11 @@ function port(overrides: Partial<AccessPort> = {}, records = new MemoryRecords()
     verification: null as AccessPort["verification"],
   };
   return { ...base, ...overrides } as typeof base; // Each override is a stand-in too
+}
+
+/** A device the Host refuses device access (403 on reading it): what it may do is the Host's to say. */
+function refusing(): ReturnType<typeof port> {
+  return port({ pairing: jest.fn(async (): Promise<PairingView> => Promise.reject(new HostError("forbidden", "This device may not", { status: 403, code: "forbidden" }))) });
 }
 
 const NOW = Date.parse("2026-12-08T00:05:00Z");
@@ -226,7 +231,7 @@ describe("Devices & access of a Host", () => {
     for (const back of ["Back", "Back to devices"]) expect(screen.queryByLabelText(back)).toBeNull();
     expect(screen.getByLabelText("Access")).toBeTruthy(); // The path: Access › Invite a device
 
-    await render(<Page given={port({ allowed: false })} out={NONE} />);
+    await render(<Page given={refusing()} out={NONE} />);
     await act(() => settle());
     expect(screen.getByText("Device management requires permission")).toBeTruthy();
     expect(screen.queryByLabelText("Back to Overview")).toBeNull();
@@ -452,12 +457,12 @@ describe("Devices & access of a Host", () => {
     expect(englishShown(crumbs)).toEqual([]);
   });
 
-  it("P08: a device without device-access permission is told so, and offered nothing it cannot do", async () => {
-    const given = port({ allowed: false });
+  it("P08: a device the Host refuses device access (its reading, never what this device saved) is told so, and offered nothing it cannot do", async () => {
+    const given = refusing();
     await open(given);
     expect(screen.getByText("Device management requires permission")).toBeTruthy();
     expect(screen.queryByLabelText("Create invitation")).toBeNull();
-    expect(given.pairing).not.toHaveBeenCalled();
+    expect(given.invite).not.toHaveBeenCalled();
   });
 
   it("P00–P02: an invitation made, its QR code, copied where the platform can; the link said only where it can't be handed on", async () => {
@@ -1144,6 +1149,44 @@ describe("a request decided on the Host's computer, as last confirmed (review of
 
   });
 
+  it.each([
+    ["the invitation form", async () => {
+      await press("Invite a device");
+      expect(screen.getByLabelText("Create invitation")).toBeTruthy();
+    }, "Create invitation"],
+    ["a revocation being confirmed", async () => {
+      await press(row("Old laptop"));
+      await press("Revoke access");
+      expect(screen.getByRole("header", { name: "Revoke this device's access?" })).toBeTruthy();
+    }, "Revoke access"],
+  ] as const)("review of ad7a96fc: %s open, then a reading fails: it can no longer send; Try again says the reading until the Host answers, then it sends once", async (_, open, submit) => {
+    const given = port();
+    const made = new HostAccess(given, { clock: still, newOperation });
+    await render(<Page given={given} out={NONE} made={made} />);
+    await act(() => settle());
+    await open();
+    let answered!: (read: PairingView) => void;
+    const answer = new Promise<PairingView>((done) => (answered = done));
+    given.pairing.mockRejectedValueOnce(new HostError("unreachable", "offline")).mockImplementationOnce(() => answer);
+    await act(async () => {
+      await made.load();
+      await settle();
+    });
+    expect(screen.queryByLabelText(submit)).toBeNull(); // Nothing to send from what was last shown
+    expect(screen.getByText(/^Couldn't read Studio Mac just now \(no answer\)\./)).toBeTruthy();
+    await press("Try again");
+    expect(screen.getAllByText(/Reading|Checking/).length).toBeGreaterThan(0); // Said as a reading, nothing to act on
+    expect(screen.queryByLabelText(submit)).toBeNull();
+    expect(given.invite).not.toHaveBeenCalled();
+    expect(given.revoke).not.toHaveBeenCalled();
+    await act(async () => {
+      answered(view([request("r1", "Studio iPhone"), request("r2", "Kitchen iPad")]));
+      await settle();
+    });
+    await press(submit); // Read now: the same form or confirmation sends, once
+    expect(given.invite.mock.calls.length + given.revoke.mock.calls.length).toBe(1);
+  });
+
   it("review of 171becca (the handoff's §8): a request that expires while it is shown offers no decision any longer", async () => {
     const soon = { ...request("r9", "Old tablet"), expires_at: "2026-12-08T00:06:00Z" };
     const given = port();
@@ -1341,7 +1384,7 @@ describe("invitations and approvals as the design draws them (stage 5 ③; Figma
     expect(given.invite).not.toHaveBeenCalled();
   });
 
-  describe("PI: no address to share yet, devices on this network allowed from here", () => {
+  describe("PI: no address to share yet, devices on this network allowed from here by this computer's owner; read only on a device", () => {
     const SETTING = { nearby: false, outside: false, relay: false, revision: 1, request_id: null, changed_at: null };
     const read = Date.parse("2026-12-08T00:04:00Z");
     function NearbyPage({ given, nearby }: { readonly given: AccessPort; readonly nearby: { state: SwitchState; allow: () => void; check: () => void; reload: () => void } }) {
@@ -1349,9 +1392,9 @@ describe("invitations and approvals as the design draws them (stage 5 ③; Figma
       const state = useAccess(access);
       return <AccessScreen state={state} access={access} host="Studio Mac" now={NOW} out={NONE} frame={frame} nearby={nearby} />;
     }
-    const loopback = () => port({ invite: jest.fn(async (): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued("https://127.0.0.1:8091") })) });
-    async function shown(change: SwitchState["change"], nearby = false, calls = { allow: jest.fn(), check: jest.fn(), reload: jest.fn() }) {
-      const given = loopback();
+    const invite = () => jest.fn(async (): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued("https://127.0.0.1:8091") }));
+    const loopback = () => port({ kind: "owner", selfId: null, decides: null, invite: invite() });
+    async function shown(change: SwitchState["change"], nearby = false, calls = { allow: jest.fn(), check: jest.fn(), reload: jest.fn() }, given = loopback()) {
       const state = { setting: { ...SETTING, nearby }, status: null, readAt: read, stale: false, readOrder: 1, read: "ready", change } as unknown as SwitchState;
       await render(<NearbyPage given={given} nearby={{ state, ...calls }} />);
       await act(() => settle());
@@ -1359,7 +1402,15 @@ describe("invitations and approvals as the design draws them (stage 5 ③; Figma
       await press("Create invitation");
       return { given, calls };
     }
-    const at = new Date(read).toLocaleTimeString();
+    const at = clockTime(read);
+
+    it("a device (whatever it holds): off, read when; nothing offered to change it, remote access being the Host's own user's to change", async () => {
+      const { calls } = await shown({ step: "idle" }, false, undefined, port({ invite: invite() }));
+      expect(screen.getByText("No address to share yet")).toBeTruthy();
+      expect(screen.getByLabelText(`Nearby devices, Off\nStudio Mac · Read at ${at}`)).toBeTruthy();
+      expect(screen.queryByLabelText("Allow nearby devices")).toBeNull();
+      expect(calls.allow).not.toHaveBeenCalled();
+    });
 
     it("PI, PIc: off, read when; Allow asks first on a page of its own (Figma 5989:117492); Cancel and the path's Back return to PI, nothing sent; only its Allow sends", async () => {
       const { calls } = await shown({ step: "idle" });
@@ -1456,33 +1507,37 @@ describe("invitations and approvals as the design draws them (stage 5 ③; Figma
   });
 });
 
-describe("review of f3518692: a made invitation with no address, and nearby access as read (the real HostAccess and AccessSwitch)", () => {
+describe("review of f3518692: a made invitation with no address, and nearby access as read (the real HostAccess and AccessSwitch, over this computer's owner: the one side that changes it)", () => {
   const STATUS = { host_id: HOST, state: "off", revision: 1, entries: [], reason: null, routes: [], facts: [], mappings: [], checked_at: null, problem: null, nearby: { state: "off", reason: null, name: null, at: null }, relay: { state: "off", service: null, route: null, problem: null, at: null, published_at: null, publish_problem: null } } as unknown as RemoteRead["status"];
   const settingOf = (nearby: boolean, revision: number, request: RemoteSetting["request"] = null) => ({ host_id: HOST, setting: { nearby, outside: false, relay: false, revision, request_id: null, changed_at: null }, request }) as unknown as RemoteRead["setting"];
   let now = Date.parse("2026-12-08T00:04:00Z");
   const switchClock = { now: () => now, setTimeout: () => 0, clearTimeout: () => undefined };
-  const timeOf = (at: number) => new Date(at).toLocaleTimeString();
+  const timeOf = (at: number) => clockTime(at);
 
   /** The Host: its invitations name this computer's loopback only (no address another device can
    * use); its nearby setting as `host.nearby`, changed by this page's change or by another device. */
   function live(records = new MemoryRecords(), nearby = false) {
     const host = { nearby, revision: 1 };
+    const changeRemote = jest.fn(async (_hostId: string, change: RemoteChange): Promise<Change<RemoteSetting>> => {
+      host.nearby = change.access.nearby;
+      host.revision += 1;
+      return { outcome: "done", value: settingOf(host.nearby, host.revision, { request_id: change.requestId, state: "applied", revision: host.revision, access: change.access } as RemoteSetting["request"]) as unknown as RemoteSetting };
+    });
     const given = port(
       {
+        kind: "owner",
+        selfId: null,
+        decides: null,
         invite: jest.fn(async (): Promise<Change<IssuedCode>> => ({ outcome: "done", value: issued("https://127.0.0.1:8091") })),
         remote: jest.fn(async (_hostId: string, request: { readonly id: string; readonly baseRevision: number } | null): Promise<Change<RemoteRead>> => ({
           outcome: "done",
           value: { setting: settingOf(host.nearby, host.revision, request === null ? null : ({ request_id: request.id, state: "applied", revision: host.revision, access: { nearby: true, outside: false, relay: false } } as RemoteSetting["request"])), status: STATUS },
         })),
-        changeRemote: jest.fn(async (_hostId: string, change: RemoteChange): Promise<Change<RemoteSetting>> => {
-          host.nearby = change.access.nearby;
-          host.revision += 1;
-          return { outcome: "done", value: settingOf(host.nearby, host.revision, { request_id: change.requestId, state: "applied", revision: host.revision, access: change.access } as RemoteSetting["request"]) as unknown as RemoteSetting };
-        }),
+        changeRemote,
       },
       records,
     );
-    return { given, host };
+    return { given, host, changeRemote };
   }
 
   /** As the route assembles it: the page's own HostAccess and AccessSwitch over one port, the
@@ -1515,7 +1570,7 @@ describe("review of f3518692: a made invitation with no address, and nearby acce
 
   it("P2 item 1: made with no address → nearby allowed → Create invitation opens the form, and only its own Create invitation makes one; the made one's record let go once read", async () => {
     now = Date.parse("2026-12-08T00:04:00Z");
-    const { given } = live();
+    const { given, changeRemote } = live();
     await made(given);
     expect(screen.getByText("No address to share yet")).toBeTruthy();
     expect(await heldInvites(given)).toBe(0); // Its creation known, its record let go at the reading after
@@ -1523,7 +1578,7 @@ describe("review of f3518692: a made invitation with no address, and nearby acce
     await press("Allow nearby devices");
     now += 60_000;
     await press("Allow");
-    expect(given.changeRemote).toHaveBeenCalledTimes(1);
+    expect(changeRemote).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Ready to invite")).toBeTruthy();
     expect(screen.getByLabelText(`Nearby devices, Allowed\nStudio Mac · Read at ${timeOf(now)}`)).toBeTruthy(); // As read after the change
 
@@ -1643,7 +1698,7 @@ describe("review of f3518692: a made invitation with no address, and nearby acce
     const lost: Change<RemoteRead> = { outcome: "unknown" };
     for (const outcome of ["on", "off", "failed"] as const) {
       now = Date.parse("2026-12-08T00:04:00Z");
-      const { given, host } = live();
+      const { given, host, changeRemote } = live();
       let release = (_answer: Change<RemoteRead>) => undefined as void;
       let releaseAfter = (_answer: Change<RemoteRead>) => undefined as void;
       try {
@@ -1657,7 +1712,7 @@ describe("review of f3518692: a made invitation with no address, and nearby acce
         });
         await press("Allow nearby devices");
         await press("Allow");
-        expect(given.changeRemote).toHaveBeenCalledTimes(1);
+        expect(changeRemote).toHaveBeenCalledTimes(1);
 
         // The answer of the reading begun before, Off at revision 1, after the change applied.
         now += 60_000;
@@ -1694,7 +1749,7 @@ describe("review of f3518692: a made invitation with no address, and nearby acce
           expect(screen.getByLabelText("Try again")).toBeTruthy();
           expect(screen.queryByText("Ready to invite")).toBeNull();
         }
-        expect(given.changeRemote).toHaveBeenCalledTimes(1); // Sent once, never again to set the page right
+        expect(changeRemote).toHaveBeenCalledTimes(1); // Sent once, never again to set the page right
       } finally {
         release(lost);
         releaseAfter(lost);
@@ -1704,8 +1759,8 @@ describe("review of f3518692: a made invitation with no address, and nearby acce
 
   it("P2 item 2: a change whose answer was lost, read back: the setting as that reading found it, at the reading's time (not the old reading's, not the change's)", async () => {
     now = Date.parse("2026-12-08T00:04:00Z");
-    const { given, host } = live();
-    given.changeRemote.mockImplementationOnce(async (_hostId: string, change: RemoteChange) => {
+    const { given, host, changeRemote } = live();
+    changeRemote.mockImplementationOnce(async (_hostId: string, change: RemoteChange) => {
       host.nearby = change.access.nearby; // Applied on the Host; its answer lost
       host.revision += 1;
       return { outcome: "unknown" };
@@ -1720,7 +1775,7 @@ describe("review of f3518692: a made invitation with no address, and nearby acce
 
     now += 300_000;
     await press("Check original change");
-    expect(given.changeRemote).toHaveBeenCalledTimes(1); // Read back, never sent again
+    expect(changeRemote).toHaveBeenCalledTimes(1); // Read back, never sent again
     expect(screen.getByText("Ready to invite")).toBeTruthy();
     expect(screen.getByLabelText(`Nearby devices, Allowed\nStudio Mac · Read at ${timeOf(now)}`)).toBeTruthy();
     expect(screen.queryByText(new RegExp(`Read at ${timeOf(first)}`))).toBeNull();
@@ -1730,7 +1785,7 @@ describe("review of f3518692: a made invitation with no address, and nearby acce
 describe("PX and P7 as the design draws them (stage 5 ①; Figma 5948:79425, 5948:79276–79278, 6064:132001–132021, 6071:109134/109139)", () => {
   const SET = { nearby: false, outside: true, relay: false, revision: 1, request_id: null, changed_at: null };
   const read = Date.parse("2026-12-08T00:04:00Z");
-  const time = new Date(read).toLocaleTimeString();
+  const time = clockTime(read);
   type Nearby = { state: SwitchState; allow: () => void; check: () => void; reload: () => void };
   const switchOf = (more: Partial<SwitchState> = {}): Nearby => ({
     state: { setting: SET, status: null, readAt: read, stale: false, readOrder: 1, read: "ready", change: { step: "idle" }, ...more } as SwitchState,
@@ -1749,15 +1804,14 @@ describe("PX and P7 as the design draws them (stage 5 ①; Figma 5948:79425, 594
   };
   const rows = () => rowGroupOf(screen.getByLabelText(row("Paired devices"))).rows.map((one) => one.split(", ")[0]);
 
-  it("not settled first, in order (a decision, the invitation, a removal, a remote change), each its own way to its check; inviting only once the invitation is settled", async () => {
+  it("not settled first, in order (a decision, the invitation, a removal), each its own way to its check; inviting only once the invitation is settled", async () => {
     const given = port();
     given.decides.approve.mockResolvedValueOnce({ outcome: "unknown" });
     given.revoke.mockResolvedValueOnce({ outcome: "unknown" });
     given.invite.mockResolvedValueOnce({ outcome: "unknown" });
-    const held = { kind: "remote", hostId: HOST, requestId: "cmVxdWVzdC0wMDAwMDAw01", access: { ...SET, outside: false }, what: "outside", baseRevision: 1 };
     const onRemote = jest.fn();
-    await show({ given, onRemote, nearby: switchOf({ change: { step: "unknown", held, checking: false, unread: false } as SwitchState["change"] }) });
-    expect(rows()).toEqual(["Remote access not confirmed", "Pending requests", "Invite a device", "Paired devices"]);
+    await show({ given, onRemote, nearby: switchOf() });
+    expect(rows()).toEqual(["Pending requests", "Invite a device", "Paired devices"]);
 
     await press(pending("Studio iPhone"));
     await press("Approve");
@@ -1769,14 +1823,12 @@ describe("PX and P7 as the design draws them (stage 5 ①; Figma 5948:79425, 594
     await press("Invite a device");
     await press("Create invitation");
     await toAccess();
-    expect(rows()).toEqual(["Decision not confirmed", "Invitation not confirmed", "Removal not confirmed", "Remote access not confirmed", "Pending requests", "Paired devices"]);
+    expect(rows()).toEqual(["Decision not confirmed", "Invitation not confirmed", "Removal not confirmed", "Pending requests", "Paired devices"]);
     const sent = [given.decides.approve, given.revoke, given.invite].map((call) => call.mock.calls.length);
 
     await press(row("Removal not confirmed"));
     expect(screen.getByText(/Old laptop/)).toBeTruthy(); // Its device's page, the removal's check
     await toAccess();
-    await press(row("Remote access not confirmed"));
-    expect(onRemote).toHaveBeenCalledWith(); // Remote access, where the change is read back
     expect([given.decides.approve, given.revoke, given.invite].map((call) => call.mock.calls.length)).toEqual(sent); // Nothing sent by the rows
   });
 
@@ -1863,7 +1915,7 @@ describe("Remote access from Access (log §110)", () => {
   // One render each (unmounting within a test leaves the file's later renders empty here).
   it.each([true, false])("is a row of Access for any paired device, one that may not manage access included (may manage: %s)", async (allowed) => {
     const onRemote = jest.fn();
-    await render(<Page given={port({ allowed })} out={NONE} onRemote={onRemote} />);
+    await render(<Page given={allowed ? port() : refusing()} out={NONE} onRemote={onRemote} />);
     await act(() => settle());
     // A device that may manage access sees it among the Host's remote connections; one that
     // may not, on the page saying so: the same way there.
@@ -1935,7 +1987,7 @@ describe("review of 74c1efe9: rows by identity, requests as last confirmed, the 
     await act(async () => {
       await made.load();
     });
-    expect(screen.getByText(/^Couldn't read Studio Mac just now \(offline\)\. Shown as last confirmed at .+: not confirmed now\.$/)).toBeTruthy();
+    expect(screen.getByText(/^Couldn't read Studio Mac just now \(no answer\)\. Shown as last confirmed at .+: not confirmed now\.$/)).toBeTruthy();
     expect(screen.getAllByLabelText(/^Pending request, /)).toHaveLength(2); // Kept, as last confirmed
     const reads = given.pairing.mock.calls.length;
     await press("Try again");

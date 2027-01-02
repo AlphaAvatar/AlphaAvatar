@@ -92,7 +92,8 @@ def build(directory: Path, *, built_as: str = "1765100000") -> bytes:
     from the template, as build number ``built_as``), its manifest and their sums."""
     directory.mkdir(parents=True)
     app = directory.parent / "staging" / "AlphaAvatar.app" / "Contents"
-    app.mkdir(parents=True)
+    (app / "Resources").mkdir(parents=True)
+    shutil.copy(ROOT / "packaging/macos/Resources/AlphaAvatar.icns", app / "Resources")
     subprocess.run(
         [
             "python3",

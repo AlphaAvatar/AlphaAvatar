@@ -224,6 +224,19 @@ jobs:
             exit 1
           fi
           plutil -p "$plist" | grep -q '"alphaavatar"'
+          # The App icon as app.config.ts names it: an icon set prebuild made of the one opaque
+          # 1024-point square (the system draws its outline).
+          python3 -I - ios/AlphaAvatar/Images.xcassets/AppIcon.appiconset assets/app-icon/AppIcon-1024.png <<'PY'
+          import json, pathlib, struct, sys
+          icons, source = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+          def png(data):
+              assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
+              return struct.unpack(">II", data[16:24]), data[25]
+          assert png(source.read_bytes()) == ((1024, 1024), 2), "the source is not an opaque 1024 square"
+          named = [one["filename"] for one in json.loads((icons / "Contents.json").read_text())["images"] if one.get("filename")]
+          sizes = [png((icons / name).read_bytes())[0] for name in named]
+          sys.exit(0 if (1024, 1024) in sizes else "the App icon set holds no 1024 image: %r" % sizes)
+          PY
       - name: CocoaPods
         working-directory: avatar-app/ios
         run: |

@@ -248,7 +248,10 @@ if TYPE_CHECKING:
 #     (``configs.read``) masks what the modules declare a credential's, or cannot say is not one,
 #     as a review's removed lines do; where that cannot be told, every text but a credential's
 #     name, never editable then. A null under a credential's key is none.
-SEMANTIC_REVISION = 27
+# 28: remote access is changed by the Host's own user alone (``remote.change``, and reading a
+#     change back by its request, which may seal it): a device, whatever scopes it holds, reads
+#     it only (``forbidden`` otherwise). ``pair`` keeps every other action it had.
+SEMANTIC_REVISION = 28
 
 HELLO = "/hello"
 PREFIX = "/api/"

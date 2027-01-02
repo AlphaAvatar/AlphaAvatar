@@ -76,11 +76,22 @@ def write_plist(template: Path, out: Path, *, bundle_id: str, version: str, buil
     out.write_text(text, encoding="utf-8")
 
 
+def icon_checked(app: Path, info: dict) -> None:
+    """The icon the Info.plist names is in the bundle's resources, a classic icon file."""
+    named = info.get("CFBundleIconFile")
+    if not isinstance(named, str) or not named:
+        raise BuildInfoError("CFBundleIconFile names no icon")
+    path = app / "Contents" / "Resources" / (named if named.endswith(".icns") else f"{named}.icns")
+    if not path.is_file() or path.read_bytes()[:4] != b"icns":
+        raise BuildInfoError(f"CFBundleIconFile names {named!r}, not an icon file in the bundle")
+
+
 def check_app(app: Path, manifest: Path, archive: str | None = None) -> None:
     described = json.loads(manifest.read_text(encoding="utf-8"))
     with (app / "Contents" / "Info.plist").open("rb") as file:
         info = plistlib.load(file)
     checked(info, described["bundle_id"], described["version"], described["build_number"])
+    icon_checked(app, info)
     named = f"AlphaAvatar-{described['id']}-macos-arm64.zip"
     if archive is not None and archive != named:
         raise BuildInfoError(f"the archive is {archive!r}, not {named!r}")

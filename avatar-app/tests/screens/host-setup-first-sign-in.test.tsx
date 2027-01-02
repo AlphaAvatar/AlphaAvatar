@@ -226,7 +226,7 @@ describe("a first Setup's credentials step", () => {
     expect(signInEntry({ ...base, offer: { ...base.offer, method: null, fills: null } as CredentialSignInState["offer"] })).toBe("absent");
   });
 
-  const page = (signIn: CredentialSignIn) => <SignInPage entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={signIn} inSetup opening="start" onReconnect={jest.fn()} onManual={jest.fn()} onFinished={jest.fn()} onBack={jest.fn()} />;
+  const page = (signIn: CredentialSignIn) => <SignInPage entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={signIn} opening="start" onReconnect={jest.fn()} onManual={jest.fn()} onFinished={jest.fn()} onBack={jest.fn()} onLeave={jest.fn()} />;
 
   it("opened from the step to connect: what connecting does said first (CStart)", async () => {
     const host = new SignInHost();

@@ -151,6 +151,88 @@ describe("the sign-in page over its controller", () => {
     expect(await device.held.scope("entry-1", "remembered").list()).toEqual([]);
   });
 
+  const SAVED = { state: "succeeded", phase: "done", result: { project: { name: "demo", url: "wss://demo" }, set: Object.values(FILLS).sort(), cleanup: { key: "kept", session: "confirmed", home: "confirmed" } } } as const;
+  const heldNow = (device: SignInDevice) => device.held.scope("entry-1", "remembered").list();
+  type Shown = { readonly press: typeof press; readonly unmount: () => Promise<void>; readonly showOther: () => Promise<void> };
+  const ways: [string, (shown: Shown) => Promise<void>][] = [
+    ["left for now", (shown) => shown.press("Leave for now")],
+    ["closed", (shown) => shown.unmount()],
+    ["showing another Host's sign-in in its place", (shown) => shown.showOther()],
+  ];
+  it.each(ways)("review of ad7a96fc (P2, left): its end being let go here, the page %s: letting it go goes on to its end, and the page moves nowhere", async (_, leave) => {
+    const host = new SignInHost();
+    const device = new SignInDevice();
+    const entry = savedHost();
+    const on = handlers();
+    const element = (one: ReturnType<SignInDevice["page"]>) => <SignInPage key="page" entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={one} {...on} />;
+    const view = await render(element(device.page(host)));
+    await asked(host);
+    await move(host, "op1", SAVED);
+    await title("Credentials saved");
+    const release = device.records.faults.hold("set", 1); // How it ended written; its request let go once released
+    await press("Back to credentials");
+    await title("Updating this device");
+    await leave({ press, unmount: async () => view.unmount(), showOther: async () => view.rerender(element(new SignInDevice().page(new SignInHost()))) });
+    await act(async () => release());
+    await waitFor(async () => expect(await heldNow(device)).toEqual([]));
+    await act(async () => new Promise((done) => setTimeout(done, 10)));
+    expect(on.onFinished).not.toHaveBeenCalled();
+    expect(on.onBack).not.toHaveBeenCalled();
+    expect(host.tries).toBe(1);
+  });
+
+  it("review of ad7a96fc (P2, left): closed while how it ended is still being written, before its request is let go: both still done here, the page moving nowhere", async () => {
+    const host = new SignInHost();
+    const device = new SignInDevice();
+    const entry = savedHost();
+    const on = handlers();
+    const view = await render(<SignInPage entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={device.page(host)} {...on} />);
+    await asked(host);
+    await move(host, "op1", SAVED);
+    await title("Credentials saved");
+    const release = device.records.faults.hold("set"); // Writing how it ended waits
+    await press("Back to credentials");
+    await view.unmount();
+    await act(async () => release());
+    await waitFor(async () => expect(await heldNow(device)).toEqual([]));
+    expect(on.onFinished).not.toHaveBeenCalled();
+    expect(host.tries).toBe(1);
+  });
+
+  it("review of ad7a96fc (P2, restart): saved, letting it go here failed, the App restarted and opened from the credentials page with the Host not reached: its success taken up from this device's record, only that record written again, then back where it was asked from; nothing of the request asked of or read from the Host", async () => {
+    const host = new SignInHost();
+    const device = new SignInDevice();
+    const entry = savedHost();
+    const on = handlers();
+    const element = (one: ReturnType<SignInDevice["page"]>, key: string) => <SignInPage key={key} entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={one} {...on} />;
+    const view = await render(element(device.page(host), "first"));
+    await asked(host);
+    await move(host, "op1", SAVED);
+    await title("Credentials saved");
+    device.records.faults.fail("set", 1, { skip: 1 }); // How it ended written; letting its request go fails
+    await press("Back to credentials");
+    await title("Finish on this device");
+    expect(on.onFinished).not.toHaveBeenCalled();
+    const [kept] = await heldNow(device);
+    expect(kept!.concluded).toEqual({ end: { step: "ended", summary: expect.objectContaining({ id: "op1", state: "succeeded" }) }, then: "return" });
+    expect(JSON.stringify([...device.records.values])).toContain("op1");
+    expect(JSON.stringify([...device.records.values])).not.toContain("wss://demo"); // Nothing of its result kept: the server is a credential
+
+    host.offline = true;
+    await view.rerender(element(device.page(host, "livekit_cloud", undefined, "credentials"), "restarted"));
+    await title("Finish on this device");
+    field("Original request", "Original result retained");
+    device.records.faults.fail("set"); // Written again, failing once more: still only that
+    await press("Retry local update");
+    await title("Finish on this device");
+    await press("Retry local update");
+    await waitFor(() => expect(on.onFinished).toHaveBeenCalledWith({ from: "setup", bundle: "studio" })); // As it was asked
+    expect(on.onFinished).toHaveBeenCalledTimes(1);
+    expect(await heldNow(device)).toEqual([]);
+    expect(host.tries).toBe(1);
+    expect(host.unreached.filter((one) => one !== "signIns" && one !== "setupForm")).toEqual([]); // What it offers read; nothing of the request
+  });
+
   it("A2, A3: a cancel's leftovers are said and retried apart from it; a cleanup that fails, or ends without its result, is never said finished", async () => {
     const host = new SignInHost();
     const device = new SignInDevice();

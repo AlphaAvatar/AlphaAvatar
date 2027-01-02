@@ -20,99 +20,45 @@ export const remote = {
     /** Read before, not since (the Host not answering now). */
     lastConfirmed: (host: string, when: string) => `Last confirmed by ${host} ${when} · not confirmed now`,
   },
-  /** Why turning it on or off is not offered now. */
-  staleAction: (host: string) => `${host}'s setting isn't confirmed now: it can be changed once it is read again.`,
-  local: { title: "Local access stays available", line: "Enabling remote access does not confirm that a connection will work." },
-  enable: "Enable remote access",
-  /** RA01. */
-  enableDialog: {
-    title: "Enable remote access?",
-    lead: (host: string) => `${host} will try to accept connections outside its network. Paired devices still need permission.`,
-    method: "Connection method",
-    methodValue: "Direct to this Host",
-    methodLine: "No intermediary service",
-    transport: "Transport",
-    transportValue: "Protected direct connection",
-    transportLine: "Host identity and device authorization are verified separately",
-    note: (host: string) => `After ${host} confirms the change, this device will check the connection. Keep ${host} online; no router or certificate setup is required.`,
-    cancel: "Cancel",
-    confirm: "Enable and check",
-  },
   /** RA02. */
   checking: {
-    title: "Checking remote access",
-    lead: "Remote access is on. An external connection has not been verified yet.",
-    inProgress: "In progress",
-    external: "External connection",
-    trying: "Trying a direct connection from this device",
-    pending: "Pending",
     notYet: "Not verified yet",
-    note: "You can leave this page. The Host can enable remote access before a connection has been verified.",
     action: "Check connection",
     busy: "Checking…",
   },
   /** RA03. */
   verified: {
-    title: "Remote connection verified",
-    lead: (host: string) => `This device reached ${host} directly. This result applies to the device, network and time shown.`,
     last: "Last external verification",
     value: (device: string, network: string, when: string) => `${device} · ${network} · ${when}`,
     by: (when: string) => `Verified by this device · ${when}`,
-    note: (host: string) => `If your network changes, check the connection again. ${host} stays saved.`,
-    turnOff: "Turn off",
   },
   /** RA04. */
   failed: {
-    title: "Cannot connect remotely now",
-    lead: (host: string) => `This device could not reach ${host} directly on this network.`,
-    tag: "Failed",
     value: "No direct connection available",
-    note: (host: string) => `Check that ${host} is online. Try again later, or use the Host computer or local network. Your saved access is retained.`,
-    again: "Check again",
   },
   /** RA05. */
   notResponding: {
-    title: "Host is not responding",
-    lead: (host: string) => `${host} is not responding. Remote availability cannot be confirmed.`,
-    last: "Last remote state",
-    verifiedAgo: (device: string, when: string) => `${device} verified access · ${when}`,
     history: "History only · Current remote connection unknown",
-    none: "No remote state checked yet",
-    note: (host: string) => `Wake or reconnect ${host}. An authorized device that can reach it can inspect remote access. Pairing does not need to be repeated.`,
-  },
-  /** RA06. */
-  turnOffDialog: {
-    title: "Turn off automatic remote access?",
-    lead: (host: string) => `This connection may end. A public address configured on ${host} may stay open. Local connections and permissions are unchanged.`,
-    using: "You are using the remote route",
-    usingLine: "This management connection may close before the result arrives. Local-network access and authorized devices are retained.",
-    restore: (host: string) => `To restore access, enable remote access from a device that can reach ${host} locally or through another available management route.`,
-    keep: "Cancel",
-    confirm: "Turn off automatic access",
   },
   /** Stage 5 ② (Figma R0 5948:79279, A0 5989:116722, AY 5989:116841, AR 5989:117083, ARx
    * 5989:117190, ARy 5989:117150, R7D 5948:79294): the page's own views. */
   views: {
-    lead: (host: string) => `${host} · Paired devices can try connecting from another network.`,
     facts: "Connection facts",
     factsLine: "Network and previous checks",
     other: "Other ways to connect",
     otherLine: "Nearby devices and encrypted relay",
-    otherLead: (host: string) => `${host} · Change the services it offers or choose how this device connects.`,
+    otherLead: (host: string) => `${host} · The services it offers, and how this device connects.`,
     relayUse: "Relay use on this device",
     nearby: "Nearby devices",
     nearbyLead: (host: string) => `${host} is listed on this network. Finding it does not grant access.`,
     pairing: "Pairing",
     pairingValue: "Code and approval required",
     pairingLine: "Check the device name before approving.",
-    turnOffNearby: "Turn off discovery…",
     relay: (host: string) => `Relay service on ${host}`,
     relayConnected: "Relay service connected",
     relayConnecting: "Connecting to the relay",
     relayUnavailable: "Relay service unavailable",
     relayLead: (host: string) => `${host} offers an end-to-end encrypted relay for when no direct route works. A direct connection is still tried first.`,
-    turnOffRelay: "Turn off relay…",
-    turnOnRelay: "Turn on relay service…",
     nearbyNotListed: (host: string) => `Nearby access is on, but ${host} isn't listed on this network now.`,
     nearbyUnavailable: (host: string) => `Nearby access is on, but ${host} couldn't announce itself on this network.`,
     relayUnconfigured: (host: string) => `The relay is on, but no relay service is set on ${host}.`,
@@ -135,20 +81,11 @@ export const remote = {
     reportUnlike: "Reported for this setting: the service doesn't match it.",
     reportStopped: "Reported for this setting: stopped.",
     reportedRelay: { off: "off", unconfigured: "no relay service set", linking: "linking to the relay", linked: "linked", unavailable: "its network entry couldn't listen" },
-    waitsSetting: "Changing it waits until the setting is read again.",
-    waitsService: (host: string) => `Changing it waits until ${host}'s report on the service is read again.`,
     refresh: "Refresh status",
-    /** R7D: reading the change back refused for want of `pair`. */
-    lost: "This device can view the setting but no longer has permission to manage other devices.",
-    lostLine: "Check this request on the original device once it has permission to manage devices again.",
   },
   /** RA07, and reading the change back. */
   unknown: {
-    title: "Remote-access result unknown",
-    lead: (host: string) => `The route closed before ${host} confirmed the change.`,
-    tag: "Unknown",
     value: (part: string, on: boolean) => `Do not assume ${part} is ${on ? "on" : "off"}`,
-    note: "Check the Host through an available route. If none is available, use a local authorized device.",
     action: "Check original change",
     busy: "Reading the change…",
     reading: (host: string) => `Read the same change on ${host}. No new request is sent. Only a confirmed Host response establishes the setting.`,
@@ -156,29 +93,17 @@ export const remote = {
     notApplied: (host: string) => `${host} never applied that change, and nothing was sent again. Change it again if you still want to.`,
     untold: (host: string) => `Whether ${host} applied that change can't be told any more. Its setting now is shown.`,
   },
-  /** RA08. */
-  off: {
-    title: "Remote access is off",
-    lead: (host: string) => `${host} confirmed remote access is off.`,
-    note: "Paired devices and local-network access remain. Enable remote access again from an authorized device with a working management route.",
-  },
   /** RA10. */
   permission: {
-    title: "Remote-access permission required",
-    lead: (host: string) => `This device cannot change ${host}’s remote-access settings.`,
-    note: "Ask an authorized device with remote-access management permission. You can continue using your granted capabilities.",
+    title: "Remote access can’t be read here",
+    lead: (host: string) => `${host} didn’t accept this device’s access.`,
+    note: "The Host’s owner can pair this device again with a new invitation.",
   },
   /** RA13. */
   cannotConfirm: {
-    title: "Cannot confirm remote access",
-    lead: "We cannot tell whether a direct connection is available now.",
-    current: "Current connection",
-    unknown: "Unknown",
     noFresh: "No fresh external response",
     lastChecked: (when: string) => `Last checked on this device · ${when}`,
     never: "Not checked from outside on this device yet",
-    note: "Remote access may still be on. Your saved Host identity and permissions remain. Keep checking or use the Host computer or local network.",
-    again: "Check again",
   },
   /** RA14. */
   facts: {
@@ -197,23 +122,14 @@ export const remote = {
     reached: (route: string) => `Reached · ${route}`,
     missed: (route: string, problem: string | null) => `Not reached · ${route}${problem === null ? "" : ` (${problem})`}`,
   },
-  /** RA15. */
-  changing: {
-    title: "Changing remote access",
-    lead: (host: string) => `The request was sent to ${host}. Its setting has not been confirmed yet.`,
-    waiting: "Waiting for the Host",
-    checking: "Checking your change",
-    notConfirmed: "The change isn’t confirmed yet.",
-    note: "You don’t need to send this change again. The connection will be checked separately.",
-    action: "Check status",
-  },
   /** RA00, paired view-only. */
   viewOnly: {
     tag: "View only",
-    only: (host: string) => `${host} · Only a device that manages other devices can change this setting.`,
+    only: (host: string) => `${host} · View only on this device.`,
     off: "Remote access is off",
     on: "Remote access is on",
     line: (host: string) => `${host} confirmed this setting. You can still connect on the local network.`,
+    owner: "To change it, open AlphaAvatar on the Host’s computer: only the Host’s owner can change remote access.",
   },
   networks: { cellular: "Cellular", wifi: "Wi-Fi", wired: "Wired network", none: "Offline", unknown: "Network not told" },
   /** Why a check proves nothing of a connection from outside, or could not be made. */
@@ -263,7 +179,6 @@ export const remote = {
     line: (address: string, source: string, reach: string) => `${address} · ${source} · ${reach}`,
     stays: (host: string) => `${host}'s settings keep the routes set on it open, whatever remote access is.`,
     offOpen: (host: string) => `Remote access is off, but ${host}'s settings keep a route from outside open: turning remote access off does not close it.`,
-    turnOffKeeps: (host: string, routes: string) => `${host}'s settings keep ${routes} open: turning remote access off does not close it, and this computer's own management stays as it is.`,
   },
   /** The ways in besides from outside: devices on the Host's network, and the relay. Each is
    * its own switch of the same setting, changed and read back as one. */

@@ -3,9 +3,11 @@
  * read as it moves, each action of the page the controller's own, taken up as the page is shown
  * and left (nothing canceled) as it is left; the approval link opened in this device's browser,
  * whether it opened said to the page; and back to where its request was asked from (as written
- * down with it) only once its end was let go here.
+ * down with it) only once its end was let go here, and only while this page is still the one
+ * shown: one left for now, closed, or showing another Host's or request's meanwhile lets what it
+ * began go on and moves nowhere.
  */
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Linking } from "react-native";
 
 import type { CredentialSignIn } from "../../../../../../services/hosts/host/setup/credentials/credential-sign-in";
@@ -33,15 +35,27 @@ export interface SignInPageProps extends HostPageProps {
 
 export function SignInPage({ signIn, opening, onReconnect, onManual, onFinished, onBack, onLeave, ...page }: SignInPageProps) {
   const state = useSnapshot(signIn);
+  // This page as shown now (null once left): what an action ends in moves the page on only while
+  // it is still the one its action was taken on.
+  const shown = useRef<object | null>(null);
   useEffect(() => {
+    const now = {};
+    shown.current = now;
     signIn.open();
-    return () => signIn.leave();
+    return () => {
+      if (shown.current === now) shown.current = null;
+      signIn.leave();
+    };
   }, [signIn]);
+  const still = <T,>(then: (value: T) => void) => {
+    const taken = shown.current;
+    return (value: T) => (taken !== null && shown.current === taken ? then(value) : undefined);
+  };
   // Where the request held here was asked from (as written down with it), else this page's own.
   const origin = signIn.origin;
   // Onward only once let go: not let go (this device could not write it), the page says so.
-  const onward = (then: () => void) => () => signIn.done().then(() => (signIn.snapshot().asked.step === "idle" ? then() : undefined));
-  const finished = () => signIn.finish().then((to) => (to === null ? undefined : onFinished(to)));
+  const onward = (then: () => void) => () => signIn.done().then(still(() => (signIn.snapshot().asked.step === "idle" ? then() : undefined)));
+  const finished = () => signIn.finish().then(still((to: SignInOrigin | null) => (to === null ? undefined : onFinished(to))));
   return (
     <SignInScreen
       {...page}
@@ -75,7 +89,10 @@ export function SignInPage({ signIn, opening, onReconnect, onManual, onFinished,
       onCheckCredentials={onward(() => onManual(origin))}
       onFinished={finished}
       onBack={() => onBack(origin)}
-      onLeave={onLeave}
+      onLeave={() => {
+        shown.current = null; // Left for now: what it began goes on, and moves nowhere
+        onLeave();
+      }}
     />
   );
 }

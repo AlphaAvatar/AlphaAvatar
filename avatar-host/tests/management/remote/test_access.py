@@ -776,7 +776,8 @@ async def test_a_change_being_written_is_read_back_once_written_and_not_applied_
 async def test_not_applied_stays_final_past_any_number_of_read_backs_and_restarts(tmp_path):
     """F3: a request said not applied while it could still be written is sealed by a change of
     no effect over its base; seventy read-backs later and after a restart it still never
-    writes, and its read-back still says so. Reading back needs what changing does."""
+    writes, and its read-back still says so. Reading back needs what changing does: the Host's
+    own user alone, a device refused whatever it holds."""
     applied = Applied()
     remote = RemoteAccess(tmp_path, applied)
     await remote.load()
@@ -787,17 +788,21 @@ async def test_not_applied_stays_final_past_any_number_of_read_backs_and_restart
 
     pairing = Principal(PrincipalKind.DEVICE, "device-pair", (Scope.PAIR,))
     managing = Principal(PrincipalKind.DEVICE, "device-manage", (Scope.MANAGE,))
-    with pytest.raises(ManagementError) as caught:
-        await remote.request(managing, request_id(500), 1)
-    assert caught.value.code == "forbidden"
+    for device in (managing, pairing):
+        with pytest.raises(ManagementError) as caught:
+            await remote.request(device, request_id(500), 1)
+        assert caught.value.code == "forbidden"
     for n in range(1, 71):
-        await remote.request(pairing, request_id(n), remote.setting(OWNER).revision)
+        await remote.request(OWNER, request_id(n), remote.setting(OWNER).revision)
     await remote.aclose()
 
     again = RemoteAccess(tmp_path, Applied())
     await again.load()
     with pytest.raises(ManagementError) as caught:
         await again.change(pairing, access=Access(outside=True), base_revision=0, request_id=late)
+    assert caught.value.code == "forbidden"
+    with pytest.raises(ManagementError) as caught:
+        await again.change(OWNER, access=Access(outside=True), base_revision=0, request_id=late)
     assert caught.value.code == "revision_conflict"
     assert again.setting(OWNER).access.outside is False
     assert (await read_back(again, late, 0)).state in (

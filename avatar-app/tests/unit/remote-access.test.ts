@@ -1,14 +1,15 @@
 /**
- * Remote access of one Host as a service over a stand-in supervisor and the real stores of held
- * changes and evidence (over memory records): the setting and the status read apart, each fact
- * with its own time; a change written down first and sent once; one whose answer was lost read
- * back by its request ID and never sent again, across a page left or an App restarted; and a
- * connection check that counts only a route reached over cellular as verified from outside.
+ * Remote access of one Host as this device reads it, over a stand-in supervisor and the real
+ * stores of held changes and evidence (over memory records): the setting and the status read
+ * apart, each fact with its own time; answers in any order, each fact the newest evidence of it;
+ * nothing ever asked to change it, nor a change read back, whatever this device holds (the Host's
+ * own user alone changes it); and a connection check that counts only a route reached over
+ * cellular as verified from outside.
  */
 import { describe, expect, it, jest } from "@jest/globals";
 
 import { runtimeLock } from "../../src/platform/storage/lock";
-import { HostError, type RemoteAccess, type RemoteSetting, type RemoteStatus } from "../../src/protocol";
+import { HostError, type RemoteSetting, type RemoteStatus } from "../../src/protocol";
 import { HeldChanges } from "../../src/services/hosts/host/access/held-changes";
 import { FRESH_MS, ReachEvidence, outside, type Evidence } from "../../src/services/hosts/host/access/remote/evidence";
 import { HostRemoteAccess } from "../../src/services/hosts/host/access/remote/remote-access";
@@ -44,14 +45,11 @@ const statusOf = (state: RemoteStatus["state"], routes: string[] = [], reason: R
   relay: { state: "off", service: null, route: null, problem: null, at: null, published_at: null, publish_problem: null },
 });
 
-/** A Host's answers, each test's own; every change sent counted. */
-function client(more: Partial<Record<"remoteSetting" | "remoteStatus" | "changeRemote", unknown>> = {}) {
+/** A Host's answers, each test's own: what it is asked to read, with what. */
+function client(more: Partial<Record<"remoteSetting" | "remoteStatus", unknown>> = {}) {
   const base = {
     remoteSetting: jest.fn(async (_request: { id: string; baseRevision: number } | null, _options?: unknown): Promise<RemoteSetting> => settingOf(false, 0)),
     remoteStatus: jest.fn(async (): Promise<RemoteStatus> => statusOf("off")),
-    changeRemote: jest.fn(async (change: { access: RemoteAccess; baseRevision: number; requestId: string }): Promise<RemoteSetting> =>
-      settingOf(change.access.outside, change.baseRevision + 1, { request_id: change.requestId, state: "applied", revision: change.baseRevision + 1, access: change.access }),
-    ),
   };
   return { ...base, ...more } as typeof base; // Each override is a stand-in too
 }
@@ -104,7 +102,7 @@ function service(
   let requests = 0;
   // The saved Host as the registry has it now: a test changes it as a newer document would.
   const saved = { entry: savedHost({ credential: { scopes }, ...(routes === undefined ? {} : { routes }) }) };
-  const remote = new HostRemoteAccess(() => saved.entry, made.borrowed, kept.held.scope(saved.entry.id), kept.evidence, {
+  const remote = new HostRemoteAccess(() => saved.entry, made.borrowed, kept.evidence, {
     device: "AlphaAvatar on iPhone",
     browser,
     clock: still,
@@ -131,108 +129,32 @@ describe("reading", () => {
   });
 });
 
-describe("changing", () => {
-  it("writes a change down first, sends it once over the revision read, and lets it go once answered", async () => {
-    const host = client();
-    const made = supervisor(host);
-    const { remote, kept, entry } = service(made);
-    await remote.load();
-    let heldWhileSending: unknown[] = [];
-    host.changeRemote.mockImplementationOnce(async (change) => {
-      heldWhileSending = [...(await kept.held.scope(entry.id).list())];
-      return settingOf(true, 1, { request_id: change.requestId, state: "applied", revision: 1, access: { nearby: false, outside: true, relay: false } });
-    });
-
-    await remote.change("outside", true);
-    expect(host.changeRemote).toHaveBeenCalledTimes(1);
-    expect(host.changeRemote.mock.calls[0]![0]).toEqual({ access: { nearby: false, outside: true, relay: false }, baseRevision: 0, requestId: "cmVxdWVzdC0wMDAwMDAw01" });
-    expect(heldWhileSending).toEqual([{ kind: "remote", hostId: "hostid-a", requestId: "cmVxdWVzdC0wMDAwMDAw01", access: { nearby: false, outside: true, relay: false }, what: "outside", baseRevision: 0 }]);
-    expect(remote.snapshot().change).toEqual({ step: "done", access: { nearby: false, outside: true, relay: false }, what: "outside", revision: 1 });
-    expect(remote.snapshot().setting.freshness === "current" && remote.snapshot().setting).toMatchObject({ value: { outside: true, revision: 1 } });
-    expect(await kept.held.scope(entry.id).list()).toEqual([]);
-  });
-
-  it("says a refusal: forbidden ends as refused, a revision changed since reads again", async () => {
-    const host = client({ changeRemote: jest.fn(async () => Promise.reject(new HostError("forbidden", "needs pair", { status: 403, code: "forbidden" }))) });
-    const made = supervisor(host);
-    const { remote, kept, entry } = service(made, stores(), { scopes: ["manage"] });
-    await remote.load();
-    expect(remote.mayChange).toBe(false);
-    await remote.change("outside", true);
-    expect(remote.snapshot().change).toEqual({ step: "refused", code: "forbidden" });
-    expect(await kept.held.scope(entry.id).list()).toEqual([]);
-
-    host.changeRemote = jest.fn(async () => Promise.reject(new HostError("conflict", "changed", { status: 409, code: "revision_conflict" })));
-    const reads = host.remoteSetting.mock.calls.length;
-    await remote.change("outside", true);
-    await settle();
-    expect(remote.snapshot().change).toEqual({ step: "refused", code: "revision_conflict" });
-    expect(host.remoteSetting.mock.calls.length).toBeGreaterThan(reads);
-  });
-
-  it("keeps a change whose answer was lost, finds it again after a restart, reads it back and never sends it again", async () => {
-    const host = client();
-    const made = supervisor(host);
+describe("read only", () => {
+  it.each([["manage"], ["pair"], ["manage", "pair"]] as ("manage" | "pair")[][])("holding %p, reads it and asks nothing of it: no change, no change read back, one kept from before neither shown nor taken up", async (...scopes) => {
+    const host = client({ remoteSetting: jest.fn(async () => settingOf(true, 3)), remoteStatus: jest.fn(async () => statusOf("candidate", [OUTSIDE])) });
+    // Whatever it would ask of the Host, noted by name.
+    const asked: string[] = [];
+    const made = supervisor(new Proxy(host, { get: (target, name) => (asked.push(String(name)), target[name as keyof typeof target]) }));
     const kept = stores();
-    const first = service(made, kept);
-    await first.remote.load();
-    made.state.fail = { error: new HostError("timeout", "no answer"), sent: true };
-    await first.remote.change("outside", false);
-    const unknown = first.remote.snapshot().change;
-    expect(unknown).toMatchObject({ step: "unknown", checking: false, unread: false, held: { access: { nearby: false, outside: false, relay: false }, baseRevision: 0 } });
-    expect(host.changeRemote).toHaveBeenCalledTimes(1);
-
-    // Another change meanwhile is not made.
-    await first.remote.change("outside", true);
-    expect(host.changeRemote).toHaveBeenCalledTimes(1);
-
-    // The page left, the App restarted: the same change is found, not known.
-    first.remote.leave();
-    made.state.fail = null;
-    const again = service(made, stores(kept.records));
-    again.remote.start();
+    // A change this device held before remote access was the Host's own user's to change.
+    const entry = savedHost({ credential: { scopes } });
+    await kept.held.scope(entry.id).send({ kind: "remote", hostId: "hostid-a", requestId: "cmVxdWVzdC0wMDAwMDAw99", access: { nearby: false, outside: true, relay: false }, what: "outside", baseRevision: 2 }, async () => ({ outcome: "unknown" as const }));
+    const { remote } = service(made, kept, { scopes });
+    remote.start();
     await settle();
-    again.remote.leave();
-    const restarted = service(made, stores(kept.records));
-    restarted.remote.start();
-    await settle();
-    const step = restarted.remote.snapshot().change;
-    expect(step.step).toBe("unknown");
-
-    // Read back by its request ID, over the revision it was made on: applied.
-    const requestId = step.step === "unknown" ? step.held.requestId : "";
-    host.remoteSetting.mockImplementation(async (request) => settingOf(false, 1, request === null ? null : { request_id: request.id, state: "applied", revision: 1, access: { nearby: false, outside: false, relay: false } }));
-    await restarted.remote.checkOriginal();
-    expect(host.remoteSetting).toHaveBeenLastCalledWith({ id: requestId, baseRevision: 0 }, expect.anything());
-    expect(restarted.remote.snapshot().change).toEqual({ step: "done", access: { nearby: false, outside: false, relay: false }, what: "outside", revision: 1 });
-    expect(host.changeRemote).toHaveBeenCalledTimes(1); // Never sent again
-    expect(await kept.held.scope(restarted.entry.id).list()).toEqual([]);
-    restarted.remote.leave();
+    expect(remote.snapshot()).toMatchObject({ load: "ready", setting: { freshness: "current", value: { outside: true, revision: 3 } } });
+    expect(remote.snapshot()).not.toHaveProperty("change");
+    expect(host.remoteSetting.mock.calls.map((call) => call[0])).toEqual([null]); // Read, never a change read back
+    expect([...new Set(asked)].sort()).toEqual(["remoteSetting", "remoteStatus"]);
+    remote.leave();
   });
 
-  it("reads back a change never applied, or one that can no longer be told, and one unread stays held", async () => {
-    for (const [answer, shown] of [
-      [{ state: "not_applied", revision: null, access: null }, { step: "not_applied", access: { nearby: false, outside: true, relay: false }, what: "outside" }],
-      [{ state: "unknown", revision: null, access: null }, { step: "untold" }],
-    ] as const) {
-      const host = client();
-      const made = supervisor(host);
-      const { remote, kept, entry } = service(made);
-      await remote.load();
-      made.state.fail = { error: new HostError("unreachable", "closed"), sent: true };
-      await remote.change("outside", true);
-      made.state.fail = { error: new HostError("unreachable", "gone"), sent: false };
-      await remote.checkOriginal();
-      expect(remote.snapshot().change).toMatchObject({ step: "unknown", unread: true });
-      expect(await kept.held.scope(entry.id).list()).toHaveLength(1);
-
-      made.state.fail = null;
-      host.remoteSetting.mockImplementation(async (request) => settingOf(false, 0, request === null ? null : { request_id: request.id, ...answer }));
-      await remote.checkOriginal();
-      expect(remote.snapshot().change).toEqual(shown);
-      expect(await kept.held.scope(entry.id).list()).toEqual([]);
-      expect(host.changeRemote).toHaveBeenCalledTimes(1);
-    }
+  it("refused reading (its credential gone): no access, nothing shown of the Host", async () => {
+    const made = supervisor(client());
+    made.state.fail = { error: new HostError("unauthorized", "revoked", { status: 401, code: "unauthorized" }), sent: true };
+    const { remote } = service(made);
+    expect(await remote.load()).toBe(false);
+    expect(remote.snapshot()).toMatchObject({ load: "forbidden", setting: { freshness: "unknown" } });
   });
 });
 
@@ -278,26 +200,6 @@ describe("checking the connection", () => {
     await none.remote.load();
     await none.remote.check();
     expect(none.remote.snapshot().check).toEqual({ step: "unavailable", why: "no_routes" });
-  });
-});
-
-describe("enabling and checking", () => {
-  it("checks the connection once, when the Host's status of the new revision is no longer checking", async () => {
-    const statuses = [statusOf("off"), { ...statusOf("checking"), revision: 1 }, { ...statusOf("candidate", [OUTSIDE]), revision: 1 }];
-    const host = client({ remoteStatus: jest.fn(async () => statuses.shift() ?? { ...statusOf("candidate", [OUTSIDE]), revision: 1 }) });
-    const made = supervisor(host);
-    const { remote } = service(made);
-    await remote.load();
-    await remote.change("outside", true);
-    remote.checkWhenRead();
-    await settle();
-    expect(made.borrowed.reachOver).not.toHaveBeenCalled(); // Still checking at revision 1
-    await remote.load();
-    await settle();
-    expect(made.borrowed.reachOver).toHaveBeenCalledTimes(1);
-    await remote.load();
-    await settle();
-    expect(made.borrowed.reachOver).toHaveBeenCalledTimes(1); // Once
   });
 });
 
@@ -379,35 +281,29 @@ function held<T>() {
   return { promise, release };
 }
 
-describe("answers in any order (② first item: a reading begun before a change, answering after it)", () => {
+describe("answers in any order", () => {
   const lost = new HostError("unreachable", "no route");
 
-  it("a reading begun before a change, answering after it, never takes the confirmed setting's place, its success or its failure", async () => {
+  it("a reading a page left began, answering after the next page's (the setting changed on the Host meanwhile), shows nothing there, its success or its failure", async () => {
     for (const late of ["read", "failed"] as const) {
       const host = client();
       const made = supervisor(host);
       const { remote } = service(made);
       const reading = held<RemoteSetting>();
       try {
-        await remote.load(); // Revision 0, off
-        // Begun before the change, its answer held: as the Host had it then (revision 0), or none.
+        // The first page's reading, its answer held: as the Host had it then (revision 0), or none.
         host.remoteSetting.mockImplementationOnce(() => reading.promise.then((value) => (late === "read" ? value : Promise.reject(lost))));
-        const under = remote.load();
+        remote.start();
         await settle();
-        await remote.change("outside", true);
-        expect(remote.snapshot().setting).toMatchObject({ freshness: "current", value: { outside: true, revision: 1 } });
-
+        remote.leave();
+        // The next page's, once its owner turned it on: revision 1.
+        host.remoteSetting.mockImplementation(async () => settingOf(true, 1));
+        remote.start();
+        await settle();
         reading.release(settingOf(false, 0));
-        await under;
         await settle();
         expect(remote.snapshot().setting).toMatchObject({ freshness: "current", value: { outside: true, revision: 1 } });
         expect(remote.snapshot()).toMatchObject({ load: "ready", problem: null });
-
-        // A reading begun after it reads what the Host has now.
-        host.remoteSetting.mockImplementation(async () => settingOf(true, 1));
-        await remote.load();
-        expect(remote.snapshot().setting).toMatchObject({ freshness: "current", value: { outside: true, revision: 1 } });
-        expect(host.changeRemote).toHaveBeenCalledTimes(1);
       } finally {
         reading.release(settingOf(false, 0));
         remote.leave();
@@ -415,160 +311,20 @@ describe("answers in any order (② first item: a reading begun before a change,
     }
   });
 
-  it("a reading begun after a change was sent, the Host reading it before the change: its lower revision is older evidence whenever it answers", async () => {
-    const host = client();
-    const made = supervisor(host);
-    const { remote } = service(made);
-    const answer = held<RemoteSetting>();
-    const reading = held<RemoteSetting>();
-    try {
-      await remote.load();
-      host.changeRemote.mockImplementationOnce(() => answer.promise);
-      const changing = remote.change("outside", true); // Sent: its answer held
-      await settle();
-      host.remoteSetting.mockImplementationOnce(() => reading.promise);
-      const under = remote.load(); // Begun after it, read by the Host before it
-      await settle();
-      answer.release(settingOf(true, 1, { request_id: "cmVxdWVzdC0wMDAwMDAw01", state: "applied", revision: 1, access: { nearby: false, outside: true, relay: false } }));
-      await changing;
-      reading.release(settingOf(false, 0));
-      await under;
-      await settle();
-      expect(remote.snapshot().change).toMatchObject({ step: "done", revision: 1 });
-      expect(remote.snapshot().setting).toMatchObject({ freshness: "current", value: { outside: true, revision: 1 } });
-      expect(remote.snapshot().load).toBe("ready");
-    } finally {
-      answer.release(settingOf(true, 1));
-      reading.release(settingOf(false, 0));
-      remote.leave();
-    }
-  });
-
-  it("the newest reading read the Host but found an older revision than shown (read before a change it confirmed): the newer setting stands, current again, never replaced", async () => {
-    const host = client();
+  it("the newest reading read the Host but found an older revision than shown: the newer setting stands, current again, never replaced", async () => {
+    const host = client({ remoteSetting: jest.fn(async () => settingOf(true, 1)) });
     const made = supervisor(host);
     const { remote } = service(made);
     try {
-      await remote.load(); // Revision 0
-      await remote.change("outside", true); // Confirmed at revision 1
-      host.remoteStatus.mockRejectedValueOnce(new HostError("unreachable", "no route"));
+      await remote.load(); // Revision 1
+      host.remoteStatus.mockRejectedValueOnce(lost);
       await remote.load();
       expect(remote.snapshot().setting).toMatchObject({ freshness: "last_seen", value: { outside: true, revision: 1 } });
-      await remote.load(); // The stand-in answers revision 0, read as before the change
-      expect(remote.snapshot().setting).toMatchObject({ freshness: "current", value: { outside: true, revision: 1 } });
-      expect(remote.snapshot()).toMatchObject({ load: "ready", problem: null });
-    } finally {
-      remote.leave();
-    }
-  });
-
-  it("a change read back after a newer reading failed: applied, its record let go; the setting it read as last confirmed, never current; a new reading brings it current", async () => {
-    const host = client();
-    const made = supervisor(host);
-    const kept = stores();
-    const { remote, entry } = service(made, kept);
-    const back = held<RemoteSetting>();
-    try {
-      await remote.load();
-      host.changeRemote.mockImplementationOnce(async () => Promise.reject(new HostError("timeout", "no answer"))); // Sent, its answer lost
-      await remote.change("outside", true);
-      expect(remote.snapshot().change).toMatchObject({ step: "unknown" });
-
-      host.remoteSetting.mockImplementationOnce(() => back.promise); // The read-back, held
-      const checking = remote.checkOriginal();
-      await settle();
-      host.remoteStatus.mockImplementationOnce(async () => Promise.reject(lost)); // A newer reading fails
-      await remote.load();
-      expect(remote.snapshot().setting.freshness).toBe("last_seen");
-      expect(remote.snapshot().problem).toBe("no route");
-
-      back.release(settingOf(true, 1, { request_id: "cmVxdWVzdC0wMDAwMDAw01", state: "applied", revision: 1, access: { nearby: false, outside: true, relay: false } }));
-      await checking;
-      await settle();
-      expect(remote.snapshot().change).toMatchObject({ step: "done", revision: 1 });
-      expect(await kept.held.scope(entry.id).list()).toEqual([]);
-      expect(remote.snapshot().setting).toMatchObject({ freshness: "last_seen", value: { outside: true, revision: 1 } }); // Newer evidence, never current over the failure
-      expect(remote.snapshot().problem).toBe("no route");
-
-      host.remoteSetting.mockImplementation(async () => settingOf(true, 1));
+      host.remoteSetting.mockImplementation(async () => settingOf(false, 0)); // An older revision
       await remote.load();
       expect(remote.snapshot().setting).toMatchObject({ freshness: "current", value: { outside: true, revision: 1 } });
       expect(remote.snapshot()).toMatchObject({ load: "ready", problem: null });
-      expect(host.changeRemote).toHaveBeenCalledTimes(1);
     } finally {
-      back.release(settingOf(true, 1));
-      remote.leave();
-    }
-  });
-
-  it("a read-back refused for want of pair (R7D): the change still not known, kept, the check waiting; reading untouched, an older reading answering after it read as any", async () => {
-    const host = client();
-    const made = supervisor(host);
-    const kept = stores();
-    const { remote, entry } = service(made, kept);
-    const reading = held<RemoteSetting>();
-    try {
-      await remote.load();
-      host.changeRemote.mockImplementationOnce(async () => Promise.reject(new HostError("timeout", "no answer")));
-      await remote.change("outside", true);
-
-      host.remoteSetting.mockImplementationOnce(() => reading.promise); // A reading, held
-      const under = remote.load();
-      await settle();
-      host.remoteSetting.mockImplementationOnce(async () => Promise.reject(new HostError("forbidden", "needs pair", { status: 403, code: "forbidden" }))); // The read-back after it
-      await remote.checkOriginal();
-      expect(remote.snapshot().change).toMatchObject({ step: "unknown", checking: false, unread: false, refused: true });
-      expect(remote.snapshot()).toMatchObject({ load: "ready", problem: null });
-      expect(await kept.held.scope(entry.id).list()).toHaveLength(1);
-
-      reading.release(settingOf(false, 0));
-      await under;
-      await settle();
-      expect(remote.snapshot().setting).toMatchObject({ freshness: "current", value: { revision: 0 } });
-      expect(remote.snapshot().change).toMatchObject({ step: "unknown", refused: true });
-      expect(host.changeRemote).toHaveBeenCalledTimes(1);
-    } finally {
-      reading.release(settingOf(false, 0));
-      remote.leave();
-    }
-  });
-
-  it("a read-back finding this device's credential gone (unauthorized) is newest: no access, the change still not known and kept; an older reading answering after it never makes it current; access back, read back again", async () => {
-    const host = client();
-    const made = supervisor(host);
-    const kept = stores();
-    const { remote, entry } = service(made, kept);
-    const reading = held<RemoteSetting>();
-    try {
-      await remote.load();
-      host.changeRemote.mockImplementationOnce(async () => Promise.reject(new HostError("timeout", "no answer")));
-      await remote.change("outside", true);
-
-      host.remoteSetting.mockImplementationOnce(() => reading.promise); // A reading, held
-      const under = remote.load();
-      await settle();
-      host.remoteSetting.mockImplementationOnce(async () => Promise.reject(new HostError("unauthorized", "no credential", { status: 401, code: "unauthorized" }))); // The read-back after it
-      await remote.checkOriginal();
-      expect(remote.snapshot().load).toBe("forbidden");
-      expect(remote.snapshot().change).toMatchObject({ step: "unknown", checking: false, unread: true });
-      expect(await kept.held.scope(entry.id).list()).toHaveLength(1);
-
-      reading.release(settingOf(false, 0));
-      await under;
-      await settle();
-      expect(remote.snapshot().load).toBe("forbidden"); // The older answer says nothing over it
-      expect(remote.snapshot().setting.freshness).toBe("last_seen");
-
-      // Access back: a reading reads, and the change is read back by its request, once.
-      host.remoteSetting.mockImplementation(async (request) => settingOf(true, 1, request === null ? null : { request_id: request.id, state: "applied", revision: 1, access: { nearby: false, outside: true, relay: false } }));
-      await remote.load();
-      expect(remote.snapshot()).toMatchObject({ load: "ready", setting: { freshness: "current", value: { revision: 1 } } });
-      await remote.checkOriginal();
-      expect(remote.snapshot().change).toMatchObject({ step: "done", revision: 1 });
-      expect(await kept.held.scope(entry.id).list()).toEqual([]);
-      expect(host.changeRemote).toHaveBeenCalledTimes(1); // Never sent again
-    } finally {
-      reading.release(settingOf(false, 0));
       remote.leave();
     }
   });

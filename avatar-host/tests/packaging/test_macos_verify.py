@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import stat
 import subprocess
@@ -130,6 +131,7 @@ def build(directory: Path) -> None:
     contents = staging / "AlphaAvatar.app" / "Contents"
     tool(contents / "MacOS" / "AlphaAvatar", APPLICATION)
     tool(contents / "Resources/runtime/python/bin/python3", RUNTIME)
+    shutil.copy(ROOT / "packaging/macos/Resources/AlphaAvatar.icns", contents / "Resources")
     plist = [sys.executable, "-I", str(INFO), "plist", str(TEMPLATE), str(contents / "Info.plist")]
     values = [
         "--bundle-id",

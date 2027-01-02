@@ -2561,8 +2561,7 @@
     },
     {
       "access": {
-        "requires": "scope",
-        "scope": "pair"
+        "requires": "owner"
       },
       "answer": {
         "$ref": "#/schemas/RemoteSetting"
@@ -2870,7 +2869,7 @@
     "owner": "local_socket",
     "visitor": "local_entry_without_a_device_credential"
   },
-  "protocol": "9ca2310f49bfdc2f",
+  "protocol": "6fab8c1afe77ef00",
   "refusal": {
     "$ref": "#/schemas/ErrorEnvelope"
   },
@@ -8361,7 +8360,7 @@
       "type": "object"
     }
   },
-  "semantic_revision": 27,
+  "semantic_revision": 28,
   "signed": {
     "challenge": {
       "$ref": "#/schemas/Challenge"

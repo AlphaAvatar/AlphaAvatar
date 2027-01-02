@@ -10,6 +10,10 @@
   <string>AlphaAvatar</string>
   <key>CFBundleExecutable</key>
   <string>AlphaAvatar</string>
+  <!-- The application's icon (Brand System's), Contents/Resources/AlphaAvatar.icns: a bundle
+       built without an asset catalog takes the classic icon file (bundle_info.py checks it). -->
+  <key>CFBundleIconFile</key>
+  <string>AlphaAvatar.icns</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

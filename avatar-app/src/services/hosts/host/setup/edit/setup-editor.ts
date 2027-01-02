@@ -116,6 +116,10 @@ export class SetupEditor {
   readonly #listeners = new Set<() => void>();
   #state: SetupEditorState;
   #leaving = new AbortController();
+  /** Each reading of the form, and of an install's plan, counted as asked: only the newest one's
+   * answer is shown, one arriving after a newer was asked for (an older draft's, say) never. */
+  #reads = 0;
+  #plans = 0;
   /** What the draft held at `only` as this page first read it (null: nothing; undefined: not read
    * yet, or a save of it succeeded since): what undoing it puts back. */
   #entered: DraftChange | null | undefined = undefined;
@@ -269,6 +273,8 @@ export class SetupEditor {
    * over the form (`rebase`). */
   async read(): Promise<void> {
     const signal = this.#leaving.signal;
+    const asked = (this.#reads += 1);
+    const newest = () => !signal.aborted && asked === this.#reads;
     this.#set({ form: { state: "reading" } });
     let form: SetupForm;
     let parts: SetupParts | null = this.#state.parts;
@@ -278,11 +284,11 @@ export class SetupEditor {
         this.#port.operate((client, own) => client.setupParts({ signal: own }), signal).catch(() => parts),
       ]);
     } catch (error) {
-      if (signal.aborted) return;
+      if (!newest()) return;
       this.#set({ form: { state: "failed", ...refusalOf(error) }, parts });
       return;
     }
-    if (signal.aborted) return;
+    if (!newest()) return;
     this.#set({ form: { state: "read", form, at: this.#now() }, parts });
     const finish = this.#state.finish;
     if ((finish === "pending" || finish === "failed") && !(await this.#finishSave())) return;
@@ -424,13 +430,15 @@ export class SetupEditor {
     const draft = this.#state.draft;
     const signal = this.#leaving.signal;
     if (draft === null) return;
+    const asked = (this.#plans += 1);
+    const newest = () => !signal.aborted && asked === this.#plans;
     this.#set({ plan: { state: "planning", stage } });
     try {
       const plan = await this.#port.operate((client, own) => client.setupPlan(this.#bundle, { ...saveOf(draft), stage }, { signal: own }), signal);
-      if (!signal.aborted) this.#set({ plan: { state: "planned", stage, plan, draft } });
+      if (newest()) this.#set({ plan: { state: "planned", stage, plan, draft } });
     } catch (error) {
       const { code, message } = refusalOf(error);
-      if (!signal.aborted) this.#set({ plan: { state: "refused", stage, code, message, draft } });
+      if (newest()) this.#set({ plan: { state: "refused", stage, code, message, draft } });
     }
   }
 

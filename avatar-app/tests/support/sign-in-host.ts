@@ -67,6 +67,9 @@ export class SignInHost {
   readonly steps = new Map<string, SignInStep>();
   /** Stopping or restarting: the connection refuses every call before sending it. */
   stopping = false;
+  /** Not reached: every call fails unanswered, each one noted by what it asked (`unreached`). */
+  offline = false;
+  readonly unreached: string[] = [];
   lose = false;
   /** Sent and lost before it arrived: no trace of it on the Host (each try counted in `tries`). */
   drop = false;
@@ -156,8 +159,18 @@ export class SignInDevice {
    * device's record of sign-ins stopped unknown, before it answers (a slow reading). */
   page(host: SignInHost, method: string | null = "livekit_cloud", reading?: () => Promise<void>, from: "setup" | "credentials" = "setup"): CredentialSignIn {
     const client = host.client();
+    const unreached = new Proxy(client, {
+      get: (_, name) => () => {
+        host.unreached.push(String(name));
+        return Promise.reject(new TypeError("network"));
+      },
+    });
     const operate = <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, signal: AbortSignal) =>
-      signal.aborted ? Promise.reject(signal.reason) : host.stopping ? Promise.reject(new HostError("host_stopping", "stopping", { status: 503, code: "host_stopping" })) : work(client, signal);
+      signal.aborted
+        ? Promise.reject(signal.reason)
+        : host.stopping
+          ? Promise.reject(new HostError("host_stopping", "stopping", { status: 503, code: "host_stopping" }))
+          : work(host.offline ? unreached : client, signal);
     const operations = new HostOperations({ operate }, this.held.scope("entry-1", "remembered"), { sha256 });
     const kept = this.drafts.stopped("entry-1", "remembered");
     const stopped = reading === undefined ? kept : { get: async (what: string) => kept.get(what).then(async (found) => (await reading(), found)), put: (what: string, change: Parameters<typeof kept.put>[1]) => kept.put(what, change) };

@@ -12,9 +12,11 @@
  *   its operation, else its request ID, never sent again, even where the Host's record proves it
  *   never arrived (then nothing ran, and signing in again is the person's to ask). Each sign-in is
  *   a new request, as the person asks.
- * - **Its end let go here first.** An end shown is let go on this device (what it keeps of the
- *   request, and of records a check let go) before the page moves on to where it was asked from;
- *   one that could not be is written again alone, nothing asked of the Host again.
+ * - **Its end let go here first.** An end shown is let go on this device before the page moves on
+ *   to where it was asked from: how it ended written down beside the request (with what the page
+ *   goes on to, and the records a check let go), those records kept unknown, then the request let
+ *   go. One that could not be is written again alone, nothing asked of the Host again, also once
+ *   the page is shown again or the App restarted.
  * - **Read as it moves.** The link, the account and the projects are read from the sign-in's step
  *   as its operation moves on (the Host gives them to the device that asked alone, and keeps none
  *   of them): once the Host restarted, or the sign-in ended, there is nothing more to read.
@@ -29,7 +31,7 @@
  *   sign-in is asked; one kept is followed by the Host's current credentials, read, before a new
  *   action is confirmed.
  */
-import { HostError, type FormPart, type NeededCredential, type SetupForm, type SignInMethod, type SignInStep, type SignIns } from "../../../../../protocol";
+import { HostError, type OperationView, type FormPart, type NeededCredential, type SetupForm, type SignInMethod, type SignInStep, type SignIns } from "../../../../../protocol";
 import type { AppServices } from "../../../../runtime";
 import type { HostEntry } from "../../../host-registry";
 import { supervisorPort } from "../../avatar/avatar-control";
@@ -112,15 +114,33 @@ export function fillsOf(needs: SetupForm["needs"], method: SignInMethod): Readon
 /** The phase a step is read again at: where it says something new (the link, the projects). */
 const STEP_PHASES = new Set(["signing_in", "choosing"]);
 
-/** The records a check of earlier sign-ins let go (never confirmed), as its result names them,
- * whatever it says of the others (none: it is not such a check, or let nothing go). */
-function letGoOf(asked: TrackedState<SignInChange>): readonly { readonly operation: string; readonly project: string | null }[] {
-  if (asked.step !== "ended" || asked.change !== "cleanup") return [];
-  const cleanups = (asked.operation?.result as { readonly cleanups?: unknown } | null | undefined)?.cleanups;
+/** What an end shown is let go for: back where it was asked from, or a cleanup of what it left. */
+type Then = "return" | "cleanup";
+
+/** The records a result of a check of earlier sign-ins let go (never confirmed), whatever it
+ * says of the others. */
+function resultLetGo(result: unknown): readonly { readonly operation: string; readonly project: string | null }[] {
+  const cleanups = (result as { readonly cleanups?: unknown } | null | undefined)?.cleanups;
   if (!Array.isArray(cleanups)) return [];
   return (cleanups as readonly Readonly<Record<string, unknown>>[])
     .filter((one) => one.forgotten === true || one.key === "forgotten" || one.session === "forgotten")
     .map((one) => ({ operation: String(one.operation), project: typeof one.project === "string" ? one.project : null }));
+}
+
+/** What of an ended operation this device keeps with how it ended: of a check of earlier
+ * sign-ins, the records it let go (their operation and project, nothing secret); nothing else. */
+function keptOf(operation: OperationView): unknown {
+  if (operation.kind !== "credentials.sign_in_cleanup") return undefined;
+  return { cleanups: resultLetGo(operation.result).map((one) => ({ ...one, forgotten: true })) };
+}
+
+/** The records a check of earlier sign-ins let go (never confirmed), as its result names them
+ * (or as this device kept them, where its end was taken up from its record), whatever it says
+ * of the others (none: it is not such a check, or let nothing go). */
+function letGoOf(asked: TrackedState<SignInChange>): readonly { readonly operation: string; readonly project: string | null }[] {
+  const end = asked.step === "storage" ? asked.finishing : asked;
+  if (end?.step !== "ended" || end.change !== "cleanup") return [];
+  return resultLetGo(end.operation?.result ?? end.kept);
 }
 
 function letGoIn(asked: TrackedState<SignInChange>): boolean {
@@ -148,9 +168,6 @@ export class CredentialSignIn {
   #historyWrites = 0;
   /** Keeping the unknown of records a check let go, while under way (one at a time). */
   #keeping: Promise<boolean> | null = null;
-  /** What an end was let go for, where its letting go could not be written: going back where it
-   * was asked from, or a cleanup of what it left; taken up once it is written. */
-  #after: "return" | "cleanup" | null = null;
 
   constructor({
     port,
@@ -180,6 +197,7 @@ export class CredentialSignIn {
     this.#tracker = new OperationTracker<SignInChange>(operations, {
       hostId,
       resend: false,
+      keep: keptOf,
       changeOf: (held) => (held.endpoint === "credentials.sign_in" ? "sign_in" : held.endpoint === "credentials.sign_in_cleanup" ? "cleanup" : null),
       ended: () => {
         ended();
@@ -385,33 +403,34 @@ export class CredentialSignIn {
     return this.#tracker.check();
   }
 
+  /** The end shown let go here, for `then`: how it ended written down first, records a check let
+   * go kept unknown next, then the request let go; true once let go. */
+  async #letGo(then?: Then): Promise<boolean> {
+    if (!(await this.#tracker.conclude(then))) return false;
+    if (!(await this.#keepLetGo())) return false;
+    await this.#tracker.done(then);
+    return this.#tracker.snapshot().step === "idle";
+  }
+
   /** Its end was shown: the request let go, what the Host offers read again; a check that let
    * some record go only once their unknown is kept here. */
   async done(): Promise<void> {
-    if (!(await this.#keepLetGo())) return;
-    await this.#tracker.done();
+    await this.#letGo();
   }
 
-  /** Its end, shown, let go here as the person asked to go on: this device's record of the request
-   * (and of records a check let go, kept unknown first); one whose letting go could not be written
-   * is written again alone, nothing asked of the Host. Where it was asked from, once let go (the
-   * page then returns there); null where it is not (kept, said so). */
+  /** Its end, shown, let go here as the person asked to go on (this device's records alone); one
+   * whose letting go could not be written, now or before the page was left, is written again for
+   * what it was let go for then, nothing asked of the Host. Where it was asked from, once let go
+   * (the page then returns there); null where it is not (kept, said so), or where it was let go
+   * to clean up what it left (that cleanup asked now, the page staying on it). */
   async finish(): Promise<SignInOrigin | null> {
     const origin = this.origin; // As written down with the request, before it is let go
     const asked = this.#state.asked;
-    const again = asked.step === "storage" && asked.finishing !== undefined;
-    const after = again ? (this.#after ?? "return") : "return";
-    this.#after = after;
-    if (again) await this.#tracker.done();
-    else await this.done();
-    if (this.#tracker.snapshot().step !== "idle") return null;
-    this.#after = null;
-    // Let go to clean up what it left: that cleanup asked now, the page staying on it.
-    if (after === "cleanup") {
-      await this.#cleanupLeft(origin);
-      return null;
-    }
-    return origin;
+    const then: Then = asked.step === "storage" && asked.then === "cleanup" ? "cleanup" : "return";
+    if (!(await this.#letGo(then))) return null;
+    if (then === "return") return origin;
+    await this.#cleanupLeft(origin);
+    return null;
   }
 
   /** The unknown of records a check let go kept here again, as the person asked, where it could
@@ -485,9 +504,7 @@ export class CredentialSignIn {
     const history = this.#state.history;
     const unknown = history.state === "read" && history.stopped !== null;
     if (asked.step !== "ended" || asked.change !== "cleanup" || !(letGoIn(asked) || unknown)) return;
-    if (!(await this.#keepLetGo())) return;
-    await this.#tracker.done();
-    if (this.#tracker.snapshot().step === "idle") await this.readCurrent();
+    if (await this.#letGo()) await this.readCurrent();
   }
 
   /** What an ended request left, cleaned up again as the person asked (its session signed out, a
@@ -496,11 +513,7 @@ export class CredentialSignIn {
   async retryCleanup(): Promise<void> {
     if (this.#state.asked.step !== "ended") return;
     const origin = this.origin; // As the ended one was asked, before it is let go
-    if (!(await this.#keepLetGo())) return; // Records let go kept unknown here first
-    this.#after = "cleanup";
-    await this.#tracker.done();
-    if (this.#tracker.snapshot().step !== "idle") return; // Not let go: kept, said; nothing asked
-    this.#after = null;
+    if (!(await this.#letGo("cleanup"))) return; // Not let go: kept, said; nothing asked
     await this.#cleanupLeft(origin);
   }
 

@@ -16,14 +16,14 @@ import { useRemoteAccess, useServices } from "../../../../services/react";
  * is saved on this device only, nothing sent to the Host; the Host's relay service is said as the
  * Host's status says it, read over this device's own connection like Remote access reads it. */
 function RelayUsePage({ entry, connection, problem, onRetry, from }: { readonly entry: HostEntry; readonly connection: ConnectionState; readonly problem: string | null; readonly onRetry: () => void; readonly from: "connection" | "remote" }) {
-  const { registry, client, connections, changes, evidence } = useServices();
+  const { registry, client, connections, evidence } = useServices();
   const navigate = useNavigate();
   const now = useNow();
   const { id } = entry;
   const remote = useMemo(
-    () => new HostRemoteAccess(() => registry.snapshot().hosts.find((host) => host.id === id) ?? entry, connections.of(id), changes.scope(id), evidence, { device: client.deviceName, browser: client.kind === "browser" }),
+    () => new HostRemoteAccess(() => registry.snapshot().hosts.find((host) => host.id === id) ?? entry, connections.of(id), evidence, { device: client.deviceName, browser: client.kind === "browser" }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the saved Host is read each time it is asked
-    [changes, client, connections, evidence, id, registry],
+    [client, connections, evidence, id, registry],
   );
   const state = useRemoteAccess(remote);
   return (

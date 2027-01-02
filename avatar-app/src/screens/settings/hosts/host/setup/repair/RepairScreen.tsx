@@ -18,7 +18,7 @@ import type { BundleCheck, RepairState } from "../../../../../../services/hosts/
 import { useReconnect } from "../../../../../../services/react";
 import { colors, space, type } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
-import type { HostPageProps } from "../../page";
+import { trackedActivity, type HostPageProps } from "../../page";
 import { stoppedPage } from "../../stopped";
 
 export interface RepairProps extends HostPageProps {
@@ -93,7 +93,7 @@ export function RepairScreen(props: RepairProps) {
   const shell = (content: React.ReactNode, actions: readonly ButtonProps[]) => (
     <HostShell entry={props.entry} page="setup" inner={t.repairTitle} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
       <Stack>
-        <PageHeading title={t.repairTitle} lead={t.repairLead} />
+        <PageHeading title={t.repairTitle} lead={t.repairLead} activity={trackedActivity(state.asked)} />
         {content}
       </Stack>
     </HostShell>

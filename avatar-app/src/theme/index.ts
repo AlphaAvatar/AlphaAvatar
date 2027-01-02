@@ -124,6 +124,19 @@ export const feedback = {
   opaque: { hover: "#1d202a", pressed: "#252932", current: "#2a2d36" },
 } as const;
 
+/**
+ * A control's faces where transparency is reduced (App / Surface / Reduced transparency): the
+ * secondary button's and the compact navigation's, at rest, hovered, pressed and under way, each
+ * opaque over the opaque surface (the translucent faces as they would show there). Nothing on top
+ * of them is see-through either: a press changes the face, never its opacity.
+ */
+export const opaqueFaces = {
+  rest: "#1e222b",
+  hover: "#2a2e37",
+  pressed: "#343843",
+  working: "#2a2e37",
+} as const;
+
 /** Gaps, padding and margins. */
 export const space = {
   xxs: 4,

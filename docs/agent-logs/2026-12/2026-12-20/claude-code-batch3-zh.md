@@ -5500,3 +5500,46 @@ macOS native 未触发。修复后的新 SHA 的 CI 要在用户提交后按那�
 - 设计与契约：设计要求设备管理者的远程访问只读，Host 的权限表把 `REMOTE_WRITE` 给了 `pair`（`security/access.py`）；App 未单方面收紧，请用户决定改设计还是改 Host 契约。
 
 **检查**：`pnpm typecheck`、`pnpm lint` 通过；jest 90 套、1740 项全部通过（新增 `task-model-choice.test.tsx` 和访问权限 3 项）；`pnpm build:web` 通过，产物已删；真实 Host 集成测试 17/17。未做桌面、真机和 Swift 编译（AppKit 代码只在 macOS CI 编译）。提交后按最终 SHA 核对 CI，iOS App、macOS bundle、macOS native 未自动触发则手动运行。
+
+### 19.38 ad7a96fc 复核之后：登录收尾剩余两项 P2，访问权限保护与远程访问只读，Settings 选择面板、进行中、材质与图标（2027-01-02）
+
+起点：用户把 §19.37 提交为 ad7a96fc，远端同为 ad7a96fc，工作区干净。独立复审结论：KD-72 通过；KD-73、访问权限保护和部分 Settings 未完成；ad7a96fc 的 Quality 在 App 类型检查失败。依据合并交接第 3 版；本轮给出的交接链接需要登录（401），未取得更新版本。App 图标包 `/home/ecs-user/AlphaAvatar-AppIcon.zip` 与设计给出的 SHA-256 一致。证据：`~/alphaavatar-ci-evidence/2027-01-02-ad7a96fc-review/`（请求原文、差异清单、`changes.diff`）。本轮不做桌面、真机或真实账号核验。
+
+**更正 §19.37**：§19.37 记的“`pnpm typecheck` 通过”不准确，当时只运行了 `tsc --noEmit`，没有运行测试工程（`tsc --noEmit -p tests`），所以 `tests/screens/host-setup-first-sign-in.test.tsx:229` 仍传已删除的 `inSetup`、缺 `onLeave`，CI 因此失败。本轮已改正该调用，并按 `pnpm typecheck` 完整运行。
+
+**P2：暂时离开后旧页面仍会导航（KD-73）**
+- 根因：登录页的 `finish()` 在本机收尾完成后无条件调用 `onFinished`；全 App 的路由都是“等异步结束再跳转”，没有判断发起的页面是否还在。
+- 修复：登录页记下“当前显示的这一页”，离开（暂时离开、卸载、换成另一个控制器，也就是换 Host）即失效，之后的结束回调不再导航；`useNavigate` 统一规则：发起时的路径已不是当前路径，或页面已卸载，跳转一律不执行（`navigation.tsx`）。已开始的本机收尾照常完成。
+- 测试：页面测试 3 种离开方式（暂时离开、关闭、换成另一 Host 的登录）；导航规则测试 4 项；两处变异检查各有失败。
+
+**P2：收尾失败后的已知终态跨重进恢复（KD-73）**
+- 根因：`storage.finishing` 只在追踪器内存里；离开、重建控制器或重启后按原请求向 Host 读，Host 离线时变成结果未知。
+- 修复：`HeldOperation.concluded`：收尾开始时先把可信终态写进本机已有的请求记录（Host 的终态摘要 `EndedOperationView`、拒绝码或不可再知的原因，加上页面收尾的去向 `then`，以及页面声明保留的少量结果 `keep`），再放开记录。登录只保留清理所放开记录的编号和项目名，不保留服务器地址（LIVEKIT_URL 按凭据处理）、key 或 secret。重进时 `#recover` 见到 `concluded` 直接进入 `storage.finishing`，不读 Host；重试只重写本机记录。登录的本机收尾顺序改为：写终态 → 保存被放开记录的“结果未知” → 放开请求；原来内存里的 `#after` 改由记录携带。
+- 测试：页面测试“已保存 → 放开失败 → 以凭据管理入口重启、Host 离线 → 再失败一次 → 重试成功 → 按原来源（首次设置）返回”，断言没有任何与原请求有关的 Host 调用、记录里没有服务器地址；Setup 启动的同类单元测试（旧测试按新规则重写）。变异：去掉 `concluded` 的接管 → 2 项失败。
+- 离开不打断本机收尾：追踪器的排队原来会丢弃页面离开后才轮到的步骤，写终态和放开请求之间离开时，放开就不会发生；改为这两步（`conclude`、`done`）一经发起就做完，不随离开取消。页面测试“写终态时关闭页面：终态写完、请求也放开，页面不导航”，变异检查 1 项失败。
+- 边界：本机存储完全不可写时终态留不下来，重进后按原请求读回，不当作已知。
+
+**访问权限（KD-74）**
+- 已打开的表单和确认：`HostAccess` 发送前 `#confirmed()`：只在读取当前有效（`ready`、`current`、审核未结束）时发送；距上次确认超过 10 秒先重读；请求已过期（`expired`）或 Host 不再列出（`gone`）时不发送；失败时记为 `not_current`，什么也不写。页面上表单的“创建邀请”、吊销确认的“吊销”在读取失败后不再出现，并显示“上次确认”的说明。变异：去掉控制器检查 → 2 项失败；去掉表单检查 → 1 项失败。
+- 角色：去掉 `AccessPort.allowed`（本机保存凭据的 `pair`），页面先显示读取中，以 Host 的读取为准（403 即受限）。
+- 重试：`retry()` 在读取失败后显示读取页，直到 Host 答复。
+- 文案与时间：`problem` 改存代码（HostError 的 code 或 kind，否则 `unreachable`），由界面按语言说明；邀请无可用地址改为 `no_route`/`local_only`/`unreadable` 三种原因（英文界面可带 Host 原话，中文不引用）；时间改用 `clockTime`/`dateTime`，不随设备区域设置。
+- 测试：控制器 3 组新测试（表单打开后读取失败、过期与不再列出与超时重读、撤权），页面 2 项（邀请表单、吊销确认），旧测试按新规则改（无码的请求夹具补上当前码，时间格式、错误文字）。
+
+**远程访问只读（KD-75，契约修订 28）**（由分支代理完成，主线复核）
+- Host：`REMOTE_WRITE` 改为 `Requirement.OWNER`（修改和按请求编号读回都只允许 Host 本机用户）；`SEMANTIC_REVISION` 28，协议 `6fab8c1afe77ef00`；`contract.json`、`generated.ts` 与真实 Host 录制的契约夹具重新生成。
+- App：设备端 `HostRemoteAccess` 去掉修改、读回、`mayChange`；`HostClient.changeRemote` 删除；`AccessPort.changeRemote` 对设备为 null；`AccessSwitch` 在没有修改能力的端口上不接管旧的远程修改记录；远程访问页只读；邀请页“允许本网络设备”只在 Host 电脑的应用里提供，设备端只读。
+- 文档：`docs/cli/host(-zh).md`、`docs/app/hosts(-zh).md`、`docs/app/navigation(-zh).md`。
+- 检查：Host `tests/management/api`、`security`、`remote` 183 项通过；ruff 通过；两项协议检查为最新；App 相关 10 套 345 项通过。Swift 的本机用户路径未改，未运行 Swift 测试。
+
+**Settings**
+- 共享选择面板 `components/controls/picker.tsx`（`PickerField`、`PickLevel`）：位置与尺寸（6、424、414、上方展开、手机 354 居中、两侧 16），行高 44/48，8 项起有搜索，读取中、失败只重读候选、空列表、搜索无结果、不可用原因、原值已不再提供；Esc、点外部、返回、关闭不改值并把焦点还给字段；上下、Home、End、Enter、空格，字母键进入搜索；多级（供应商 → 模型，返回上一级）；自定义值点“使用”或回车才写入。用于选项字段、Setup 询问的设置（含声音）和模型；第 4 步的选择直接在步骤页中选，只有服务器地址有自己的页。文本字段改为确认后写入（回车或离开字段），`Field` 增加 `onDone`。
+- 候选有效性：`SetupEditor.read`、`plan` 按请求版本只采用最新结果（测试与变异）。
+- 进行中：`trackedActivity`（`screens/settings/hosts/host/page.ts`）统一标题标记；已有总量或检查清单时不叠加。接入：修复、原文、引导各步、凭据、编辑器的请求页、Avatar 页（跟随时不再有“检查”按钮，中断时才有）、访问权限（读取、失败、处理中、等待对方设备、未知）、配对（读取、处理、等待批准、中断、未连上）。Doctor 和更新在 App 里没有页面。
+- 动效：`useFaceTransition`：网页上底色与边的变化 120 ms，减少动态效果时立即变化；用于导航反馈、按钮、选择面板和紧凑页头。侧栏选中面 `SelectionFace`：一个面放在当前目的地后面，按组记住上次位置，切换时 220 ms 移动，减少动态效果时直接到位；当前行此时不再画自己的底色。
+- 降低透明度：`theme.opaqueFaces`；按钮的默认、悬停、按下（改底色，不叠半透明层）、进行中都不透明；紧凑页头的目录、上一页、返回 App 按钮在各状态不透明、按下不改透明度，目录菜单项改用导航反馈（含不透明）。
+- App 图标：`avatar-app/assets/app-icon/AppIcon-1024.png`（包内 `Apple/AppIcon-1024.png`，不透明 1024 方图）作为 `ios.icon`，iOS App 工作流在 prebuild 后检查生成的图标集含 1024 图；`packaging/macos/Resources/AlphaAvatar.icns`（包内 `Legacy/AlphaAvatar.icns`）由 `build.sh` 放进包内，`Info.plist` 的 `CFBundleIconFile`，`bundle_info.py check` 检查图标存在且为 icns（新增测试；verify、notarize 测试的假包按 `build.sh` 补上图标）。
+
+**仍存在的差异**（明细见证据目录 `design/differences-zh.md`）：访问权限的本机服务能力检测与返回到实际入口；配置来源仍为页内单选、缺少上游选择的单独状态、iOS 硬件键盘；关闭“自有服务器”仍立即写回；Doctor 与更新的页面；选中面 3.5% 拉伸、菜单退出与上下文切换的淡化；液态材质层与 Floating；图标在 Dock、切换器、Finder 的实际显示与原生窗口行为待真实环境。
+
+**检查**：`pnpm typecheck`（含测试工程）与 `pnpm lint` 通过；jest 91 套、1749 项全部通过；真实 Host 集成测试 11 套、106 项全部通过；`pnpm build:web` 通过，产物已删；Host `tests/management/api`、`security`、`remote` 183 项通过，macOS 打包测试 31 项通过（`test_macos_bundle_info`、`test_macos_verify`、`test_macos_notarize`），ruff 通过；两项协议检查为最新（`6fab8c1afe77ef00`）；文档检查 108 篇 0 问题，文档站从带本轮改动的克隆本地构建通过（测试 76 项，check-export 858 个地址来自 859 个文件，克隆已删）；`git diff --check` 通过。未做桌面、真机、Swift 编译和真实账号。提交推送并经独立复审后，按最终完整 SHA 核对 CI，iOS App、macOS bundle、macOS native 未自动触发则手动运行。

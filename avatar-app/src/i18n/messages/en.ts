@@ -45,7 +45,27 @@ export const en = {
     pages: "Pages",
   },
   /** Words a control shows of its own: a switch's state. */
-  controls: { on: "On", off: "Off", working: "Working…" },
+  controls: {
+    on: "On",
+    off: "Off",
+    working: "Working…",
+    /** The shared picker: a field's value chosen in a panel over the page. */
+    picker: {
+      close: "Close",
+      dismiss: "Close the list",
+      back: "Back",
+      search: "Search",
+      noMatches: (query: string) => `Nothing matches “${query}”.`,
+      clearSearch: "Clear search",
+      loading: "Reading the options…",
+      failed: "The options couldn’t be read. Nothing was changed.",
+      readAgain: "Read again",
+      use: "Use",
+      kept: (value: string) => `${value} · no longer offered`,
+      keptLine: "Kept as it is until you choose another.",
+      unavailable: "Unavailable",
+    },
+  },
   settings: {
     /** Settings itself: its overview's title, the first crumb of every path. */
     title: "Settings",

@@ -19,7 +19,7 @@ import { z } from "zod";
 
 import type { StorageLock } from "../../../../platform/storage/lock";
 import { StorageError, type KeyValueStore, type SecretPersistence, type SecretStore } from "../../../../platform/storage/types";
-import { journalSchema, type Journal } from "../../../../protocol";
+import { endedOperationViewSchema, journalSchema, type EndedOperationView, type Journal } from "../../../../protocol";
 import type { OperationAsk } from "../connection/host-client";
 
 const KEY = "alphaavatar.operations";
@@ -42,6 +42,28 @@ async function opened(kept: string, digest: string, sha256: (text: string) => Pr
     return null;
   }
 }
+
+/** How a request ended as this device lets it go (`HeldOperation.concluded`), written down
+ * before it is let go: one whose letting go could not be written is let go again from this
+ * alone, nothing asked of the Host, read from it or sent to it again. Its end as the Host said it
+ * (kept without its result, `summary`, with what of the result its page keeps, `kept`: nothing
+ * secret), a refusal's code, or why no reading can tell; `then`, what its page let it go for. */
+export interface Concluded {
+  readonly end:
+    | { readonly step: "ended"; readonly summary: EndedOperationView; readonly kept?: unknown }
+    | { readonly step: "refused"; readonly code: string }
+    | { readonly step: "unknown"; readonly why: "no_reading" | "other_record" | "forgotten" | "unsendable" };
+  readonly then?: string;
+}
+
+const concludedSchema = z.strictObject({
+  end: z.discriminatedUnion("step", [
+    z.strictObject({ step: z.literal("ended"), summary: endedOperationViewSchema, kept: z.unknown().optional() }),
+    z.strictObject({ step: z.literal("refused"), code: z.string() }),
+    z.strictObject({ step: z.literal("unknown"), why: z.enum(["no_reading", "other_record", "forgotten", "unsendable"]) }),
+  ]),
+  then: z.string().optional(),
+});
 
 export interface HeldOperation {
   /** The Host it was asked of, by its identity. */
@@ -70,6 +92,8 @@ export interface HeldOperation {
   /** Whose it is, where a page asks it for one task of several of the same kind (a Setup's
    * check, `setup.<its ID>`): only that task takes it up. None: the page's of its kind. */
   readonly purpose?: string;
+  /** How it ended, once it is being let go here: from then on it is only let go. */
+  readonly concluded?: Concluded;
 }
 
 const heldSchema = z.strictObject({
@@ -83,6 +107,7 @@ const heldSchema = z.strictObject({
   copies: z.number().int().min(1),
   askedAt: z.number(),
   purpose: z.string().optional(),
+  concluded: concludedSchema.optional(),
 });
 const storedSchema = z.strictObject({ version: z.literal(3), held: z.record(z.string(), z.array(heldSchema)) });
 type Stored = z.infer<typeof storedSchema>;
@@ -104,6 +129,9 @@ export interface ScopedOperations {
   /** A copy of `key` was refused (or never left): let the request go only if that was its one
    * copy and no answer named its operation, as then nothing ran; true when let go. */
   refused(key: string): Promise<boolean>;
+  /** How `key` ended, written down before it is let go (`concluded`). Rejects when it could not
+   * be written; nothing else changes. */
+  conclude(key: string, concluded: Concluded): Promise<void>;
   /** What became of `key` is known and shown: let it go, its record then its body (and any body
    * no record names). Rejects when it could not be (it stays held, to be let go again). */
   settle(key: string): Promise<void>;
@@ -208,6 +236,13 @@ export class HeldOperations {
           if (found === undefined || found.copies !== 1 || found.operationId !== null) return false;
           await this.#letGo(stored, scope, key);
           return true;
+        }),
+      conclude: (key, concluded) =>
+        this.#lock(async () => {
+          if (!concludedSchema.safeParse(concluded).success) throw new StorageError("write_failed", "How an operation ended is not in a form it can be kept in");
+          const stored = await this.#read();
+          const list = stored.held[scope] ?? [];
+          if (list.some((one) => one.key === key)) await this.#save(stored, scope, list.map((one) => (one.key === key ? { ...one, concluded } : one)));
         }),
       settle: (key) => this.#lock(async () => this.#letGo(await this.#read(), scope, key)),
     };

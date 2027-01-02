@@ -38,7 +38,7 @@ A Host's functions are Overview, Access, Avatar, Setup and Doctor; the App has t
 
 - Connection details is a page of Overview's (the Overview's Connection details row): the list keeps Overview chosen there, and the path goes up to Overview. It is reached from Overview whatever this device's access, so a Host not paired, unreachable or of another identity is seen and repaired there (its routes, its identity, forgetting it on this device). It never takes Access's gate.
 - Access is listed for a remote Host once this device is paired and confirmed with it; for this computer's Host, Access opens the desktop application's Host window.
-- Remote access is a page of Access's: a row of Access for any paired device, one that may not manage access included (it sees it view only); the path goes up to Access, and its Connection facts add themselves after it.
+- Remote access is a page of Access's: a row of Access for any paired device, view only whatever it holds (the Host's own user changes it, in Access on this Mac); the path goes up to Access, and its Connection facts add themselves after it.
 - Setup shows the Host's configuration as it stands, and opens each saved bundle's editor, a file's text and the repair after an upgrade: pages of Setup's, the path going up to Setup ([Setup: editing a saved bundle](hosts.md#setup-editing-a-saved-bundle)).
 - Opening a Host's page makes it the Host Settings manages and supervision checks; that choice is the page's only while it shows that Host, and Interaction and Workbench do not follow it.
 - Getting started's pages keep their own addresses: `/welcome` (Add a Host), `/install` (Get AlphaAvatar), `/pair`, `/scan` and `/nearby` (devices on this network). Opened from Settings they are pages of Settings: the path Settings › Hosts › Add Host › the page, and Back to app.
@@ -56,6 +56,7 @@ Four things move a person away from what they see, and each does only its own:
 | Cancel, Withdraw, Revoke | The page whose action it is | Ends an action on this device or on the Host, asked first where it changes the Host. |
 
 None does another's work: leaving or closing a page never withdraws a pairing, revokes access or cancels what runs in the background.
+A page left moves nowhere afterwards: what it began goes on, but a move its end would make (back where it was asked from, on to a next step) happens only while that page is still the one shown, never once it was left for now, closed, or replaced by another page or another Host's.
 
 ### Back to app
 

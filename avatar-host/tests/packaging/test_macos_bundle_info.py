@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import plistlib
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -98,10 +99,12 @@ def test_a_version_not_three_numbers_is_refused(tmp_path):
     assert result.returncode != 0 and "version" in result.stderr
 
 
-def app_and_manifest(tmp_path: Path, **manifest: str) -> tuple[Path, Path]:
+def app_and_manifest(tmp_path: Path, icon: bool = True, **manifest: str) -> tuple[Path, Path]:
     app = tmp_path / "AlphaAvatar.app"
-    (app / "Contents").mkdir(parents=True)
+    (app / "Contents" / "Resources").mkdir(parents=True)
     assert written(app / "Contents" / "Info.plist", "0.7.0", "1765100000").returncode == 0
+    if icon:
+        shutil.copy(ROOT / "packaging/macos/Resources/AlphaAvatar.icns", app / "Contents/Resources")
     described = {
         "id": "0.7.0-abcdef012345",
         "version": "0.7.0",
@@ -137,6 +140,15 @@ def test_an_application_that_is_another_build_is_refused(tmp_path, described, sa
     app, manifest = app_and_manifest(tmp_path, **described)
     result = info("check", str(app), str(manifest))
     assert result.returncode != 0 and said in result.stderr
+
+
+def test_an_application_without_the_icon_its_info_plist_names_is_refused(tmp_path):
+    app, manifest = app_and_manifest(tmp_path, icon=False)
+    result = info("check", str(app), str(manifest))
+    assert result.returncode != 0 and "CFBundleIconFile" in result.stderr
+    (app / "Contents/Resources/AlphaAvatar.icns").write_bytes(b"\x89PNG not an icon file")
+    result = info("check", str(app), str(manifest))
+    assert result.returncode != 0 and "CFBundleIconFile" in result.stderr
 
 
 def test_an_archive_named_for_another_build_is_refused(tmp_path):

@@ -1214,7 +1214,7 @@ describe("a configuration set up from the App", () => {
       expect(host.asked.filter((one) => one.endpoint === "avatar.start")).toHaveLength(1);
     });
 
-    it("a7c08e6e review: succeeded and kept, its request held, shown again with no Host to read it from: Retry finishing reads it back once the Host answers, then lets it go, never a start again", async () => {
+    it("review of ad7a96fc: succeeded and kept, letting its request go not written, shown again (as after a restart) with no Host to read it from: only this device's record is written again, never the Host read or a start again", async () => {
       const counting = new Device();
       const counted = await atStart(counting, new Host());
       const before = counting.records.writes;
@@ -1226,30 +1226,29 @@ describe("a configuration set up from the App", () => {
       const host = new Host();
       const setup = await atStart(device, host);
       host.start = async (ask) => (ask.endpoint === "avatar.start" ? startOf() : check(true));
-      device.records.faults.fail("set", 1, { skip: writes - 1 });
+      device.records.faults.fail("set", 1, { skip: writes - 1 }); // Its request let go: the last write
       await setup.start();
       await until(() => setup.snapshot().started !== null && setup.snapshot().asked.step === "storage");
       setup.leave();
 
-      // Shown again, the Host not reached: its success kept, its request not known; finishing
-      // retried meanwhile reads it again, and it stays so.
+      // Shown again on a new page, the Host not reached, and letting it go failing once more: its
+      // success as this device wrote it down, nothing read from the Host.
+      let read = 0;
       host.operation = async () => {
+        read += 1;
         throw new HostError("unreachable", "no route");
       };
+      device.records.faults.fail("set");
       const again = device.setupOf(host, "studio");
       again.open();
-      await until(() => again.snapshot().started === "earlier" && again.snapshot().asked.step === "unknown");
-      await again.finishStarted();
-      await until(() => again.snapshot().asked.step === "unknown");
-      expect(await device.flows.get("studio")).not.toBeNull();
+      await until(() => again.snapshot().started === "earlier" && again.snapshot().asked.step === "storage");
+      expect(again.snapshot().asked).toMatchObject({ step: "storage", change: "start", ended: "succeeded", finishing: { step: "ended", summary: { state: "succeeded" } } });
       expect(await device.heldNow()).toHaveLength(1);
-
-      // The Host answering: the same retry reads it back as it ended, then lets it go.
-      host.operation = async () => startOf();
       await again.finishStarted();
       await until(() => again.snapshot().flow === null && again.snapshot().asked.step === "idle");
       expect(await device.heldNow()).toEqual([]);
-      expect(again.snapshot().started).toBe("earlier");
+      expect(await device.flows.get("studio")).toBeNull();
+      expect(read).toBe(0);
       expect(host.asked.filter((one) => one.endpoint === "avatar.start")).toHaveLength(1);
     });
 

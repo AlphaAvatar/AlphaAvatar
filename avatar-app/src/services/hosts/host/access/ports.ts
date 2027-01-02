@@ -1,9 +1,10 @@
 /**
  * What Devices & access asks of a Host, two ways (log §74, §75):
  *
- * - `device`: this device, paired with a remote Host and holding `pair`, over the connection
- *   pool's supervisor of that Host (`operate`: its route, its identity proved right before the
- *   credential goes). It decides requests itself.
+ * - `device`: this device, paired with a remote Host, over the connection pool's supervisor of
+ *   that Host (`operate`: its route, its identity proved right before the credential goes). What
+ *   it may do is the Host's to say as it reads (`forbidden` without `pair`), never what it saved
+ *   of its own access. It decides requests itself.
  * - `owner`: the desktop application's own window, for this computer's Host (its local socket,
  *   the Host's own user): every call named for the Host the page shows (`AlphaAvatar-Host`); the
  *   device list, an invitation and a revocation only while the operating system's verification
@@ -54,8 +55,6 @@ export interface RemoteChange {
 
 export interface AccessPort {
   readonly kind: "device" | "owner";
-  /** Whether this way may manage access at all: a device needs `pair` (the Host checks it too). */
-  readonly allowed: boolean;
   /** This device's own device record on the Host, if any: never revoked from here. */
   readonly selfId: string | null;
   /** Where its changes not known yet are kept, apart from any page. */
@@ -72,10 +71,13 @@ export interface AccessPort {
   /** The same however often it is sent: revoked, or gone (`not_found`). */
   revoke(deviceId: string, hostId: string, signal: AbortSignal): Promise<Change<DeviceView>>;
   /** Remote access's setting and how it stands (KD-63): read (`done`), or not; with `request`,
-   * what became of the change that request made, read back, never sent again. */
+   * what became of the change that request made, read back, never sent again (the owner's
+   * alone, as changing it is). */
   remote(hostId: string, request: { readonly id: string; readonly baseRevision: number } | null, signal: AbortSignal): Promise<Change<RemoteRead>>;
-  /** The access remote access allows, set whole over `baseRevision` under `requestId`: sent once. */
-  changeRemote(hostId: string, change: RemoteChange, signal: AbortSignal): Promise<Change<RemoteSetting>>;
+  /** The access remote access allows, set whole over `baseRevision` under `requestId`: sent once.
+   * The Host's own user's alone (`owner`); null for a device, which reads it only, whatever it
+   * holds. */
+  readonly changeRemote: ((hostId: string, change: RemoteChange, signal: AbortSignal) => Promise<Change<RemoteSetting>>) | null;
   /** Deciding here (`device` only; the owner decides on the window's request page), the requests
    * of `kinds` only: a device, those made with an invitation (one made at the Host's own computer
    * is its own user's to decide, there). */
@@ -117,7 +119,6 @@ export function devicePort(entry: HostEntry, supervisor: BorrowedSupervisor, hel
   };
   return {
     kind: "device",
-    allowed: entry.credential.scopes.includes("pair"),
     selfId: entry.credential.deviceId,
     held,
     pairing: (signal) => supervisor.operate((client, own) => client.pairing({ signal: own }), { signal }),
@@ -137,7 +138,7 @@ export function devicePort(entry: HostEntry, supervisor: BorrowedSupervisor, hel
         const [setting, status] = await Promise.all([client.remoteSetting(request, { signal: own }), client.remoteStatus({ signal: own })]);
         return { setting, status };
       }, signal),
-    changeRemote: (_hostId, remote, signal) => change((client, own) => client.changeRemote(remote, { signal: own }), signal),
+    changeRemote: null, // Remote access is the Host's own user's to change
     decides: {
       kinds: ["invitation"],
       approve: (request, signal) => change((client, own) => client.approve(request, { signal: own }), signal),
@@ -156,7 +157,6 @@ function ownerChange<T>(answer: OwnerChange<T>): Change<T> {
 export function ownerPort(bridge: HostWindowBridge, held: ScopedChanges): AccessPort {
   return {
     kind: "owner",
-    allowed: true,
     selfId: null,
     held,
     pairing: () => bridge.pairing(),

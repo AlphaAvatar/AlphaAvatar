@@ -392,7 +392,7 @@ describe("a first Setup's steps, each a page of its own", () => {
     expect(installed.props.onInstalled).toHaveBeenCalled();
   });
 
-  it("04 Models: by part as their modules name them, a role where none does; each chosen on its own view; saved only with a change, then on", async () => {
+  it("04 Models: by part as their modules name them, a role where none does; each chosen in the picker on the step; saved only with a change, then on", async () => {
     const draft = newDraft(FORM, NOW);
     const shown = steps("models", state({}, draft));
     const page = await render(shown.element);
@@ -411,9 +411,10 @@ describe("a first Setup's steps, each a page of its own", () => {
 
     const changed = steps("models", state({}, setValue(draft, FORM, ["voice", "stt", "init_config", "model"], "whisper-1", NOW)));
     await page.rerender(changed.element);
-    await fireEvent.press(screen.getByLabelText(/^Recognition model, whisper-1/));
+    await fireEvent.press(screen.getByLabelText(/^Recognition model, whisper-1/)); // Chosen in the picker, on this step
     expect(screen.getAllByRole("radio").length).toBeGreaterThan(0);
-    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+    expect(changed.props.onSet).not.toHaveBeenCalled(); // Browsed and closed: nothing written
     await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
     expect(changed.props.onReview).toHaveBeenCalledTimes(1); // Checked first, then saved as reviewed
 

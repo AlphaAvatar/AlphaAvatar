@@ -165,17 +165,24 @@ async def test_components_refuse_callers_the_policy_does_not_allow_without_http(
     assert await refused_async(lambda: service.devices.revoke(ANONYMOUS, "any")) == "unauthorized"
     assert await refused_async(lambda: service.status(ANONYMOUS)) == "unauthorized"
     assert refused(lambda: service.stop(BOTH)) == "forbidden"  # The Host's own user's alone.
-    # Remote access: read by anyone paired, changed with pairing's scope only.
+    # Remote access: read by anyone paired; changed, or a change read back by its request (which
+    # may seal it), by the Host's own user alone: a device, whatever it holds, reads it only.
     assert refused(lambda: service.remote.setting(ANONYMOUS)) == "unauthorized"
     assert refused(lambda: service.remote_routes.status(VISITOR)) == "unauthorized"
-    change = service.remote.change(
-        MANAGING, access=Access(outside=True), base_revision=0, request_id="r" * 22
-    )
-    assert await refused_async(lambda: change) == "forbidden"
+    for device in (MANAGING, PAIRING, BOTH):
+        change = service.remote.change(
+            device, access=Access(outside=True), base_revision=0, request_id="r" * 22
+        )
+        assert await refused_async(lambda change=change: change) == "forbidden"
+        assert await refused_async(lambda d=device: service.remote.request(d, "r" * 22, 0)) == (
+            "forbidden"
+        )
+    assert (await service.remote.request(OWNER, "r" * 22, 0))[0].access.outside is False
 
     # What the policy allows runs, whoever asks through whichever way.
     assert service.devices.listed(PAIRING) == []
     assert service.operations.listed(MANAGING) == []
     assert (await service.status(MANAGING))["host_id"] == service.host_id
-    assert service.remote.setting(MANAGING).revision == 0
-    assert service.remote_routes.status(MANAGING).state == "off"
+    for device in (MANAGING, PAIRING):
+        assert service.remote.setting(device).access.outside is False
+        assert service.remote_routes.status(device).state == "off"

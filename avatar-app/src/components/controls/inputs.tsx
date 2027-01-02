@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, Platform, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { useText } from "../../i18n";
-import { colors, feedback, motion, radius, size, space, type } from "../../theme";
+import { colors, feedback, motion, opaqueFaces, radius, size, space, type } from "../../theme";
 import { useReducedMotion, useReducedTransparency } from "../shell/layout";
 import { Icon, type IconName } from "./icons";
 
@@ -171,16 +171,27 @@ function usePressScale(still: boolean) {
   };
 }
 
+/** A face's color changing (hovered, left, pressed, released), as the Web draws it: in 120 ms on
+ * the shared easing; at once where motion is reduced. Nothing waits for it. */
+export function useFaceTransition(): ViewStyle {
+  const reduced = useReducedMotion();
+  if (reduced || Platform.OS !== "web") return {};
+  // Transition styles are the Web's, which React Native's types do not name.
+  return { transitionProperty: "background-color, border-color", transitionDuration: `${motion.hover}ms`, transitionTimingFunction: `cubic-bezier(${motion.easing.join(", ")})` } as ViewStyle;
+}
+
 /** A navigation target's face (the path, a parent link, Back to app, a column's destination): at
  * rest nothing, hovered or pressed the shared feedback (`feedback`), opaque where transparency is
- * reduced; the destination shown keeps a steady face (`current`). */
+ * reduced; the destination shown keeps a steady face (`current`). Its color changes as
+ * `useFaceTransition` draws it. */
 export function useNavigationFace() {
   const opaque = useReducedTransparency();
+  const transition = useFaceTransition();
   return ({ hovered, pressed, current = false }: { readonly hovered: boolean; readonly pressed: boolean; readonly current?: boolean }): ViewStyle => {
-    if (pressed) return { backgroundColor: opaque ? feedback.opaque.pressed : feedback.pressed, borderColor: feedback.pressedEdge };
-    if (current) return { backgroundColor: opaque ? feedback.opaque.current : feedback.current, borderColor: "transparent" };
-    if (hovered) return { backgroundColor: opaque ? feedback.opaque.hover : feedback.hover, borderColor: feedback.hoverEdge };
-    return { backgroundColor: "transparent", borderColor: "transparent" };
+    if (pressed) return { ...transition, backgroundColor: opaque ? feedback.opaque.pressed : feedback.pressed, borderColor: feedback.pressedEdge };
+    if (current) return { ...transition, backgroundColor: opaque ? feedback.opaque.current : feedback.current, borderColor: "transparent" };
+    if (hovered) return { ...transition, backgroundColor: opaque ? feedback.opaque.hover : feedback.hover, borderColor: feedback.hoverEdge };
+    return { ...transition, backgroundColor: "transparent", borderColor: "transparent" };
   };
 }
 
@@ -199,11 +210,34 @@ export function Button({ label, onPress, primary = false, disabled = false, busy
   const working = told !== null;
   const inactive = disabled || working;
   const confirm = danger === "confirm";
-  const fill = working ? colors.actionHover : primary ? colors.primary : confirm ? colors.destructive : hovered && !inactive ? colors.actionHover : colors.action;
+  // Where transparency is reduced, every face opaque (`opaqueFaces`): pressed a face of its own,
+  // never a shade laid over it.
+  const opaque = useReducedTransparency();
+  const transition = useFaceTransition();
+  const [down, setDown] = useState(false);
+  const fill = working
+    ? opaque
+      ? opaqueFaces.working
+      : colors.actionHover
+    : primary
+      ? colors.primary
+      : confirm
+        ? colors.destructive
+        : opaque
+          ? down && !inactive
+            ? opaqueFaces.pressed
+            : hovered && !inactive
+              ? opaqueFaces.hover
+              : opaqueFaces.rest
+          : hovered && !inactive
+            ? colors.actionHover
+            : colors.action;
   const ink = primary ? colors.onPrimary : confirm ? colors.onDestructive : danger === "quiet" && !working ? colors.dangerQuiet : colors.text;
   const edge = (pressed: boolean): ViewStyle | null =>
     pressed && !inactive
-      ? styles.edgePressed
+      ? opaque && !primary && !confirm
+        ? styles.edgePressedOpaque
+        : styles.edgePressed
       : hovered && !inactive
         ? styles.edgeHovered
         : current
@@ -218,15 +252,21 @@ export function Button({ label, onPress, primary = false, disabled = false, busy
       {...handlers}
       testID={testID}
       onPress={() => running.run(onPress)}
-      onPressIn={press.onPressIn}
-      onPressOut={press.onPressOut}
+      onPressIn={() => {
+        setDown(true);
+        press.onPressIn();
+      }}
+      onPressOut={() => {
+        setDown(false);
+        press.onPressOut();
+      }}
       disabled={inactive}
       accessibilityRole="button"
       accessibilityLabel={shown}
       accessibilityHint={hint}
       accessibilityState={{ disabled: inactive, busy: working, selected: current }}
       aria-expanded={expanded}
-      style={[styles.button, { backgroundColor: fill }, wide && styles.wide, disabled && !working && styles.disabled, focused && FOCUS_RING, press.face]}
+      style={[styles.button, transition, { backgroundColor: fill }, wide && styles.wide, disabled && !working && styles.disabled, focused && FOCUS_RING, press.face]}
     >
       {({ pressed }: { readonly pressed: boolean }) => (
         <>
@@ -363,10 +403,13 @@ export function Field({
   multiline = false,
   secure = false,
   problem,
+  onDone,
 }: {
   readonly label: string;
   readonly value: string;
   readonly onChange: (value: string) => void;
+  /** What was typed is confirmed: Return, or the field left. */
+  readonly onDone?: () => void;
   readonly placeholder?: string;
   readonly note?: string;
   readonly multiline?: boolean;
@@ -390,7 +433,11 @@ export function Field({
         secureTextEntry={secure}
         multiline={multiline}
         onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
+        onBlur={() => {
+          setFocused(false);
+          onDone?.();
+        }}
+        onSubmitEditing={onDone}
         style={[
           styles.input,
           multiline && styles.multiline,
@@ -482,6 +529,8 @@ const styles = StyleSheet.create({
   edge: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: radius.sm },
   edgeHovered: { borderWidth: 1, borderColor: colors.hoverEdge },
   edgePressed: { borderWidth: 2, borderColor: colors.pressedEdge, backgroundColor: colors.pressedShade },
+  // Pressed over an opaque face: its edge alone, the face itself changed.
+  edgePressedOpaque: { borderWidth: 2, borderColor: colors.pressedEdge },
   edgeCurrent: { borderWidth: 1, borderColor: colors.accent },
   edgeDestructive: { borderWidth: 1, borderColor: colors.destructiveEdge },
   progressTrack: { position: "absolute", left: space.md, right: space.md, bottom: space.xxs, height: 3, borderRadius: radius.full, backgroundColor: colors.progressTrack, overflow: "hidden" },

@@ -6,13 +6,13 @@
 import { describe, expect, it, jest, beforeEach } from "@jest/globals";
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 import { useState } from "react";
-import { Dimensions, Linking, StyleSheet, Text } from "react-native";
+import { Dimensions, Linking, StyleSheet, Text, type ViewStyle } from "react-native";
 
 import { Note, Panel } from "../../src/components/content/blocks";
 import { Dialog } from "../../src/components/controls/dialog";
 import { Button, TextLink, Toggle } from "../../src/components/controls/inputs";
 import { ChoiceGroup, ChoiceRow, RowGroup, SettingRow } from "../../src/components/controls/settings-rows";
-import { layoutFor } from "../../src/components/shell/layout";
+import { layoutFor, OwnReductionsProvider } from "../../src/components/shell/layout";
 import { Shell } from "../../src/components/shell/shell";
 import { InstallScreen, QUICK_START } from "../../src/screens/settings/hosts/add/install/InstallScreen";
 import { WelcomeScreen } from "../../src/screens/settings/hosts/add/welcome/WelcomeScreen";
@@ -679,6 +679,58 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
       expect(within(right as never).queryByText("Back to app")).toBeNull(); // An icon, said as Back to app
       await shown.unmount();
     }
+  });
+
+  it("review of ad7a96fc: with Reduce Transparency the compact header's buttons keep opaque faces at rest, hovered and pressed, never a see-through press; a secondary button's too, under way included", async () => {
+    const opaque = (color: unknown) => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color);
+    const faceOf = (node: { props: { style: unknown } }, pressed = false) => StyleSheet.flatten((typeof node.props.style === "function" ? (node.props.style as (state: { pressed: boolean }) => unknown)({ pressed }) : node.props.style) as ViewStyle) as ViewStyle & { opacity?: number };
+    mockWidth.value = 390;
+    await render(
+      <OwnReductionsProvider value={{ motion: false, transparency: true }}>
+        <HostShell entry={savedHost()} page="access" problem={null} onRetry={jest.fn()}>
+          <Text>Page</Text>
+          <Button label="Save" onPress={() => new Promise(() => undefined)} />
+        </HostShell>
+      </OwnReductionsProvider>,
+    );
+    for (const name of ["Access", "Back to app"]) {
+      const button = screen.getByLabelText(name);
+      for (const pressed of [false, true]) {
+        const face = faceOf(button as never, pressed);
+        expect(opaque(face.backgroundColor)).toBe(true);
+        expect(face.opacity ?? 1).toBe(1);
+      }
+      await act(async () => fireEvent(button, "hoverIn"));
+      expect(opaque(faceOf(screen.getByLabelText(name) as never).backgroundColor)).toBe(true);
+    }
+    const save = () => screen.getByRole("button", { name: /Save|Working/ });
+    expect(opaque(faceOf(save() as never).backgroundColor)).toBe(true);
+    await act(async () => fireEvent(save(), "hoverIn"));
+    expect(opaque(faceOf(save() as never).backgroundColor)).toBe(true);
+    await act(async () => fireEvent(save(), "pressIn"));
+    expect(opaque(faceOf(save() as never).backgroundColor)).toBe(true);
+    await act(async () => fireEvent.press(save()));
+    expect(save().props.accessibilityState).toMatchObject({ busy: true });
+    expect(opaque(faceOf(save() as never).backgroundColor)).toBe(true);
+  });
+
+  it("review of ad7a96fc: the column's chosen face stands behind the destination shown, one face, opaque with Reduce Transparency; the destination keeps no face of its own then", async () => {
+    mockWidth.value = 1440;
+    await render(
+      <OwnReductionsProvider value={{ motion: true, transparency: true }}>
+        <HostShell entry={savedHost()} page="access" problem={null} onRetry={jest.fn()}>
+          <Text>Page</Text>
+        </HostShell>
+      </OwnReductionsProvider>,
+    );
+    const rows = screen.getAllByRole("button").filter((one) => one.props.accessibilityState?.selected === true);
+    expect(rows.map((one) => one.props.accessibilityLabel)).toEqual(["Access"]);
+    await act(async () => fireEvent(rows[0]!, "layout", { nativeEvent: { layout: { x: 0, y: 96, width: 200, height: 44 } } }));
+    const face = StyleSheet.flatten(screen.getByTestId("selection-face", { includeHiddenElements: true }).props.style) as ViewStyle & { top?: unknown };
+    expect(face).toMatchObject({ position: "absolute", top: 96, height: 44 });
+    expect(/^#[0-9a-f]{6}$/i.test(String(face.backgroundColor))).toBe(true);
+    const own = StyleSheet.flatten(screen.getByRole("button", { name: "Access", selected: true }).props.style) as ViewStyle;
+    expect(own.backgroundColor).toBe("transparent");
   });
 
   it("the compact header keeps its middle centered while the room allows (the right as wide as the left), and moves it right of a long left (the right its button alone), never shortening the left while the three fit", async () => {

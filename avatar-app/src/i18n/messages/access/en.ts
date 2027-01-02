@@ -17,7 +17,12 @@ export const access = {
   stale: (host: string, problem: string | null, at: string) => `Couldn't read ${host} just now${problem === null ? "" : ` (${problem})`}. Shown as last confirmed at ${at}: not confirmed now.`,
   clearing: "Couldn't finish on this device: a finished change's record isn't cleared yet. It is tried again by itself; nothing is sent meanwhile.",
   /** A change not sent, or refused (its code). */
+  /** What a reading that failed met, in words: the Host's code, or no answer. */
+  problem: (code: string | null) => (code === null || code === "unreachable" ? "no answer" : code === "host_stopping" ? "the Host is stopping" : code),
   refusal: {
+    notCurrent: (host: string) => `This page couldn't confirm ${host} as it is now: nothing was sent. Read it again, then try.`,
+    expired: "This request has expired: nothing was sent.",
+    gone: (host: string) => `${host} no longer lists this request: nothing was sent.`,
     held: (host: string) => `Another change on ${host} is still being checked: nothing was sent.`,
     storage: "It couldn't be written down on this device first: nothing was sent.",
     clearing: "A finished change is still being cleared on this device: nothing was sent. Try again in a moment.",
@@ -59,8 +64,6 @@ export const access = {
     heldLine: "Check before sharing.",
     removal: "Removal not confirmed",
     removalLine: "Check the original removal request.",
-    remote: "Remote access not confirmed",
-    remoteLine: "Check the original change.",
     invitation: "View invitation",
     invitationLine: "Still active · Show the code or link.",
     invite: "Invite a device",
@@ -187,6 +190,9 @@ export const access = {
     creatingStatus: "Creating…",
     leave: "Leave this page",
     unreachable: "Other devices can't reach this Host yet",
+    /** Why the invitation made names no route another device can use; `detail`: the Host's own words. */
+    unreachableWhy: (problem: "no_route" | "local_only" | "unreadable", detail: string | null) =>
+      detail ?? { no_route: "No address another device can reach is known.", local_only: "This Host can be reached on its own computer only: another device needs it on your network.", unreadable: "The Host's invitation couldn't be read." }[problem],
     notOffered: "Not offered",
     notOfferedLine: "A phone or another computer needs this Host on your network to use an invitation.",
     unreachableNote: "Turning on the Host's network address is part of setting up the Host. Nothing was shared from this page.",

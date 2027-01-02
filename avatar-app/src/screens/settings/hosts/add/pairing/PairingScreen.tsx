@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { ButtonColumn, ComparisonCode, FactCard, Note, Notice, PageHeading, Panel, type FactModel } from "../../../../../components/content/blocks";
+import { ButtonColumn, ComparisonCode, FactCard, Note, Notice, PageHeading, Panel, type Activity, type FactModel } from "../../../../../components/content/blocks";
 import { Dialog } from "../../../../../components/controls/dialog";
 import type { IconName } from "../../../../../components/controls/icons";
 import { Button, type ButtonProps } from "../../../../../components/controls/inputs";
@@ -191,6 +191,29 @@ function entries(context: Context): ButtonProps[] {
     { label: x.openInvitation, onPress: () => entry("invite"), primary: true },
     { label: x.manual, onPress: () => entry("manual") },
   ];
+}
+
+/** What the heading's status mark says of a pairing step (the shared status mark): reading the
+ * Host, sending or letting go, waiting for someone's approval, interrupted, not reached. */
+function activityOf(step: Exclude<PairingStep, { step: "idle" }>): Activity | undefined {
+  switch (step.step) {
+    case "checking":
+    case "recovering":
+      return "read";
+    case "requesting":
+    case "confirming":
+    case "leaving":
+      return "run";
+    case "waiting":
+      return "wait";
+    case "interrupted":
+    case "stopped":
+      return "interrupted";
+    case "unreachable":
+      return "failed";
+    default:
+      return undefined;
+  }
 }
 
 function pageOf(step: Exclude<PairingStep, { step: "idle" }>, context: Context): Page {
@@ -1042,7 +1065,7 @@ export function PairingScreen(props: PairingScreenProps) {
   }
   return (
     <AddHostShell step={page.stage} title={page.title} onClose={props.onClose} banner={banner} footer={{ status: page.status, actions: [...own.slice(0, lead), ...details, ...own.slice(lead)] }}>
-      <PageHeading eyebrow={page.eyebrow} title={page.title} lead={page.lead} />
+      <PageHeading eyebrow={page.eyebrow} title={page.title} lead={page.lead} activity={activityOf(step)} />
       {page.comparison !== undefined ? <Comparison {...page.comparison} pending={x.waiting.pending} /> : null}
       {facts.length + joined.length > 0 ? (
         <View style={styles.facts}>

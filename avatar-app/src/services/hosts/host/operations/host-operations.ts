@@ -22,7 +22,7 @@
 import { randomKey, sha256Hex } from "../../../../platform/crypto/random";
 import { HostError, endedOperationViewSchema, type EndedOperationView, type Journal, type OperationList, type OperationView } from "../../../../protocol";
 import type { HostClient, OperationAsk } from "../connection/host-client";
-import { sealed, type HeldOperation, type ScopedOperations } from "./held-operations";
+import { sealed, type Concluded, type HeldOperation, type ScopedOperations } from "./held-operations";
 
 const ENDED = new Set<OperationView["state"]>(["succeeded", "failed", "canceled", "interrupted"]);
 /** How long one wait on the Host lasts before it is asked again (the Host's own bound is 60). */
@@ -219,6 +219,11 @@ export class HostOperations {
    * ended): what a page that asked it lets go of once it succeeded. */
   body(held: HeldOperation): Promise<string | null> {
     return this.#held.body(held);
+  }
+
+  /** How `held` ended, written down before it is let go: from then on only let go. */
+  conclude(held: HeldOperation, concluded: Concluded): Promise<void> {
+    return this.#held.conclude(held.key, concluded);
   }
 
   /** What became of `held` is shown: let it go. */

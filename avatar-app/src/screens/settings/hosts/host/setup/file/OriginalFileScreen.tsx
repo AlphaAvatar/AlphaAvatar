@@ -17,7 +17,7 @@ import { endedAs, useReconnect } from "../../../../../../services/react";
 import type { OriginalFileState } from "../../../../../../services/hosts/host/setup/file/original-file";
 import { colors, space, type } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
-import type { HostPageProps } from "../../page";
+import { trackedActivity, type HostPageProps } from "../../page";
 import { stoppedPage } from "../../stopped";
 
 export interface OriginalFileProps extends HostPageProps {
@@ -67,7 +67,7 @@ export function OriginalFileScreen(props: OriginalFileProps) {
   const shell = (content: React.ReactNode, actions: readonly ButtonProps[]) => (
     <HostShell entry={props.entry} page="setup" inner={name} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
       <Stack>
-        <PageHeading title={t.originalTitle} lead={t.originalLead} />
+        <PageHeading title={t.originalTitle} lead={t.originalLead} activity={trackedActivity(asked)} />
         {content}
       </Stack>
     </HostShell>

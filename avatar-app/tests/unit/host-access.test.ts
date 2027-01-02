@@ -8,12 +8,12 @@
  */
 import { describe, expect, it, jest } from "@jest/globals";
 
-import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingCode, type PairingDecision, type PairingRequest, type PairingView, type RemoteSetting } from "../../src/protocol";
+import { HostError, type CodeOperation, type DeviceView, type IssuedCode, type PairingCode, type PairingDecision, type PairingRequest, type PairingView } from "../../src/protocol";
 import type { OwnerSession } from "../../src/platform/desktop";
 import { runtimeLock } from "../../src/platform/storage/lock";
 import { HeldChanges, type ScopedChanges } from "../../src/services/hosts/host/access/held-changes";
 import { HostAccess, invitationState } from "../../src/services/hosts/host/access/host-access";
-import { devicePort, type AccessPort, type Change, type RemoteChange, type RemoteRead } from "../../src/services/hosts/host/access/ports";
+import { devicePort, type AccessPort, type Change, type RemoteRead } from "../../src/services/hosts/host/access/ports";
 import { FakeClock, settle } from "../support/clock";
 import { MemoryRecords } from "../support/stores";
 import type { BorrowedSupervisor } from "../../src/services/hosts/host/connection/connection-supervisor";
@@ -93,7 +93,6 @@ function port(overrides: Partial<AccessPort> = {}, held: ScopedChanges = store()
   };
   const base = {
     kind: "device" as "device" | "owner",
-    allowed: true,
     selfId: "d0",
     held,
     pairing: jest.fn(async (_signal: AbortSignal): Promise<PairingView | "other_host"> => view()),
@@ -102,7 +101,7 @@ function port(overrides: Partial<AccessPort> = {}, held: ScopedChanges = store()
     recover: jest.fn(async (_hostId: string, operation: string, _signal: AbortSignal): Promise<CodeOperation | null | "other_host" | "unverified" | "lapsed"> => ({ host_id: HOST, operation, state: "done", issued: issued() })),
     revoke: jest.fn(async (deviceId: string, _hostId: string, _signal: AbortSignal): Promise<Change<DeviceView>> => ({ outcome: "done", value: device(deviceId) })),
     remote: jest.fn(async (_hostId: string, _request: { readonly id: string; readonly baseRevision: number } | null, _signal: AbortSignal): Promise<Change<RemoteRead>> => ({ outcome: "unknown" })),
-    changeRemote: jest.fn(async (_hostId: string, _change: RemoteChange, _signal: AbortSignal): Promise<Change<RemoteSetting>> => ({ outcome: "unknown" })),
+    changeRemote: null as AccessPort["changeRemote"],
     decides,
     verification: null as AccessPort["verification"],
   };
@@ -137,19 +136,14 @@ describe("reading a Host's access", () => {
     expect(given.devices).toHaveBeenCalledWith(HOST, expect.anything());
   });
 
-  it("this device without `pair`: said so (P08), and the Host is never asked", async () => {
-    const given = port({ allowed: false });
-    const access = await ready(given);
+  it("what this device may do is the Host's to say as it reads (review of ad7a96fc), never what it saved of its own access: refused (403), said so (P08), not taken for the Host unreadable, nothing sent", async () => {
+    const given = port({ pairing: jest.fn(async (): Promise<PairingView> => Promise.reject(new HostError("forbidden", "This device may not", { status: 403, code: "forbidden" }))) });
+    const access = new HostAccess(given, { clock: still, newOperation });
+    expect(access.snapshot().load).toBe("reading"); // Nothing said of it before the Host answers
+    await access.load();
     expect(access.snapshot().load).toBe("forbidden");
-    expect(given.pairing).not.toHaveBeenCalled();
     await access.invite();
     expect(given.invite).not.toHaveBeenCalled();
-  });
-
-  it("a Host refusing this device (403): said so, not taken for the Host unreadable", async () => {
-    const given = port({ pairing: jest.fn(async (): Promise<PairingView> => Promise.reject(new HostError("forbidden", "This device may not", { status: 403, code: "forbidden" }))) });
-    const access = await ready(given);
-    expect(access.snapshot().load).toBe("forbidden");
   });
 
   it("another Host answering this computer: nothing of its shown", async () => {
@@ -180,9 +174,93 @@ describe("reading a Host's access", () => {
     now += 60_000;
     given.pairing.mockRejectedValueOnce(new HostError("unreachable", "No route"));
     expect(await access.load()).toBe(false);
-    expect(access.snapshot()).toMatchObject({ load: "ready", current: false, confirmedAt: confirmed, problem: "No route", devices: [{ id: "d0" }] });
+    expect(access.snapshot()).toMatchObject({ load: "ready", current: false, confirmedAt: confirmed, problem: "unreachable", devices: [{ id: "d0" }] });
     await access.load();
     expect(access.snapshot()).toMatchObject({ current: true, confirmedAt: now, problem: null });
+  });
+
+  it("read again as the person asks (review of ad7a96fc): said as a reading until the Host answers, then as it answers; never a reading's timer deciding it", async () => {
+    const given = port();
+    const access = await ready(given);
+    given.pairing.mockRejectedValueOnce(new HostError("unreachable", "No route"));
+    await access.load();
+    expect(access.snapshot()).toMatchObject({ load: "ready", current: false });
+    const answer = later<PairingView>();
+    given.pairing.mockImplementationOnce(() => answer.promise);
+    const retried = access.retry();
+    expect(access.snapshot().load).toBe("reading");
+    answer.resolve(view());
+    expect(await retried).toBe(true);
+    expect(access.snapshot()).toMatchObject({ load: "ready", current: true });
+    given.pairing.mockRejectedValueOnce(new HostError("unreachable", "No route"));
+    await access.load();
+    given.pairing.mockRejectedValueOnce(new HostError("host_stopping", "Stopping", { status: 503, code: "host_stopping" }));
+    expect(await access.retry()).toBe(false);
+    expect(access.snapshot()).toMatchObject({ load: "unreadable", problem: "host_stopping" }); // No result: never drawn as no access or an empty list
+  });
+});
+
+describe("what is sent is sent from the Host as read now (review of ad7a96fc)", () => {
+  it("a form or a confirmation left open, then a reading fails: nothing is sent from it (an invitation, a decision, a revocation); read again, each is sent", async () => {
+    const shown = request("r1");
+    const given = port({ pairing: jest.fn(async () => view([shown], code(G0))), devices: jest.fn(async () => [device("d0", "This phone"), device("d1")]) });
+    const access = await ready(given);
+    given.pairing.mockRejectedValueOnce(new HostError("unreachable", "No route"));
+    await access.load(); // The page's own reading, while the form and confirmations are open
+    await access.invite();
+    await access.approve(shown);
+    await access.revoke("d1");
+    expect(given.invite).not.toHaveBeenCalled();
+    expect(given.decides.approve).not.toHaveBeenCalled();
+    expect(given.revoke).not.toHaveBeenCalled();
+    expect(access.snapshot()).toMatchObject({ invite: { step: "refused", code: "not_current" }, decisions: { r1: { step: "refused", code: "not_current" } }, revocations: { d1: { step: "refused", code: "not_current" } } });
+    expect(await given.held.list()).toEqual([]); // Nothing written down either
+
+    await access.retry();
+    await access.approve(shown);
+    await access.revoke("d1");
+    await access.invite();
+    expect(given.decides.approve).toHaveBeenCalledTimes(1);
+    expect(given.revoke).toHaveBeenCalledTimes(1);
+    expect(given.invite).toHaveBeenCalledTimes(1);
+  });
+
+  it("a confirmation older than what stands for the Host now: read again first, then sent only if it still is; a request expired, or no longer waiting there, never decided", async () => {
+    let now = Date.parse("2026-12-09T08:00:00Z");
+    const clock = { now: () => now, setTimeout: () => 0, clearTimeout: () => undefined };
+    const waiting = request("r1");
+    const expiring = { ...request("r2"), expires_at: "2026-12-09T08:01:00Z" };
+    const given = port({ pairing: jest.fn(async () => view([waiting, expiring], code(G0))) });
+    const access = new HostAccess(given, { clock, newOperation });
+    await access.load();
+    now += 60_000; // No reading for a minute
+    const reads = given.pairing.mock.calls.length;
+    given.pairing.mockRejectedValueOnce(new HostError("unreachable", "No route"));
+    await access.approve(waiting);
+    expect(given.pairing.mock.calls.length).toBe(reads + 1); // Read again first, and it failed
+    expect(given.decides.approve).not.toHaveBeenCalled();
+    expect(access.snapshot().decisions.r1).toEqual({ step: "refused", code: "not_current" });
+
+    await access.retry();
+    await access.approve(expiring);
+    expect(access.snapshot().decisions.r2).toEqual({ step: "refused", code: "expired" });
+    given.pairing.mockImplementation(async () => view([], code(G0))); // Decided elsewhere meanwhile
+    now += 60_000;
+    await access.approve(waiting);
+    expect(access.snapshot().decisions.r1).toEqual({ step: "refused", code: "gone" });
+    expect(given.decides.approve).not.toHaveBeenCalled();
+  });
+
+  it("this device's access revoked while a confirmation is open: nothing it showed is kept, and nothing is sent", async () => {
+    const given = port({ devices: jest.fn(async () => [device("d0", "This phone"), device("d1")]) });
+    const access = await ready(given);
+    given.pairing.mockRejectedValueOnce(new HostError("unauthorized", "Unknown device", { status: 401, code: "unauthorized" }));
+    await access.load();
+    expect(access.snapshot()).toMatchObject({ load: "revoked", devices: [], requests: [] });
+    await access.revoke("d1");
+    await access.invite();
+    expect(given.revoke).not.toHaveBeenCalled();
+    expect(given.invite).not.toHaveBeenCalled();
   });
 });
 
@@ -343,10 +421,10 @@ describe("inviting a device", () => {
     const access = await ready(given);
     given.invite.mockResolvedValueOnce({ outcome: "done", value: issued(G1, ["https://127.0.0.1:8091"]) });
     await access.invite();
-    expect(access.snapshot().invite).toMatchObject({ step: "unreachable", problem: expect.stringContaining("own computer") });
+    expect(access.snapshot().invite).toMatchObject({ step: "unreachable", problem: "local_only" });
     given.invite.mockResolvedValueOnce({ outcome: "done", value: issued(G2, null) });
     await access.invite();
-    expect(access.snapshot().invite).toMatchObject({ step: "unreachable", problem: "No address a device reaches is known" });
+    expect(access.snapshot().invite).toMatchObject({ step: "unreachable", problem: "no_route", detail: "No address a device reaches is known" });
   });
 
   it("its answer lost: the code unchanged proves nothing; recovered by asking about its operation, never made again, none made meanwhile", async () => {
@@ -487,7 +565,7 @@ describe("inviting a device", () => {
 describe("deciding a request (a device holding `pair`)", () => {
   it("approved as shown, once for two taps, written down before it was sent and let go once known", async () => {
     const shown = request("r1");
-    const given = port({ pairing: jest.fn(async () => view([shown])) });
+    const given = port({ pairing: jest.fn(async () => view([shown], code(G0))) });
     let heldWhenSent: unknown[] = [];
     given.decides.approve.mockImplementationOnce(async () => {
       heldWhenSent = [...(await given.held.list())];
@@ -504,7 +582,7 @@ describe("deciding a request (a device holding `pair`)", () => {
   it("not written down: not sent", async () => {
     const shown = request("r1");
     const records = new MemoryRecords();
-    const given = port({ pairing: jest.fn(async () => view([shown])) }, store(records).changes.scope("entry-1"));
+    const given = port({ pairing: jest.fn(async () => view([shown], code(G0))) }, store(records).changes.scope("entry-1"));
     const access = await ready(given);
     records.faults.fail("set");
     await access.approve(shown);
@@ -514,7 +592,7 @@ describe("deciding a request (a device holding `pair`)", () => {
 
   it("an answer lost: read by the request (never decided again); still pending proves nothing; its device, its record alone, or neither", async () => {
     const shown = request("r1");
-    const given = port({ pairing: jest.fn(async () => view([shown])) });
+    const given = port({ pairing: jest.fn(async () => view([shown], code(G0))) });
     given.decides.approve.mockResolvedValue({ outcome: "unknown" });
     const access = await ready(given);
     await access.approve(shown);
@@ -537,7 +615,7 @@ describe("deciding a request (a device holding `pair`)", () => {
 
   it("an answer lost and the Host restarted since: nothing told, let go", async () => {
     const shown = request("r1");
-    const given = port({ pairing: jest.fn(async () => view([shown])) });
+    const given = port({ pairing: jest.fn(async () => view([shown], code(G0))) });
     given.decides.reject.mockResolvedValue({ outcome: "unknown" });
     given.decides.decision.mockResolvedValue({ host_id: HOST, request: null, device: null });
     const access = await ready(given);
@@ -550,7 +628,7 @@ describe("deciding a request (a device holding `pair`)", () => {
   it("O71: while one decision is not known, another request can be seen but not decided", async () => {
     const first = request("r1");
     const newer = request("r2", "Kitchen iPad");
-    const given = port({ pairing: jest.fn(async () => view([first, newer])) });
+    const given = port({ pairing: jest.fn(async () => view([first, newer], code(G0))) });
     given.decides.approve.mockResolvedValueOnce({ outcome: "unknown" });
     const access = await ready(given);
     await access.approve(first);
@@ -651,7 +729,7 @@ describe("a decision's recovery outlives its page (review of 69161a32, item 2)",
     const a = request("r1");
     const b = request("r2", "Kitchen iPad");
     const { changes } = store();
-    const given = port({ pairing: jest.fn(async () => view([a, b])) }, changes.scope("entry-1"));
+    const given = port({ pairing: jest.fn(async () => view([a, b], code(G0))) }, changes.scope("entry-1"));
     given.decides.approve.mockResolvedValueOnce({ outcome: "unknown" });
     const first = await ready(given);
     await first.approve(a);
@@ -673,21 +751,21 @@ describe("a decision's recovery outlives its page (review of 69161a32, item 2)",
   it("the App restarted: what was written down is found again by the same Host's page, never another's", async () => {
     const a = request("r1");
     const records = new MemoryRecords();
-    const before = port({ pairing: jest.fn(async () => view([a])) }, store(records).changes.scope("entry-1"));
+    const before = port({ pairing: jest.fn(async () => view([a], code(G0))) }, store(records).changes.scope("entry-1"));
     before.decides.approve.mockResolvedValueOnce({ outcome: "unknown" });
     await (await ready(before)).approve(a);
 
     const restarted = store(records).changes; // Another runtime, the same storage
-    const same = await ready(port({ pairing: jest.fn(async () => view([a])) }, restarted.scope("entry-1")));
+    const same = await ready(port({ pairing: jest.fn(async () => view([a], code(G0))) }, restarted.scope("entry-1")));
     expect(same.snapshot().decisions.r1).toMatchObject({ step: "unknown" });
-    const other = await ready(port({ pairing: jest.fn(async () => view([a])) }, restarted.scope("entry-2")));
+    const other = await ready(port({ pairing: jest.fn(async () => view([a], code(G0))) }, restarted.scope("entry-2")));
     expect(other.snapshot().decisions).toEqual({}); // Another saved Host: nothing of entry-1's
   });
 
   it("closed while the approval is still being sent: the page shown again waits on the same answer, sends nothing", async () => {
     const a = request("r1");
     const answer = later<Change<DeviceView>>();
-    const given = port({ pairing: jest.fn(async () => view([a])) });
+    const given = port({ pairing: jest.fn(async () => view([a], code(G0))) });
     given.decides.approve.mockReturnValueOnce(answer.promise);
     const first = await ready(given);
     const sending = first.approve(a);
@@ -1645,7 +1723,7 @@ describe("a result known, its record not let go (review of 4e7903e3, item 3)", (
     const a = request("r1");
     const b = request("r2", "Kitchen iPad");
     const records = new MemoryRecords();
-    const given = port({ pairing: jest.fn(async () => view([a, b])) }, store(records).changes.scope("entry-1"));
+    const given = port({ pairing: jest.fn(async () => view([a, b], code(G0))) }, store(records).changes.scope("entry-1"));
     const access = await ready(given);
     records.faults.fail("set", 2, { skip: 1 }); // Written down; letting it go fails, and at the reading after
     await access.approve(a);
@@ -1664,7 +1742,7 @@ describe("a result known, its record not let go (review of 4e7903e3, item 3)", (
     const a = request("r1");
     const b = request("r2", "Kitchen iPad");
     const records = new MemoryRecords();
-    const given = port({ pairing: jest.fn(async () => view([a, b])) }, store(records).changes.scope("entry-1"));
+    const given = port({ pairing: jest.fn(async () => view([a, b], code(G0))) }, store(records).changes.scope("entry-1"));
     const access = await ready(given);
     records.faults.fail("set", 3, { skip: 1 }); // Letting A go fails at the reading after, and at B
     await access.approve(a);
@@ -1685,7 +1763,7 @@ describe("a page left", () => {
     const invited = later<Change<IssuedCode>>();
     const approved = later<Change<DeviceView>>();
     const revoked = later<Change<DeviceView>>();
-    const given = port({ pairing: jest.fn(async () => view([shown])), devices: jest.fn(async () => [device("d1")]), invite: jest.fn(() => invited.promise), revoke: jest.fn(() => revoked.promise) });
+    const given = port({ pairing: jest.fn(async () => view([shown], code(G0))), devices: jest.fn(async () => [device("d1")]), invite: jest.fn(() => invited.promise), revoke: jest.fn(() => revoked.promise) });
     given.decides.approve.mockReturnValue(approved.promise);
     const access = await ready(given);
     const pending = [access.invite(), access.approve(shown), access.revoke("d1")];
@@ -1748,12 +1826,6 @@ describe("a device's port (its supervisor)", () => {
       },
     } as unknown as BorrowedSupervisor;
   }
-
-  it("may manage access only with `pair`: manage is not approval", () => {
-    expect(devicePort(entry, supervisor({}), held).allowed).toBe(true);
-    const manageOnly = { credential: { deviceId: "d0", scopes: ["manage"] } } as unknown as HostEntry;
-    expect(devicePort(manageOnly, supervisor({}), held).allowed).toBe(false);
-  });
 
   it("a change's outcome: done; the Host's refusal (its code); a server failure after sending: not known; nothing sent: refused", async () => {
     const signal = new AbortController().signal;

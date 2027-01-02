@@ -17,7 +17,7 @@
  * here (a link, the first page) has no entry: closing it goes to where it belongs.
  */
 import { useGlobalSearchParams, usePathname, useRootNavigationState, useRouter, useSegments } from "expo-router";
-import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 export const paths = {
   /** Where the App opens: it decides (getting started while no Host is saved, else Interaction). */
@@ -371,27 +371,41 @@ export function useNavigate(): Navigate {
   const { at } = placeOf(useRootNavigationState());
   const { flows } = useNavigation();
   const from = here(pathname, params, segments);
-  return useMemo(
-    () => ({
+  // The page as shown now: a move asked by one no longer shown (closed, or another page, or
+  // another Host's, in its place), as an action it began ends, moves nothing.
+  const shown = useRef<{ path: string | null }>({ path: null });
+  useLayoutEffect(() => {
+    const now = shown.current;
+    now.path = pathname;
+    return () => void (now.path = null);
+  }, [pathname]);
+  return useMemo(() => {
+    const still = (): boolean => shown.current.path === pathname;
+    return {
       go: (path: string) => {
+        if (!still()) return;
         flows.moved(from, path);
         router.push(path);
       },
       replace: (path: string) => {
+        if (!still()) return;
         flows.moved(from, path);
         router.replace(path);
       },
       close: (flow: Flow, fallback: string) => {
+        if (!still()) return;
         const { entry, previous } = flows.close(flow, at);
         // Opened from the history's previous entry: back to it, as it was; else in this one's place.
         if (previous && router.canGoBack()) router.back();
         else router.replace(entry ?? fallback);
       },
       finish: (flow: Flow, path: string) => {
+        if (!still()) return;
         flows.finished(flow, path);
         router.replace(path);
       },
       up: (flow: Flow, path: string) => {
+        if (!still()) return;
         const { entry, previous } = flows.close(flow, at);
         if (previous && entry === path && router.canGoBack()) router.back();
         else {
@@ -401,7 +415,6 @@ export function useNavigate(): Navigate {
       },
       below: (flow: Flow) => flows.below(flow),
       flow: flowOf(from),
-    }),
-    [at, flows, from, router],
-  );
+    };
+  }, [at, flows, from, pathname, router]);
 }

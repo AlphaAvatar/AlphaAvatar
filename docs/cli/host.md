@@ -325,6 +325,9 @@ operating system verifying whoever decides (built, not yet accepted on a real Ma
 ## Remote access
 
 How paired devices reach the Host from elsewhere: three ways, each its own switch of one setting.
+Any paired device reads it; only the Host's own user changes it, through the local socket (the CLI,
+the desktop application's window, its verification first): a device, whatever scopes it holds, is
+refused (`forbidden`).
 
 - **Devices on this network** (`nearby`): the Host listens on its network entry and announces it
   there (DNS-SD, `_alphaavatar._tcp`, its `id` the Host's host_id) through the system's own
@@ -352,8 +355,8 @@ from working; the relay then is the way left.
   was lost is read back by that ID (`GET /api/remote/setting?request_id=…&base_revision=…`):
   `applied` (at which revision), `not_applied` (every change after its base is kept, and it is
   none), or `unknown` (older than the 16 changes kept), with the setting as it is after that
-  answer. Reading back waits for a change being written, and is for devices that may change the
-  setting (`pair`), as it may write: `not_applied` is final. A request whose base revision is
+  answer. Reading back waits for a change being written, and is the Host's own user's, as changing
+  it is, since it may write: `not_applied` is final. A request whose base revision is
   still the setting's is sealed first, by a change of no effect at the next revision, so that,
   arriving late, it meets `revision_conflict`, however many requests are read back and however
   often the Host restarts; one whose base is gone already never needs it. Sent again, the same
@@ -495,7 +498,8 @@ server, a DNS record or a security group for it. Its operator:
        ca: /path/to/ca.pem              # Only for a relay whose certificate no system CA signs
    ```
 
-   Then remote access's relay switch, in the App, lets the Host link to it.
+   Then remote access's relay switch, in the AlphaAvatar application on the Host's computer (its
+   owner's), lets the Host link to it.
 
 ### Settings
 
@@ -686,8 +690,8 @@ hash of all of it.
 | `PUT /api/pairing/local/window` | the local user | Whether the Host application's window is shown |
 | `GET /api/devices`, `DELETE /api/devices/{id}` | pair | The paired devices; revoke one (asked again: revoked, or `not_found` once gone) |
 | `POST /api/devices/self/confirm`, `DELETE /api/devices/self` | a paired device | Confirm it holds its credential; revoke itself |
-| `GET /api/remote/setting` | anyone paired | [Remote access](#remote-access)'s setting (`nearby`, `outside`, `relay`, `revision`, the request that wrote it); with `request_id` and `base_revision`, what became of that change (`access` the one it set) |
-| `PUT /api/remote/setting` | pair | The access allowed, whole (`nearby`, `outside`, `relay`, `base_revision`, `request_id`), written once |
+| `GET /api/remote/setting` | anyone paired | [Remote access](#remote-access)'s setting (`nearby`, `outside`, `relay`, `revision`, the request that wrote it); with `request_id` and `base_revision` (the local user only), what became of that change (`access` the one it set) |
+| `PUT /api/remote/setting` | the local user | The access allowed, whole (`nearby`, `outside`, `relay`, `base_revision`, `request_id`), written once |
 | `GET /api/remote/status` | anyone paired | How remote access stands as the Host can tell it: from outside its state and why, the routes it publishes, what it read and the mappings it holds on its network now; `nearby` (announced or not, why, since when); `relay` (its state, service, route, last problem, since when, and whether the relay has its current document) |
 | `POST /api/host/stop` | the local user | Stop the Host |
 

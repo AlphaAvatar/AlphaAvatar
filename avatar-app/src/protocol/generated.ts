@@ -5,8 +5,8 @@
 import { z } from "zod";
 
 /** The protocol revision this App speaks: the Host's contract, hashed. */
-export const PROTOCOL = "9ca2310f49bfdc2f";
-export const SEMANTIC_REVISION = 27;
+export const PROTOCOL = "6fab8c1afe77ef00";
+export const SEMANTIC_REVISION = 28;
 export const HELLO_PATH = "/hello";
 export const API_PREFIX = "/api/";
 export const VERSION_HEADER = "AlphaAvatar-Version";
@@ -3432,8 +3432,7 @@ export const ENDPOINTS = {
     "headers": [],
     "versioned": true,
     "access": {
-      "requires": "scope",
-      "scope": "pair"
+      "requires": "owner"
     },
     "status": 200,
     "errors": [

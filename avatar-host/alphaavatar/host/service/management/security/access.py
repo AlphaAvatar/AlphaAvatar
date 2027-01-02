@@ -77,9 +77,11 @@ POLICY: dict[Action, Scope | Requirement] = {
     Action.DEVICES_REVOKE: Scope.PAIR,
     Action.DEVICES_SELF: Requirement.DEVICE,
     # Remote access: read by anyone paired (a device shows it, view only); changed, since it
-    # opens the Host to connections from outside, by those who manage which devices reach it.
+    # opens the Host to connections from outside, by the Host's own user alone (through its own
+    # computer, verified there): a device, whatever scopes it holds, reads it only. Reading a
+    # change back by its request may seal it (a write), so it needs what changing does.
     Action.REMOTE_READ: Requirement.PAIRED,
-    Action.REMOTE_WRITE: Scope.PAIR,
+    Action.REMOTE_WRITE: Requirement.OWNER,
 }
 
 

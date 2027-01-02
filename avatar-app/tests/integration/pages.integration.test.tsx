@@ -678,10 +678,12 @@ describe("the App's pages against real Hosts", () => {
     await page("calendar");
     await address();
     await fireEvent.changeText(screen.getByLabelText("Server address"), "https://calendar-new.invalid/mcp");
+    await fireEvent(screen.getByLabelText("Server address"), "submitEditing"); // Confirmed: then written
     await waitFor(async () => expect(await kept()).toEqual([["tools.mcp.servers.calendar.url", "https://calendar-new.invalid/mcp"]]), { timeout: 30_000 });
     await page("docs");
     expect(await address()).toBe("https://wrong.invalid/mcp");
     await fireEvent.changeText(screen.getByLabelText("Server address"), "https://first.invalid/mcp");
+    await fireEvent(screen.getByLabelText("Server address"), "submitEditing"); // Confirmed: then written
     await waitFor(async () => expect((await kept()).length).toBe(2), { timeout: 30_000 });
 
     // Opened again, typed, cancelled: as the draft held it when the page opened, the other kept.
@@ -702,6 +704,7 @@ describe("the App's pages against real Hosts", () => {
     await page("docs");
     expect(await address()).toBe("https://first.invalid/mcp");
     await fireEvent.changeText(screen.getByLabelText("Server address"), "https://right.invalid/mcp");
+    await fireEvent(screen.getByLabelText("Server address"), "submitEditing"); // Confirmed: then written
     expect(JSON.stringify(screen.toJSON())).not.toContain(secret);
     await fireEvent.press(screen.getByRole("button", { name: "Review changes" }));
     await findLabel("Current address, https://wrong.invalid/mcp", 60_000);
@@ -749,7 +752,11 @@ describe("the App's pages against real Hosts", () => {
     mockRouter.replace.mockClear();
     const page = (server: string) => open(<HostSetupEdit />, { id: a.id, bundle: "guided", focus: `tools.mcp.servers.${server}.url`, setup: "1", server: "1" });
     const address = async () => (await findLabel("Server address", 60_000)).props.value as string;
-    const typed = (value: string) => fireEvent.changeText(screen.getByLabelText("Server address"), value);
+    // Typed and confirmed (Return): only then written to the draft.
+    const typed = async (value: string) => {
+      await fireEvent.changeText(screen.getByLabelText("Server address"), value);
+      await fireEvent(screen.getByLabelText("Server address"), "submitEditing");
+    };
 
     // Kept from before: the other server's address, and this one's.
     await page("calendar");
