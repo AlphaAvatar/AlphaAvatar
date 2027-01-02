@@ -12,7 +12,7 @@
 import { useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 
-import { Body, ButtonRow, Notice, PageHeading, ProgressBar } from "../../../../../../components/content/blocks";
+import { Body, ButtonRow, Notice, PageHeading, ProgressBar, Stack } from "../../../../../../components/content/blocks";
 import { Button, Toggle, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { localized, useLanguage, useText } from "../../../../../../i18n";
@@ -90,11 +90,11 @@ function StepPage({ props, title, children, actions, inner }: { readonly props: 
   const name = t.stepNames[stage] ?? stage;
   return (
     <HostShell entry={entry} page="setup" inner={inner ?? name} up={props.onLeave} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
-      <View style={styles.stack}>
+      <Stack>
         <PageHeading title={title ?? t.stepTitle(n, name)} lead={t.stepOf(n, STEP_COUNT, bundle)} />
         {props.editor.kept === "unwritable" ? <Notice>{t.notKept}</Notice> : null}
         {children}
-      </View>
+      </Stack>
     </HostShell>
   );
 }

@@ -12,7 +12,7 @@ import { HostMissing } from "../../../../../screens/settings/hosts/host/HostMiss
 import { useManagedHost } from "../../../../../screens/settings/hosts/host/managed";
 import { useNow } from "../../../../../screens/settings/hosts/host/now";
 import { useServices } from "../../../../../services/react";
-import { credentialSignIn } from "../../../../../services/hosts/host/setup/credentials/credential-sign-in";
+import { credentialSignIn, type SignInOrigin } from "../../../../../services/hosts/host/setup/credentials/credential-sign-in";
 
 export default function HostSetupSignIn() {
   const { id, bundle, method, setup, start } = useLocalSearchParams<{ id: string; bundle: string; method: string; setup?: string; start?: string }>();
@@ -25,9 +25,12 @@ function Shown({ managed, bundle, method, inSetup, opening }: { readonly managed
   const services = useServices();
   const navigate = useNavigate();
   const now = useNow();
+  const from = inSetup ? "setup" : "credentials";
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the credential's generation stands for the entry
-  const signIn = useMemo(() => credentialSignIn(entry, bundle, method, services), [entry.id, entry.credential.generation, bundle, method, services]);
-  const credentials = () => navigate.replace(paths.hostSetupCredentials(entry.id, bundle, inSetup));
+  const signIn = useMemo(() => credentialSignIn(entry, bundle, method, from, services), [entry.id, entry.credential.generation, bundle, method, from, services]);
+  // Where its request was asked from: a first Setup's credentials step (its Setup taken up where it
+  // stands, its credentials read again there, nothing checked), else the bundle's credentials.
+  const back = (origin: SignInOrigin) => navigate.replace(origin.from === "setup" ? paths.hostSetupNew(entry.id, origin.bundle) : paths.hostSetupCredentials(entry.id, origin.bundle));
   return (
     <SignInPage
       entry={entry}
@@ -38,15 +41,13 @@ function Shown({ managed, bundle, method, inSetup, opening }: { readonly managed
       onRetry={managed.retry}
       onDevicesAndAccess={() => services.localHost.devicesAndAccess()}
       signIn={signIn}
-      inSetup={inSetup}
       opening={opening}
       onReconnect={() => services.connections.of(entry.id).refresh()}
-      onManual={credentials}
-      // Its credentials saved: the Setup of this bundle, at its credentials step; else the credentials.
-      // Finished from a Setup (CReady, CSession): back to its credentials step, read again there,
-      // the rest it needs handled there; never moved on or checked from here.
-      onFinished={() => (inSetup ? navigate.replace(paths.hostSetupNew(entry.id, bundle)) : credentials())}
-      onBack={credentials}
+      onManual={(origin) => navigate.replace(paths.hostSetupCredentials(entry.id, origin.bundle, origin.from === "setup"))}
+      onFinished={back}
+      onBack={back}
+      // Leaving for now: this Host's Setup, where its Setups under way and its requests are taken up.
+      onLeave={() => navigate.replace(paths.hostSetup(entry.id))}
     />
   );
 }

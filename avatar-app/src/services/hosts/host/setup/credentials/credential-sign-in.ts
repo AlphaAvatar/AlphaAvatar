@@ -6,9 +6,15 @@
  * confirms what is saved where; and the Host writes the server, key and secret in one commit and
  * signs its temporary session out. Nothing secret reaches this App: no key, no secret, no session.
  *
- * - **Asked once, its own request.** Written down first, then sent once, and taken up again after
- *   the page is left or the App restarts (`OperationTracker`); a request whose answer was lost is
- *   read back, never sent again. Each sign-in is a new request, as the person asks.
+ * - **Asked once, its own request.** Written down first, with where it was asked from (a first
+ *   Setup's credentials step, or the credentials page) and for which bundle, then sent once, and
+ *   taken up again after the page is left or the App restarts (`OperationTracker`): read back by
+ *   its operation, else its request ID, never sent again, even where the Host's record proves it
+ *   never arrived (then nothing ran, and signing in again is the person's to ask). Each sign-in is
+ *   a new request, as the person asks.
+ * - **Its end let go here first.** An end shown is let go on this device (what it keeps of the
+ *   request, and of records a check let go) before the page moves on to where it was asked from;
+ *   one that could not be is written again alone, nothing asked of the Host again.
  * - **Read as it moves.** The link, the account and the projects are read from the sign-in's step
  *   as its operation moves on (the Host gives them to the device that asked alone, and keeps none
  *   of them): once the Host restarted, or the sign-in ended, there is nothing more to read.
@@ -33,6 +39,25 @@ import type { ScopedStopped, StoppedChange } from "../edit/drafts";
 
 /** What a sign-in asked from here is: the sign-in, or a cleanup of what earlier ones left. */
 export type SignInChange = "sign_in" | "cleanup";
+
+/** Where a sign-in was asked from, and for which bundle: a first Setup's credentials step, or
+ * the credentials page (what its end returns to). */
+export interface SignInOrigin {
+  readonly from: "setup" | "credentials";
+  readonly bundle: string;
+}
+
+/** The origin as a held request's purpose says it (`sign_in.<from>.<bundle>`). */
+const PURPOSE = /^sign_in\.(setup|credentials)\.(.+)$/;
+
+function purposeOf(origin: SignInOrigin): string {
+  return `sign_in.${origin.from}.${origin.bundle}`;
+}
+
+function originOf(purpose: string | undefined): SignInOrigin | null {
+  const found = purpose === undefined ? null : PURPOSE.exec(purpose);
+  return found === null ? null : { from: found[1] as SignInOrigin["from"], bundle: found[2]! };
+}
 
 /** What was read before anything is asked: the method as the Host offers it, the variables it
  * would fill (by role, from the bundle's needs), and what earlier sign-ins left. */
@@ -107,6 +132,8 @@ export class CredentialSignIn {
   readonly #tracker: OperationTracker<SignInChange>;
   readonly #stopped: ScopedStopped;
   readonly #bundle: string;
+  /** Where this page is asked from (a held request's own origin comes first). */
+  readonly #from: SignInOrigin["from"];
   /** The method asked for (null: the one the bundle's credentials name, as first read). */
   readonly #method: string | null;
   #resolved: string | null = null;
@@ -121,12 +148,16 @@ export class CredentialSignIn {
   #historyWrites = 0;
   /** Keeping the unknown of records a check let go, while under way (one at a time). */
   #keeping: Promise<boolean> | null = null;
+  /** What an end was let go for, where its letting go could not be written: going back where it
+   * was asked from, or a cleanup of what it left; taken up once it is written. */
+  #after: "return" | "cleanup" | null = null;
 
   constructor({
     port,
     operations,
     stopped,
     bundle,
+    from,
     method,
     hostId,
     ended,
@@ -135,6 +166,7 @@ export class CredentialSignIn {
     readonly operations: HostOperations;
     readonly stopped: ScopedStopped;
     readonly bundle: string;
+    readonly from: SignInOrigin["from"];
     readonly method: string | null;
     readonly hostId: () => string | null;
     readonly ended: () => void;
@@ -142,9 +174,12 @@ export class CredentialSignIn {
     this.#port = port;
     this.#stopped = stopped;
     this.#bundle = bundle;
+    this.#from = from;
     this.#method = method;
+    // Never sent again: a request proved never accepted is the person's to ask anew.
     this.#tracker = new OperationTracker<SignInChange>(operations, {
       hostId,
+      resend: false,
       changeOf: (held) => (held.endpoint === "credentials.sign_in" ? "sign_in" : held.endpoint === "credentials.sign_in_cleanup" ? "cleanup" : null),
       ended: () => {
         ended();
@@ -164,6 +199,12 @@ export class CredentialSignIn {
 
   get bundle(): string {
     return this.#bundle;
+  }
+
+  /** Where the request held here was asked from, as it was written down with it; with none held
+   * (or one written before it said), this page's own. */
+  get origin(): SignInOrigin {
+    return originOf(this.#tracker.held()?.purpose) ?? { from: this.#from, bundle: this.#bundle };
   }
 
   /** The method this page signs in by: as asked, else as the bundle's credentials name it once
@@ -293,7 +334,7 @@ export class CredentialSignIn {
     if (history.state !== "read" || history.stopped !== null) return;
     this.#set({ step: { state: "none" }, picked: null, choice: { state: "none" } });
     const asked = offer.method.method;
-    await this.#tracker.ask("sign_in", () => ({ endpoint: "credentials.sign_in", body: { method: asked } }));
+    await this.#tracker.ask("sign_in", () => ({ endpoint: "credentials.sign_in", body: { method: asked } }), purposeOf(this.origin));
   }
 
   /** The step of the sign-in under way, read again (the link, the account, the projects). */
@@ -349,6 +390,28 @@ export class CredentialSignIn {
   async done(): Promise<void> {
     if (!(await this.#keepLetGo())) return;
     await this.#tracker.done();
+  }
+
+  /** Its end, shown, let go here as the person asked to go on: this device's record of the request
+   * (and of records a check let go, kept unknown first); one whose letting go could not be written
+   * is written again alone, nothing asked of the Host. Where it was asked from, once let go (the
+   * page then returns there); null where it is not (kept, said so). */
+  async finish(): Promise<SignInOrigin | null> {
+    const origin = this.origin; // As written down with the request, before it is let go
+    const asked = this.#state.asked;
+    const again = asked.step === "storage" && asked.finishing !== undefined;
+    const after = again ? (this.#after ?? "return") : "return";
+    this.#after = after;
+    if (again) await this.#tracker.done();
+    else await this.done();
+    if (this.#tracker.snapshot().step !== "idle") return null;
+    this.#after = null;
+    // Let go to clean up what it left: that cleanup asked now, the page staying on it.
+    if (after === "cleanup") {
+      await this.#cleanupLeft(origin);
+      return null;
+    }
+    return origin;
   }
 
   /** The unknown of records a check let go kept here again, as the person asked, where it could
@@ -410,7 +473,7 @@ export class CredentialSignIn {
     const offer = this.#state.offer;
     const shown = new Set(offer.state === "read" ? offer.pending.map((one) => one.operation) : []);
     if (!forget.every((operation) => shown.has(operation))) return;
-    await this.#tracker.ask("cleanup", () => ({ endpoint: "credentials.sign_in_cleanup", body: { forget: [...forget] } }));
+    await this.#tracker.ask("cleanup", () => ({ endpoint: "credentials.sign_in_cleanup", body: { forget: [...forget] } }), purposeOf(this.origin));
   }
 
   /** Follow-up stopped for earlier sign-ins (what they left let go, never confirmed): their
@@ -432,10 +495,17 @@ export class CredentialSignIn {
    * once that is written down here is the cleanup asked, a request of its own. */
   async retryCleanup(): Promise<void> {
     if (this.#state.asked.step !== "ended") return;
+    const origin = this.origin; // As the ended one was asked, before it is let go
     if (!(await this.#keepLetGo())) return; // Records let go kept unknown here first
+    this.#after = "cleanup";
     await this.#tracker.done();
     if (this.#tracker.snapshot().step !== "idle") return; // Not let go: kept, said; nothing asked
-    await this.#tracker.ask("cleanup", () => ({ endpoint: "credentials.sign_in_cleanup", body: { forget: [] } }));
+    this.#after = null;
+    await this.#cleanupLeft(origin);
+  }
+
+  #cleanupLeft(origin: SignInOrigin): Promise<void> {
+    return this.#tracker.ask("cleanup", () => ({ endpoint: "credentials.sign_in_cleanup", body: { forget: [] } }), purposeOf(origin));
   }
 }
 
@@ -469,8 +539,9 @@ export function signInEnded(asked: TrackedState<SignInChange>): { readonly state
   return { state, code: operation?.error?.code ?? asked.summary?.error?.code ?? null, result: (operation?.result as Readonly<Record<string, unknown>> | null | undefined) ?? null };
 }
 
-/** The sign-in `method` filling `bundle`'s credentials on a saved Host, over its own connection. */
-export function credentialSignIn(entry: HostEntry, bundle: string, method: string | null, { connections, hostOperations, drafts }: Pick<AppServices, "connections" | "hostOperations" | "drafts">): CredentialSignIn {
+/** The sign-in `method` filling `bundle`'s credentials on a saved Host, over its own connection,
+ * asked from `from` (a first Setup's credentials step, or the credentials page). */
+export function credentialSignIn(entry: HostEntry, bundle: string, method: string | null, from: SignInOrigin["from"], { connections, hostOperations, drafts }: Pick<AppServices, "connections" | "hostOperations" | "drafts">): CredentialSignIn {
   const supervisor = () => connections.of(entry.id);
   const port = supervisorPort(supervisor);
   const persistence = entry.credential.persistence ?? "remembered";
@@ -479,6 +550,7 @@ export function credentialSignIn(entry: HostEntry, bundle: string, method: strin
     operations: hostOperations(port, entry.id, persistence),
     stopped: drafts.stopped(entry.id, persistence),
     bundle,
+    from,
     method,
     hostId: () => entry.identity.hostId,
     ended: () => supervisor().refresh(),

@@ -88,7 +88,9 @@ function page(entry: ReturnType<typeof savedHost>, state: HostCredentialsState, 
     onKeep: jest.fn(),
     onSignIn: jest.fn(),
     onCheckSettings: jest.fn(),
+    onContinueSetup: jest.fn(),
     onBack: jest.fn(),
+    onDoneBack: jest.fn(),
     ...more,
   };
   return { props, element: <Driven props={props} /> };
@@ -232,12 +234,23 @@ describe("Setup's credentials", () => {
     expect(screen.queryByText(/alpha may lose access/)).toBeNull();
   });
 
-  it("in a Setup under way, going on returns to it once nothing required is missing", async () => {
+  it("in a Setup under way, going on returns to it once nothing required is missing, nothing checked; a check only where the button says so (review of 171becca, P2)", async () => {
     const complete = { ...MISSING, state: "set" as const, source: "stored" as const, stored: true };
     const shown = page(savedHost(), read({ read: { state: "read", needs: [complete, STORED], credentials: CREDENTIALS, at: NOW } }), { inSetup: true });
-    await render(shown.element);
+    const view = await render(shown.element);
     await fireEvent.press(screen.getByRole("button", { name: "Continue setup" }));
-    expect(shown.props.onCheckSettings).toHaveBeenCalled();
+    expect(shown.props.onContinueSetup).toHaveBeenCalledTimes(1);
+    expect(shown.props.onCheckSettings).not.toHaveBeenCalled();
+
+    // A key saved: in a Setup, on with it (nothing checked); on its own, checked only as asked.
+    const wrote = { step: "ended" as const, change: "write" as const, operation: null, summary: { id: "op1", kind: "credentials.write", state: "succeeded" as const, error: null, ended_at: "2027-01-02T00:00:00Z" } } as never;
+    const inSetup = page(savedHost(), read({ asked: wrote }), { inSetup: true });
+    await view.rerender(inSetup.element);
+    expect(screen.queryByRole("button", { name: "Check settings" })).toBeNull();
+    const alone = page(savedHost(), read({ asked: wrote }));
+    await view.rerender(alone.element);
+    await fireEvent.press(screen.getByRole("button", { name: "Check settings" }));
+    expect(alone.props.onCheckSettings).toHaveBeenCalledTimes(1);
   });
 
   it("says why another key waits: one change at a time on a Host, settled first; a change refused as the Host restarts says so", async () => {

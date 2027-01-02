@@ -76,7 +76,7 @@ describe("a first Setup's credentials step", () => {
     const order = buttons();
     expect(order.indexOf("Connect LiveKit Cloud")).toBeLessThan(order.indexOf("Enter manually"));
     expect(order.indexOf("Enter manually")).toBeLessThan(order.indexOf("Back to models"));
-    expect(order).not.toContain("Use existing credentials");
+    expect(order).not.toContain("Use existing credentials and check");
     await press("Connect LiveKit Cloud");
     expect(on.onConnect).toHaveBeenCalledTimes(1);
     await press("Enter manually");
@@ -99,7 +99,7 @@ describe("a first Setup's credentials step", () => {
     row("OpenAI", "Configured · conversation");
     expect(buttons()).not.toContain("Connect LiveKit Cloud");
     expect(screen.queryByText(/signed in/i)).toBeNull();
-    await press("Use existing credentials");
+    await press("Use existing credentials and check");
     expect(on.onCheck).toHaveBeenCalledTimes(1);
     await press("Manage credentials");
     expect(on.onCredentials).toHaveBeenCalledTimes(1);
@@ -114,7 +114,7 @@ describe("a first Setup's credentials step", () => {
     const { on } = await step(host, new SignInDevice());
     await waitFor(() => expect(screen.getByText("Add the required OpenAI key to continue.")).toBeTruthy());
     row(`Saved on ${entry.name}`, "No changes needed for calls.");
-    expect(buttons()).not.toContain("Use existing credentials");
+    expect(buttons()).not.toContain("Use existing credentials and check");
     await press("Add OpenAI key");
     expect(on.onCredentials).toHaveBeenCalledTimes(1);
     expect(on.onCheck).not.toHaveBeenCalled();
@@ -127,7 +127,8 @@ describe("a first Setup's credentials step", () => {
     const { on } = await step(host, new SignInDevice());
     await waitFor(() => expect(screen.getByRole("header", { name: "Model services" })).toBeTruthy());
     expect(screen.queryByRole("header", { name: /LiveKit Cloud/ })).toBeNull();
-    await press("Continue");
+    // Its last action checks the configuration, and says so.
+    await press("Continue and check");
     expect(on.onCheck).toHaveBeenCalledTimes(1);
 
     const manual = new SignInHost();
@@ -164,7 +165,7 @@ describe("a first Setup's credentials step", () => {
     await make(host, device);
     const { signIn, on } = await step(host, device);
     await waitFor(() => expect(screen.getByText(title)).toBeTruthy(), { timeout: 3000 });
-    for (const offered of ["Connect LiveKit Cloud", "Enter manually", "Use existing credentials", "Manage credentials", "Continue"]) expect(buttons()).not.toContain(offered);
+    for (const offered of ["Connect LiveKit Cloud", "Enter manually", "Use existing credentials and check", "Manage credentials", "Continue and check"]) expect(buttons()).not.toContain(offered);
     expect(screen.queryByLabelText(/^Change project/)).toBeNull();
     await press(action);
     const called = action === "Try again" || action === "Read record" ? on.onReadAgain : on.onReviewSignIn;
@@ -180,7 +181,7 @@ describe("a first Setup's credentials step", () => {
     const offline: ConnectionState = { ...base, link: { ...base.link, state: "unreachable", reason: "timeout" } };
     const { on } = await step(host, new SignInDevice(), { connection: offline });
     expect(screen.getByText(`${entry.name} is unreachable`)).toBeTruthy();
-    expect(buttons()).not.toContain("Use existing credentials");
+    expect(buttons()).not.toContain("Use existing credentials and check");
     await press("Reconnect");
     expect(on.onReconnect).toHaveBeenCalledTimes(1);
 

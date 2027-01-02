@@ -9,15 +9,13 @@
  * what this device keeps not read, or a request still held or not known, comes first: nothing is
  * offered over it but what looks at it.
  */
-import { StyleSheet, View } from "react-native";
 
-import { Body, GroupActions, PageHeading } from "../../../../../../components/content/blocks";
+import { Body, GroupActions, PageHeading, Stack } from "../../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../../components/controls/inputs";
 import { RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { localized, useLanguage, useText } from "../../../../../../i18n";
 import type { FormPart, NeededCredential } from "../../../../../../protocol";
 import { signInEntry, type CredentialSignInState } from "../../../../../../services/react";
-import { space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import type { HostPageProps } from "../../page";
 
@@ -98,10 +96,10 @@ export function CredentialsStep(props: CredentialsStepProps) {
 
   const shell = (children: React.ReactNode, actions: readonly ButtonProps[]) => (
     <HostShell entry={entry} page="setup" inner={t.stepNames.credentials} up={props.onLeave} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
-      <View style={styles.stack}>
+      <Stack>
         <PageHeading title={t.stepTitle(5, t.stepNames.credentials!)} lead={t.stepOf(5, 5, bundle)} />
         {children}
-      </View>
+      </Stack>
     </HostShell>
   );
   const leave: ButtonProps = { label: t.leaveSetup, onPress: props.onLeave };
@@ -152,7 +150,7 @@ export function CredentialsStep(props: CredentialsStepProps) {
         {modelGroup(true)}
         <Body>{required === null ? t.choicesKept : t.addRequired(required.service ?? required.name)}</Body>
       </>,
-      required === null ? [{ label: t.continue, primary: true, onPress: props.onCheck }, back] : [add!, back],
+      required === null ? [{ label: t.continueCheck, primary: true, onPress: props.onCheck }, back] : [add!, back],
     );
   }
   if (kind === "manual" && offer?.saved !== true) {
@@ -218,7 +216,3 @@ export function CredentialsStep(props: CredentialsStepProps) {
     [back],
   );
 }
-
-const styles = StyleSheet.create({
-  stack: { gap: space.lg },
-});

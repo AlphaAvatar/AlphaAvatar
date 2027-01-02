@@ -26,6 +26,7 @@ import Interaction from "../../src/app/interaction";
 import Pair from "../../src/app/pair";
 import HostSetup from "../../src/app/settings/host/[id]/setup";
 import HostSetupNew from "../../src/app/settings/host/[id]/setup/new";
+import HostSetupCredentials from "../../src/app/settings/host/[id]/setup/credentials";
 import HostSetupEdit from "../../src/app/settings/host/[id]/setup/edit";
 import HostSetupFile from "../../src/app/settings/host/[id]/setup/file";
 import HostAvatarPage from "../../src/app/settings/host/[id]/avatar/index";
@@ -627,6 +628,16 @@ describe("the App's pages against real Hosts", () => {
     await screen.findByRole("header", { name: "05  Credentials" }, { timeout: 60_000 });
     const checks = () => sent.filter((one) => one.method === "POST" && one.path === "/api/configs/check").length;
     const before = checks();
+    await open(<HostSetupNew />, { id: a.id, bundle: "guided" });
+    await screen.findByRole("header", { name: "05  Credentials" }, { timeout: 60_000 });
+    await delay(1_000);
+    expect(checks()).toBe(before);
+
+    // From the credentials page of that Setup, going on returns to its credentials step: read
+    // again there, nothing checked; a check only where a button says so (review of 171becca, P2).
+    await open(<HostSetupCredentials />, { id: a.id, bundle: "guided", setup: "1" });
+    await fireEvent.press(await screen.findByRole("button", { name: "Continue setup" }, { timeout: 60_000 }));
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${a.id}/setup/new?bundle=guided`), { timeout: 30_000 });
     await open(<HostSetupNew />, { id: a.id, bundle: "guided" });
     await screen.findByRole("header", { name: "05  Credentials" }, { timeout: 60_000 });
     await delay(1_000);

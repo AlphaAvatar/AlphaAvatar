@@ -5,3 +5,4 @@ export { desktopBridge, type DesktopBridge } from "./app-window";
 export { hostWindowBridge } from "./host-window";
 export type { HeldDecision, HostInfo, HostService, HostWindowBridge, HostWindowOutcome, LocalChange, OtherHost, OwnerChange, OwnerSession, ShownRequest, Unverified, Verification } from "./host-window";
 export { platformLocalHost, type LocalHostLink, type LocalService } from "./local-host";
+export { windowFrame, type WindowFrame } from "./window-frame";

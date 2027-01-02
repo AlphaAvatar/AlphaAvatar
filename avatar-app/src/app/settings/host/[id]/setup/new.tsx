@@ -68,7 +68,7 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
 
   // The sign-in its credentials step offers, the method the bundle's credentials name.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the credential's generation stands for the entry
-  const signIn = useMemo(() => (name === null ? null : credentialSignIn(entry, name, null, services)), [entry.id, entry.credential.generation, name, services]);
+  const signIn = useMemo(() => (name === null ? null : credentialSignIn(entry, name, null, "setup", services)), [entry.id, entry.credential.generation, name, services]);
   const signInState = useSnapshot(signIn ?? NONE_SIGN_IN);
   const atCredentials = stage === "credentials";
   useEffect(() => {

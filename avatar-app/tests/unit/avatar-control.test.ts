@@ -365,7 +365,7 @@ describe("an Avatar started and stopped from its page", () => {
     expect(control.snapshot()).toMatchObject({ step: "ended", operation: { state: "succeeded" } });
   });
 
-  it("a request it could not let go stays kept and said so; checked, its end is shown again and let go", async () => {
+  it("a request it could not let go stays kept and said so, with its end; checked, only this device's record is written again, nothing read from the Host or asked of it (review of 171becca)", async () => {
     const records = new MemoryRecords();
     const host = new Host();
     host.waits = [operation("succeeded", 2)];
@@ -373,14 +373,14 @@ describe("an Avatar started and stopped from its page", () => {
     await control.ask("start", { target: "home", revision: REVIEWED });
     records.faults.fail("set");
     await control.done();
-    expect(control.snapshot()).toEqual({ step: "storage", change: "start", ended: "succeeded" }); // How it ended, kept with it
+    expect(control.snapshot()).toMatchObject({ step: "storage", change: "start", ended: "succeeded", finishing: { step: "ended", operation: { state: "succeeded" } } }); // How it ended, kept with it
     expect(await operations.held()).toHaveLength(1);
-    host.waits = [operation("succeeded", 2)];
+    const asked = host.asked.length;
+    host.waits = []; // Nothing of the Host's is read again
     await control.check();
-    expect(control.snapshot()).toMatchObject({ step: "ended", operation: { state: "succeeded" } });
-    await control.done();
     expect(control.snapshot()).toEqual({ step: "idle" });
     expect(await operations.held()).toEqual([]);
+    expect(host.asked).toHaveLength(asked);
   });
 
   it("asks a stop for the run shown, never another", async () => {

@@ -847,7 +847,8 @@ export class BundleSetup {
     const flow = this.#state.flow;
     if (flow === null || this.#state.started === null) return;
     const asked = this.#tracker.snapshot();
-    const unread = asked.step === "storage" || asked.step === "accepted" || (asked.step === "unknown" && !asked.final);
+    // Its end kept where letting it go could not be written: only that is written again, below.
+    const unread = (asked.step === "storage" && asked.finishing === undefined) || asked.step === "accepted" || (asked.step === "unknown" && !asked.final);
     if (unread) return this.#tracker.check();
     if (flow.started === null && !(await this.#change({ started: { at: this.#now() } }))) return;
     await this.#finishStarted();

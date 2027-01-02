@@ -596,6 +596,10 @@ function requestPage(c: Ctx, request: PairingRequest, step: DecisionStep | undef
       // P03 (Figma P3): the code compared, the exact grants asked for (approving grants them: the
       // App sends its scopes), its name only the request's own claim; its details a row away.
       const blocked = !access.decidable(request.id);
+      // Decided only over a current reading (the handoff's §8: a failed reading is no permission to
+      // act on what it last showed), and only while the request has not expired.
+      const expired = c.now >= Date.parse(request.expires_at);
+      const actionable = !blocked && c.state.current && !expired;
       return {
         card: true,
         title: r.allowTitle(device),
@@ -604,7 +608,7 @@ function requestPage(c: Ctx, request: PairingRequest, step: DecisionStep | undef
         top: <ComparisonCode caption={r.code} code={request.comparison_code} />,
         facts: [{ caption: r.access, title: grants(request.scopes, a), lines: [r.forHost(host)] }],
         rows: [details],
-        actions: blocked ? [] : [{ label: r.approve, onPress: () => access.approve(request), primary: true }, { label: r.reject, onPress: () => access.reject(request) }],
+        actions: actionable ? [{ label: r.approve, onPress: () => access.approve(request), primary: true }, { label: r.reject, onPress: () => access.reject(request) }] : [],
       };
     }
     case "deciding":
@@ -761,7 +765,8 @@ function devicePage(c: Ctx, device: DeviceView, step: RevokeStep | undefined, se
         <SettingRow label={d.details} detail={d.detailsLine} onPress={() => c.open({ view: "record", id: device.id })} />
       </RowGroup>
     ),
-    actions: self ? undefined : [{ label: v.revoke, onPress: () => c.setConfirming(true), danger: "quiet" as const }],
+    // Revoked only over a current reading: the last one failed, the device shown as history.
+    actions: self || !c.state.current ? undefined : [{ label: v.revoke, onPress: () => c.setConfirming(true), danger: "quiet" as const }],
   };
 }
 
@@ -803,7 +808,7 @@ function lockPage(lock: LockStep, host: string, access: HostAccess, a: Text): Sh
     case "canceled":
       return { title: l.canceled, lead: l.canceledLead, facts: [{ caption: l.canceled, title: l.stillLocked, lines: [l.keepAccess] }], actions: [verify] };
     case "failed":
-      return { title: l.failed, lead: l.failedLead, facts: [{ caption: l.failedCaption, title: l.locked, tone: "failed", lines: [l.unchangedLocal] }], actions: [{ ...verify, label: a.tryAgain }] };
+      return { title: l.failed, lead: l.failedLead, facts: [{ caption: l.failedCaption, title: l.locked, tone: "failed", lines: [l.unchangedLocal] }], actions: [{ ...verify, label: l.verifyAgain }] };
   }
 }
 
@@ -878,7 +883,7 @@ function Home({ c, onReview, onRemote }: { readonly c: Ctx; readonly onReview?: 
           {/* The current invitation once confirmed (6064:132001); inviting stays beside it, the one
               way to a new one (the form says it ends the current one). Not settled: its row only. */}
           {shownInvite !== null && !invitation ? <SettingRow icon="qr-code" label={h.invitation} detail={h.invitationLine} onPress={() => open({ view: "invite" })} /> : null}
-          {invitation ? null : <SettingRow icon="qr-code" label={h.invite} detail={h.inviteLine} onPress={c.startInvite} />}
+          {invitation || !c.state.current ? null : <SettingRow icon="qr-code" label={h.invite} detail={h.inviteLine} onPress={c.startInvite} />}
           {access.kind === "owner" && onRemote !== undefined ? <SettingRow icon="shield" label={h.computer} detail={h.computerLine} onPress={() => onRemote()} /> : null}
           <SettingRow icon="shield" label={h.devices} detail={h.devicesLine} onPress={() => open({ view: "devices" })} />
         </RowGroup>
@@ -906,9 +911,12 @@ export function AccessScreen({
   onReview,
   onConnection,
   onRemote,
+  onHosts,
   nearby,
 }: {
   readonly state: AccessState;
+  /** The Hosts list, where this device goes on from once its access is revoked. */
+  readonly onHosts?: () => void;
   readonly access: HostAccess;
   /** The Host's name, as this App has it. */
   readonly host: string;
@@ -1006,6 +1014,9 @@ export function AccessScreen({
       </SettingsGroup>
     );
   if (state.load === "forbidden") return <Page shown={{ title: a.forbidden.title, lead: a.forbidden.lead, note: a.forbidden.note, body: remoteRow }} frame={frame} />;
+  // This device's access confirmed revoked (the Host refused its credential): nothing of what it
+  // managed shown, a new invitation needed, the Hosts to go on from (the handoff's §8, state 6).
+  if (state.load === "revoked") return <Page shown={{ title: a.revoked.title, lead: a.revoked.lead(host), note: a.revoked.note, actions: onHosts === undefined ? [] : [{ label: a.revoked.hosts, onPress: onHosts, primary: true }] }} frame={frame} />;
   if (state.load === "elsewhere") {
     const e = a.elsewhere;
     return <Page shown={{ title: e.title, lead: e.lead(host), note: e.note, actions: [{ label: e.follow, onPress: () => access.follow(), primary: true }] }} frame={frame} />;

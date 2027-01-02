@@ -394,6 +394,12 @@ export const access: Messages["access"] = {
     failed: "无法加载设备",
     failedLead: (host, problem) => `无法读取 ${host}：${problem ?? "没有应答"}`,
   },
+  revoked: {
+    title: "这台设备已无访问权限",
+    lead: (host) => `${host}已不再接受这台设备。此前显示的内容不再显示。`,
+    note: "如需再次使用这台 Host，请向能管理它的设备索取新邀请，再添加这台 Host。",
+    hosts: "查看 Host 列表",
+  },
   forbidden: {
     title: "管理设备需要权限",
     lead: "这台设备可以使用已授予的功能，但不能创建邀请、批准请求或吊销其他设备。",

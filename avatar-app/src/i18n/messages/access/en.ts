@@ -425,6 +425,12 @@ export const access = {
     failedLead: (host: string, problem: string | null) => `${host} couldn't be read: ${problem ?? "no answer"}`,
   },
   /** P08 */
+  revoked: {
+    title: "This device no longer has access",
+    lead: (host: string) => `${host} no longer accepts this device. Nothing it showed before is shown here.`,
+    note: "To use this Host again, get a new invitation from a device that manages it, then add the Host.",
+    hosts: "View Hosts",
+  },
   forbidden: {
     title: "Device management requires permission",
     lead: "This device can use its granted capabilities, but cannot create invitations, approve requests or revoke other devices.",

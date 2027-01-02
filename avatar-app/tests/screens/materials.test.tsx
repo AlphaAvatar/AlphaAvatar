@@ -39,25 +39,25 @@ afterEach(() => {
 const styleOf = (testID: string) => StyleSheet.flatten(screen.getByTestId(testID).props.style) as ViewStyle & { opacity?: number };
 
 describe("materials", () => {
-  it("panels and overlays are glass: a translucent fill, a drop shadow and a top highlight; the navigation column is edge-attached, with no shadow", () => {
-    expect(material("panel", false)).toEqual({ backgroundColor: "#12162085", borderColor: "#ffffff11", boxShadow: materials.shadow });
-    expect(material("overlay", false)).toEqual({ backgroundColor: "#121620b8", borderColor: "#ffffff1f", boxShadow: materials.shadow });
-    expect(material("navigation", false)).toEqual({ backgroundColor: "#ffffff0b", borderColor: "#ffffff11" });
-    expect(materials.shadow).toBe("0px 12px 28px -8px #09132117, inset 0px 1px 0px 0px #ffffff11");
+  it("each surface keeps its edge and its shadow (panels and overlays; the edge-attached column none), its fill opaque once transparency is reduced", () => {
+    // What changes with the setting, whatever the values are (the theme's, from the design).
+    for (const kind of ["panel", "overlay", "navigation"] as const) {
+      const glass = material(kind, false);
+      const opaque = material(kind, true);
+      expect(glass.backgroundColor).toBe(materials[kind].fill);
+      expect(opaque.backgroundColor).toBe(materials.opaque);
+      expect(opaque.borderColor).toBe(glass.borderColor);
+      expect(opaque.boxShadow).toBe(glass.boxShadow);
+      expect("boxShadow" in glass).toBe(kind !== "navigation");
+    }
   });
 
-  it("with reduced transparency, every surface is opaque #121620 and keeps its edge and shadow", () => {
-    expect(material("panel", true)).toEqual({ backgroundColor: "#121620", borderColor: "#ffffff11", boxShadow: materials.shadow });
-    expect(material("overlay", true)).toEqual({ backgroundColor: "#121620", borderColor: "#ffffff1f", boxShadow: materials.shadow });
-    expect(material("navigation", true)).toEqual({ backgroundColor: "#121620", borderColor: "#ffffff11" });
-  });
-
-  it("on the Web the blur is drawn behind the glass (18, 18 and 32 points), never with reduced transparency", () => {
+  it("on the Web the blur is drawn behind the glass, each surface's own, never with reduced transparency", () => {
     jest.replaceProperty(Platform, "OS", "web");
-    expect(material("panel", false)).toMatchObject({ backdropFilter: "blur(18px)" });
-    expect(material("navigation", false)).toMatchObject({ backdropFilter: "blur(18px)" });
-    expect(material("overlay", false)).toMatchObject({ backdropFilter: "blur(32px)" });
-    for (const kind of ["panel", "navigation", "overlay"] as const) expect(material(kind, true)).not.toHaveProperty("backdropFilter");
+    for (const kind of ["panel", "navigation", "overlay"] as const) {
+      expect(material(kind, false)).toMatchObject({ backdropFilter: `blur(${materials[kind].blur}px)` });
+      expect(material(kind, true)).not.toHaveProperty("backdropFilter");
+    }
   });
 
   it("a panel follows the system's Reduce Transparency as it changes", async () => {

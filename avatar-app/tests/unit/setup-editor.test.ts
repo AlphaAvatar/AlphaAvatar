@@ -306,11 +306,11 @@ describe("editing a saved bundle", () => {
     expect(editor.snapshot().asked).toMatchObject({ step: "storage", change: "save" });
     expect(await operations.held()).toHaveLength(1);
 
-    // Read back as it ended, let go, the form not read: not done either, its failure shown.
-    host.waits = [operation("setup.save", "succeeded", 2, { result: { files: [] } })];
-    await editor.checkAsked();
-    await until(() => editor.snapshot().asked.step === "ended");
+    // Its letting go alone written again, nothing read from the Host (review of 171becca); the form
+    // not read: not done either, its failure shown.
     host.formFails = true;
+    await editor.checkAsked();
+    expect(editor.snapshot().asked).toEqual({ step: "idle" });
     expect(await editor.done()).toBe(false);
     expect(editor.snapshot().asked).toEqual({ step: "idle" });
     expect(editor.snapshot().form.state).toBe("failed");

@@ -17,6 +17,15 @@ import WebKit
 /// Neither window's pages can reach the other's handler: each is registered on its own window
 /// only, and checks the message came from its own scheme. Closing a window is only closing it.
 ///
+/// Each window is drawn as the design's (Settings, windows and approval, §1): the system keeps its
+/// edge, corners, shadow, title (in the Window menu and to assistive technologies, not drawn again)
+/// and its buttons; the App's canvas runs under the title bar, whose height the pages are told
+/// (`alphaavatarFrame`, then `{type: "frame", top}` as it changes: 0 in full screen, where the system
+/// hides it), so that they keep their content below it. The band above their content stays empty
+/// and the system's: dragging, a double click as the system is set, resizing, full screen. Its
+/// content never gets smaller than the design's least (`minimum`, in points), a saved size
+/// smaller than that (restored by the system) grown to it.
+///
 /// Its delegate methods are written as the SDK declares them (Xcode 16: `@MainActor @Sendable`
 /// handlers): `decidePolicyFor` is optional, so a signature that only nearly matched would be
 /// left uncalled, and navigation not restricted.
@@ -28,10 +37,15 @@ final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         let event: String
         let title: String
         let size: NSSize
+        /// Its content's least size: the main window's 640 by 440, the approval window's 416 by 360.
+        let minimum: NSSize
     }
 
-    static let app = Kind(scheme: "alphaavatar-app", handler: "alphaavatarApp", event: "alphaavatar-app", title: "AlphaAvatar", size: NSSize(width: 1280, height: 860))
-    static let owner = Kind(scheme: "alphaavatar-host", handler: "alphaavatarHost", event: "alphaavatar-host", title: "AlphaAvatar · Devices & access", size: NSSize(width: 1180, height: 820))
+    static let app = Kind(scheme: "alphaavatar-app", handler: "alphaavatarApp", event: "alphaavatar-app", title: "AlphaAvatar", size: NSSize(width: 1280, height: 860), minimum: NSSize(width: 640, height: 440))
+    static let owner = Kind(scheme: "alphaavatar-host", handler: "alphaavatarHost", event: "alphaavatar-host", title: "AlphaAvatar · Devices & access", size: NSSize(width: 1180, height: 820), minimum: NSSize(width: 416, height: 360))
+
+    /// The App's canvas (#02040B), under the title bar too.
+    private static let canvas = NSColor(srgbRed: 2 / 255, green: 4 / 255, blue: 11 / 255, alpha: 1)
 
     private let kind: Kind
     private let pages: PageFiles
@@ -93,24 +107,60 @@ final class PageWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         if let prelude {
             configuration.userContentController.addUserScript(WKUserScript(source: prelude, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+        // The title bar's height as the window first has it (28 points), before the page's scripts run.
+        configuration.userContentController.addUserScript(WKUserScript(source: "globalThis.alphaavatarFrame = { top: 28 };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         configuration.websiteDataStore = .nonPersistent() // No browser storage: the App's is the application's
         let view = WKWebView(frame: NSRect(origin: .zero, size: kind.size), configuration: configuration)
         view.navigationDelegate = self
         view.uiDelegate = self
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        view.setValue(false, forKey: "drawsBackground") // The window's canvas shows while a page loads
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = kind.title
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = Self.canvas
+        window.contentMinSize = kind.minimum
         window.contentView = view
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.center()
+        // Its size and place as the person left them; never below its least (a smaller one saved
+        // earlier, or by an older build, grown to it).
+        window.setFrameAutosaveName(kind.scheme)
+        let content = window.contentRect(forFrameRect: window.frame).size
+        if content.width < kind.minimum.width || content.height < kind.minimum.height {
+            window.setContentSize(NSSize(width: max(content.width, kind.minimum.width), height: max(content.height, kind.minimum.height)))
+        }
         self.window = window
         self.webView = view
         return view
     }
 
+    /// The title bar's height over the content, in points (0 in full screen, where it is hidden).
+    private func titlebarHeight() -> Double {
+        guard let window, !window.styleMask.contains(.fullScreen) else { return 0 }
+        return Double(max(0, window.frame.height - window.contentLayoutRect.height))
+    }
+
+    /// The pages told the title bar's height as it is now.
+    private func frameChanged() {
+        let top = titlebarHeight()
+        webView?.evaluateJavaScript("globalThis.alphaavatarFrame = { top: \(top) };")
+        dispatch(["type": "frame", "top": top])
+    }
+
     // Closing
 
     func windowWillClose(_ notification: Notification) { shown(false) }
+
+    // Its frame: the title bar's height told to the pages as it changes
+
+    func windowDidResize(_ notification: Notification) { frameChanged() }
+    func windowDidEnterFullScreen(_ notification: Notification) { frameChanged() }
+    func windowDidExitFullScreen(_ notification: Notification) { frameChanged() }
+
+    /// A page loaded: told the title bar's height as the window has it now.
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { frameChanged() }
 
     // Navigation: this window's scheme only
 

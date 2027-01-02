@@ -10,7 +10,7 @@
  */
 import { StyleSheet, Text, View } from "react-native";
 
-import { Body, ButtonRow, FactCard, Notice, PageHeading } from "../../../../../../components/content/blocks";
+import { Body, ButtonRow, FactCard, Notice, PageHeading, Stack } from "../../../../../../components/content/blocks";
 import { Button, Field, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { useText } from "../../../../../../i18n";
 import { endedAs, useReconnect } from "../../../../../../services/react";
@@ -66,10 +66,10 @@ export function OriginalFileScreen(props: OriginalFileProps) {
   const reconnect = useReconnect(props.connection, props.onReconnect, stopped ? "write" : null);
   const shell = (content: React.ReactNode, actions: readonly ButtonProps[]) => (
     <HostShell entry={props.entry} page="setup" inner={name} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
-      <View style={styles.stack}>
+      <Stack>
         <PageHeading title={t.originalTitle} lead={t.originalLead} />
         {content}
-      </View>
+      </Stack>
     </HostShell>
   );
 

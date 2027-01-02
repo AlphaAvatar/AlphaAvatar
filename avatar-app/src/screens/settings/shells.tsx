@@ -47,9 +47,9 @@ export function AppSettingsShell({
   const navigate = useNavigate();
   const t = useText();
   const items = [
-    { key: "overview", path: paths.settings },
-    { key: "preferences", path: paths.preferences },
-    { key: "hosts", path: paths.hosts },
+    { key: "overview", path: paths.settings, icon: "overview" },
+    { key: "preferences", path: paths.preferences, icon: "preferences" },
+    { key: "hosts", path: paths.hosts, icon: "hosts" },
   ] as const;
   const move = (path: string) => (navigate.flow === "onboarding" ? navigate.up("onboarding", path) : navigate.replace(path));
   const own = items.find((item) => item.key === page)!;
@@ -67,7 +67,7 @@ export function AppSettingsShell({
         // Without the column no menu (Figma S00, S01, C04 on a tablet and a phone): Settings itself
         // lists these pages, and each of its pages goes up to it.
         menu: false,
-        items: items.map((item) => ({ key: item.key, label: t.settings.pages[item.key], current: item.key === page, onPress: () => move(item.path) })),
+        items: items.map((item) => ({ key: item.key, label: t.settings.pages[item.key], icon: item.icon, current: item.key === page, onPress: () => move(item.path) })),
       }}
       footer={footer}
     >
@@ -127,10 +127,10 @@ export function HostShell({
       ? () => navigate.replace(paths.hostAccess(id))
       : null;
   const items = [
-    { key: "overview", label: h.pages.overview, onPress: () => navigate.replace(paths.host(id)) },
-    ...(access === null ? [] : [{ key: "access", label: h.pages.access, onPress: access }]),
-    { key: "avatar", label: h.pages.avatar, onPress: () => navigate.replace(paths.hostAvatar(id)) },
-    { key: "setup", label: h.pages.setup, onPress: () => navigate.replace(paths.hostSetup(id)) },
+    { key: "overview", label: h.pages.overview, icon: "overview" as const, onPress: () => navigate.replace(paths.host(id)) },
+    ...(access === null ? [] : [{ key: "access", label: h.pages.access, icon: "access" as const, onPress: access }]),
+    { key: "avatar", label: h.pages.avatar, icon: "avatar" as const, onPress: () => navigate.replace(paths.hostAvatar(id)) },
+    { key: "setup", label: h.pages.setup, icon: "setup" as const, onPress: () => navigate.replace(paths.hostSetup(id)) },
   ];
   const chosen = page === "connection" ? "overview" : page;
   const own = { overview: paths.host(id), connection: paths.hostConnection(id), access: paths.hostAccess(id), avatar: paths.hostAvatar(id), setup: paths.hostSetup(id) }[page];

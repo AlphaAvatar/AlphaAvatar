@@ -31,6 +31,9 @@ function Shown({ managed, bundle, inSetup }: { readonly managed: ReturnType<type
     credentials.open();
     return () => credentials.leave();
   }, [credentials]);
+  // What was shown let go here first (nothing moves where it is not: the page says so), then on.
+  const letGoThen = (then: () => void) => () => credentials.done().then(() => (credentials.snapshot().asked.step === "idle" ? then() : undefined));
+  const back = () => navigate.replace(inSetup ? paths.hostSetupNew(entry.id, bundle) : paths.hostSetup(entry.id));
   return (
     <CredentialsScreen
       entry={entry}
@@ -52,10 +55,13 @@ function Shown({ managed, bundle, inSetup }: { readonly managed: ReturnType<type
       onStop={() => credentials.stop()}
       onKeep={() => credentials.keep()}
       onSignIn={(method) => navigate.replace(paths.hostSetupSignIn(entry.id, bundle, method, inSetup))}
-      // Its credentials gone through: the Setup of this bundle, moved on to its check (begun there
-      // where none is kept); the Setup keeps that itself, and says when it cannot.
-      onCheckSettings={() => navigate.replace(paths.hostSetupNew(entry.id, bundle, "credentials"))}
-      onBack={() => navigate.replace(inSetup ? paths.hostSetupNew(entry.id, bundle) : paths.hostSetup(entry.id))}
+      // Checked only as asked ("Check settings"): the Setup of this bundle, moved on to its check
+      // (begun there where none is kept); the Setup keeps that itself, and says when it cannot.
+      onCheckSettings={letGoThen(() => navigate.replace(paths.hostSetupNew(entry.id, bundle, "credentials")))}
+      // Going on with a Setup: back to its credentials step, read again there, nothing checked.
+      onContinueSetup={letGoThen(() => navigate.replace(paths.hostSetupNew(entry.id, bundle)))}
+      onBack={back}
+      onDoneBack={letGoThen(back)}
     />
   );
 }

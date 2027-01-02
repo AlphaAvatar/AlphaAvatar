@@ -4,11 +4,11 @@
  * assistive technology, and a disabled state that says so.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Animated, Easing, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, Easing, Platform, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { useText } from "../../i18n";
-import { colors, fonts, radius, size, space, type } from "../../theme";
-import { useReducedMotion } from "../shell/layout";
+import { colors, feedback, motion, radius, size, space, type } from "../../theme";
+import { useReducedMotion, useReducedTransparency } from "../shell/layout";
 import { Icon, type IconName } from "./icons";
 
 /** The ring around what has focus: drawn outside it, never by color alone (it is a shape). */
@@ -151,6 +151,39 @@ function usePressWork() {
   return { under, run };
 }
 
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+/** A press's feedback (Motion master 1625:87): the control's face to 0.97 in 80 ms, back in 160 ms
+ * once released or the press cancelled; its text kept as it was (scaled back) and its target the
+ * same. None while it cannot be pressed, or with reduced motion. Only what is drawn moves: the
+ * press itself acts as it always does, never waiting for it. */
+function usePressScale(still: boolean) {
+  const reduced = useReducedMotion();
+  const [scale] = useState(() => new Animated.Value(1));
+  const [counter] = useState(() => Animated.divide(1, scale));
+  const to = (value: number, duration: number) => Animated.timing(scale, { toValue: value, duration, easing: Easing.bezier(...motion.easing), useNativeDriver: Platform.OS !== "web" }).start();
+  const moving = !still && !reduced;
+  return {
+    face: { transform: [{ scale }] },
+    text: { transform: [{ scale: counter }] },
+    onPressIn: () => (moving ? to(motion.pressScale, motion.press) : undefined),
+    onPressOut: () => to(1, moving ? motion.release : 0),
+  };
+}
+
+/** A navigation target's face (the path, a parent link, Back to app, a column's destination): at
+ * rest nothing, hovered or pressed the shared feedback (`feedback`), opaque where transparency is
+ * reduced; the destination shown keeps a steady face (`current`). */
+export function useNavigationFace() {
+  const opaque = useReducedTransparency();
+  return ({ hovered, pressed, current = false }: { readonly hovered: boolean; readonly pressed: boolean; readonly current?: boolean }): ViewStyle => {
+    if (pressed) return { backgroundColor: opaque ? feedback.opaque.pressed : feedback.pressed, borderColor: feedback.pressedEdge };
+    if (current) return { backgroundColor: opaque ? feedback.opaque.current : feedback.current, borderColor: "transparent" };
+    if (hovered) return { backgroundColor: opaque ? feedback.opaque.hover : feedback.hover, borderColor: feedback.hoverEdge };
+    return { backgroundColor: "transparent", borderColor: "transparent" };
+  };
+}
+
 /**
  * An action (Figma App / Button): Primary, Secondary, DangerQuiet or Danger (`danger`), each
  * at rest, hovered (a light edge), pressed (a shade and a dark edge) and focused (the ring),
@@ -179,28 +212,33 @@ export function Button({ label, onPress, primary = false, disabled = false, busy
             ? styles.edgeDestructive
             : null;
   const shown = told ?? label;
+  const press = usePressScale(inactive);
   return (
-    <Pressable
+    <AnimatedPressable
       {...handlers}
       testID={testID}
       onPress={() => running.run(onPress)}
+      onPressIn={press.onPressIn}
+      onPressOut={press.onPressOut}
       disabled={inactive}
       accessibilityRole="button"
       accessibilityLabel={shown}
       accessibilityHint={hint}
       accessibilityState={{ disabled: inactive, busy: working, selected: current }}
       aria-expanded={expanded}
-      style={[styles.button, { backgroundColor: fill }, wide && styles.wide, disabled && !working && styles.disabled, focused && FOCUS_RING]}
+      style={[styles.button, { backgroundColor: fill }, wide && styles.wide, disabled && !working && styles.disabled, focused && FOCUS_RING, press.face]}
     >
-      {({ pressed }) => (
+      {({ pressed }: { readonly pressed: boolean }) => (
         <>
-          {icon !== undefined ? <Icon name={icon} /> : null}
-          <Text style={[styles.buttonText, { color: ink }]}>{shown}</Text>
+          <Animated.View style={[styles.buttonContent, press.text]}>
+            {icon !== undefined ? <Icon name={icon} /> : null}
+            <Text style={[styles.buttonText, { color: ink }]}>{shown}</Text>
+          </Animated.View>
           <View pointerEvents="none" style={[styles.edge, edge(pressed)]} />
           {working ? <Indeterminate /> : null}
         </>
       )}
-    </Pressable>
+    </AnimatedPressable>
   );
 }
 
@@ -266,6 +304,7 @@ export function TextLink({
   readonly maxWidth?: number;
 }) {
   const { focused, hovered, handlers } = useInteraction();
+  const face = useNavigationFace();
   return (
     <Pressable
       {...handlers}
@@ -273,7 +312,7 @@ export function TextLink({
       accessibilityRole="link"
       accessibilityLabel={label}
       accessibilityHint={hint}
-      style={({ pressed }) => [styles.link, flush && styles.linkFlush, pill && styles.linkPill, hovered && styles.linkHover, pressed && styles.pressed, focused && LINK_FOCUS]}
+      style={({ pressed }) => [styles.link, !pill && face({ hovered, pressed }), flush && styles.linkFlush, icon !== undefined && !pill && !strong && styles.linkParent, pill && styles.linkPill, pill && hovered && styles.linkHover, pill && pressed && styles.pressed, focused && LINK_FOCUS]}
     >
       {icon !== undefined ? <Icon name={icon} /> : null}
       <Text style={[styles.linkText, strong && styles.linkStrong, maxWidth !== undefined && { maxWidth }]} numberOfLines={maxWidth !== undefined ? 1 : pill ? 2 : undefined}>
@@ -438,6 +477,7 @@ const styles = StyleSheet.create({
     gap: space.xs,
   },
   wide: { flexGrow: 1, flexBasis: 0 },
+  buttonContent: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs, flexShrink: 1 },
   buttonText: { ...type.labelMedium, textAlign: "center", flexShrink: 1 },
   edge: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: radius.sm },
   edgeHovered: { borderWidth: 1, borderColor: colors.hoverEdge },
@@ -449,11 +489,16 @@ const styles = StyleSheet.create({
   progressStill: { marginLeft: "auto", marginRight: "auto" },
   pressed: { opacity: 0.8 },
   // At least 44 by 44: a short crumb ("Hosts") is as wide as it is tall, its label centered.
-  link: { minHeight: size.control, minWidth: size.control, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xxs, paddingHorizontal: space.xxs, borderRadius: radius.sm, flexShrink: 1 },
-  linkFlush: { paddingHorizontal: 0 },
+  // At least 44 by 44, 8 at each side, rounded 8, its edge drawn (clear at rest) so that no state
+  // moves its label (Navigation row, Hierarchy crumb).
+  link: { minHeight: size.control, minWidth: size.control, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs, paddingHorizontal: space.xs, borderRadius: radius.sm, borderWidth: 1, borderColor: "transparent", flexShrink: 1 },
+  // A parent page above the content (← Add Host): 12 at each side, at least 128 wide where room.
+  linkParent: { paddingHorizontal: space.sm, minWidth: 128, justifyContent: "flex-start" },
+  linkFlush: { paddingHorizontal: space.xs },
   linkPill: { paddingHorizontal: space.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.full, backgroundColor: colors.action },
-  linkText: { ...type.labelMedium, color: colors.textSecondary, flexShrink: 1 },
-  linkStrong: { color: colors.text },
+  // The path, a parent link and Back to app read as text, Regular 14/20.
+  linkText: { ...type.body, color: colors.textSecondary, flexShrink: 1 },
+  linkStrong: { color: colors.content },
   disabled: { opacity: size.disabledOpacity },
   hover: { backgroundColor: colors.actionHover },
   // A navigation text link hovered (App / Settings / Navigation text action, Hover): the secondary fill.
@@ -467,7 +512,7 @@ const styles = StyleSheet.create({
   },
   round: { borderRadius: radius.full, borderWidth: 1 },
   field: { gap: space.xs },
-  fieldLabel: { ...type.labelMedium, color: colors.text },
+  fieldLabel: { ...type.reading, color: colors.content },
   fieldNote: { ...type.caption, color: colors.textSecondary },
   problem: { ...type.caption, color: colors.text },
   input: {
@@ -494,9 +539,9 @@ const styles = StyleSheet.create({
   toggleDisabled: { opacity: size.disabledOpacity },
   // A basis, so that a long name goes above the switch rather than squeezing it.
   toggleText: { flexGrow: 1, flexShrink: 1, flexBasis: 160, minWidth: 0, gap: space.xxs },
-  toggleLabel: { ...type.labelMedium, fontFamily: fonts.semibold, color: colors.text },
+  toggleLabel: { ...type.reading, color: colors.content },
   switchRow: { minHeight: size.control, minWidth: 96, flexDirection: "row", alignItems: "center", gap: space.xs },
-  switchState: { ...type.labelMedium, color: colors.text },
+  switchState: { ...type.body, color: colors.textSecondary },
   // Off: 4.5% white with a 10% white edge, the knob at the start; on: brand blue, the knob at the end.
   track: { width: 48, height: 28, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, justifyContent: "center", paddingHorizontal: 3 },
   trackOn: { backgroundColor: colors.primary },

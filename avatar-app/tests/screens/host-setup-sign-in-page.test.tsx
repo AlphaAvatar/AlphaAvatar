@@ -25,13 +25,13 @@ beforeEach(() => {
   jest.restoreAllMocks();
 });
 
-const handlers = () => ({ onReconnect: jest.fn(), onManual: jest.fn(), onFinished: jest.fn(), onBack: jest.fn() });
+const handlers = () => ({ onReconnect: jest.fn(), onManual: jest.fn(), onFinished: jest.fn(), onBack: jest.fn(), onLeave: jest.fn() });
 
 async function shown(host: SignInHost, device: SignInDevice) {
   const entry = savedHost();
   const signIn = device.page(host);
   const on = handlers();
-  const element = (one: typeof signIn, key: string) => <SignInPage key={key} entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={one} inSetup {...on} />;
+  const element = (one: typeof signIn, key: string) => <SignInPage key={key} entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={one} {...on} />;
   const view = await render(element(signIn, "first"));
   /** The page left and opened again (the App restarted): a new page over a new controller. */
   const reopened = async () => {
@@ -69,13 +69,12 @@ describe("the sign-in page over its controller", () => {
 
     device.records.faults.fail("set"); // The end cannot be let go on this device
     await press("Retry sign-out");
-    await title("Progress wasn’t saved");
+    await title("Finish on this device"); // Its result kept, only this device's record to write
     expect(host.asked).toHaveLength(1);
 
-    await press("Retry saving"); // Read back: the same end, shown again
-    await title("Credentials saved");
+    // Written again alone, then the cleanup it was let go for (review of 171becca, P2).
     host.needs = host.needs.map((one) => (Object.values(FILLS).includes(one.name) ? { ...one, state: "set", stored: true } : one));
-    await press("Retry sign-out");
+    await press("Retry local update");
     await waitFor(() => expect(host.asked).toHaveLength(2));
     expect(host.asked.at(-1)).toEqual({ endpoint: "credentials.sign_in_cleanup", body: { forget: [] } });
     expect((await device.held.scope("entry-1", "remembered").list()).map((one) => one.endpoint)).toEqual(["credentials.sign_in_cleanup"]);
@@ -84,12 +83,12 @@ describe("the sign-in page over its controller", () => {
     await move(host, "op2", { state: "succeeded", phase: "done", result: { cleanups: [{ operation: "0123456789abcdef", readable: true, project: "demo", key: "kept", session: "confirmed", home: "removed" }] } });
     await title("Sign-in checked");
     field("demo", "…cdef · Saved key kept · Signed out");
-    await press("Back to setup");
+    await press("Back to credentials");
     await waitFor(() => expect(on.onFinished).toHaveBeenCalledTimes(1));
     expect(host.asked.map((one) => one.endpoint)).toEqual(["credentials.sign_in", "credentials.sign_in_cleanup"]);
   });
 
-  it("goes on with the setup only once its end is let go here; not let go, the page says so and stays", async () => {
+  it("review of 171becca (P2, return): back where it was asked from only once its end is let go here; not let go, only this device's record is written again (nothing read from the Host or asked of it), its result kept, then back", async () => {
     const host = new SignInHost();
     const device = new SignInDevice();
     const { on } = await shown(host, device);
@@ -97,13 +96,59 @@ describe("the sign-in page over its controller", () => {
     await move(host, "op1", { state: "succeeded", phase: "done", result: { project: { name: "demo", url: "wss://demo" }, set: Object.values(FILLS).sort(), cleanup: { key: "kept", session: "confirmed", home: "confirmed" } } });
     await title("Credentials saved");
     device.records.faults.fail("set");
-    await press("Continue setup");
-    await title("Progress wasn’t saved");
+    await press("Back to credentials");
+    await title("Finish on this device");
+    field("Original request", "Original result retained");
     expect(on.onFinished).not.toHaveBeenCalled();
-    await press("Retry saving");
+    const read = jest.spyOn(host, "move"); // Nothing the Host holds changes from here
+    await press("Retry local update");
+    await waitFor(() => expect(on.onFinished).toHaveBeenCalledWith({ from: "setup", bundle: "studio" }));
+    expect(on.onFinished).toHaveBeenCalledTimes(1);
+    expect(host.tries).toBe(1); // One sign-in asked, nothing else
+    expect(read).not.toHaveBeenCalled();
+    expect(await device.held.scope("entry-1", "remembered").list()).toEqual([]);
+  });
+
+  it("review of 171becca (P2, tracking): taken up after tracking was interrupted, the page left or the App restarted, by the original operation and request alone, where it was asked from kept with it; one the Host never received is never sent again", async () => {
+    const host = new SignInHost();
+    const device = new SignInDevice();
+    const entry = savedHost();
+    const on = handlers();
+    const element = (one: ReturnType<SignInDevice["page"]>, key: string) => <SignInPage key={key} entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={one} {...on} />;
+    const view = await render(element(device.page(host), "setup"));
+    await asked(host);
+
+    // Its reading fails: no longer shown as under way; read back by the person, nothing asked.
+    host.stopping = true;
+    await move(host, "op1", { phase: "signing_in" });
+    await title("Tracking interrupted");
+    host.stopping = false;
+    await press("Check original request");
+    await waitFor(() => expect(screen.queryAllByRole("header", { name: "Tracking interrupted" })).toHaveLength(0));
+    expect(host.tries).toBe(1);
+
+    // Opened again from the credentials page (the App restarted): the original request read back.
+    await view.rerender(element(device.page(host, "livekit_cloud", undefined, "credentials"), "management"));
+    await move(host, "op1", { state: "succeeded", phase: "done", result: { project: { name: "demo", url: "wss://demo" }, set: Object.values(FILLS).sort(), cleanup: { key: "kept", session: "confirmed", home: "confirmed" } } });
     await title("Credentials saved");
-    await press("Continue setup");
-    await waitFor(() => expect(on.onFinished).toHaveBeenCalledTimes(1));
+    await press("Back to credentials");
+    await waitFor(() => expect(on.onFinished).toHaveBeenCalledWith({ from: "setup", bundle: "studio" })); // As it was asked
+    expect(host.tries).toBe(1);
+
+    // Sent and lost before it arrived: read back, proved never accepted, said so, never sent again.
+    host.drop = true;
+    await title("Connect LiveKit Cloud");
+    await press("Connect");
+    await press("Request link");
+    await title("Check the original request");
+    host.drop = false;
+    await press("Check again");
+    await title("Sign-in didn’t start");
+    expect(host.tries).toBe(2); // The one try, and no copy of it
+    await press("Connect again");
+    await title("Connect LiveKit Cloud");
+    expect(host.tries).toBe(2);
+    expect(await device.held.scope("entry-1", "remembered").list()).toEqual([]);
   });
 
   it("A2, A3: a cancel's leftovers are said and retried apart from it; a cleanup that fails, or ends without its result, is never said finished", async () => {

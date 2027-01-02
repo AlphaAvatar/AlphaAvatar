@@ -86,6 +86,7 @@ function signIn(entry: ReturnType<typeof savedHost>, state: Partial<CredentialSi
     inSetup: true,
     onFinished: jest.fn(async () => undefined),
     onBack: jest.fn(),
+    onLeave: jest.fn(),
     ...more,
   };
   return { props, element: <SignInScreen {...props} /> };
@@ -182,18 +183,18 @@ describe("credentials filled by signing in on the Host", () => {
     };
     const state = (name: string) => screen.getByRole("button", { name }).props.accessibilityState as Record<string, unknown>;
 
-    // CSaving: its status read again, Leave for now still open.
+    // CInterrupted: the original request read back, Leave for now still open.
     const reading = pending();
-    const saving = signIn(entry, { asked: accepted({ phase: "saving" }), step: step({ phase: "saving", projects: PROJECTS, chosen: "p1" }) }, { onReadStep: jest.fn(() => reading.promise) });
-    const page = await render(saving.element);
-    header("Saving credentials");
-    await act(async () => press("Check status"));
+    const interrupted = signIn(entry, { asked: { ...accepted({ phase: "saving" }), stale: true } }, { onCheck: jest.fn(() => reading.promise) });
+    const page = await render(interrupted.element);
+    header("Tracking interrupted");
+    await act(async () => press("Check original request"));
     expect(state("Checking…")).toMatchObject({ disabled: true, busy: true });
     await act(async () => press("Checking…"));
-    expect(saving.props.onReadStep).toHaveBeenCalledTimes(1);
+    expect(interrupted.props.onCheck).toHaveBeenCalledTimes(1);
     expect(state("Leave for now")).toMatchObject({ disabled: false });
     await act(async () => reading.settle());
-    expect(state("Check status")).toMatchObject({ disabled: false, busy: false });
+    expect(state("Check original request")).toMatchObject({ disabled: false, busy: false });
 
     // CReview: the project confirmed, saved once.
     const choosing = pending();
@@ -218,6 +219,89 @@ describe("credentials filled by signing in on the Host", () => {
     expect(link.props.onCancel).toHaveBeenCalledTimes(1);
     await act(async () => canceling.settle());
     header("Getting a sign-in link");
+  });
+
+  it("review of 171becca (P2, tracking): tracking interrupted is read back by the original request alone, never a sign-in, save or cancel asked again (CInterrupted, CReading, CReadError, CQuery); one the Host never received says so, asked again only as the person asks (CNotReceived)", async () => {
+    const entry = savedHost();
+    const interrupted = signIn(entry, { asked: { ...accepted({ phase: "signing_in" }), stale: true }, step: step({ phase: "signing_in", link: "https://cloud.livekit.io/cli/confirm?t=1" }) });
+    const page = await render(interrupted.element);
+    header("Tracking interrupted");
+    field("Status", "Not yet confirmed");
+    for (const gone of ["Open browser", "Cancel connection", "Connect again", "Request link"]) expect(buttons()).not.toContain(gone);
+    await press("Check original request");
+    expect(interrupted.props.onCheck).toHaveBeenCalledTimes(1);
+    await press("Leave for now");
+    expect(interrupted.props.onLeave).toHaveBeenCalledTimes(1);
+    for (const asked of ["onStart", "onCancel", "onChoose", "onRetryCleanup", "onCleanUp", "onFinished"] as const) expect(interrupted.props[asked]).not.toHaveBeenCalled();
+
+    // Read back as the page is shown again: only leaving, nothing to press that asks anything.
+    const reading = signIn(entry, { asked: { step: "reading", change: "sign_in" } });
+    await page.rerender(reading.element);
+    header("Checking original request");
+    field("Status", `Waiting for ${entry.name}`);
+    field("Your choices", "Kept on this device");
+    for (const gone of ["Check original request", "Check status", "Cancel connection"]) expect(buttons()).not.toContain(gone);
+
+    // Not read now: read again alone; a request not answered: checked again alone.
+    const unread = signIn(entry, { asked: { step: "unknown", change: "sign_in", why: "unreadable", final: false } });
+    await page.rerender(unread.element);
+    header("Couldn’t read the result");
+    field("Original request", `No reply from ${entry.name}`);
+    await press("Retry status check");
+    expect(unread.props.onCheck).toHaveBeenCalledTimes(1);
+    const unanswered = signIn(entry, { asked: { step: "unknown", change: "sign_in", why: "no_answer", final: false } });
+    await page.rerender(unanswered.element);
+    header("Check the original request");
+    field("Previous request", "Result not verified");
+
+    // Never received: nothing ran, nothing sent again; connecting again only lets it go here.
+    const never = signIn(entry, { asked: { step: "refused", change: "sign_in", code: "never_accepted", details: null } });
+    await page.rerender(never.element);
+    header("Sign-in didn’t start");
+    field("Project key", "None created");
+    await press("Connect again");
+    expect(never.props.onDone).toHaveBeenCalledTimes(1);
+    expect(never.props.onStart).not.toHaveBeenCalled();
+  });
+
+  it("review of 171becca (P2, return): an end is let go here before the page moves on, by its own button and the page's top back alike (CReady, CCancelled, CCleanDone); while it is, only leaving (CUpdating); not written, that alone written again, the original result kept (CLocal)", async () => {
+    const entry = savedHost();
+    const project = { name: "Family", url: "wss://family.example.org" };
+    const ends = [
+      ended({ result: { project, set: [], cleanup: { key: "kept", session: "confirmed", home: "confirmed" } } }),
+      ended({ state: "canceled", error: { code: "canceled", message: "" }, result: { project: null, cleanup: { key: "not_needed", session: "confirmed", home: "confirmed" } } }),
+      ended({ state: "failed", error: { code: "credentials_unsaved", message: "" }, result: { project, cleanup: { key: "confirmed", session: "confirmed", home: "confirmed" } } }),
+    ];
+    const page = await render(signIn(entry).element);
+    for (const asked of ends) {
+      const shown = signIn(entry, { asked });
+      await page.rerender(shown.element);
+      for (const gone of ["Continue setup", "Back to setup"]) expect(buttons()).not.toContain(gone);
+      await press("Back to credentials");
+      const top = screen.getAllByRole("link").at(-1)!;
+      expect(top.props.accessibilityLabel).toBe("Setup");
+      await fireEvent.press(top);
+      expect(shown.props.onFinished).toHaveBeenCalledTimes(2);
+      expect(shown.props.onBack).not.toHaveBeenCalled();
+      expect(shown.props.onDone).not.toHaveBeenCalled(); // Let go by finishing, never left shown
+    }
+
+    const updating = signIn(entry, { asked: { ...ends[0]!, settling: true } as never });
+    await page.rerender(updating.element);
+    header("Updating this device");
+    field("Original request", "Original result retained");
+    field("This device", "Saving setup progress");
+    for (const gone of ["Back to credentials", "Retry local update", "Retry sign-out"]) expect(buttons()).not.toContain(gone);
+    await press("Leave for now");
+    expect(updating.props.onLeave).toHaveBeenCalledTimes(1);
+
+    const local = signIn(entry, { asked: { step: "storage", change: "sign_in", ended: "succeeded", finishing: ends[0]! } as never });
+    await page.rerender(local.element);
+    header("Finish on this device");
+    field("This device", "Couldn’t update progress");
+    await press("Retry local update");
+    expect(local.props.onFinished).toHaveBeenCalledTimes(1);
+    for (const asked of ["onCheck", "onStart", "onRetryCleanup", "onDone"] as const) expect(local.props[asked]).not.toHaveBeenCalled();
   });
 
   it("lists the projects with their servers (CLoading, CProjects), then confirms one (CReview) saying what its key is for the account, replacing saved credentials apart (CReplace) or keeping them (CKeep)", async () => {
@@ -281,7 +365,7 @@ describe("credentials filled by signing in on the Host", () => {
       [{ state: "canceled", error: { code: "canceled", message: "" }, result: { project: null, cleanup: { key: "not_needed", session: "confirmed", home: "confirmed" } } }, "Connection canceled", [[entry.name, "No credentials saved"], ["Project key", "Confirmed none created"], ["Temporary sign-in", "Sign-out confirmed"]]],
       [{ state: "canceled", error: { code: "canceled", message: "" }, result: { project: { name: "Family" }, cleanup: { key: "kept", session: "unknown", home: "kept" } } }, "Credentials saved", [["Temporary sign-in", "Sign-out not confirmed"]]],
       [{ state: "canceled", error: { code: "canceled", message: "" }, result: { project: { name: "Family" }, cleanup: { key: "unknown", session: "held", home: "kept" } } }, "Canceled, checks still needed", [["Project", "Family"], [entry.name, "Save and key removal unknown"], ["Temporary sign-in", "Kept for this check"]]],
-      [{ state: "interrupted", error: { code: "interrupted", message: "" }, result: null }, "Check this connection", [["Previous request", "Ended as the Host restarted"]]],
+      [{ state: "interrupted", error: { code: "interrupted", message: "" }, result: null }, "Check the original request", [["Previous request", "Ended as the Host restarted"]]],
     ];
     const page = await render(signIn(entry).element);
     for (const [change, title, fields] of cases) {
@@ -299,7 +383,7 @@ describe("credentials filled by signing in on the Host", () => {
     expect(session.props.onCleanUp).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByLabelText("Temporary sign-in, Sign-out not confirmed"));
     expect(session.props.onDone).toHaveBeenCalledTimes(1);
-    await press("Continue setup");
+    await press("Back to credentials");
     expect(session.props.onFinished).toHaveBeenCalledTimes(1);
 
     // CKey: checked again, never a new key or sign-in.
@@ -376,7 +460,7 @@ describe("credentials filled by signing in on the Host", () => {
     await page.rerender(resolved.element);
     await press("Check credentials");
     expect(resolved.props.onCheckCredentials).toHaveBeenCalledTimes(1);
-    await press("Back to setup");
+    await press("Back to credentials");
     expect(resolved.props.onFinished).toHaveBeenCalledTimes(1);
 
     // Not settled: checked again, a request of its own.
@@ -423,8 +507,8 @@ describe("credentials filled by signing in on the Host", () => {
     const why = { kind: "unreachable" } as never;
     const pending = signIn(entry, { asked: { step: "unknown", change: "sign_in", why, final: false } });
     const page = await render(pending.element);
-    header("Check this connection");
-    await press("Check status");
+    header("Check the original request");
+    await press("Check again");
     expect(pending.props.onCheck).toHaveBeenCalledTimes(1);
     const final = signIn(entry, { asked: { step: "unknown", change: "sign_in", why, final: true } });
     await page.rerender(final.element);

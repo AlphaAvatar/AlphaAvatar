@@ -143,15 +143,27 @@ export function FieldEditor({ node, value, changed, onSet, onUnset, onRevert }: 
 
 /** A task's provider and model, and a server of one's own where its provider's API can stand in,
  * written where the task's module declares it (`server_path`, its key's variable `key_path`):
- * provider, model and server as the draft shows them (`valueOf`). */
+ * provider, model and server as the draft shows them (`valueOf`), for this field alone (its own
+ * path, never another field's choice). A provider chosen only opens its models (`browsing`): the
+ * field is written once one of them is chosen, provider and model together; left before that,
+ * nothing changes (the handoff's §12.2). */
 export function TaskModelEditor({ model, valueOf, onSet }: { readonly model: TaskModel; readonly valueOf: (path: Path) => unknown; readonly onSet: (path: Path, value: unknown) => void }) {
   const t = useText().editing;
   const providerPath = [...model.path, "provider"];
   const modelPath = [...model.path, "model"];
   const provider = String(valueOf(providerPath) ?? model.provider);
   const chosen = String(valueOf(modelPath) ?? model.model);
-  const served = model.providers.find((one) => one.name === provider);
+  // The provider whose models are shown: the field's own, or one opened and not yet chosen from.
+  const [browsing, setBrowsing] = useState<string | null>(null);
+  const shown = browsing ?? provider;
+  const served = model.providers.find((one) => one.name === shown);
   const offered = served?.models ?? [];
+  // A model chosen: with the provider it was opened from, where that is another than the field's.
+  const choose = (name: string) => {
+    if (shown !== provider) onSet(providerPath, shown);
+    onSet(modelPath, name);
+    setBrowsing(null);
+  };
   const serverPath = model.server_path;
   const keyPath = model.key_path;
   const server = valueOf(serverPath);
@@ -161,17 +173,17 @@ export function TaskModelEditor({ model, valueOf, onSet }: { readonly model: Tas
     <View style={styles.stack}>
       <ChoiceGroup label={t.provider}>
         {model.providers.map((one) => (
-          <ChoiceRow key={one.name} label={one.title} chosen={provider === one.name} onPress={() => onSet(providerPath, one.name)} />
+          <ChoiceRow key={one.name} label={one.title} chosen={provider === one.name} onPress={() => setBrowsing(one.name === provider ? null : one.name)} />
         ))}
-        {served === undefined ? <ChoiceRow label={t.asWritten(provider)} chosen onPress={() => undefined} /> : null}
+        {model.providers.every((one) => one.name !== provider) ? <ChoiceRow label={t.asWritten(provider)} chosen onPress={() => setBrowsing(null)} /> : null}
       </ChoiceGroup>
       <ChoiceGroup label={t.model}>
         {offered.map((name) => (
-          <ChoiceRow key={name} label={name} chosen={chosen === name} onPress={() => onSet(modelPath, name)} />
+          <ChoiceRow key={name} label={name} chosen={shown === provider && chosen === name} onPress={() => choose(name)} />
         ))}
-        {!offered.includes(chosen) ? <ChoiceRow label={t.asWritten(chosen)} chosen onPress={() => undefined} /> : null}
+        {shown === provider && !offered.includes(chosen) ? <ChoiceRow label={t.asWritten(chosen)} chosen onPress={() => undefined} /> : null}
       </ChoiceGroup>
-      <TypedField key={provider} label={t.anotherModel} initial={offered.includes(chosen) ? "" : chosen} note={t.anotherModelLine} problem={() => null} onCommit={(text) => (text.trim() === "" ? undefined : onSet(modelPath, text.trim()))} />
+      <TypedField key={shown} label={t.anotherModel} initial={shown === provider && !offered.includes(chosen) ? chosen : ""} note={t.anotherModelLine} problem={() => null} onCommit={(text) => (text.trim() === "" ? undefined : choose(text.trim()))} />
       {served?.server === true ? (
         <View style={styles.stack}>
           <Toggle label={t.ownServer} value={ownServer} note={t.serverLine} onChange={setOwnServer} />

@@ -19,9 +19,9 @@ import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWind
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useText } from "../../i18n";
-import { colors, fonts, radius, size, space, type } from "../../theme";
-import { Icon } from "../controls/icons";
-import { Button, FOCUS_RING, IconButton, INSET_FOCUS_RING, LINK_FOCUS, PressableCard, TextLink, useInteraction, useScrollFocus, type ButtonProps } from "../controls/inputs";
+import { colors, radius, size, space, type } from "../../theme";
+import { DestinationIcon, Icon, type Destination } from "../controls/icons";
+import { Button, FOCUS_RING, IconButton, INSET_FOCUS_RING, LINK_FOCUS, TextLink, useInteraction, useNavigationFace, useScrollFocus, type ButtonProps } from "../controls/inputs";
 import { useEntrance, useLayout, useMaterial } from "./layout";
 import { paths, useNavigate } from "./navigation";
 
@@ -32,6 +32,8 @@ export type Section = "interaction" | "workbench" | "settings" | "onboarding" | 
 export interface NavItem {
   readonly key: string;
   readonly label: string;
+  /** What the destination is, drawn before its name (a function; steps have their number). */
+  readonly icon?: Destination;
   /** Null: a step shown, not a page to open (pairing's steps). */
   readonly onPress: (() => void) | null;
   readonly current: boolean;
@@ -78,8 +80,19 @@ export interface ShellProps {
 /** The width of the section menu (App / Settings / Section menu 5478:25713). */
 const MENU_WIDTH = 288;
 
+/**
+ * The directory button's own size (Settings / Compact header 5620:136837): at least 120 wide on a
+ * tablet, 16 inside at each side; 104 on a phone, 12 inside; 128 on a phone at twice the text size,
+ * 10 inside; its label and arrow 8 apart, its height growing with the text. Its feedback, focus and
+ * target are the button's own.
+ */
+function directorySize(phone: boolean, fontScale: number): { readonly minWidth: number; readonly paddingHorizontal: number } {
+  if (!phone) return { minWidth: 120, paddingHorizontal: space.md };
+  return fontScale >= 2 ? { minWidth: 128, paddingHorizontal: 10 } : { minWidth: 104, paddingHorizontal: space.sm };
+}
+
 /** The directory button's width besides its label: padding, gap, icon and edge. */
-const DIRECTORY_CHROME = 2 * 10 + space.xs + 12 + 2;
+const directoryChrome = (padding: number) => 2 * padding + space.xs + 12 + 2;
 
 /** The compact header's left at its shortest (Figma Compact / Previous, min 84). */
 const LEFT_MIN = 84;
@@ -96,6 +109,43 @@ function number(index: number): string {
   return String(index + 1).padStart(2, "0");
 }
 
+/** A destination of the column (Settings / Navigation row 2578:24343): its symbol and name on one
+ * target, 12 inside at each side and 10 between, at least 44 high and taller with the text; the one
+ * shown keeps a steady face (never a heavier weight), the others the shared feedback; keyboard
+ * focus a ring inside it, apart from that face. */
+function NavRow({ item, hint, children }: { readonly item: NavItem; readonly hint?: string; readonly children: ReactNode }) {
+  const { focused, hovered, handlers } = useInteraction();
+  const face = useNavigationFace();
+  return (
+    <Pressable
+      {...handlers}
+      onPress={item.onPress ?? undefined}
+      accessibilityRole="button"
+      accessibilityLabel={item.label}
+      accessibilityHint={hint}
+      accessibilityState={{ selected: item.current }}
+      style={({ pressed }) => [styles.navRow, face({ hovered, pressed, current: item.current }), focused && LINK_FOCUS]}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+/** Back to app at the top of the column: a row as wide as its destinations, the same feedback,
+ * never kept chosen (Settings / Fixed exit 5309:18272). */
+function ExitRow({ label, onPress }: { readonly label: string; readonly onPress: () => void }) {
+  const { focused, hovered, handlers } = useInteraction();
+  const face = useNavigationFace();
+  return (
+    <Pressable {...handlers} onPress={onPress} accessibilityRole="link" accessibilityLabel={label} style={({ pressed }) => [styles.navRow, face({ hovered, pressed }), focused && LINK_FOCUS]}>
+      <Icon name="back" />
+      <Text style={styles.exitLabel} numberOfLines={2}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 function Sidebar({ width, leave, exit, nav }: { readonly width: number } & Pick<ShellProps, "leave" | "exit" | "nav">) {
   const insets = useSafeAreaInsets();
   const t = useText();
@@ -103,9 +153,7 @@ function Sidebar({ width, leave, exit, nav }: { readonly width: number } & Pick<
   return (
     <View style={[styles.sidebar, surface, { width, paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.md }]}>
       {exit !== undefined ? (
-        <View style={styles.contextRow}>
-          <TextLink label={exit.label} icon="back" strong onPress={exit.onPress} />
-        </View>
+        <ExitRow label={exit.label} onPress={exit.onPress} />
       ) : leave !== undefined ? (
         <View style={styles.contextRow}>
           <IconButton icon={leave.icon} label={leave.label} onPress={leave.onPress} />
@@ -116,12 +164,12 @@ function Sidebar({ width, leave, exit, nav }: { readonly width: number } & Pick<
       ) : null}
       {nav !== undefined ? (
         <View style={styles.navGroup} accessibilityRole="menu" accessibilityLabel={nav.caption}>
-          <Text style={styles.navCaption}>{nav.caption.toUpperCase()}</Text>
+          <Text style={styles.navCaption}>{nav.caption}</Text>
           {nav.items.map((item, index) => {
             // Steps are numbered (their order is the point); a section's functions are not.
             const content = (
               <>
-                {item.onPress === null ? <Text style={styles.navNumber}>{number(index)}</Text> : null}
+                {item.onPress === null ? <Text style={styles.navNumber}>{number(index)}</Text> : item.icon !== undefined ? <DestinationIcon name={item.icon} /> : null}
                 <Text style={[styles.navLabel, !item.current && item.onPress === null && styles.navDim]} numberOfLines={2}>
                   {item.label}
                 </Text>
@@ -137,15 +185,9 @@ function Sidebar({ width, leave, exit, nav }: { readonly width: number } & Pick<
                 {content}
               </View>
             ) : (
-              <PressableCard
-                key={item.key}
-                label={item.label}
-                hint={item.current ? t.shell.shownPage : undefined}
-                onPress={item.onPress}
-                style={[styles.navRow, item.current && styles.navCurrent]}
-              >
+              <NavRow key={item.key} item={item} hint={item.current ? t.shell.shownPage : undefined}>
                 {content}
-              </PressableCard>
+              </NavRow>
             );
           })}
           {nav.note !== undefined ? <Text style={styles.navNote}>{nav.note}</Text> : null}
@@ -204,7 +246,8 @@ function shownFunction(nav: NonNullable<ShellProps["nav"]>, pages: string): stri
 function SectionMenu({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) {
   const { compact } = useLayout();
   const insets = useSafeAreaInsets();
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const sized = directorySize(compact, fontScale);
   const t = useText();
   const surface = useMaterial("overlay");
   const [open, setOpen] = useState(false);
@@ -231,7 +274,7 @@ function SectionMenu({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) 
         accessibilityHint={t.shell.sectionMenu(scope)}
         aria-expanded={open}
         onPress={show}
-        style={({ pressed }) => [styles.directory, surface, hovered && styles.menuHovered, pressed && styles.menuPressed, focused && FOCUS_RING]}
+        style={({ pressed }) => [styles.directory, sized, surface, hovered && styles.menuHovered, pressed && styles.menuPressed, focused && FOCUS_RING]}
       >
         <Text numberOfLines={1} style={[styles.directoryText, { maxWidth: compact ? LABEL_MAX.phone.directory : LABEL_MAX.tablet.directory }]}>
           {label}
@@ -315,6 +358,7 @@ function ExitButton({ exit }: { readonly exit: NonNullable<ShellProps["exit"]> }
  */
 function CompactHeader({ location, trail, exit, nav }: Pick<ShellProps, "location" | "exit" | "nav"> & { readonly trail: readonly Crumb[] }) {
   const { compact } = useLayout();
+  const { fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const t = useText();
   // Measured: the header's width inside its padding, the left's, and the directory's on one line.
@@ -344,7 +388,7 @@ function CompactHeader({ location, trail, exit, nav }: Pick<ShellProps, "locatio
           ) : null
         ) : parent !== undefined ? (
           <View style={styles.location}>
-            <View style={styles.crumbs}>
+            <View style={[styles.crumbs, trail.length > 0 && styles.crumbsSetBack]}>
               {trail.map((crumb, index) => (
                 <Fragment key={index}>
                   {index > 0 ? (
@@ -379,7 +423,7 @@ function CompactHeader({ location, trail, exit, nav }: Pick<ShellProps, "locatio
         // Hidden from screen readers on every platform (`aria-hidden`: the Web has no other way).
         <View testID="compact-measure-box" style={styles.measure} pointerEvents="none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <View testID="compact-measure-room" style={styles.measureRoom}>
-            <Text testID="compact-measure" style={styles.directoryText} onLayout={(event) => setMiddle(Math.min(event.nativeEvent.layout.width, compact ? LABEL_MAX.phone.directory : LABEL_MAX.tablet.directory) + DIRECTORY_CHROME)}>
+            <Text testID="compact-measure" style={styles.directoryText} onLayout={(event) => setMiddle(Math.max(directorySize(compact, fontScale).minWidth, Math.min(event.nativeEvent.layout.width, compact ? LABEL_MAX.phone.directory : LABEL_MAX.tablet.directory) + directoryChrome(directorySize(compact, fontScale).paddingHorizontal)))}>
               {shownFunction(nav, t.shell.pages)}
             </Text>
           </View>
@@ -397,9 +441,10 @@ function SettingsHeader({ location, trail }: Pick<ShellProps, "location"> & { re
   return (
     <View style={[styles.header, { paddingTop: insets.top + space.sm, paddingHorizontal: space.md }]}>
       <View style={styles.location}>
-        {/* One gap between every page and separator, the page shown included: no padding of
-            their own, so the first starts where the subtitle does. */}
-        <View style={styles.crumbs}>
+        {/* One gap between every page and separator, the page shown included; each page above its
+            own target, the path set back by its padding so the first word starts where the
+            subtitle does. */}
+        <View style={[styles.crumbs, trail.length > 0 && styles.crumbsSetBack]}>
           {trail.map((crumb, index) => (
             <Fragment key={index}>
               <TextLink label={crumb.label} hint={t.shell.up} flush onPress={crumb.onPress} />
@@ -544,26 +589,33 @@ export function Shell({ section, location, leave, trail, exit, nav, footer, clos
 const styles = StyleSheet.create({
   parent: { alignSelf: "flex-start", marginBottom: space.sm },
   canvas: { flex: 1, flexDirection: "row", backgroundColor: colors.canvas },
+  // Edge to edge, 24 inside at each side: its rows (Back to app among them) the column's width
+  // less 48 (Settings 240 → 192).
   sidebar: {
     borderRightWidth: 1,
-    paddingHorizontal: space.md,
+    paddingHorizontal: space.lg,
     gap: space.lg,
   },
   contextRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
-  contextLabel: { ...type.labelMedium, color: colors.text, flex: 1 },
-  navGroup: { gap: space.xxs },
-  navCaption: { ...type.overline, color: colors.textSecondary, marginBottom: space.xs },
+  contextLabel: { ...type.body, color: colors.content, flex: 1 },
+  // Its destinations 8 apart; its caption as text, Regular 14/20.
+  navGroup: { gap: space.xs },
+  navCaption: { ...type.body, color: colors.textSecondary },
   navRow: {
     minHeight: size.control,
     flexDirection: "row",
     alignItems: "center",
-    gap: space.sm,
+    gap: 10,
     paddingHorizontal: space.sm,
+    paddingVertical: space.xs,
     borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: "transparent",
   },
   navCurrent: { backgroundColor: colors.selected },
   navNumber: { ...type.caption, color: colors.textSecondary },
-  navLabel: { ...type.labelMedium, color: colors.text, flex: 1 },
+  navLabel: { ...type.reading, color: colors.content, flex: 1 },
+  exitLabel: { ...type.body, color: colors.content, flex: 1 },
   navDim: { color: colors.textSecondary },
   navNote: { ...type.caption, color: colors.textSecondary, marginTop: space.xs },
   mainColumn: { flex: 1, minWidth: 0 },
@@ -591,11 +643,14 @@ const styles = StyleSheet.create({
   compactRight: { flexShrink: 0, alignItems: "flex-end" },
   measure: { position: "absolute", top: 0, left: 0, width: 0, height: 0, overflow: "hidden", opacity: 0 },
   measureRoom: { position: "absolute", top: 0, left: 0, width: 10_000, alignItems: "flex-start" },
-  compactTitle: { ...type.labelMedium, fontSize: 13, color: colors.text, opacity: 0.72 },
-  locationTitle: { ...type.labelMedium, color: colors.text },
-  crumbs: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xs },
+  compactTitle: { ...type.body, color: colors.textSecondary },
+  locationTitle: { ...type.body, color: colors.content },
+  // Each page above a target of its own, 8 inside at each side (Hierarchy crumb): the path set back
+  // by as much, so that its first word starts where the subtitle does.
+  crumbs: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.xxs },
+  crumbsSetBack: { marginLeft: -space.xs },
   current: { flexShrink: 1 },
-  separator: { ...type.labelMedium, color: colors.textSecondary },
+  separator: { ...type.body, color: colors.textSecondary },
   locationSubtitle: { ...type.caption, color: colors.textSecondary },
   headerActions: { flexDirection: "row", alignItems: "center", gap: space.xs },
   scroll: { flex: 1 },
@@ -603,8 +658,8 @@ const styles = StyleSheet.create({
   // As wide as the layout lets it (`Layout.content`), centred.
   content: { width: "100%" },
   // Compact / Directory, Previous and Back to app: overlay glass, 44 high, round ends.
-  directory: { minHeight: size.control, maxWidth: "100%", flexShrink: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs, paddingHorizontal: 10, paddingVertical: space.xxs, borderRadius: 22, borderWidth: 1 },
-  directoryText: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 24, color: colors.text, textAlign: "center", flexShrink: 1 },
+  directory: { minHeight: size.control, maxWidth: "100%", flexShrink: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.xs, paddingVertical: space.xxs, borderRadius: 22, borderWidth: 1 },
+  directoryText: { ...type.groupTitle, color: colors.text, textAlign: "center", flexShrink: 1 },
   previous: { minHeight: size.control, minWidth: 84, maxWidth: "100%", flexShrink: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingHorizontal: space.xs, borderRadius: 22, borderWidth: 1 },
   previousText: { ...type.labelMedium, color: colors.text, maxWidth: LABEL_MAX.phone.previous, flexShrink: 1 },
   exit: { width: size.control, height: size.control, alignItems: "center", justifyContent: "center", borderRadius: 22, borderWidth: 1 },

@@ -23,9 +23,10 @@ function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; 
   const navigate = useNavigate();
   const now = useNow(1000);
   const out = useMemo(() => textOut(), []);
-  // One service per Host and its access here: another Host, or access changed, is another page.
+  // One service per Host and its access here: another Host (its verified identity), or access
+  // changed, is another page, read anew; nothing of the one before carried over.
   const { id, credential } = entry;
-  const grant = `${credential.deviceId ?? ""} ${credential.scopes.join(" ")}`;
+  const grant = `${entry.identity.hostId ?? ""} ${credential.deviceId ?? ""} ${credential.scopes.join(" ")}`;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `grant` stands for the credential read
   const port = useMemo(() => devicePort(entry, connections.of(id), changes.scope(id)), [changes, connections, id, grant]);
   const access = useMemo(() => new HostAccess(port), [port]);
@@ -58,6 +59,7 @@ function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; 
       frame={frame}
       onConnection={() => navigate.replace(paths.hostConnection(id))}
       onRemote={(view) => navigate.go(paths.hostRemote(id, view))}
+      onHosts={() => navigate.replace(paths.hosts)}
       nearby={{ state: switched, allow: () => void nearby.set("nearby", true), check: () => void nearby.checkOriginal(), reload: () => void nearby.load() }}
     />
   );

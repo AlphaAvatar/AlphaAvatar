@@ -9,7 +9,7 @@
  */
 import { StyleSheet, Text, View } from "react-native";
 
-import { FactCard, PageHeading } from "../../../../../../components/content/blocks";
+import { FactCard, PageHeading, Stack } from "../../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useText } from "../../../../../../i18n";
@@ -92,10 +92,10 @@ export function RepairScreen(props: RepairProps) {
   const read = state.upgrade;
   const shell = (content: React.ReactNode, actions: readonly ButtonProps[]) => (
     <HostShell entry={props.entry} page="setup" inner={t.repairTitle} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
-      <View style={styles.stack}>
+      <Stack>
         <PageHeading title={t.repairTitle} lead={t.repairLead} />
         {content}
-      </View>
+      </Stack>
     </HostShell>
   );
   const asked = state.asked;

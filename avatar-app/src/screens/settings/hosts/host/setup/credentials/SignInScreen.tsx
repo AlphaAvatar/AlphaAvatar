@@ -24,7 +24,7 @@
 import { useState } from "react";
 import { Share, View } from "react-native";
 
-import { Body, FactCard, Notice, PageHeading } from "../../../../../../components/content/blocks";
+import { Body, FactCard, Notice, PageHeading, type Activity, Stack } from "../../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../../components/controls/inputs";
 import { RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useText } from "../../../../../../i18n";
@@ -69,14 +69,20 @@ export interface SignInProps extends HostPageProps {
   readonly onManual: () => void;
   /** Its end let go, then the credentials page, to check what is saved there. */
   readonly onCheckCredentials: () => Promise<unknown>;
-  /** Opened from a Setup under way: going on returns to it. */
+  /** Asked from a Setup under way (as its request says, else as opened): going on returns to its
+   * credentials step. */
   readonly inSetup?: boolean;
   /** Opened to connect at once (a Setup's credentials step): what connecting does is said first
    * (CStart), wherever nothing earlier is to be looked at first. */
   readonly opening?: "start";
-  /** Its end shown and let go: back to the Setup under way (`inSetup`), else the credentials. */
+  /** Its end let go here first (this device's record of it; only that, again, where it could not
+   * be written), then back to where it was asked from: the Setup under way's credentials step,
+   * read again, nothing checked; else the credentials. Nothing moves where it is not let go. */
   readonly onFinished: () => Promise<unknown>;
+  /** Back to where it was asked from, nothing held here. */
   readonly onBack: () => void;
+  /** Leave for now: this Host's Setup, the request held here and on the Host as it stands. */
+  readonly onLeave: () => void;
 }
 
 /** What the person is confirming or looking at on this page, before anything is sent. */
@@ -111,21 +117,26 @@ export function SignInScreen(props: SignInProps) {
   const reconnect = useReconnect(props.connection, props.onReconnect, refused);
   const [local, setLocal] = useState<Local>(props.opening === "start" ? "start" : "none");
   const to = (next: Local) => () => setLocal(next);
-  const later: ButtonProps = { label: t.leave, onPress: props.onBack };
-  const away: ButtonProps = { label: t.leaveAway, onPress: props.onBack };
+  const later: ButtonProps = { label: t.leave, onPress: props.onLeave };
+  const away: ButtonProps = { label: t.leaveAway, onPress: props.onLeave };
   const manual: ButtonProps = { label: t.enterDetails, onPress: props.onManual };
   const backToSetup: ButtonProps = { label: props.inSetup === true ? t.backToSetup : t.backToKeys, onPress: props.onBack };
+  // An end shown: let go here first, then back where it was asked from (the page's top back too).
+  const finish: ButtonProps = { label: t.backToKeys, primary: true, onPress: props.onFinished };
+  const ending = { up: props.onFinished };
   const earlier: ButtonProps = { label: t.earlierSignIns, onPress: props.onDone };
 
   // What an action's own request under way is said as, on its button (the controls' general
   // words for the others).
   const w = t.working;
   const words = new Map<string, string>([
-    [t.checkStatus, w.checking],
-    [t.checkProgress, w.checking],
     [t.checkAgain, w.checking],
     [t.checkRequest, w.checking],
     [t.checkResults, w.checking],
+    [t.checkOriginal, w.checking],
+    [t.retryStatus, w.checking],
+    [t.retryLocal, w.saving],
+    [t.backToKeys, w.saving],
     [t.retryChecks, w.checking],
     [t.refresh, w.reading],
     [t.readAgain, w.reading],
@@ -141,17 +152,21 @@ export function SignInScreen(props: SignInProps) {
     [t.cancelConnection, w.canceling],
   ]);
   const worded = (action: ButtonProps): ButtonProps => (action.working !== undefined ? action : { ...action, working: words.get(action.label) });
-  const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[]) => (
-    <HostShell entry={entry} page="setup" inner={t.title(service)} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions: actions.map(worded) }}>
-      <View style={{ gap: space.lg }}>
-        <PageHeading title={title} lead={t.context(host, bundle)} />
+  // The page's top back: where it was asked from while nothing is held here, else leaving for now
+  // (`up`: an end shown, let go first, as its own button does).
+  type Extra = { readonly up?: () => unknown; readonly activity?: Activity };
+  const upOf = (extra: Extra) => extra.up ?? (asked.step === "idle" ? props.onBack : props.onLeave);
+  const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[], extra: Extra = {}) => (
+    <HostShell entry={entry} page="setup" inner={t.title(service)} up={upOf(extra)} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions: actions.map(worded) }}>
+      <Stack>
+        <PageHeading title={title} lead={t.context(host, bundle)} activity={extra.activity} />
         {body}
-      </View>
+      </Stack>
     </HostShell>
   );
   // The page's facts: field rows in one card under the bundle's name, a hairline between two, a
   // row that opens what it names among them; what to know under the card.
-  const page = (title: string, shown: SignInCard, actions: readonly ButtonProps[], links: readonly Link[] = []) => {
+  const page = (title: string, shown: SignInCard, actions: readonly ButtonProps[], links: readonly Link[] = [], extra: Extra = {}) => {
     const rows: { readonly key: string; readonly label: string; readonly detail: string; readonly onPress?: () => void }[] = shown.rows.map(([label, detail], index) => ({ key: `${index}:${label}`, label, detail }));
     for (const link of links) rows.splice(link.at ?? rows.length, 0, { key: `link:${link.label}`, label: link.label, detail: link.detail, onPress: link.onPress });
     return shell(
@@ -167,6 +182,7 @@ export function SignInScreen(props: SignInProps) {
         {shown.note !== "" ? <Body>{shown.note}</Body> : null}
       </View>,
       actions,
+      extra,
     );
   };
 
@@ -191,25 +207,35 @@ export function SignInScreen(props: SignInProps) {
 
   // A request refused as the Host stopped (HStopping), reviewed once the same Host answers.
   if (refused !== null) {
-    const shown = stoppedPage(reconnect.step, { host, request: t.requestConnect(service), kept: t.keptNoKey, next: t.nextConnect, back: t.backToSetup, onReconnect: reconnect.reconnect, onBack: reconnect.back, onReview: props.onDone, onLater: props.onBack, t: text.stopping });
+    const shown = stoppedPage(reconnect.step, { host, request: t.requestConnect(service), kept: t.keptNoKey, next: t.nextConnect, back: t.backToSetup, onReconnect: reconnect.reconnect, onBack: reconnect.back, onReview: props.onDone, onLater: props.onLeave, t: text.stopping });
     return shell(shown.title, <FactCard outlined fact={{ caption: host, title: shown.title, lines: [...shown.lines] }} />, shown.actions);
   }
+  // An end shown being let go on this device (CUpdating): only leaving; or one whose letting go
+  // could not be written (CLocal): that alone written again, the original result kept, nothing
+  // asked of the Host; once written, back where it was asked from.
+  if (asked.step !== "idle" && "settling" in asked && asked.settling === true) return page(t.updatingTitle, t.updatingCard, [later], [], { activity: "run" });
+  if (asked.step === "storage" && asked.finishing !== undefined) return page(t.localTitle, t.localCard, [{ label: t.retryLocal, primary: true, onPress: props.onFinished }, later], [], { activity: "failed" });
   // What this device keeps of the request could not be written or read (CStore).
   if (asked.step === "storage" || (asked.step === "refused" && asked.code === "unsaved")) {
     return page(t.storeTitle, t.storeCard(host), [{ label: t.retrySaving, primary: true, onPress: asked.step === "storage" ? props.onCheck : props.onDone }, later]);
   }
+  // Read back, the Host's record proves it never arrived: nothing ran, and nothing is sent again;
+  // connecting again is a new sign-in, asked as the person asks (CNotReceived).
+  if (asked.step === "refused" && asked.code === "never_accepted") return page(t.notReceivedTitle, t.notReceivedCard(host), [{ label: t.connectAgain, primary: true, onPress: props.onDone }, manual]);
   if (asked.step === "refused") return page(t.failTitle, t.failCard(host, service, asked.code), [{ label: t.connectAgain, primary: true, onPress: props.onDone }, manual]);
 
-  // Its result not known: read back (CQuery); once no reading can tell, tracked until the person
-  // stops (CUnknown, CEnd, CStopFail), its result kept unknown.
+  // Its result not known: read back by the original request alone (CQuery), or not read now
+  // (CReadError); once no reading can tell, tracked until the person stops (CUnknown, CEnd,
+  // CStopFail), its result kept unknown. Reading again never signs in, saves or cancels again.
   if (asked.step === "unknown") {
-    if (!asked.final) return page(t.queryTitle, t.queryCard(host, bundle, t.waitingReply), [{ label: t.checkStatus, primary: true, onPress: props.onCheck }, later]);
+    if (!asked.final && asked.why === "unreadable") return page(t.readErrorTitle, t.readErrorCard(host), [{ label: t.retryStatus, primary: true, onPress: props.onCheck }, later], [], { activity: "failed" });
+    if (!asked.final) return page(t.queryTitle, t.queryCard(t.waitingReply), [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, later], [], { activity: "unknown" });
     if (!state.kept) return page(t.stopFailTitle, t.stopFailCard, [{ label: t.retrySaving, primary: true, onPress: props.onStopTracking }, { label: t.keepTracking, onPress: to("none") }]);
     if (local === "end") {
       const stop = () => props.onStopTracking().finally(() => setLocal("none"));
       return page(t.endTitle, t.endCard(host, service), [{ label: t.stopTracking, primary: true, onPress: stop }, { label: t.keepTracking, onPress: to("none") }]);
     }
-    return page(t.unknownTitle, t.unknownCard(host), [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, { label: t.stopTracking, onPress: to("end") }]);
+    return page(t.unknownTitle, t.unknownCard(host), [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, { label: t.stopTracking, onPress: to("end") }], [], { activity: "unknown" });
   }
 
   // How it ended, as the Host says it.
@@ -226,7 +252,7 @@ export function SignInScreen(props: SignInProps) {
     }
     const n = items.length;
     // A full answer listing none (CEmpty): never a proof that an earlier key or session is gone.
-    if (n === 0) return page(t.cleanupNoneTitle, t.cleanupNoneCard(host, bundle), [{ label: t.backToSetup, primary: true, onPress: props.onFinished }]);
+    if (n === 0) return page(t.cleanupNoneTitle, t.cleanupNoneCard(host, bundle), [finish], [], ending);
     const rows = items.map((one) => recordRow(String(one.operation), typeof one.project === "string" ? one.project : null, one.readable !== false, typeof one.key === "string" ? one.key : undefined, typeof one.session === "string" ? one.session : undefined));
     const forgotten = items.some((one) => one.forgotten === true || one.key === "forgotten" || one.session === "forgotten");
     const left = items.some((one) => one.home === "kept" || (one.readable === false && one.forgotten !== true));
@@ -272,7 +298,7 @@ export function SignInScreen(props: SignInProps) {
       return page(t.mixedDoneTitle, { rows, note: t.mixedDoneNote(host, service, projectsOf(items), unknownNames) }, [{ label: t.readCredentials, primary: true, onPress: props.onReadAfterForget }, away]);
     }
     // Every record settled (CResolved): what is saved checked on the credentials page.
-    return page(t.resolvedTitle(n), extended({ rows, note: "" }, t.resolvedCard(host, bundle, n).rows, t.resolvedCard(host, bundle, n).note), [{ label: t.checkCredentials, primary: true, onPress: props.onCheckCredentials }, { label: t.backToSetup, onPress: props.onFinished }]);
+    return page(t.resolvedTitle(n), extended({ rows, note: "" }, t.resolvedCard(host, bundle, n).rows, t.resolvedCard(host, bundle, n).note), [{ label: t.checkCredentials, primary: true, onPress: props.onCheckCredentials }, { ...finish, primary: false }], [], ending);
   }
   if (ended !== null) {
     const result = ended.result;
@@ -283,72 +309,83 @@ export function SignInScreen(props: SignInProps) {
     const check: ButtonProps = { label: t.checkResults, primary: true, onPress: props.onRetryCleanup };
     // How it ended, and apart from that what it left: checked again where anything is left, read
     // again where its result is not kept.
-    const ending = (title: string, shown: SignInCard, actions: readonly ButtonProps[]) => {
+    const ended_ = (title: string, shown: SignInCard, actions: readonly ButtonProps[], extra: Extra = {}) => {
       if (cleanup === null) return page(title, extended(shown, [[t.leftLabel, t.leftNotKept]]), [{ label: t.readLeft, primary: true, onPress: props.onDone }, later]);
-      if (!unsettled) return page(title, shown, actions);
+      if (!unsettled) return page(title, shown, actions, [], extra);
       const rows: (readonly [string, string])[] = [[t.sessionLabel, sessionShown(cleanup.session)]];
       if (cleanup.home === "kept") rows.push([t.homeLabel, t.homeKept(host)]);
       return page(title, extended(shown, rows, `${shown.note} ${t.leftNote}`), [check, earlier]);
     };
     // Saved however it ended: the Host holds the key it made (a cancel during its sign-out, say).
     if (ended.state === "succeeded" || cleanup?.key === "kept") {
-      const finish: ButtonProps = { label: t.continueSetup, primary: true, onPress: props.onFinished };
-      if (cleanup === null) return page(t.savedTitle, t.savedLeftCard(host, project), [finish, { label: t.readLeft, onPress: props.onDone }]);
+      // Saved (CReady, CSession): back to the credentials, where it was asked from; a sign-out not
+      // confirmed is retried on its own, the saved credentials as they are.
+      if (cleanup === null) return page(t.savedTitle, t.savedLeftCard(host, project), [finish, { label: t.readLeft, onPress: props.onDone }], [], ending);
       if (cleanup.session !== undefined && SIGNED_IN.has(cleanup.session)) {
         // CSession: its temporary sign-in opens the earlier requests (the end let go first).
         const link: Link = { label: t.sessionLabel, detail: cleanup.session === "unknown" ? t.sessionPending : sessionShown(cleanup.session), onPress: props.onDone };
-        return page(t.savedTitle, t.sessionCard(host, project), [finish, { label: t.retrySignOut, onPress: props.onRetryCleanup }], [link]);
+        return page(t.savedTitle, t.sessionCard(host, project), [finish, { label: t.retrySignOut, onPress: props.onRetryCleanup }], [link], ending);
       }
-      return page(t.savedTitle, t.readyCard(host, bundle, project), [finish, backToSetup]);
+      return page(t.savedTitle, t.readyCard(host, bundle, project), [finish], [], ending);
     }
     // Its key made, its saving not confirmed (CKey): checked again, never made again.
     if (ended.code === "credentials_unknown" && (cleanup === null || cleanup.key === "unknown")) {
       const rows: Rows = cleanup === null ? [[t.leftLabel, t.leftNotKept]] : [[t.sessionLabel, sessionShown(cleanup.session)]];
       return page(t.keyTitle, extended(t.keyCard(host, project), rows), [{ label: t.checkSave, primary: true, onPress: props.onRetryCleanup }, away]);
     }
-    if (ended.code === "interrupted") return page(t.queryTitle, t.queryCard(host, bundle, t.endedRestart), [{ label: t.checkStatus, primary: true, onPress: props.onDone }, later]);
+    if (ended.code === "interrupted") return page(t.queryTitle, t.queryCard(t.endedRestart), [{ label: t.checkAgain, primary: true, onPress: props.onDone }, later], [], { activity: "interrupted" });
     if (ended.state === "canceled") {
       // A cancel is said apart from what it left (CCancelLeft): never a key removed or a sign-out
       // confirmed unless the Host says so (CCancelled, CCleanDone).
       if (cleanup === null) return page(t.cancelLeftTitle, t.cancelLeftCard(host, project, t.leftNotKept, t.leftNotKept), [{ label: t.readLeft, primary: true, onPress: props.onDone }, later]);
       if (unsettled) return page(t.cancelLeftTitle, t.cancelLeftCard(host, project, keyShown(cleanup.key), sessionShown(cleanup.session)), [check, earlier]);
-      if (cleanup.key === "confirmed") return page(t.cleanDoneTitle, t.cleanDoneCard(host, project, service, sessionShown(cleanup.session)), [{ ...backToSetup, primary: true, onPress: props.onDone }, manual]);
-      return page(t.canceledTitle, t.canceledCard(host, sessionShown(cleanup.session)), [{ ...backToSetup, primary: true, onPress: props.onDone }, manual]);
+      if (cleanup.key === "confirmed") return page(t.cleanDoneTitle, t.cleanDoneCard(host, project, service, sessionShown(cleanup.session)), [finish, manual], [], ending);
+      return page(t.canceledTitle, t.canceledCard(host, sessionShown(cleanup.session)), [finish, manual], [], ending);
     }
     // A key it made and did not keep: removed (CCleanDone), or what became of it not confirmed.
-    if (cleanup?.key === "confirmed") return ending(t.cleanDoneTitle, t.cleanDoneCard(host, project, service, sessionShown(cleanup.session)), [{ ...backToSetup, primary: true, onPress: props.onDone }, manual]);
+    if (cleanup?.key === "confirmed") return ended_(t.cleanDoneTitle, t.cleanDoneCard(host, project, service, sessionShown(cleanup.session)), [finish, manual], ending);
     if (cleanup?.key === "unknown") return page(t.cleanFailTitle, t.cleanFailCard(host, project, keyShown("unknown"), sessionShown(cleanup.session)), [{ label: t.checkRequest, primary: true, onPress: props.onRetryCleanup }, earlier]);
-    if (ended.code === "sign_in_denied") return ending(t.browserCancelTitle, t.browserCancelCard(host, service), [{ ...backToSetup, primary: true, onPress: props.onDone }, again]);
-    if (ended.code === "sign_in_expired") return ending(t.expiredTitle, t.expiredCard(host, service), [{ ...again, primary: true }, manual]);
+    if (ended.code === "sign_in_denied") return ended_(t.browserCancelTitle, t.browserCancelCard(host, service), [finish, again], ending);
+    if (ended.code === "sign_in_expired") return ended_(t.expiredTitle, t.expiredCard(host, service), [{ ...again, primary: true }, manual]);
     // Ended with the sign-in (CNone, CDenied): connect again or type the details, never a refresh
     // of a sign-in already over.
-    if (ended.code === "no_projects") return ending(t.noneTitle, t.noneCard(host, bundle, service), [{ ...again, primary: true }, manual]);
-    if (ended.code === "permission_denied") return ending(t.deniedTitle, t.deniedCard(host, bundle, service), [{ ...again, primary: true }, manual]);
+    if (ended.code === "no_projects") return ended_(t.noneTitle, t.noneCard(host, bundle, service), [{ ...again, primary: true }, manual]);
+    if (ended.code === "permission_denied") return ended_(t.deniedTitle, t.deniedCard(host, bundle, service), [{ ...again, primary: true }, manual]);
     const reason = asked.step === "ended" ? (asked.operation?.error?.message ?? null) : null;
-    return ending(t.failTitle, t.failCard(host, service, reason), [{ ...again, primary: true }, manual]);
+    return ended_(t.failTitle, t.failCard(host, service, reason), [{ ...again, primary: true }, manual]);
   }
 
   // Under way: a check of what earlier sign-ins left (CCleanWait); or getting the link (CPrepare),
   // waiting for the approval, choosing, saving.
   if ((asked.step === "sending" || asked.step === "reading" || asked.step === "accepted") && asked.change === "cleanup") {
     const projects = offer.state === "read" ? [...new Set(offer.pending.map((one) => one.project).filter((one): one is string => typeof one === "string"))].join(", ") : "";
-    return page(t.cleaningTitle, t.cleaningCard(host, projects), [{ label: t.checkProgress, primary: true, onPress: props.onCheck }, away]);
+    // Followed as it moves (CCleanWait); its tracking interrupted, read back by the person.
+    if (asked.step === "accepted" && asked.stale) return page(t.interruptedTitle, t.interruptedCard, [{ label: t.checkOriginal, primary: true, onPress: props.onCheck }, later], [], { activity: "interrupted" });
+    return page(t.cleaningTitle, t.cleaningCard(host, projects), [{ ...away, primary: true }], [], { activity: "read" });
   }
-  if (asked.step === "sending" || asked.step === "reading") return page(t.prepareTitle, t.prepareCard(host, service), [{ label: t.checkProgress, primary: true, onPress: props.onCheck }, later]);
+  // The original request read back (the page shown again, the App restarted): nothing sent, only
+  // leaving (CReading); sending it: getting the link (CPrepare).
+  if (asked.step === "reading") return page(t.readingOriginalTitle, t.readingOriginalCard(host), [{ ...later, primary: true }], [], { activity: "read" });
+  if (asked.step === "sending") return page(t.prepareTitle, t.prepareCard(host, service), [{ ...later, primary: true }], [], { activity: "run" });
   if (asked.step === "accepted") {
     const operation = asked.operation;
     const phase = operation.phase;
     const read = state.step.state === "read" ? state.step.step : null;
     const cancel: ButtonProps = { label: t.cancelConnection, onPress: to("cancel") };
-    if (operation.state === "cancel_requested") return page(t.stoppingTitle, t.stoppingCard(host), [{ label: t.checkProgress, primary: true, onPress: props.onReadStep }, away]);
+    // Its tracking interrupted (the last reading of it failed): no longer shown as under way, only
+    // read back by the original request (CInterrupted), never a sign-in asked again.
+    if (asked.stale) return page(t.interruptedTitle, t.interruptedCard, [{ label: t.checkOriginal, primary: true, onPress: props.onCheck }, later], [], { activity: "interrupted" });
+    if (operation.state === "cancel_requested") return page(t.stoppingTitle, t.stoppingCard(host), [{ ...away, primary: true }], [], { activity: "run" });
     if (local === "cancel") {
       // Asked to stop: this page, its button under way, until the Host answered.
       const confirmed = () => props.onCancel().finally(() => setLocal("none"));
       return page(t.cancelTitle, t.cancelCard(host), [{ label: t.cancelConnection, primary: true, onPress: confirmed }, { label: t.goBack, onPress: to("opened") }]);
     }
+    // Its step (the link, the projects) read as it moves on; not read, read again here alone.
+    if ((phase === "signing_in" || phase === "choosing") && state.step.state === "failed") return page(t.readErrorTitle, t.readErrorCard(host), [{ label: t.retryStatus, primary: true, onPress: props.onReadStep }, later], [], { activity: "failed" });
     if (phase === "signing_in") {
       const link = read?.link ?? null;
-      if (link === null) return page(t.prepareTitle, t.prepareCard(host, service), [{ label: t.checkProgress, primary: true, onPress: props.onReadStep }, cancel]);
+      if (link === null) return page(t.prepareTitle, t.prepareCard(host, service), [{ ...later, primary: true }, cancel], [], { activity: "run" });
       // Opened at a press of its own (a browser opens a page only then); one that did not open
       // is said, the same link kept to open again or use on another device.
       const opened = () => props.onOpen(link).then((done) => setLocal(done ? "opened" : "openFailed"));
@@ -360,13 +397,13 @@ export function SignInScreen(props: SignInProps) {
           { label: t.reopen[0], detail: t.reopen[1], onPress: opened },
           { label: t.shareRow[0], detail: t.shareRow[1], onPress: to("other") },
         ];
-        return page(t.waitTitle, t.waitCard(host, service), [{ label: t.checkStatus, primary: true, onPress: props.onReadStep }, cancel], links);
+        return page(t.waitTitle, t.waitCard(host, service), [{ ...later, primary: true }, cancel], links, { activity: "wait" });
       }
-      return page(t.linkTitle(service), t.linkCard(host), [{ label: t.openBrowser, primary: true, onPress: opened }, { label: t.otherDevice, onPress: to("other") }]);
+      return page(t.linkTitle(service), t.linkCard(host), [{ label: t.openBrowser, primary: true, onPress: opened }, { label: t.otherDevice, onPress: to("other") }], [], { activity: "wait" });
     }
     if (phase === "choosing") {
       const projects = read?.projects ?? null;
-      if (projects === null) return page(t.loadingTitle, t.loadingCard(host, service), [{ label: t.refresh, primary: true, onPress: props.onReadStep }, cancel]);
+      if (projects === null) return page(t.loadingTitle, t.loadingCard(host, service), [{ ...later, primary: true }, cancel], [], { activity: "read" });
       const picked = projects.find((one) => one.id === state.picked) ?? null;
       const who = read?.account?.email ?? read?.account?.name ?? null;
       if (picked !== null && read !== null) {
@@ -400,19 +437,19 @@ export function SignInScreen(props: SignInProps) {
       );
     }
     const project = read?.projects?.find((one) => one.id === read.chosen)?.name ?? "";
-    return page(t.savingTitle, t.savingCard(host, project), [{ label: t.checkStatus, primary: true, onPress: props.onReadStep }, later]);
+    return page(t.savingTitle, t.savingCard(host, project), [later], [], { activity: "run" });
   }
 
   // Nothing asked from here.
-  if (offer.state === "reading") return page(t.reading, t.readingCard(host), [backToSetup]);
+  if (offer.state === "reading") return page(t.reading, t.readingCard(host), [backToSetup], [], { activity: "read" });
   if (offer.state === "failed") return page(t.readFailed, t.readFailedCard(offer.message), [{ label: t.readAgain, primary: true, onPress: props.onRead }, manual]);
 
   // This device's record of earlier sign-ins, read first: while it is read, or when it cannot be,
   // nothing is asked (CHistory, CHistoryFail).
   const history = state.history;
   if (history.state !== "read") {
-    if (history.state === "reading") return page(t.historyReading, t.historyReadingCard(host), [{ label: t.checkProgress, primary: true, onPress: props.onReadHistory }, away]);
-    return page(t.historyFailedTitle, t.historyFailedCard(host), [{ label: t.readAgain, primary: true, onPress: props.onReadHistory }, away]);
+    if (history.state === "reading") return page(t.historyReading, t.historyReadingCard(host), [away], [], { activity: "read" });
+    return page(t.historyFailedTitle, t.historyFailedCard(host), [{ label: t.readAgain, primary: true, onPress: props.onReadHistory }, away], [], { activity: "failed" });
   }
 
   // An earlier one whose results stay unknown: the Host's current credentials read before a new

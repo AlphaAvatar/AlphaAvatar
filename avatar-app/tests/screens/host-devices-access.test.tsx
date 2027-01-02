@@ -1124,6 +1124,67 @@ describe("a request decided on the Host's computer, as last confirmed (review of
     expect(screen.queryByLabelText("Approve")).toBeNull();
     expect(screen.queryByLabelText("Decline")).toBeNull();
   });
+
+  it("review of 171becca (the handoff's §8): a reading failed since offers no decision, revocation or invitation over what it last showed; an expired request no decision", async () => {
+    const given = port();
+    const made = new HostAccess(given, { clock: still, newOperation });
+    await render(<Page given={given} out={NONE} made={made} />);
+    await act(() => settle());
+    expect(screen.getByLabelText(row("Invite a device"))).toBeTruthy();
+    given.pairing.mockRejectedValue(new HostError("unreachable", "offline"));
+    await act(async () => {
+      await made.load();
+      await settle();
+    });
+    expect(screen.queryByLabelText(row("Invite a device"))).toBeNull(); // Not over a failed reading
+    await press(row("Pending requests"));
+    await press(pending("Studio iPhone"));
+    expect(screen.queryByLabelText("Approve")).toBeNull();
+    expect(screen.queryByLabelText("Decline")).toBeNull();
+
+  });
+
+  it("review of 171becca (the handoff's §8): a request that expires while it is shown offers no decision any longer", async () => {
+    const soon = { ...request("r9", "Old tablet"), expires_at: "2026-12-08T00:06:00Z" };
+    const given = port();
+    given.pairing.mockResolvedValue(view([soon]));
+    const made = new HostAccess(given, { clock: still, newOperation });
+    const page = await render(<Page given={given} out={NONE} made={made} />);
+    await act(() => settle());
+    await press(row("Pending requests")); // One request: opened at once
+    expect(screen.getByLabelText("Approve")).toBeTruthy();
+    await page.rerender(<Page given={given} out={NONE} made={made} now={NOW + 120_000} />);
+    expect(screen.queryByLabelText("Approve")).toBeNull();
+    expect(screen.queryByLabelText("Decline")).toBeNull();
+  });
+
+  it("review of 171becca (the handoff's §8, state 6): the Host refusing this device's credential says its access is revoked, shows nothing it managed, and goes on to the Hosts", async () => {
+    const given = port();
+    const made = new HostAccess(given, { clock: still, newOperation });
+    const onHosts = jest.fn();
+    const shown = () => (
+      <TextProvider language="en" system="en">
+        <AccessScreen state={made.snapshot()} access={made} host="Studio Mac" now={NOW} out={NONE} frame={frame} onHosts={onHosts} />
+      </TextProvider>
+    );
+    await act(async () => {
+      await made.load();
+      await settle();
+    });
+    const page = await render(shown());
+    expect(screen.getByLabelText(row("Paired devices"))).toBeTruthy();
+    given.pairing.mockRejectedValue(new HostError("unauthorized", "This device's credential was refused", { status: 401, code: "unauthorized" }));
+    await act(async () => {
+      await made.load();
+      await settle();
+    });
+    expect(made.snapshot()).toMatchObject({ load: "revoked", requests: [], devices: [] });
+    await page.rerender(shown());
+    expect(screen.getAllByRole("header", { name: "This device no longer has access" }).length).toBeGreaterThan(0);
+    for (const gone of ["Paired devices", "Invite a device", "Pending requests"]) expect(screen.queryByLabelText(row(gone))).toBeNull();
+    await press("View Hosts");
+    expect(onHosts).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("invitations and approvals as the design draws them (stage 5 ③; Figma P1–P6, PC, PI, 6064)", () => {

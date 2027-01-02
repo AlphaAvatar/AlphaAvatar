@@ -12,7 +12,7 @@
  */
 import { StyleSheet, View } from "react-native";
 
-import { FactCard, Notice, PageHeading } from "../../../../../../components/content/blocks";
+import { FactCard, Notice, PageHeading, Stack } from "../../../../../../components/content/blocks";
 import { Field, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useText } from "../../../../../../i18n";
@@ -38,12 +38,17 @@ export interface CredentialsProps extends HostPageProps {
   readonly onKeep: () => void;
   /** Fill the keys a sign-in method fills by signing in to its service instead (its page). */
   readonly onSignIn: (method: string) => void;
-  /** Go on with Setup: the Setup under way's next step, its check (`inSetup`); else this bundle's
-   * check. */
+  /** This bundle's settings checked, as the person asked ("Check settings"): what was shown let go
+   * first, then its Setup, checked there. */
   readonly onCheckSettings: () => void;
+  /** Opened from a Setup under way, going on with it ("Continue setup"): what was shown let go
+   * first, then back to its credentials step, read again there, nothing checked. */
+  readonly onContinueSetup: () => void;
   /** Opened from a Setup under way: going on returns to it. */
   readonly inSetup?: boolean;
   readonly onBack: () => void;
+  /** What was shown let go first, then back (a removal's end). */
+  readonly onDoneBack: () => void;
 }
 
 type Words = ReturnType<typeof useText>["keys"];
@@ -71,11 +76,11 @@ export function CredentialsScreen(props: CredentialsProps) {
 
   const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[], lead?: string) => (
     <HostShell entry={entry} page="setup" inner={t.title} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
-      <View style={styles.stack}>
+      <Stack>
         <PageHeading title={title} lead={lead ?? t.context(host, bundle)} />
         {state.kept ? null : <Notice>{t.notKept}</Notice>}
         {body}
-      </View>
+      </Stack>
     </HostShell>
   );
   const fact = (title: string, lines: readonly string[], caption = t.context(host, bundle)) => <FactCard outlined fact={{ caption, title, lines: [...lines] }} />;
@@ -106,18 +111,20 @@ export function CredentialsScreen(props: CredentialsProps) {
       // Only its summary kept: as it ended, nothing more.
       const [title, line] =
         ended === "succeeded" ? [t.doneTitle, t.summarySaved] : ended === "canceled" ? [t.summaryCanceledTitle, t.summaryCanceled] : ended === "interrupted" ? [t.summaryInterruptedTitle, t.summaryInterrupted] : [t.summaryFailedTitle, t.summaryFailed];
-      return shell(title, fact(title, [line, t.summaryOnly, ended === "succeeded" ? t.checkLine : t.finalLine]), [{ label: ended === "succeeded" ? t.checkSettings : t.viewCredentials, primary: true, onPress: ended === "succeeded" ? props.onCheckSettings : props.onDone }, done]);
+      // Saved: on with a Setup under way (nothing checked), else checked only as asked.
+      const onward: ButtonProps = ended !== "succeeded" ? { label: t.viewCredentials, primary: true, onPress: props.onDone } : props.inSetup === true ? { label: t.continueSetup, primary: true, onPress: props.onContinueSetup } : { label: t.checkSettings, primary: true, onPress: props.onCheckSettings };
+      return shell(title, fact(title, [line, t.summaryOnly, ended === "succeeded" ? t.checkLine : t.finalLine]), [onward, done]);
     }
     if (ended !== "succeeded") {
       const reason = asked.operation.error?.code ?? "failed";
-      return shell(t.failTitle, fact(t.failTitle, [`${t.reason}: ${t.failCodes[reason] ?? t.failOther(reason)}`, `${t.currentKey}: ${t.unchanged}`, t.failLine]), [{ label: t.backToSetup, primary: true, onPress: props.onDone }]);
+      return shell(t.failTitle, fact(t.failTitle, [`${t.reason}: ${t.failCodes[reason] ?? t.failOther(reason)}`, `${t.currentKey}: ${t.unchanged}`, t.failLine]), [{ label: t.viewCredentials, primary: true, onPress: props.onDone }]);
     }
     const written = writtenOf(asked);
     const removed = written !== null ? written.set.length === 0 && written.remove.length > 0 : state.wrote === "remove";
     const replaced = state.wrote === "replace";
-    if (removed) return shell(t.removedTitle, fact(t.removedTitle, [t.removedLine]), [{ label: t.addKey, primary: true, onPress: props.onDone }, { label: t.backToSetup, onPress: props.onBack }]);
+    if (removed) return shell(t.removedTitle, fact(t.removedTitle, [t.removedLine]), [{ label: t.addKey, primary: true, onPress: props.onDone }, { label: t.backToSetup, onPress: props.onDoneBack }]);
     const title = replaced ? t.replacedTitle : t.doneTitle;
-    return shell(title, fact(title, [t.doneLine(host), `${t.configuration}: ${t.notChecked}`, t.checkLine]), [{ label: props.inSetup === true ? t.continueSetup : t.checkSettings, primary: true, onPress: props.onCheckSettings }, done]);
+    return shell(title, fact(title, [t.doneLine(host), `${t.configuration}: ${t.notChecked}`, t.checkLine]), [props.inSetup === true ? { label: t.continueSetup, primary: true, onPress: props.onContinueSetup } : { label: t.checkSettings, primary: true, onPress: props.onCheckSettings }, done]);
   }
 
   if (read.state === "reading") return shell(t.reading, fact(t.reading, [t.readingLine]), [back]);
@@ -293,7 +300,7 @@ export function CredentialsScreen(props: CredentialsProps) {
     </View>,
     [
       ...(first !== null ? [{ label: t.addMissing, primary: true, onPress: () => open(first) }] : []),
-      ...(props.inSetup === true ? [{ label: t.continueSetup, primary: first === null, onPress: props.onCheckSettings }] : []),
+      ...(props.inSetup === true ? [{ label: t.continueSetup, primary: first === null, onPress: props.onContinueSetup }] : []),
       ...(saved !== null ? [{ label: t.manage, onPress: () => open(saved) }] : []),
       back,
     ],

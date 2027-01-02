@@ -68,6 +68,11 @@ export class SignInHost {
   /** Stopping or restarting: the connection refuses every call before sending it. */
   stopping = false;
   lose = false;
+  /** Sent and lost before it arrived: no trace of it on the Host (each try counted in `tries`). */
+  drop = false;
+  tries = 0;
+  /** The operation each request ID arrived as. */
+  readonly keys = new Map<string, string>();
   /** The Host's record moved past the request: no reading can tell whether it ran. */
   forgotten = false;
   credentials: { name: string; source: string | null; stored: boolean }[] = [];
@@ -94,9 +99,12 @@ export class SignInHost {
       },
       setupForm: async () => ({ needs: this.needs, parts: PARTS }) as unknown as SetupForm,
       operations: async () => ({ operations: [], journal: READING }),
-      startOperation: async (ask: OperationAsk) => {
+      startOperation: async (ask: OperationAsk, key: string) => {
+        this.tries += 1;
+        if (this.drop) throw new TypeError("network"); // Lost on its way: never arrived
         this.asked.push(ask);
         const id = `op${this.asked.length}`;
+        this.keys.set(key, id);
         this.views.set(id, view(id, ask.endpoint === "credentials.sign_in_cleanup" ? { kind: "credentials.sign_in_cleanup", phase: "cleaning", cancellable: false } : {}));
         if (this.lose) throw new TypeError("network"); // Accepted, its answer lost
         return this.views.get(id)!;
@@ -112,7 +120,8 @@ export class SignInHost {
       credentials: async () => ({ credentials: this.credentials, stored_changed_at: null, problem: null }),
       operationRequest: async (key: string): Promise<OperationRequestAnswer> => {
         if (this.forgotten) return { key, found: "none", operation: null, ended: null, journal: { epoch: "e2", sequence: 9, forgotten_through: 9 } };
-        const found = [...this.views.values()].at(-1);
+        const id = this.keys.get(key);
+        const found = id === undefined ? undefined : this.views.get(id);
         return { key, found: found === undefined ? "none" : "operation", operation: found ?? null, ended: null, journal: READING };
       },
       signInStep: async (id: string) => this.steps.get(id) ?? { operation: id, phase: this.views.get(id)!.phase, link: null, account: null, projects: null, existing: null, chosen: null },
@@ -145,14 +154,14 @@ export class SignInDevice {
    * bundle's credentials name, as a Setup's credentials step holds it). */
   /** The sign-in on `host`; `reading`, where given, is awaited after each reading of this
    * device's record of sign-ins stopped unknown, before it answers (a slow reading). */
-  page(host: SignInHost, method: string | null = "livekit_cloud", reading?: () => Promise<void>): CredentialSignIn {
+  page(host: SignInHost, method: string | null = "livekit_cloud", reading?: () => Promise<void>, from: "setup" | "credentials" = "setup"): CredentialSignIn {
     const client = host.client();
     const operate = <T>(work: (client: HostClient, signal: AbortSignal) => Promise<T>, signal: AbortSignal) =>
       signal.aborted ? Promise.reject(signal.reason) : host.stopping ? Promise.reject(new HostError("host_stopping", "stopping", { status: 503, code: "host_stopping" })) : work(client, signal);
     const operations = new HostOperations({ operate }, this.held.scope("entry-1", "remembered"), { sha256 });
     const kept = this.drafts.stopped("entry-1", "remembered");
     const stopped = reading === undefined ? kept : { get: async (what: string) => kept.get(what).then(async (found) => (await reading(), found)), put: (what: string, change: Parameters<typeof kept.put>[1]) => kept.put(what, change) };
-    return new CredentialSignIn({ port: { operate }, operations, stopped, bundle: "studio", method, hostId: () => HOST, ended: () => undefined });
+    return new CredentialSignIn({ port: { operate }, operations, stopped, bundle: "studio", from, method, hostId: () => HOST, ended: () => undefined });
   }
 
   /** The record this device keeps of a sign-in stopped unknown, made unreadable (corrupt). */

@@ -23,13 +23,13 @@ export function SettingsScreen() {
       <View style={styles.groups}>
         <SettingsGroup title={o.appAndHosts}>
           <RowGroup>
-            <SettingRow label={t.pages.preferences} detail={o.preferencesDetail} onPress={() => navigate.replace(paths.preferences)} />
-            <SettingRow label={t.pages.hosts} detail={o.hostsDetail} onPress={() => navigate.replace(paths.hosts)} />
+            <SettingRow label={t.pages.preferences} detail={o.preferencesDetail} destination="preferences" onPress={() => navigate.replace(paths.preferences)} />
+            <SettingRow label={t.pages.hosts} detail={o.hostsDetail} destination="hosts" onPress={() => navigate.replace(paths.hosts)} />
           </RowGroup>
         </SettingsGroup>
         <SettingsGroup title={o.getStarted}>
           <RowGroup>
-            <SettingRow label={o.connect} detail={o.connectDetail} onPress={() => navigate.go(paths.welcome)} />
+            <SettingRow label={o.connect} detail={o.connectDetail} destination="invitation" onPress={() => navigate.go(paths.welcome)} />
             <SettingRow label={o.setUp} detail={o.setUpDetail} onPress={() => navigate.go(paths.install)} />
           </RowGroup>
         </SettingsGroup>

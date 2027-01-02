@@ -11,6 +11,8 @@ export const guided = {
   leaveSetup: "Leave setup",
   backToSetup: "Back to Setup",
   continue: "Continue",
+  /** Step 5's last action where nothing more is needed: it checks the configuration, and says so. */
+  continueCheck: "Continue and check",
   tryAgain: "Try again",
   draftUnreadableTitle: "Can’t read the draft",
   draftUnreadable: "The choices kept on this device can’t be read right now. Nothing was sent and they weren’t changed. Try again.",
@@ -135,7 +137,7 @@ export const guided = {
   credentialRoles: { url: "Server address", api_key: "API key", api_secret: "API secret" } as Record<string, string>,
   connect: (service: string) => `Connect ${service}`,
   enterManually: "Enter manually",
-  useExisting: "Use existing credentials",
+  useExisting: "Use existing credentials and check",
   manageCredentials: "Manage credentials",
   manageLine: (bundle: string) => `View or change credentials for ${bundle}`,
   modelServices: "Model services",

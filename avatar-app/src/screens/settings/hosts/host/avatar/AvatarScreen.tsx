@@ -9,7 +9,7 @@
  */
 import { StyleSheet, View } from "react-native";
 
-import { ButtonRow, FactCard, PageHeading, type FactModel } from "../../../../../components/content/blocks";
+import { ButtonRow, FactCard, PageHeading, type FactModel, Stack } from "../../../../../components/content/blocks";
 import { Button } from "../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../components/controls/settings-rows";
 import { ago, avatarFact, savedDefault } from "../../../../../components/host/facts";
@@ -107,18 +107,18 @@ function Asked({ state, host, t, onCheck, onDone, onReviewStart, stopped }: { re
       return <FactCard fact={{ caption: t.request(change), title: t.readingTitle, lines: [t.readingLine] }} />;
     case "accepted":
       return (
-        <View style={styles.stack}>
+        <Stack>
           <PageHeading title={t.pendingTitle(change)} lead={t.pendingLead(host)} />
           <FactCard outlined fact={{ caption: t.request(change), title: t.waitingTitle, lines: [state.stale ? t.staleLine : t.waitingLine] }} />
           <ButtonRow>
             <Button label={t.check(change)} wide={compact} onPress={onCheck} />
           </ButtonRow>
           {request(state.operation, t.noFinal)}
-        </View>
+        </Stack>
       );
     case "unknown":
       return (
-        <View style={styles.stack}>
+        <Stack>
           <PageHeading title={t.unknownResult(change)} lead={t.unknownLead} />
           <FactCard outlined fact={{ caption: t.request(change), title: t.doNotRepeat(change), lines: state.final ? [t.notKnown[state.why], t.letGo] : [t.notKnown[state.why]] }} />
           <ButtonRow>
@@ -126,7 +126,7 @@ function Asked({ state, host, t, onCheck, onDone, onReviewStart, stopped }: { re
             {state.final ? <Button label={t.done} wide={compact} onPress={onDone} /> : null}
             <Button label={t.check(change)} primary wide={compact} onPress={onCheck} />
           </ButtonRow>
-        </View>
+        </Stack>
       );
     case "refused":
       return (
@@ -145,7 +145,7 @@ function Asked({ state, host, t, onCheck, onDone, onReviewStart, stopped }: { re
       const reported = changed ? [t.changedLine, state.operation?.error?.message ?? ""] : [state.operation?.error?.message ?? ""];
       const lines = state.summary !== null ? [t.endedLine.summary] : failed ? reported : end === "canceled" || end === "interrupted" ? [t.endedLine[end]] : [];
       return (
-        <View style={styles.stack}>
+        <Stack>
           {failed ? <PageHeading title={t.failedTitle(change)} lead={t.failedLine(host)} /> : null}
           <FactCard outlined fact={{ caption: t.request(change), title: failed ? t.failedTitle(change) : t.endedTitle[end as "canceled" | "interrupted" | "succeeded"], lines: lines.filter(Boolean) }} />
           <ButtonRow>
@@ -153,7 +153,7 @@ function Asked({ state, host, t, onCheck, onDone, onReviewStart, stopped }: { re
             {failed && change === "start" ? <Button label={t.reviewAnother} primary wide={compact} onPress={onReviewStart} /> : null}
           </ButtonRow>
           {failed && change === "start" ? <FactCard fact={{ caption: t.request(change), title: t.failedOnly }} /> : null}
-        </View>
+        </Stack>
       );
     }
   }

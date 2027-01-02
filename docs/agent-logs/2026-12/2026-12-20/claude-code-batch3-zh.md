@@ -5466,3 +5466,37 @@ macOS native 未触发。修复后的新 SHA 的 CI 要在用户提交后按那�
 - `sandbox/`；
 - `design/busy-states-handoff-zh.md`，以及合并了 26c38cff 交接的完整设计消息 `design/design-fixes-zh.md`；
 - `mac/cleanup-message-zh.md`、`mac/cleanup-report-zh.md`、`mac/cleanup-followup-message-zh.md`、`mac/cleanup-followup-report-zh.md`。
+
+### 19.37 171becca 之后：两项登录工程 P2，Settings 样式与交互对齐（2027-01-02）
+
+起点：用户把 §19.36 的 KD-71 提交为 171becca（逐字节相同），远端同为 171becca。设计独立复审通过，五组 P3 关闭；依据合并交接第 3 版（第 1–12 节，证据目录 `design/handoff-v3-zh.md`）和最新 Figma 原件。本轮不做桌面或真机核验，不重新发起 LiveKit 授权，不创建测试 key。证据：`~/alphaavatar-ci-evidence/2027-01-02-settings-alignment/`。
+
+**P2 一：跟踪中断后按原请求恢复（KD-72）**
+- 根因：追踪器在核对到“从未受理”时会把同一请求重新发出，对登录就是重新登录；跟随失败只标为 `stale`，页面照旧显示进行中；请求没有记下发起来源和配置。
+- 修复：`OperationTracker` 新增 `resend` 选项，登录页设为不重发，从未受理记为 `refused`/`never_accepted`（CNotReceived，再连接须本人发起）。登录请求的 `purpose` 记为 `sign_in.<来源>.<配置>`，`CredentialSignIn.origin` 以它为准。页面：`reading` 为“正在核对原请求”（只可暂离），`accepted` 且 `stale` 为“跟踪已中断”（核对原请求或暂离），`unreadable` 为“未能读取结果”（只重读），`no_answer` 为“核对原请求”；登录步骤读取失败时也只重读步骤。网络恢复、步骤更新、请求有响应都不当作终态。
+- 测试：屏幕测试覆盖各页和“不调用登录、取消、保存”；页面测试用假 Host 走跟随中断、从凭据管理重开后仍按原来源返回、请求丢失后核对到从未受理且不重发（假 Host 改为按请求 ID 作答，原来对任何请求都答最后一个操作）。
+
+**P2 二：终态先做本机收尾，再按来源实际返回（KD-73）**
+- 根因：终态按钮“返回设置”只调用 `done`（放开记录、不导航），或打开凭据页；凭据页 Setup 模式的“继续设置”走 `from=credentials` 立即检查；放开本机记录失败进入 `storage`，重试会重新向 Host 读原操作；放开时没有等待状态。
+- 修复：`OperationTracker.done` 放开时标 `settling`；写入失败时保留原终态（`storage.finishing`），`check`/`done` 只重写本机记录。登录终态页（CReady、CSession、CCancelled、CCleanDone、CBrowserCancel、CResolved、CEmpty）只有“返回凭据”，顶部返回相同：`finish()` 先放开（含“放开的记录保留为未知”），再按来源导航，首次设置回 `setup/new?bundle=`（第 5 步重读凭据，不检查），凭据管理回凭据页。收尾中为 CUpdating（只可暂离），失败为 CLocal（重试本机收尾；成功后返回，或接着做它原来为之放开的清理）。凭据页在 Setup 中“继续设置”先放开已显示的写入，再回第 5 步、不检查；单独打开时才是“检查设置”。第 5 步直接检查的按钮改为“使用现有凭据并检查”“继续并检查”。Setup 首次启动成功后本机收尾失败同样只重写本机记录（`bundle-setup.ts`）。
+- 测试：屏幕、页面、控制器和凭据页测试；Avatar、Setup 编辑器、Setup 启动的旧测试按新规则改（收尾失败后不再读 Host）；真实 Host 集成测试新增“从凭据页继续设置不发起检查”（17/17 通过）。
+
+**变异检查**（每次改一处，跑相关测试，再还原）：恢复重发 → 页面测试 1 项失败；`check` 不走本机重写 → 2 项失败；来源不取自原请求 → 1 项失败；终态顶部返回不收尾 → 1 项失败；跟踪中断页去掉 → 3 项失败；凭据页“继续设置”改回立即检查 → 单元和屏幕测试未发现，真实 Host 集成测试 1 项失败（新加的路由级检查）。
+
+**Settings 样式与交互**
+- 字体：对照 TTF 的 name、OS/2 表（Geist Regular 400、Medium 500、SemiBold 600，PostScript 名与加载别名一致），没有 `fontWeight` 叠加。普遍粗体来自组件样式：行名、信息标签、开关标签用 SemiBold，侧栏和路径用 Medium。改为：组名与按钮 Medium，侧栏、功能名、行名、字段 Regular 16/24，路径、状态、说明 Regular 14/20；主内容约 90%，辅助文字 72%（`colors.content`、`textSecondary`）。
+- 密度：`PageHeading` 标题与副标题间距 4，副标题 14/20；新增 `Stack`，组间和标题到首组宽屏 20、紧凑 16（原来标题自带 24 再叠加容器间距）。信息行不再为箭头预留空位。
+- 图标：`assets/icons/destinations/`（16 个，Figma 7016:3542 导出 SVG，在临时虚拟环境用 cairosvg 转 1x/2x/3x）；侧栏和 Settings 首页行使用，22×24 位置，间隔 12。
+- 导航反馈：`feedback`（悬停 4.5% + 6.5% 边，按下 8% + 16% 边，当前 10%，降低透明度时不透明 #1D202A/#252932/#2A2D36）；路径、上级链接、Back to app、侧栏行共用 `useNavigationFace`；焦点为 2 px #2563EB 内环。侧栏两侧 24，行内 12、图文 10、行间 8；Back to app 为整行。路径每段左右 8、至少 44，整体左移 8 使首字与副标题对齐；上级链接左右 12、最小宽 128。紧凑目录按钮：平板最小 120、内距 16，手机 104、12，200% 字号 128、10，文字与箭头 8。
+- 动效：`motion` 补齐 120/80/160/220/260/160/240/180 和 0.97、3.5%；按钮按下时按钮面缩到 0.97、文字反向缩放保持原大小，禁用、进行中或减少动态效果时不缩放。
+- 进行中：`ActivityMark`（Figma 7047:801052 的读取、处理、等待、中断、读取失败、未知；`assets/icons/activity/`），放在标题行尾；读取和处理有脉动，减少动态效果时换成静态标记。已接入登录各页、Host 重启、Setup 的 Avatar 启动与启用；跟随中的页面去掉“检查状态”类主按钮，只在中断或未知时手动核对。
+- 窗口（`PageWindow.swift`）：`fullSizeContentView`、透明标题栏、隐藏可见标题（窗口菜单和辅助功能仍有）、底色 #02040B；内容下限主窗 640×440、授权窗 416×360，`setFrameAutosaveName` 恢复的过小尺寸放大到下限。标题栏高度经 `alphaavatarFrame` 和 `{type: "frame"}` 告诉页面，根布局（`WindowInsets`）并入安全区的顶部，侧栏和页头从它下方开始，顶部空白带留给系统拖动。App 网页没有加最小宽度。
+- 选择器：模型字段选供应商只打开它的模型，选定模型时一起写回该字段；未选模型就离开，原值不变；勾选按字段自己的路径计算（新增测试）。
+- 访问权限（KD-74）：读取失败时不提供批准、拒绝、吊销、邀请；请求过期后不提供决定；凭据被拒进入“这台设备已无访问权限”（无列表、无控件，只有“查看 Host 列表”）；验证失败为“再次验证”；页面按 Host 身份重建。
+- 测试清理：材质测试中只固定色值的断言改为检验行为（降低透明度时不透明、边与阴影保持、Web 上按表面模糊）。
+
+**仍存在的差异**（明细见证据目录 `design/differences-zh.md`）
+- 工程，未做：共享弹出选择面板（424/414/354、搜索、无结果、键盘漫游与 Esc、滚动与返回位置）、自定义输入与自有服务器的暂存确认、候选请求版本；访问权限的角色改由新鲜读取判断、读取中与重试、提交前重读、本机服务能力、返回到实际入口、中文界面里的服务端英文与设备时区时间；其余页面（配对、访问权限修改、安装、检查、Doctor、更新）的页面级指示；悬停 120 ms 的颜色过渡和选中面移动动画；液态材质层；App 图标打包（需设计的 AppIcon 压缩包）；原生窗口的双击与拖动、全屏、失焦外观只在 macOS 上可验。
+- 设计与契约：设计要求设备管理者的远程访问只读，Host 的权限表把 `REMOTE_WRITE` 给了 `pair`（`security/access.py`）；App 未单方面收紧，请用户决定改设计还是改 Host 契约。
+
+**检查**：`pnpm typecheck`、`pnpm lint` 通过；jest 90 套、1740 项全部通过（新增 `task-model-choice.test.tsx` 和访问权限 3 项）；`pnpm build:web` 通过，产物已删；真实 Host 集成测试 17/17。未做桌面、真机和 Swift 编译（AppKit 代码只在 macOS CI 编译）。提交后按最终 SHA 核对 CI，iOS App、macOS bundle、macOS native 未自动触发则手动运行。

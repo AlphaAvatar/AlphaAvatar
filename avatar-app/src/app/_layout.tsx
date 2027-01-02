@@ -3,11 +3,12 @@ import { Slot } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { View } from "react-native";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaInsetsContext, SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { OwnReductionsProvider } from "../components/shell/layout";
 import { NavigationFlows } from "../components/shell/navigation";
 import { TextProvider, languageOf, systemLanguage } from "../i18n";
+import { windowFrame } from "../platform/desktop";
 import { systemLanguages } from "../platform/environment";
 import { appRuntime } from "../services/app-runtime";
 import { AppServicesProvider, usePreferences, useServices } from "../services/react";
@@ -45,17 +46,32 @@ export function InterfaceLanguage({ children }: { readonly children: ReactNode }
   );
 }
 
+const NO_FRAME = { top: () => 0, subscribe: () => () => undefined };
+
+/** The desktop application's title bar, over the page's canvas, taken in as the top of the safe
+ * area: every page's column and header start below it, the band above left empty to the system
+ * (its buttons, dragging). Elsewhere the safe area as the platform says it. */
+function WindowInsets({ children }: { readonly children: ReactNode }) {
+  const frame = useMemo(() => windowFrame() ?? NO_FRAME, []);
+  const top = useSyncExternalStore(frame.subscribe, frame.top, frame.top);
+  const insets = useSafeAreaInsets();
+  const value = useMemo(() => (top === 0 ? insets : { ...insets, top: insets.top + top }), [insets, top]);
+  return <SafeAreaInsetsContext.Provider value={value}>{children}</SafeAreaInsetsContext.Provider>;
+}
+
 export default function RootLayout() {
   // Pages wait for the fonts, briefly; fonts that fail to load leave the system's in their place.
   const [loaded, failed] = useFonts(FONTS);
   return (
     <SafeAreaProvider style={{ backgroundColor: colors.canvas }}>
       <StatusBar style="light" />
-      <AppServicesProvider runtime={appRuntime()}>
-        <InterfaceLanguage>
-          <NavigationFlows>{loaded || failed !== null ? <Slot /> : <View style={{ flex: 1, backgroundColor: colors.canvas }} />}</NavigationFlows>
-        </InterfaceLanguage>
-      </AppServicesProvider>
+      <WindowInsets>
+        <AppServicesProvider runtime={appRuntime()}>
+          <InterfaceLanguage>
+            <NavigationFlows>{loaded || failed !== null ? <Slot /> : <View style={{ flex: 1, backgroundColor: colors.canvas }} />}</NavigationFlows>
+          </InterfaceLanguage>
+        </AppServicesProvider>
+      </WindowInsets>
     </SafeAreaProvider>
   );
 }

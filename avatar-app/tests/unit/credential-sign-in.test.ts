@@ -194,9 +194,10 @@ describe("credentials filled by signing in on the Host", () => {
     expect(page.snapshot().asked).toMatchObject({ step: "storage" });
     expect(host.asked).toHaveLength(1);
 
-    await page.checkAsked();
-    await until(() => page.snapshot().asked.step === "ended");
-    void page.retryCleanup(); // Followed to its end: not awaited
+    // The letting go alone written again (nothing read from the Host or asked of it), then the
+    // cleanup it was let go for (review of 171becca, P2).
+    expect(page.snapshot().asked).toMatchObject({ step: "storage", finishing: { step: "ended" } });
+    void page.finish(); // Followed to its end: not awaited
     await until(() => host.asked.length === 2);
     expect(host.asked.at(-1)).toEqual({ endpoint: "credentials.sign_in_cleanup", body: { forget: [] } });
     const held = await device.held.scope("entry-1", "remembered").list();

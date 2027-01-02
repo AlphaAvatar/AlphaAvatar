@@ -38,3 +38,36 @@ export function Icon({ name, style }: { readonly name: IconName; readonly style?
   const { source, width, height } = ICONS[name];
   return <Image source={source} style={[{ width, height }, style]} accessible={false} accessibilityElementsHidden importantForAccessibility="no" />;
 }
+
+/**
+ * What a Settings destination is (Figma App / Settings / Destination symbol 7016:3542), one folder
+ * each in assets/icons/destinations/: a 24-unit line drawing with 2-unit strokes at 84% white, drawn
+ * at 20. One meaning per function wherever it is named: Overview a computer, Preferences a gear,
+ * Hosts a server, Updates a download, Access a shield, Avatar a waveform, Setup sliders, Doctor a
+ * stethoscope; the shared ones (network, invitation, language, credentials, devices, files, audio,
+ * details) where a row names them. Decoration beside the name, never a target of its own.
+ */
+const DESTINATIONS = {
+  overview: require("../../../assets/icons/destinations/overview/overview.png"),
+  preferences: require("../../../assets/icons/destinations/preferences/preferences.png"),
+  hosts: require("../../../assets/icons/destinations/hosts/hosts.png"),
+  updates: require("../../../assets/icons/destinations/updates/updates.png"),
+  access: require("../../../assets/icons/destinations/access/access.png"),
+  avatar: require("../../../assets/icons/destinations/avatar/avatar.png"),
+  setup: require("../../../assets/icons/destinations/setup/setup.png"),
+  doctor: require("../../../assets/icons/destinations/doctor/doctor.png"),
+  network: require("../../../assets/icons/destinations/network/network.png"),
+  invitation: require("../../../assets/icons/destinations/invitation/invitation.png"),
+  language: require("../../../assets/icons/destinations/language/language.png"),
+  credentials: require("../../../assets/icons/destinations/credentials/credentials.png"),
+  devices: require("../../../assets/icons/destinations/devices/devices.png"),
+  files: require("../../../assets/icons/destinations/files/files.png"),
+  audio: require("../../../assets/icons/destinations/audio/audio.png"),
+  details: require("../../../assets/icons/destinations/details/details.png"),
+} as const;
+
+export type Destination = keyof typeof DESTINATIONS;
+
+export function DestinationIcon({ name }: { readonly name: Destination }) {
+  return <Image source={DESTINATIONS[name]} style={{ width: size.symbol, height: size.symbol }} accessible={false} accessibilityElementsHidden importantForAccessibility="no" />;
+}

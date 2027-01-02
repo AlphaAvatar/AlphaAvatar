@@ -24,7 +24,7 @@
 import { useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { Body, FactCard, Notice, PageHeading } from "../../../../../../components/content/blocks";
+import { Body, FactCard, Notice, PageHeading, Stack, type Activity } from "../../../../../../components/content/blocks";
 import { Field, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { useLanguage, useText, type Language, type Messages } from "../../../../../../i18n";
@@ -157,17 +157,18 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   const later: ButtonProps = { label: t.leave, onPress: props.onBack };
 
   // `lead`: what it is about under its title (the Host, else as given: the Host and the bundle).
-  const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[], lead: string = t.context(host)) => (
+  // `activity`: what its work is doing, beside the title (App / Settings / Activity).
+  const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[], lead: string = t.context(host), activity?: Activity) => (
     <HostShell entry={entry} page="setup" inner={t.title} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
-      <View style={styles.stack}>
-        <PageHeading title={title} lead={lead} />
+      <Stack>
+        <PageHeading title={title} lead={lead} activity={activity} />
         {state.unsaved ? <Notice>{t.notKept}</Notice> : null}
         {body}
-      </View>
+      </Stack>
     </HostShell>
   );
   const fact = (title: string, lines: readonly string[]) => <FactCard outlined fact={{ caption: host, title, lines: [...lines] }} />;
-  const page = (title: string, lines: readonly string[], actions: readonly ButtonProps[]) => shell(title, fact(title, lines), actions);
+  const page = (title: string, lines: readonly string[], actions: readonly ButtonProps[], activity?: Activity) => shell(title, fact(title, lines), actions, t.context(host), activity);
   // A page drawn as field rows in one card under the bundle's name, what to know under it.
   const fields = (title: string, bundle: string, shown: { readonly rows: readonly (readonly [string, string])[]; readonly note: string }, actions: readonly ButtonProps[]) =>
     shell(
@@ -185,7 +186,7 @@ export function BundleSetupScreen(props: BundleSetupProps) {
       actions,
     );
   // A page drawn as rows of what was read, in one card under the Host, what to know under it.
-  const rows = (pairs: readonly (readonly [string, string])[], note: string, title: string, actions: readonly ButtonProps[]) =>
+  const rows = (pairs: readonly (readonly [string, string])[], note: string, title: string, actions: readonly ButtonProps[], activity?: Activity) =>
     shell(
       title,
       <View style={styles.stack}>
@@ -199,6 +200,8 @@ export function BundleSetupScreen(props: BundleSetupProps) {
         <Body>{note}</Body>
       </View>,
       actions,
+      t.context(host),
+      activity,
     );
   // Stopping this setup, confirmed: its guidance on this device ends, nothing on the Host changes.
   const drop = () => props.onDrop().then((done) => (done ? undefined : setDropping("failed")));
@@ -417,7 +420,7 @@ export function BundleSetupScreen(props: BundleSetupProps) {
 
   // Enabling it, as the person chose.
   const enabling = state.enabling;
-  if (enabling.state === "setting") return page(t.enableTitle, [t.enablingLine], [later]);
+  if (enabling.state === "setting") return page(t.enableTitle, [t.enablingLine], [later], "run");
   if (enabling.state === "refusalUnsaved") {
     // Refused, as the Host answered; that not kept here, saving it again comes before anything
     // the refusal allows (checking, enabling or keeping the default), and sends nothing (ARefuseSave).
@@ -558,8 +561,12 @@ export function BundleSetupScreen(props: BundleSetupProps) {
         const message = asked.operation?.error?.message ?? asked.summary?.error?.message ?? (ended === null ? "" : (g.startEnded[ended] ?? ended));
         return rows([[g.startRequest, message]], g.startFailedNote, g.startFailedTitle, [{ label: g.readAgain, primary: true, onPress: props.onStartShown }, leaveNow]);
       }
-      // Sent, read back, under way, or not known yet: the same request checked again, never sent anew.
-      return rows([[g.startRequest, g.waitingFor(host)], [g.avatar, g.notConfirmed], [g.configuration, bundle]], g.startWaitNote, g.startWaitTitle, [{ label: g.checkAgain, primary: true, onPress: props.onCheckAsked }, leaveNow]);
+      // Sent, read back or under way: followed as it goes (nothing to press to see it move); its
+      // following interrupted, or not known yet: the same request checked again, never sent anew.
+      const following = asked.step === "sending" || asked.step === "reading" || (asked.step === "accepted" && !asked.stale);
+      const waitRows: readonly (readonly [string, string])[] = [[g.startRequest, g.waitingFor(host)], [g.avatar, g.notConfirmed], [g.configuration, bundle]];
+      if (following) return rows(waitRows, g.startWaitNote, g.startWaitTitle, [{ ...leaveNow, primary: true }], asked.step === "reading" ? "read" : "run");
+      return rows(waitRows, g.startWaitNote, g.startWaitTitle, [{ label: g.checkAgain, primary: true, onPress: props.onCheckAsked }, leaveNow], asked.step === "accepted" ? "interrupted" : "unknown");
     }
 
     // A start no longer tracked: the Host read only as asked; the earlier result stays unknown.

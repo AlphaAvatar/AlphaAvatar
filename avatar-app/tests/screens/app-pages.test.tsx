@@ -6,7 +6,7 @@
 import { describe, expect, it, jest, beforeEach } from "@jest/globals";
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 import { useState } from "react";
-import { Linking, StyleSheet, Text } from "react-native";
+import { Dimensions, Linking, StyleSheet, Text } from "react-native";
 
 import { Note, Panel } from "../../src/components/content/blocks";
 import { Dialog } from "../../src/components/controls/dialog";
@@ -80,7 +80,7 @@ describe("the shell", () => {
     const hosts = jest.fn();
     const nav = { caption: "This App", items: [{ key: "a", label: "Overview", current: true, onPress: jest.fn() }, { key: "b", label: "Hosts", current: false, onPress: hosts }] };
     const shown = await render(<Shell section="settings" location={{ title: "Settings" }} nav={nav}><Text>Page</Text></Shell>);
-    expect(screen.getByText("THIS APP")).toBeTruthy();
+    expect(screen.getByText("This App")).toBeTruthy();
     expect(screen.queryByText("01")).toBeNull();
 
     mockWidth.value = 390;
@@ -570,7 +570,7 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     // Large and Laptop only), the same way up.
     expect(links()).toEqual(["Back to app", "Settings", "Preferences", "Preferences"]);
     expect(screen.getByRole("header", { name: "Language" })).toBeTruthy();
-    expect(screen.getByText("THIS APP")).toBeTruthy();
+    expect(screen.getByText("This App")).toBeTruthy();
     expect(others()).toEqual([]);
     // Review of 68fce750, item 3: each a navigation text link, its focus its own outline inside it.
     for (const name of ["Back to app", "Settings", "Preferences"]) {
@@ -595,13 +595,14 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     const title = screen.getByRole("header", { name: "Language" });
     const path = title.parent!;
     const flat = (element: { props: { style?: unknown } }) => StyleSheet.flatten(element.props.style as never) ?? {};
-    // No offset of its own, and no padding on any page in it: one gap apart, separators included.
-    expect(flat(path).marginLeft ?? 0).toBe(0);
+    // Each page above a target of its own (at least 8 at each side, the handoff's §3), the path set
+    // back by as much: its first word where the subtitle's is; one gap apart, separators included.
     expect(flat(path).columnGap).toBeGreaterThan(0);
     // The path's links (the page above over the content is apart from it).
     for (const link of screen.getAllByRole("link").filter((link) => link.props.accessibilityLabel !== "Back to app" && flat(link.parent!).alignSelf !== "flex-start")) {
       expect(link.parent).toBe(path);
-      expect(flat(link).paddingHorizontal ?? 0).toBe(0);
+      expect(flat(link).paddingHorizontal).toBeGreaterThanOrEqual(8);
+      expect(flat(path).marginLeft).toBe(-flat(link).paddingHorizontal);
     }
     expect(flat(title).paddingHorizontal ?? 0).toBe(0);
 
@@ -682,6 +683,9 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
 
   it("the compact header keeps its middle centered while the room allows (the right as wide as the left), and moves it right of a long left (the right its button alone), never shortening the left while the three fit", async () => {
     mockWidth.value = 390;
+    // The text at its usual size (React Native's test default is twice it).
+    const usual = { width: 390, height: 844, scale: 3, fontScale: 1 };
+    Dimensions.set({ window: usual, screen: usual });
     await render(
       <HostShell entry={savedHost()} page="access" problem={null} onRetry={jest.fn()}>
         <Text>Page</Text>
@@ -691,7 +695,8 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     const [left] = header.children as unknown as { props: { onLayout?: (event: unknown) => void } }[];
     const layout = (width: number) => ({ nativeEvent: { layout: { width, height: 44, x: 0, y: 0 } } });
     const right = () => (StyleSheet.flatten(screen.getByTestId("compact-right").props.style) as { width?: number }).width;
-    // A phone 390 wide: 362 inside the header's padding (12 and 16); the directory 106 on one line,
+    // A phone 390 wide: 362 inside the header's padding (12 and 16); the directory 110 on one line
+    // (a label of 64, 12 inside at each side, its arrow 8 apart: the handoff's §10),
     // measured in a room wide enough for one line (in none, a browser measures a Chinese label one
     // character wide), its own width, never stretched to the room's.
     expect(StyleSheet.flatten(screen.getByTestId("compact-measure-room", { includeHiddenElements: true }).props.style)).toMatchObject({ width: 10_000, alignItems: "flex-start" });
@@ -700,9 +705,9 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     await act(async () => header.props.onLayout(layout(390)));
     await act(async () => screen.getByTestId("compact-measure", { includeHiddenElements: true }).props.onLayout(layout(64))); // Unseen, unread
     await act(async () => left!.props.onLayout?.(layout(96)));
-    expect(right()).toBe(96); // 362 − 96 − 106 − 24 − 44 = 92 to spare: the right balances the left
+    expect(right()).toBe(96); // 362 − 96 − 110 − 24 − 44 = 88 to spare: the right balances the left
     await act(async () => left!.props.onLayout?.(layout(180)));
-    expect(right()).toBe(52); // 8 to spare: the right takes what is left, the middle moves right
+    expect(right()).toBe(48); // 4 to spare: the right takes what is left, the middle moves right
     await act(async () => left!.props.onLayout?.(layout(213)));
     expect(right()).toBe(44); // None to spare: the right is its button alone
 
@@ -710,10 +715,12 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     // text on a phone 320 wide: 292 inside), it takes what the left at its shortest leaves (Figma:
     // the two controls share 224 there, 84 + 140).
     const kept = () => (StyleSheet.flatten(screen.getByTestId("compact-middle").props.style) as { minWidth?: number }).minWidth;
-    expect(kept()).toBe(106); // 362 − 84 − 24 − 44 = 210 to keep it in: all of its 106
+    expect(kept()).toBe(110); // 362 − 84 − 24 − 44 = 210 to keep it in: all of its 110
+    const large = { width: 320, height: 844, scale: 3, fontScale: 2 };
+    await act(async () => Dimensions.set({ window: large, screen: large }));
     await act(async () => header.props.onLayout(layout(320)));
     await act(async () => screen.getByTestId("compact-measure", { includeHiddenElements: true }).props.onLayout(layout(140)));
-    expect(kept()).toBe(140); // 292 − 84 − 24 − 44 = 140, short of its 146 (a label of 104 at most, and its button)
+    expect(kept()).toBe(140); // 292 − 84 − 24 − 44 = 140, short of its 146 (a label of 104 at most, 10 inside at each side, its arrow)
   });
 
   it("review of a96a7828: Settings itself lists its pages in its body, so no menu repeats them on a tablet or a phone; nor do its pages, which go up to it (Figma S01 3390:56883, C04 3390:56919)", async () => {

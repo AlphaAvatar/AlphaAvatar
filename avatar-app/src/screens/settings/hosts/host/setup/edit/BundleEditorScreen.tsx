@@ -9,7 +9,7 @@
 import { useState, type ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { ButtonRow, FactCard, Notice, PageHeading } from "../../../../../../components/content/blocks";
+import { ButtonRow, FactCard, Notice, PageHeading, Stack } from "../../../../../../components/content/blocks";
 import { Button, Toggle, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { localized, useLanguage, useText, type Messages } from "../../../../../../i18n";
@@ -498,7 +498,7 @@ function Saved({ operation, props, t }: { readonly operation: OperationView | nu
           ? t.restartRequired
           : t.runningUnaffected;
   return (
-    <View style={styles.stack}>
+    <Stack>
       <PageHeading title={t.savedTitle} lead={t.savedPreserved} />
       {unfinished !== null ? <Notice>{unfinished}</Notice> : null}
       <RowGroup>
@@ -506,7 +506,7 @@ function Saved({ operation, props, t }: { readonly operation: OperationView | nu
         <InfoRow label={t.runningAvatar} value={running} />
         {left > 0 ? <InfoRow label={t.unsavedChanges} value={t.stillDraft(left)} /> : null}
       </RowGroup>
-    </View>
+    </Stack>
   );
 }
 
@@ -924,14 +924,14 @@ export function BundleEditorScreen(props: BundleEditorProps) {
     case "overview": {
       const count = draft.changes.length + draft.profiles.length;
       body = (
-        <View style={styles.stack}>
+        <Stack>
           <PageHeading title={t.title} lead={t.lead(bundle)} />
           {notices.map((notice) => (
             <Notice key={notice}>{notice}</Notice>
           ))}
           {pending ? <SettingRow label={t.conflictTitle} detail={t.undecided(draft.conflicts.length + draft.profileConflicts.length)} onPress={() => setView({ kind: "conflicts" })} /> : null}
           <Overview form={form} draft={draft} props={props} setView={setView} />
-        </View>
+        </Stack>
       );
       actions = [
         {
@@ -952,10 +952,10 @@ export function BundleEditorScreen(props: BundleEditorProps) {
   }
   return shell(
     bundle,
-    <View style={styles.stack}>
+    <Stack>
       <PageHeading title={title} lead={lead} />
       {body}
-    </View>,
+    </Stack>,
     actions,
   );
 }

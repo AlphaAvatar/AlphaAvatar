@@ -9,7 +9,7 @@
  */
 import { StyleSheet, View } from "react-native";
 
-import { FactCard, PageHeading } from "../../../../components/content/blocks";
+import { FactCard, PageHeading, Stack, type Activity } from "../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../components/controls/inputs";
 import { InfoRow, RowGroup } from "../../../../components/controls/settings-rows";
 import { useText } from "../../../../i18n";
@@ -50,12 +50,13 @@ export function RestartScreen(props: RestartProps) {
   const stopping = props.state.asked.step === "refused" && props.state.asked.code === "host_stopping";
   const reconnect = useReconnect(props.connection, props.onReconnect, stopping ? "restart" : null);
 
-  const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[]) => (
+  // `activity`: what its work is doing, beside the title (App / Settings / Activity).
+  const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[], activity?: Activity) => (
     <HostShell entry={entry} page="setup" inner={t.title} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
-      <View style={styles.stack}>
-        <PageHeading title={title} lead={t.context(host)} />
+      <Stack>
+        <PageHeading title={title} lead={t.context(host)} activity={activity} />
         {body}
-      </View>
+      </Stack>
     </HostShell>
   );
   const fact = (title: string, lines: readonly string[]) => <FactCard outlined fact={{ caption: host, title, lines: [...lines] }} />;
@@ -63,23 +64,26 @@ export function RestartScreen(props: RestartProps) {
   const asked = state.asked;
   const returned = state.back;
   if (returned !== null) {
-    if (returned.state === "waiting") return shell(t.connectTitle, fact(t.connectTitle, [t.connectLine]), [{ label: t.checkConnection, primary: true, onPress: props.onCheck }, later]);
-    if (returned.state === "late") return shell(t.failTitle, fact(t.failTitle, [t.failLine(host)]), [{ label: t.reconnect, primary: true, onPress: props.onCheck }, { label: t.checkLater, onPress: props.onBack }]);
+    if (returned.state === "waiting") return shell(t.connectTitle, fact(t.connectTitle, [t.connectLine]), [{ label: t.checkConnection, primary: true, onPress: props.onCheck }, later], "read");
+    if (returned.state === "late") return shell(t.failTitle, fact(t.failTitle, [t.failLine(host)]), [{ label: t.reconnect, primary: true, onPress: props.onCheck }, { label: t.checkLater, onPress: props.onBack }], "failed");
     if (returned.ready === "ready") {
       const onward = props.setup === undefined || props.setup === null ? t.reviewStart : t.continueSetup;
       return shell(t.okTitle, fact(t.okTitle, [t.okLine]), [{ label: onward, primary: true, onPress: props.onStart }, { label: t.backToSetup, onPress: props.onDone }]);
     }
     if (returned.ready === "stale" || returned.ready === "unread") {
-      return shell(t.staleTitle, fact(t.staleTitle, [returned.ready === "stale" ? t.staleLine(host) : t.unreadLine]), [{ label: t.checkAgain, primary: true, onPress: props.onRecheck }, { label: t.checkLater, onPress: props.onBack }]);
+      return shell(t.staleTitle, fact(t.staleTitle, [returned.ready === "stale" ? t.staleLine(host) : t.unreadLine]), [{ label: t.checkAgain, primary: true, onPress: props.onRecheck }, { label: t.checkLater, onPress: props.onBack }], "failed");
     }
-    return shell(t.checkingTitle, fact(t.checkingTitle, [t.checkingLine]), [later]);
+    return shell(t.checkingTitle, fact(t.checkingTitle, [t.checkingLine]), [later], "read");
   }
+  // Followed as it goes (nothing to press to see it move); read back by the person only once its
+  // following was interrupted.
+  if (asked.step === "accepted" && asked.stale) return shell(t.runTitle, fact(t.runTitle, [t.runLine]), [{ label: t.checkProgress, primary: true, onPress: props.onCheck }, later], "interrupted");
   if (asked.step === "sending" || asked.step === "reading" || asked.step === "accepted") {
-    return shell(t.runTitle, fact(t.runTitle, [t.runLine]), [{ label: t.checkProgress, primary: true, onPress: props.onCheck }, later]);
+    return shell(t.runTitle, fact(t.runTitle, [t.runLine]), [{ ...later, primary: true }], "run");
   }
   if (asked.step === "unknown") {
-    if (asked.final) return shell(t.endTitle, fact(t.endTitle, [t.endLine]), [{ label: t.stopTracking, primary: true, onPress: props.onDone }, later]);
-    return shell(t.unknownTitle, fact(t.unknownTitle, [t.unknownLine]), [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, later]);
+    if (asked.final) return shell(t.endTitle, fact(t.endTitle, [t.endLine]), [{ label: t.stopTracking, primary: true, onPress: props.onDone }, later], "unknown");
+    return shell(t.unknownTitle, fact(t.unknownTitle, [t.unknownLine]), [{ label: t.checkAgain, primary: true, onPress: props.onCheck }, later], asked.why === "unreadable" ? "failed" : "unknown");
   }
   if (stopping) {
     const shown = stoppedPage(reconnect.step, { host, request: t.requestRestart(host), kept: t.keptRestart, next: t.nextRestart, onReconnect: reconnect.reconnect, onBack: reconnect.back, onReview: props.onReview, onLater: props.onBack, t: text.stopping });

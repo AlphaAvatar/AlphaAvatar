@@ -15,6 +15,10 @@
  *   what became of it (`unknown`, `final`): letting it go then decides nothing of its outcome.
  * - **Nothing new over what is held.** While this device cannot read what it keeps, or keeps a
  *   request of the page's not let go, nothing new is asked: what is kept is read back first.
+ * - **Letting go is this device's own.** Letting a request go once its end was shown writes only
+ *   this device's record (`settling` while it is written); one that could not be written keeps
+ *   the end it had (`storage`, `finishing`) and is written again on its own: nothing is asked of
+ *   the Host, read from it or sent to it again.
  */
 import { HostError, type EndedOperationView, type Journal, type OperationView } from "../../../../protocol";
 import type { OperationAsk } from "../connection/host-client";
@@ -30,33 +34,48 @@ export type NotKnown = "no_answer" | "no_reading" | "other_record" | "forgotten"
  * request can be let go once shown, whether it ran staying unknown; the others are read back. */
 const FINAL: ReadonlySet<NotKnown> = new Set(["no_reading", "other_record", "forgotten", "unsendable"]);
 
+/** Its end as the Host says it (`operation`), or kept without its result (`summary`).
+ * `settling`: being let go here (this device's record of it written). */
+type Ended<Change extends string> = { readonly step: "ended"; readonly change: Change; readonly operation: OperationView | null; readonly summary: EndedOperationView | null; readonly settling?: true };
+/** Refused, nothing run: the Host's code and what it says of it (`details`); `unsaved`: this
+ * device could not write it down, so nothing was sent; `never_accepted`: read back, the Host's
+ * record proves it never arrived, and it is not sent again (a tracker that never resends). */
+type Refused<Change extends string> = { readonly step: "refused"; readonly change: Change; readonly code: string; readonly details: unknown; readonly settling?: true };
+/** Not known; `final`: no reading can tell, so it can be let go (`done`), else only read back. */
+type Unknown<Change extends string> = { readonly step: "unknown"; readonly change: Change; readonly why: NotKnown; readonly final: boolean; readonly settling?: true };
+
+/** What can be let go once shown: an end, a refusal, or what no reading can tell any longer. */
+export type Finished<Change extends string> = Ended<Change> | Refused<Change> | Unknown<Change>;
+
 export type TrackedState<Change extends string> =
   /** Nothing asked from here is waiting. */
   | { readonly step: "idle" }
   /** What was asked before is being read back, or the request is being sent. */
   | { readonly step: "reading" | "sending"; readonly change: Change }
-  /** The Host accepted it: followed until it ends. `stale`: the last reading of it failed. */
+  /** The Host accepted it: followed until it ends. `stale`: the last reading of it failed, so it
+   * is followed no longer (tracking interrupted) until it is read back. */
   | { readonly step: "accepted"; readonly change: Change; readonly operation: OperationView; readonly stale: boolean }
-  /** Its end as the Host says it (`operation`), or kept without its result (`summary`). */
-  | { readonly step: "ended"; readonly change: Change; readonly operation: OperationView | null; readonly summary: EndedOperationView | null }
-  /** Refused, nothing run: the Host's code and what it says of it (`details`), or `unsaved`:
-   * this device could not write it down, so nothing was sent. */
-  | { readonly step: "refused"; readonly change: Change; readonly code: string; readonly details: unknown }
-  /** Not known; `final`: no reading can tell, so it can be let go (`done`), else only read back. */
-  | { readonly step: "unknown"; readonly change: Change; readonly why: NotKnown; readonly final: boolean }
+  | Finished<Change>
   /** What this device keeps could not be read or written (`change`: of the request it holds,
    * null before it read any; `ended`: how it ended, where it had been read ended): kept as it
-   * is, nothing new asked until `check` reads it. */
-  | { readonly step: "storage"; readonly change: Change | null; readonly ended?: EndedOperationView["state"] };
+   * is, nothing new asked until `check` reads it. `finishing`: the end shown whose letting go
+   * could not be written; only that is written again. */
+  | { readonly step: "storage"; readonly change: Change | null; readonly ended?: EndedOperationView["state"]; readonly finishing?: Finished<Change> };
 
 /** How what was asked ended, as the Host says it: whole (`operation`), or as it keeps it without
  * its result (`summary`), which says the same end; null while it has not ended. */
 export function endedAs(state: TrackedState<string>): EndedOperationView["state"] | null {
+  if (state.step === "storage" && state.finishing !== undefined) return endedAs(state.finishing);
   if (state.step !== "ended") return null;
   return state.operation?.state ?? state.summary?.state ?? null;
 }
 
 const IDLE = { step: "idle" } as const;
+
+/** Whether `state` can be let go: an end, a refusal, or what no reading can tell any longer. */
+function lettable<Change extends string>(state: TrackedState<Change>): state is Finished<Change> {
+  return state.step === "ended" || state.step === "refused" || (state.step === "unknown" && state.final);
+}
 
 /** The Host keeps that operation whole no longer (`not_found`): it is read back by request ID. */
 function forgotten(error: unknown): boolean {
@@ -68,6 +87,7 @@ export class OperationTracker<Change extends string> {
   readonly #hostId: () => string | null;
   readonly #changeOf: (held: HeldOperation) => Change | null;
   readonly #ended: () => void;
+  readonly #resend: boolean;
   readonly #listeners = new Set<() => void>();
   #state: TrackedState<Change> = IDLE;
   #held: HeldOperation | null = null;
@@ -76,15 +96,18 @@ export class OperationTracker<Change extends string> {
 
   /** `hostId`: the identity of the Host its connection verified (null while not known);
    * `changeOf`: the change a held request is of the page's (null: another's); `ended`: what the
-   * Host's operation changed is to be read again (once one ended). */
+   * Host's operation changed is to be read again (once one ended); `resend`: false where a
+   * request proved never accepted is not sent again (`refused`, `never_accepted`), what it asks
+   * being the person's to ask anew. */
   constructor(
     operations: HostOperations,
-    { hostId, changeOf, ended: onEnded }: { readonly hostId: () => string | null; readonly changeOf: (held: HeldOperation) => Change | null; readonly ended: () => void },
+    { hostId, changeOf, ended: onEnded, resend = true }: { readonly hostId: () => string | null; readonly changeOf: (held: HeldOperation) => Change | null; readonly ended: () => void; readonly resend?: boolean },
   ) {
     this.#operations = operations;
     this.#hostId = hostId;
     this.#changeOf = changeOf;
     this.#ended = onEnded;
+    this.#resend = resend;
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -191,6 +214,8 @@ export class OperationTracker<Change extends string> {
       case "ended":
         return this.#end(change, null, found.ended);
       case "never_accepted":
+        // Kept (`#held`) until its refusal is shown and let go.
+        if (!this.#resend) return this.#set({ step: "refused", change, code: "never_accepted", details: null });
         this.#set({ step: "sending", change });
         return this.#answered(change, await this.#operations.resend(held, signal), signal);
       case "not_known":
@@ -275,6 +300,7 @@ export class OperationTracker<Change extends string> {
     return this.#run(async (signal) => {
       const state = this.#state;
       const held = this.#held;
+      if (state.step === "storage" && state.finishing !== undefined) return this.#settle(state.finishing);
       if (state.step === "storage") return held === null ? this.#takeUp(signal) : this.#recover(held, this.#changeOf(held)!, signal);
       if ((state.step !== "accepted" && state.step !== "unknown") || held === null) return;
       return this.#recover(held, state.change, signal);
@@ -295,16 +321,34 @@ export class OperationTracker<Change extends string> {
     }
   }
 
+  /** `shown` let go here: this device's record of it written (`settling` meanwhile); not written,
+   * kept with the end it had (`storage`, `finishing`), written again on its own. */
+  async #settle(shown: Finished<Change>): Promise<void> {
+    const { settling: _, ...end } = shown;
+    if (this.#held !== null) {
+      this.#set({ ...end, settling: true });
+      try {
+        await this.#operations.settle(this.#held);
+      } catch {
+        const ended = endedAs(end);
+        this.#set({ step: "storage", change: end.change, ...(ended === null ? {} : { ended }), finishing: end });
+        return;
+      }
+    }
+    this.#held = null;
+    this.#set(IDLE);
+    this.#ended();
+  }
+
   /** Its end was shown, or that no reading can tell what it did: let the request go, nothing
-   * waiting. Not let go (this device could not write it): kept, said so. */
+   * waiting. Not let go (this device could not write it): kept, said so, and let go again here
+   * (this device's record alone). */
   done(): Promise<void> {
     return this.#run(async () => {
       const state = this.#state;
-      if (state.step !== "ended" && state.step !== "refused" && !(state.step === "unknown" && state.final)) return;
-      if (this.#held !== null) await this.#operations.settle(this.#held);
-      this.#held = null;
-      this.#set(IDLE);
-      this.#ended();
+      const shown = state.step === "storage" ? (state.finishing ?? null) : state;
+      if (shown === null || !lettable(shown)) return;
+      await this.#settle(shown);
     });
   }
 }

@@ -7,8 +7,13 @@ import { Platform, type ViewStyle } from "react-native";
 
 export const colors = {
   canvas: "#02040b",
+  /** Titles. */
   text: "#ffffff",
-  textSecondary: "#ffffff94",
+  /** What a page reads as its content: a row's or field's name, a destination (about 90%). */
+  content: "#ffffffe5",
+  /** Supporting text: a value under its name, help, the path, metadata (about 72%: 4.5:1 or more
+   * on every surface it is drawn on). */
+  textSecondary: "#ffffffb8",
   /** The header's edge (the navigation column's own surface is `materials.navigation`). */
   navigationEdge: "#ffffff11",
   /** A row chosen in the navigation column. */
@@ -79,18 +84,44 @@ export const fonts = {
   mono: "GeistMono-Regular",
 } as const;
 
-/** The design's text styles: size and line height in points. */
+/**
+ * The design's text styles (Brand System · Settings type and reading hierarchy): size and line
+ * height in points, grown with the person's text size. Weight tells a role, never emphasis:
+ * - a page's title, SemiBold 28/34 (24/30 compact);
+ * - a group's name and a button's label, Medium (`groupTitle` 16/24, `labelMedium` 14/20);
+ * - a destination in the navigation, a function's or field's name, Regular 16/24 (`reading`);
+ * - the path, a state, body text and help, Regular 14/20 (`body`);
+ * - times and other metadata, Regular 12/16 (`caption`);
+ * - identifiers and paths shown in details, Geist Mono.
+ * Nothing is bold beyond these; the current destination keeps its weight.
+ */
 export const type = {
   headingLarge: { fontFamily: fonts.semibold, fontSize: 28, lineHeight: 34, letterSpacing: -0.56 },
   headingMedium: { fontFamily: fonts.semibold, fontSize: 24, lineHeight: 30, letterSpacing: -0.48 },
   reading: { fontFamily: fonts.regular, fontSize: 16, lineHeight: 24 },
   readingMedium: { fontFamily: fonts.medium, fontSize: 16, lineHeight: 24 },
+  groupTitle: { fontFamily: fonts.medium, fontSize: 16, lineHeight: 24 },
   body: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 },
   caption: { fontFamily: fonts.regular, fontSize: 12, lineHeight: 16 },
   labelMedium: { fontFamily: fonts.medium, fontSize: 14, lineHeight: 20 },
   labelSmall: { fontFamily: fonts.medium, fontSize: 12, lineHeight: 16 },
   overline: { fontFamily: fonts.medium, fontSize: 12, lineHeight: 16, letterSpacing: 0.6 },
   codeSmall: { fontFamily: fonts.mono, fontSize: 12, lineHeight: 16 },
+} as const;
+
+/**
+ * A navigation target's feedback (Settings / Row feedback 7005:28138; the parent link, path,
+ * Back to app and a column's destinations alike): nothing at rest; hovered, a 4.5% white face and a
+ * 6.5% edge; pressed, 8% and 16%; the destination shown, a steady 10%; keyboard focus a 2-point
+ * ring inside it, apart from the chosen face. Where transparency is reduced, opaque faces instead.
+ */
+export const feedback = {
+  hover: "#ffffff0b",
+  hoverEdge: "#ffffff11",
+  pressed: "#ffffff14",
+  pressedEdge: "#ffffff29",
+  current: "#ffffff1a",
+  opaque: { hover: "#1d202a", pressed: "#252932", current: "#2a2d36" },
 } as const;
 
 /** Gaps, padding and margins. */
@@ -167,7 +198,22 @@ export function material(kind: Material, reducedTransparency: boolean): ViewStyl
 export const motion = {
   /** cubic-bezier(0.2, 0.8, 0.2, 1). */
   easing: [0.2, 0.8, 0.2, 1] as const,
+  /** What opens over a page: in, out (it rises at most 12). */
   enter: 240,
+  exit: 180,
   rise: 12,
+  /** A target hovered or left. */
+  hover: 120,
+  /** Pressed, its face to 0.97, and back once released or cancelled (text, edge and target stay). */
+  press: 80,
+  release: 160,
+  pressScale: 0.97,
+  /** The chosen face moving to another destination: desktop, touch; stretched at most 3.5%. */
+  select: 220,
+  selectTouch: 260,
+  stretch: 0.035,
+  /** Another context (up, the path, Back to app): its content's opacity alone. */
+  context: 160,
+  /** With Reduce Motion: nothing travels, stretches, scales or loops; opacity only, at most this. */
   reducedFade: 100,
 } as const;

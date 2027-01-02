@@ -140,10 +140,12 @@ export type RevokeStep =
 export type LockStep = "needed" | "lapsed" | "verifying" | "canceled" | "failed";
 
 export interface AccessState {
-  /** `forbidden`: this device may not manage access (P08); `unreadable`: the Host could not be
-   * read, and nothing is shown of it (`problem`); `elsewhere`: another Host answers this computer
-   * now; `locked`: the owner's verification is needed (`lock`). */
-  readonly load: "reading" | "ready" | "unreadable" | "forbidden" | "elsewhere" | "locked";
+  /** `forbidden`: this device may not manage access (P08); `revoked`: the Host refused this
+   * device's credential (its access revoked): nothing it showed before is shown, a new invitation
+   * needed; `unreadable`: the Host could not be read, and nothing is shown of it (`problem`);
+   * `elsewhere`: another Host answers this computer now; `locked`: the owner's verification is
+   * needed (`lock`). */
+  readonly load: "reading" | "ready" | "unreadable" | "forbidden" | "revoked" | "elsewhere" | "locked";
   readonly lock: LockStep | null;
   /** When the owner's verification ends (ms), while it lasts: the protected review is shown
    * until then only. */
@@ -377,6 +379,11 @@ export class HostAccess {
 
   #forbidden(error: unknown): boolean {
     return error instanceof HostError && (error.kind === "forbidden" || error.detail.code === "forbidden");
+  }
+
+  /** The Host refused this device's credential: its access is revoked, never a connection lost. */
+  #revoked(error: unknown): boolean {
+    return error instanceof HostError && error.kind === "unauthorized";
   }
 
   /** Read again after a change, while the page it was made on is shown (and not refused: this
@@ -750,7 +757,8 @@ export class HostAccess {
       if (signal.aborted) return false;
       const problem = error instanceof Error ? error.message : "The Host could not be read";
       // Read before: kept, said to be as last confirmed, not as the Host now.
-      shownNow((state) => (this.#forbidden(error) ? { load: "forbidden" } : state.load === "ready" ? { current: false, problem } : { load: "unreadable", problem }));
+      // Its access revoked: nothing it showed before is kept (no list, no control), whatever was read.
+      shownNow((state) => (this.#revoked(error) ? { load: "revoked", requests: [], devices: [], current: false } : this.#forbidden(error) ? { load: "forbidden" } : state.load === "ready" ? { current: false, problem } : { load: "unreadable", problem }));
       return false;
     }
   }

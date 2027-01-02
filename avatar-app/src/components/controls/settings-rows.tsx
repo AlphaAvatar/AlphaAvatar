@@ -11,9 +11,9 @@
 import { Children, Fragment, isValidElement, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, type TextStyle } from "react-native";
 
-import { colors, fonts, radius, size, space, type } from "../../theme";
+import { colors, radius, size, space, type } from "../../theme";
 import { useLayout } from "../shell/layout";
-import { Icon, type IconName } from "./icons";
+import { DestinationIcon, Icon, type Destination, type IconName } from "./icons";
 import { Button, PressableCard, useInteraction, type ButtonProps } from "./inputs";
 
 /** A group under its heading; `action`, what acts on the whole group (Figma C04's Refresh),
@@ -114,6 +114,7 @@ export function SettingRow({
   detail,
   value,
   icon,
+  destination,
   onPress,
 }: {
   readonly label: string;
@@ -121,12 +122,20 @@ export function SettingRow({
   readonly value?: string;
   /** What the row is about (Figma C05's symbols), before its name. */
   readonly icon?: IconName;
+  /** The Settings destination it opens (App / Settings / Destination symbol), before its name in
+   * a slot of its own, lined up with the name's first line. */
+  readonly destination?: Destination;
   readonly onPress?: () => void;
 }) {
   const { compact } = useLayout();
   const content = (
     <View style={styles.rowContent}>
       {icon !== undefined ? <Icon name={icon} /> : null}
+      {destination !== undefined ? (
+        <View style={styles.destination}>
+          <DestinationIcon name={destination} />
+        </View>
+      ) : null}
       <View style={styles.rowMain}>
         <View style={[styles.rowText, compact && styles.rowTextCompact]}>
           <Text style={[styles.rowLabel, BREAK]}>{label}</Text>
@@ -134,7 +143,7 @@ export function SettingRow({
         </View>
         {value !== undefined ? <Text style={[styles.rowValue, BREAK]}>{value}</Text> : null}
       </View>
-      {onPress !== undefined ? <Icon name="back" style={styles.forward} /> : <View style={styles.forward} />}
+      {onPress !== undefined ? <Icon name="back" style={styles.forward} /> : null}
     </View>
   );
   const spoken = [label, value, detail].filter((part) => part !== undefined).join(", ");
@@ -181,21 +190,25 @@ export function ChoiceRow({ label, detail, chosen, onPress }: { readonly label: 
 
 const styles = StyleSheet.create({
   group: { gap: space.xs, paddingTop: space.xs },
-  groupTitle: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 24, color: colors.text },
+  // A group's name Medium 16/24; a row's name Regular 16/24, its value or detail Regular 14/20
+  // (Settings type hierarchy): weight tells the role, a row's name is never bold.
+  groupTitle: { ...type.groupTitle, color: colors.text },
   groupHeading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: space.md, rowGap: space.xs },
   groupTitleText: { flexGrow: 1, flexShrink: 1, flexBasis: 160, minWidth: 0 },
   panel: { backgroundColor: colors.choice, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: "hidden" },
   hairline: { borderTopWidth: 1, borderTopColor: colors.border },
   row: { minHeight: 56, paddingHorizontal: space.md, paddingVertical: space.sm, justifyContent: "center" },
   info: { paddingHorizontal: space.md, paddingVertical: space.sm, gap: space.xxs },
-  infoLabel: { fontFamily: fonts.semibold, fontSize: 14, lineHeight: 20, color: colors.text },
-  infoValue: { ...type.body, color: colors.text },
+  infoLabel: { ...type.reading, color: colors.content },
+  infoValue: { ...type.body, color: colors.textSecondary },
   infoCode: { ...type.codeSmall, color: colors.text },
   infoLine: { ...type.body, color: colors.textSecondary },
-  rowContent: { flexDirection: "row", alignItems: "center", gap: space.md },
+  rowContent: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  // A destination's symbol: a 22 by 24 slot, lined up with the name's first line.
+  destination: { width: 22, height: 24, alignSelf: "flex-start", alignItems: "center", justifyContent: "center" },
   // A basis, so that a value wider than what is left goes under the name rather than squeezing it.
   rowText: { flexGrow: 1, flexShrink: 1, flexBasis: 240, minWidth: 0, gap: space.xxs },
-  rowLabel: { fontFamily: fonts.semibold, fontSize: 16, lineHeight: 24, color: colors.text },
+  rowLabel: { ...type.reading, color: colors.content },
   rowDetail: { ...type.body, color: colors.textSecondary },
   // The name and its value side by side while both fit, else the value under it.
   rowMain: { flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.md, rowGap: space.xxs },
