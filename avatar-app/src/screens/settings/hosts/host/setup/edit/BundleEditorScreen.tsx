@@ -22,7 +22,7 @@ import { colors, space, type } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import { trackedActivity, type HostPageProps } from "../../page";
 import { stoppedPage } from "../../stopped";
-import { AskedEditor, FieldEditor, ProfilesEditor, ServerEditor, SwitchEditor, TaskModelEditor, shown } from "./fields";
+import { AskedEditor, FieldEditor, PickSourceProvider, ProfilesEditor, ServerEditor, SwitchEditor, TaskModelEditor, shown, useShownForm } from "./fields";
 
 type Words = Messages["editing"];
 
@@ -102,15 +102,6 @@ function missing(review: Pick<SaveReview, "unavailable" | "dependencies">): read
     ...review.unavailable.map((part) => ({ what: `${part.location}: ${part.implementation}`, packages: part.package === null ? [] : [part.package] })),
     ...review.dependencies.filter((need) => need.missing.length > 0).map((need) => ({ what: need.location, packages: need.missing })),
   ];
-}
-
-/** The draft's change at `path` shown with its value and where it is written. */
-function ValueRow({ label, path, form, draft, t, onPress }: { readonly label: string; readonly path: Path; readonly form: SetupForm; readonly draft: Draft; readonly t: Words; readonly onPress: () => void }) {
-  const value = shownValue(draft, form, path);
-  const written = writtenAt(form, path);
-  const changed = changeAt(draft, path) !== null;
-  const detail = [changed ? t.edited : null, written === null ? t.notWritten : written.expression ? t.expression : t.written(written.line)].filter((part): part is string => part !== null).join(" · ");
-  return <SettingRow label={label} detail={detail} value={shown(value, t)} onPress={onPress} />;
 }
 
 /** A section's settings, field by field, as their schemas type them. */
@@ -200,12 +191,12 @@ function Overview({ form, draft, props, setView }: { readonly form: SetupForm; r
           <RowGroup>
             {form.models.map((model) => {
               const label = model.path.includes("tasks") ? model.path[model.path.length - 1]! : model.path.join(".");
-              if (model.kind === "llm" || model.kind === "embedding") {
-                const value = `${String(shownValue(draft, form, [...model.path, "provider"]) ?? model.provider)} · ${String(shownValue(draft, form, [...model.path, "model"]) ?? model.model)}`;
-                const changed = changeAt(draft, [...model.path, "provider"]) !== null || changeAt(draft, [...model.path, "model"]) !== null;
-                return <SettingRow key={keyOf(model.path)} label={label} detail={changed ? t.edited : model.kind} value={value} onPress={() => setView({ kind: "model", key: keyOf(model.path) })} />;
-              }
-              return <ValueRow key={keyOf(model.path)} label={label} path={model.path} form={form} draft={draft} t={t} onPress={() => setView({ kind: "model", key: keyOf(model.path) })} />;
+              const valueOf = (path: readonly string[]) => shownValue(draft, form, path);
+              // Its section's new source not saved yet: its own page says so, nothing changed here.
+              if (switching(draft, model.path[0]!) !== null) return <SettingRow key={keyOf(model.path)} label={label} value={t.edited} onPress={() => setView({ kind: "model", key: keyOf(model.path) })} />;
+              if (model.kind === "setting") return <AskedEditor key={keyOf(model.path)} setting={model} label={label} value={valueOf(model.path)} onSet={(value) => props.onSet(model.path, value)} />;
+              if (model.kind === "server") return <ServerEditor key={keyOf(model.path)} setting={model} label={label} value={valueOf(model.path)} keyValue={valueOf(model.key_path)} onSet={props.onSet} />;
+              return <TaskModelEditor key={keyOf(model.path)} model={model} label={label} valueOf={valueOf} onSet={props.onSet} />;
             })}
           </RowGroup>
         </SettingsGroup>
@@ -510,7 +501,18 @@ function Saved({ operation, props, t }: { readonly operation: OperationView | nu
   );
 }
 
+/** The editor over its form as last read: kept on the page while it is read again or could not
+ * be (each picker saying so, nothing changed meanwhile). */
 export function BundleEditorScreen(props: BundleEditorProps) {
+  const shown = useShownForm(props.editor.form, props.onRead);
+  return (
+    <PickSourceProvider value={shown.source}>
+      <Editor props={props} form={shown.form} />
+    </PickSourceProvider>
+  );
+}
+
+function Editor({ props, form }: { readonly props: BundleEditorProps; readonly form: SetupForm | null }) {
   const text = useText();
   const { language } = useLanguage();
   const t = text.editing;
@@ -520,7 +522,6 @@ export function BundleEditorScreen(props: BundleEditorProps) {
   const [view, setView] = useState<EditorView>(() => (focus === null || home.kind === "server" ? home : { kind: "section", section: focus.split(".")[0]! }));
   // What choosing a profile removes from the bundle, confirmed for the draft checked (null: not).
   const [confirmedFor, setConfirmedFor] = useState<Draft | null>(null);
-  const form = editor.form.state === "read" ? editor.form.form : null;
   const draft = editor.draft;
   const back = (): void => setView(home);
   const asked = editor.asked;
@@ -626,12 +627,16 @@ export function BundleEditorScreen(props: BundleEditorProps) {
       body =
         model === undefined ? null : waiting !== null ? (
           <SwitchNotice draft={draft} section={model.path[0]!} t={t} />
-        ) : model.kind === "setting" ? (
-          <AskedEditor setting={model} value={shownValue(draft, form, model.path)} onSet={(value) => props.onSet(model.path, value)} />
-        ) : model.kind === "server" ? (
-          <ServerEditor setting={model} value={shownValue(draft, form, model.path)} keyValue={shownValue(draft, form, model.key_path)} onSet={props.onSet} />
         ) : (
-          <TaskModelEditor model={model} valueOf={(path) => shownValue(draft, form, path)} onSet={props.onSet} />
+          <RowGroup>
+            {model.kind === "setting" ? (
+              <AskedEditor setting={model} value={shownValue(draft, form, model.path)} onSet={(value) => props.onSet(model.path, value)} />
+            ) : model.kind === "server" ? (
+              <ServerEditor setting={model} value={shownValue(draft, form, model.path)} keyValue={shownValue(draft, form, model.key_path)} onSet={props.onSet} />
+            ) : (
+              <TaskModelEditor model={model} valueOf={(path) => shownValue(draft, form, path)} onSet={props.onSet} />
+            )}
+          </RowGroup>
         );
       actions = [done];
       break;
@@ -674,7 +679,9 @@ export function BundleEditorScreen(props: BundleEditorProps) {
           {shared.length > 0 ? <Notice>{t.sharedImpact([bundle, ...shared].join(", "))}</Notice> : null}
           {left ? <SwitchNotice draft={draft} section={view.section} t={t} /> : blocked ? <Notice>{t.switchBlocked}</Notice> : null}
           {chosen !== undefined ? <SwitchImpact form={form} draft={draft} section={view.section} t={t} /> : null}
-          <ProfilesEditor section={view.section} current={section.file} chosen={chosen === undefined ? undefined : chosen.name} profiles={form.profiles} onChoose={(name) => (blocked ? undefined : props.onChoose(view.section, name))} />
+          <RowGroup>
+            <ProfilesEditor section={view.section} current={section.file} chosen={chosen === undefined ? undefined : chosen.name} profiles={form.profiles} disabled={blocked} onChoose={(name) => (blocked ? undefined : props.onChoose(view.section, name))} />
+          </RowGroup>
         </View>
       );
       actions = [done];

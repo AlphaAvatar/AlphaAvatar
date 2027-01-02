@@ -287,9 +287,11 @@ describe("a saved bundle's editor", () => {
     // The address alone: none of its entry's other settings, its credential above all.
     expect(screen.queryByText(/X-Session|redacted|Headers|Transport|language/)).toBeNull();
     expect(screen.getByRole("button", { name: "Review changes" }).props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(screen.getByLabelText(/^Server address, /)); // Typed in its edit panel
     await fireEvent.changeText(screen.getByLabelText("Server address"), "https://right.invalid/mcp");
-    expect(opened.props.onSet).not.toHaveBeenCalled(); // Typed, not confirmed: nothing written
-    await fireEvent(screen.getByLabelText("Server address"), "submitEditing");
+    await fireEvent(screen.getByLabelText("Server address"), "blur");
+    expect(opened.props.onSet).not.toHaveBeenCalled(); // Typed and left, not used: nothing written
+    await fireEvent.press(screen.getByRole("button", { name: "Use this value" }));
     expect(opened.props.onSet).toHaveBeenCalledWith(SERVER, "https://right.invalid/mcp");
 
     // Typed: checked as this address alone, back to this page from the review.

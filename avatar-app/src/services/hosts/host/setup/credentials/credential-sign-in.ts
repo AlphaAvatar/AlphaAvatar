@@ -104,6 +104,9 @@ export interface CredentialSignInState {
 /** What this device keeps of a sign-in whose tracking was stopped, by what it changes. */
 const STOPPED = "sign_in";
 
+/** That record could not be read: never taken for none. */
+const UNREAD = Symbol("unread");
+
 /** The variables `method` fills (as the Host says it does), where this bundle reads every one
  * of them (null: it does not, so this sign-in is not this bundle's). */
 export function fillsOf(needs: SetupForm["needs"], method: SignInMethod): Readonly<Record<string, string>> | null {
@@ -166,6 +169,8 @@ export class CredentialSignIn {
   #names: readonly string[] = [];
   /** Writes of this device's record of earlier sign-ins: a reading begun before one is stale. */
   #historyWrites = 0;
+  /** The reading of that record under way (null: none). */
+  #historyReading: Promise<void> | null = null;
   /** Keeping the unknown of records a check let go, while under way (one at a time). */
   #keeping: Promise<boolean> | null = null;
 
@@ -261,7 +266,15 @@ export class CredentialSignIn {
   }
 
   /** Read again what this device keeps of a sign-in whose tracking was stopped. */
-  async readHistory(): Promise<void> {
+  readHistory(): Promise<void> {
+    const reading = this.#readHistory();
+    this.#historyReading = reading;
+    return reading.finally(() => {
+      if (this.#historyReading === reading) this.#historyReading = null;
+    });
+  }
+
+  async #readHistory(): Promise<void> {
     const signal = this.#leaving.signal;
     const writes = this.#historyWrites;
     this.#set({ history: { state: "reading" } });
@@ -294,19 +307,43 @@ export class CredentialSignIn {
     return true;
   }
 
-  /** A check that let some record go (never confirmed): their unknown kept here before anything
-   * lets that end go, asks another check or moves on, an earlier record whose results stay
-   * unknown kept as it is. True once kept (or nothing was let go); false where it could not be
-   * written, and then nothing is let go or asked. */
-  #keepLetGo(): Promise<boolean> {
-    const letGo = letGoOf(this.#state.asked);
-    if (letGo.length === 0) return Promise.resolve(true);
+  /** This device's record of earlier sign-ins as read: what it holds (null: it holds none), read
+   * to its end where it is still being read, and read again once where it could not be; `UNREAD`
+   * where it still cannot be: never taken for one that holds nothing. */
+  async #historyNow(): Promise<StoppedChange | null | typeof UNREAD> {
+    for (let tries = 0; tries < 2; tries += 1) {
+      const history = this.#state.history;
+      if (history.state === "read") return history.stopped;
+      const reading = this.#historyReading;
+      await (history.state === "reading" && reading !== null ? reading : this.readHistory());
+    }
     const history = this.#state.history;
-    const earlier = history.state === "read" ? history.stopped : null;
+    return history.state === "read" ? history.stopped : UNREAD;
+  }
+
+  /** The records a check let go merged into this device's record as read (its other records, the
+   * credentials it names, when it began, kept as they are), written where that changes it. */
+  async #keepLetGoNow(): Promise<boolean> {
+    const earlier = await this.#historyNow();
+    // Not read: nothing written over it, the end not let go; read again when it is retried.
+    if (earlier === UNREAD) return false;
+    const letGo = letGoOf(this.#state.asked);
+    if (letGo.length === 0) return true;
     const records = [...(earlier?.records ?? [])];
     for (const one of letGo) if (!records.some((kept) => kept.operation === one.operation)) records.push(one);
-    if (earlier !== null && this.#state.kept && records.length === (earlier.records ?? []).length) return Promise.resolve(true);
-    this.#keeping ??= this.#keepUnknown({ names: earlier?.names.length ? earlier.names : this.#namesNow(), at: earlier?.at ?? Date.now(), records }).finally(() => (this.#keeping = null));
+    if (earlier !== null && this.#state.kept && records.length === (earlier.records ?? []).length) return true;
+    const names = earlier !== null && earlier.names.length > 0 ? earlier.names : this.#namesNow();
+    return this.#keepUnknown({ names, at: earlier?.at ?? Date.now(), records });
+  }
+
+  /** A check that let some record go (never confirmed): their unknown kept here before anything
+   * lets that end go, asks another check or moves on, merged only into this device's record as
+   * read to its end (one being read is waited for; one not readable is never written over). True
+   * once kept (or nothing was let go); false where it could not be read or written, and then
+   * nothing is let go or asked. */
+  #keepLetGo(): Promise<boolean> {
+    if (letGoOf(this.#state.asked).length === 0) return Promise.resolve(true);
+    this.#keeping ??= this.#keepLetGoNow().finally(() => (this.#keeping = null));
     return this.#keeping;
   }
 

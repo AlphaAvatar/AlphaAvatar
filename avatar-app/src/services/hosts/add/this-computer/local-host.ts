@@ -47,6 +47,9 @@ export interface LocalHostOptions {
   readonly clock?: Clock;
 }
 
+/** What asking the application to open Devices & access answered. */
+export type LocalAccessOpened = "opened" | "failed" | "unavailable";
+
 export class LocalHostService {
   readonly #registry: BorrowedRegistry;
   readonly #link: LocalHostLink | null;
@@ -260,9 +263,18 @@ export class LocalHostService {
   }
 
   /** Open Devices & access, the application's own window (the system verifies whoever is at this
-   * computer there). */
-  devicesAndAccess(): Promise<void> {
-    return this.#link?.devicesAndAccess() ?? Promise.resolve();
+   * computer there), and say what the application answered: opened; `failed`, it did not (nothing
+   * was changed); `unavailable`, no application here to ask (a browser, iOS). Nothing is taken for
+   * opened before the application says so. */
+  async devicesAndAccess(): Promise<LocalAccessOpened> {
+    const link = this.#link;
+    if (link === null) return "unavailable";
+    try {
+      await link.devicesAndAccess();
+      return "opened";
+    } catch {
+      return "failed";
+    }
   }
 
   // Lifecycle

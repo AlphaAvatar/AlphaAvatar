@@ -139,3 +139,38 @@ export function useEntrance(): { readonly opacity: Animated.Value; readonly tran
   const rise = reduced ? 0 : motion.rise;
   return { opacity: progress as Animated.Value, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [rise, 0] }) }] };
 }
+
+/**
+ * What opens over a page and closes again (a menu): it comes in as `useEntrance` does (240 ms,
+ * rising at most 12), and goes out the same way back in 180 ms, from wherever it stands (closed
+ * while still coming in, it turns back; opened while going, it turns again). With reduced motion,
+ * opacity only, in 100 ms at most. `open` is what it is now, for everything but the drawing:
+ * closed, it takes no press and is read no more while it fades; `mounted`, whether it is still
+ * drawn. Shown and hidden from the events that ask it, nothing waiting on the motion.
+ */
+export function usePresence(): {
+  readonly open: boolean;
+  readonly mounted: boolean;
+  readonly show: () => void;
+  readonly hide: () => void;
+  readonly style: { readonly opacity: Animated.Value; readonly transform: { translateY: Animated.AnimatedInterpolation<number> }[] };
+} {
+  const reduced = useReducedMotion();
+  const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const [progress] = useState(() => new Animated.Value(0));
+  const to = (value: number, duration: number, done?: () => void) =>
+    Animated.timing(progress, { toValue: value, duration: reduced ? Math.min(duration, motion.reducedFade) : duration, easing: Easing.bezier(...motion.easing), useNativeDriver: Platform.OS !== "web" }).start(({ finished }) => (finished ? done?.() : undefined));
+  const show = () => {
+    setOpen(true);
+    setMounted(true);
+    to(1, motion.enter);
+  };
+  const hide = () => {
+    setOpen(false);
+    // Taken down once it has faded: turned back by another show meanwhile, it stays.
+    to(0, motion.exit, () => setMounted(false));
+  };
+  const rise = reduced ? 0 : motion.rise;
+  return { open, mounted, show, hide, style: { opacity: progress, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [rise, 0] }) }] } };
+}

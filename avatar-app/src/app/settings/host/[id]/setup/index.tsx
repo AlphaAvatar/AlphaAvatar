@@ -21,7 +21,7 @@ export default function HostSetup() {
 
 function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost> }) {
   const entry = managed.entry!;
-  const { client, localHost, drafts, connections } = useServices();
+  const { client, drafts, connections } = useServices();
   const navigate = useNavigate();
   const now = useNow();
   const scope = useMemo(() => drafts.scope(entry.id, entry.credential.persistence ?? "remembered"), [drafts, entry.id, entry.credential.persistence]);
@@ -73,7 +73,7 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       client={client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => navigate.replace(paths.hostAccess(entry.id))}
       drafts={kept}
       editable={canManage({ entry })}
       onEdit={(bundle) => navigate.go(paths.hostSetupEdit(entry.id, bundle))}

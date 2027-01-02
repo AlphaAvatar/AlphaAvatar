@@ -39,7 +39,7 @@ function Shown({ managed, bundle, method, inSetup, opening }: { readonly managed
       client={services.client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => services.localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => navigate.replace(paths.hostAccess(entry.id))}
       signIn={signIn}
       opening={opening}
       onReconnect={() => services.connections.of(entry.id).refresh()}

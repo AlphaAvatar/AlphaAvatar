@@ -112,7 +112,6 @@ export const guided: Messages["guided"] = {
   chooseModels: "选择模型",
   roles: { llm: "模型", embedding: "嵌入模型", setting: "设置", server: "使用自有服务器" },
   ownServer: (url) => (url === null ? "否" : url),
-  serverOf: (task) => `${task} · 自有服务器`,
   modelsNote: "这里只显示所选实现和已开启能力需要的设置。",
   saving: "正在保存你的选择",
   savingLine: "正在保存到 Host，可以离开后再回来核对这个请求。",

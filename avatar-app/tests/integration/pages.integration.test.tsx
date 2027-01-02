@@ -581,12 +581,11 @@ describe("the App's pages against real Hosts", () => {
     await open(<HostSetupNew />, { id: a.id, bundle: "guided" });
     await screen.findByRole("header", { name: "01  Parts" }, { timeout: 60_000 });
     await fireEvent.press(await findLabel(/^Plugin configuration, /));
+    // Each section's source chosen in its picker on the layer's page.
     await fireEvent.press(await findLabel(/^Status events, /));
     await fireEvent.press(await findLabel(/^profiles\/guided\/plugins\/perception\/status\/main/));
-    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
     await fireEvent.press(await findLabel(/^Tools, /));
     await fireEvent.press(await findLabel(/^profiles\/guided\/plugins\/tools\/tools\/main/));
-    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
     await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
 
     // Reviewed as the Host checks the save: the lines it removes as written, the comment among them.
@@ -672,25 +671,31 @@ describe("the App's pages against real Hosts", () => {
     mockRouter.replace.mockClear();
     mockRouter.push.mockClear();
     const page = (server: string) => open(<HostSetupEdit />, { id: a.id, bundle: "guided", focus: `tools.mcp.servers.${server}.url`, setup: "1", server: "1" });
-    const address = async () => (await findLabel("Server address", 60_000)).props.value as string;
+    const address = async () => ((await findLabel(/^Server address, /, 60_000)).props.accessibilityLabel as string).replace(/^Server address, /, "");
+    // Typed in its edit panel and used: only then written to the draft.
+    const use = async (value: string) => {
+      await fireEvent.press(screen.getByLabelText(/^Server address, /));
+      await fireEvent.changeText(screen.getByLabelText("Server address"), value);
+      await fireEvent.press(screen.getByRole("button", { name: "Use this value" }));
+    };
 
     // Kept from before: the other server's address typed and left, and this one's.
     await page("calendar");
     await address();
-    await fireEvent.changeText(screen.getByLabelText("Server address"), "https://calendar-new.invalid/mcp");
-    await fireEvent(screen.getByLabelText("Server address"), "submitEditing"); // Confirmed: then written
+    await use("https://calendar-new.invalid/mcp");
     await waitFor(async () => expect(await kept()).toEqual([["tools.mcp.servers.calendar.url", "https://calendar-new.invalid/mcp"]]), { timeout: 30_000 });
     await page("docs");
     expect(await address()).toBe("https://wrong.invalid/mcp");
-    await fireEvent.changeText(screen.getByLabelText("Server address"), "https://first.invalid/mcp");
-    await fireEvent(screen.getByLabelText("Server address"), "submitEditing"); // Confirmed: then written
+    await use("https://first.invalid/mcp");
     await waitFor(async () => expect((await kept()).length).toBe(2), { timeout: 30_000 });
 
     // Opened again, typed, cancelled: as the draft held it when the page opened, the other kept.
     await page("docs");
     expect(await address()).toBe("https://first.invalid/mcp");
+    await fireEvent.press(screen.getByLabelText(/^Server address, /));
     await fireEvent.changeText(screen.getByLabelText("Server address"), "https://typo.invalid/mcp");
-    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    await fireEvent.press(within(screen.getByTestId("picker-panel")).getByRole("button", { name: "Cancel" })); // The edit panel's: nothing written
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" })); // The page's
     await waitFor(() => expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/${a.id}/setup/new?bundle=guided`), { timeout: 30_000 });
     await waitFor(async () =>
       expect(await kept()).toEqual([
@@ -703,8 +708,7 @@ describe("the App's pages against real Hosts", () => {
     // neither the credential nor the other draft on the page.
     await page("docs");
     expect(await address()).toBe("https://first.invalid/mcp");
-    await fireEvent.changeText(screen.getByLabelText("Server address"), "https://right.invalid/mcp");
-    await fireEvent(screen.getByLabelText("Server address"), "submitEditing"); // Confirmed: then written
+    await use("https://right.invalid/mcp");
     expect(JSON.stringify(screen.toJSON())).not.toContain(secret);
     await fireEvent.press(screen.getByRole("button", { name: "Review changes" }));
     await findLabel("Current address, https://wrong.invalid/mcp", 60_000);
@@ -751,11 +755,12 @@ describe("the App's pages against real Hosts", () => {
     const before = checks();
     mockRouter.replace.mockClear();
     const page = (server: string) => open(<HostSetupEdit />, { id: a.id, bundle: "guided", focus: `tools.mcp.servers.${server}.url`, setup: "1", server: "1" });
-    const address = async () => (await findLabel("Server address", 60_000)).props.value as string;
-    // Typed and confirmed (Return): only then written to the draft.
+    const address = async () => ((await findLabel(/^Server address, /, 60_000)).props.accessibilityLabel as string).replace(/^Server address, /, "");
+    // Typed in its edit panel and used: only then written to the draft.
     const typed = async (value: string) => {
+      await fireEvent.press(screen.getByLabelText(/^Server address, /));
       await fireEvent.changeText(screen.getByLabelText("Server address"), value);
-      await fireEvent(screen.getByLabelText("Server address"), "submitEditing");
+      await fireEvent.press(screen.getByRole("button", { name: "Use this value" }));
     };
 
     // Kept from before: the other server's address, and this one's.

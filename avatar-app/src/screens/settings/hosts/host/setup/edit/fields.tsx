@@ -8,19 +8,21 @@
  *
  * A choice is made in the shared picker (`PickerField`): the field's own options only, written
  * once one is chosen, nothing as the panel is browsed or closed; a model by its provider first,
- * written with it once one of that provider's models is chosen. What is typed is written once it
- * is confirmed (Return, the field left, or Use in the picker), never as it is typed.
+ * written with it once one of that provider's models is chosen. What is typed (a text, a value of
+ * one's own, a server of one's own) is typed in an edit panel and written only by its Use this
+ * value: never as it is typed, as a field is left or as the panel closes.
  */
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { ButtonRow } from "../../../../../../components/content/blocks";
-import { Button, Field, Toggle } from "../../../../../../components/controls/inputs";
-import { PickerField, type PickLevel } from "../../../../../../components/controls/picker";
-import { ChoiceGroup, ChoiceRow, InfoRow, RowGroup } from "../../../../../../components/controls/settings-rows";
+import { Button, Toggle } from "../../../../../../components/controls/inputs";
+import { PickerField, type PickEditor, type PickLevel, type PickList, type PickOption } from "../../../../../../components/controls/picker";
+import { RowGroup } from "../../../../../../components/controls/settings-rows";
 import { useText, type Messages } from "../../../../../../i18n";
-import type { AskedSetting, ProfileChoice, ServerSetting, SetupSwitch, TaskModel } from "../../../../../../protocol";
+import type { AskedSetting, ProfileChoice, ServerSetting, SetupForm, SetupSwitch, TaskModel } from "../../../../../../protocol";
 import type { FieldNode, Path } from "../../../../../../services/hosts/host/setup/edit/form-model";
+import type { FormRead } from "../../../../../../services/hosts/host/setup/edit/setup-editor";
 import { masked } from "../../../../../../services/react";
 import { colors, space, type } from "../../../../../../theme";
 
@@ -85,51 +87,82 @@ export function variableProblem(text: string, t: Words): string | null {
   return /^[A-Z][A-Z0-9_]*$/.test(text) ? null : t.problems.variable;
 }
 
-/** A text typed, set once it is one the setting takes; its problem said beside it. */
 /** No value: a choice's "Not set", apart from any option's own ID. */
 const UNSET = "\u0000unset";
 
-/** A text typed, written once confirmed (Return, or the field left) and only as its check allows. */
-function TypedField({ label, initial, note, problem, onCommit, secure = false }: { readonly label: string; readonly initial: string; readonly note?: string; readonly problem: (text: string) => string | null; readonly onCommit: (text: string) => void; readonly secure?: boolean }) {
-  const [text, setText] = useState(initial);
-  const [kept, setKept] = useState(initial);
-  const wrong = problem(text);
-  const done = () => {
-    if (wrong !== null || text === kept) return;
-    setKept(text);
-    onCommit(text);
-  };
-  return <Field label={label} value={text} note={note} secure={secure} problem={wrong} onChange={setText} onDone={done} />;
+/** Where a field's options come from, as the form stands: read (what it offers), being read
+ * again (its last reading shown meanwhile), or not read now (read again as asked). */
+export type PickSource = { readonly state: "read" } | { readonly state: "reading" } | { readonly state: "failed"; readonly retry: () => void };
+
+const READ: PickSource = { state: "read" };
+
+/** Where the options stand for every field under it (a page's form), unless a field is given its
+ * own. */
+const SourceContext = createContext<PickSource>(READ);
+export const PickSourceProvider = SourceContext.Provider;
+
+/** The form as last read, kept on the page while it is read again or could not be (its fields
+ * and choices shown meanwhile, each picker saying the reading, nothing changed then), and where
+ * the options stand. */
+export function useShownForm(read: FormRead, retry: () => void): { readonly form: SetupForm | null; readonly source: PickSource } {
+  const [last, setLast] = useState<SetupForm | null>(read.state === "read" ? read.form : null);
+  if (read.state === "read" && read.form !== last) setLast(read.form);
+  const form = read.state === "read" ? read.form : last;
+  const source: PickSource = read.state === "read" ? READ : read.state === "reading" ? { state: "reading" } : { state: "failed", retry };
+  return { form, source };
+}
+
+/** `options` as the picker lists them, the form's state said in their place while it is read
+ * again or could not be. */
+function listOf(source: PickSource, options: readonly PickOption[]): PickList {
+  if (source.state === "reading") return { state: "loading" };
+  if (source.state === "failed") return { state: "failed", retry: source.retry };
+  return { state: "ready", options };
 }
 
 /** A field by its schema, its value as the draft shows it (`value`), set (`onSet`), back to the
- * form's (`onRevert`) or to its default (`onUnset`). */
-export function FieldEditor({ node, value, changed, onSet, onUnset, onRevert }: { readonly node: FieldNode; readonly value: unknown; readonly changed: boolean; readonly onSet: (value: unknown) => void; readonly onUnset: () => void; readonly onRevert: () => void }) {
+ * form's (`onRevert`) or to its default (`onUnset`): a switch as a switch; options, and any
+ * other value typed where it takes one, in the shared picker; a text, typed in its edit panel
+ * and written only when used. */
+export function FieldEditor({ node, value, changed, onSet, onUnset, onRevert, source: given }: { readonly node: FieldNode; readonly value: unknown; readonly changed: boolean; readonly onSet: (value: unknown) => void; readonly onUnset: () => void; readonly onRevert: () => void; readonly source?: PickSource }) {
+  const shared = useContext(SourceContext);
+  const source = given ?? shared;
   const t = useText().editing;
   const hidden = masked(value);
   const editor = (() => {
-    if (node.type === "boolean" && !hidden) return <Toggle label={node.title} value={value === true || (value === undefined && node.default === true)} note={node.description ?? undefined} onChange={onSet} />;
+    if (node.type === "boolean" && !hidden) return <Toggle label={node.title} value={value === true || (value === undefined && node.default === true)} note={node.description ?? undefined} onChange={onSet} disabled={source.state !== "read"} />;
+    const current = value === undefined ? node.default : value;
+    const typed: PickEditor = {
+      key: "typed",
+      row: node.custom ? t.customInput : undefined,
+      title: node.custom ? t.customInput : node.title,
+      fields: [{ key: "value", label: node.title, initial: hidden || current === undefined || current === null ? "" : String(current), note: hidden ? t.hidden : undefined, required: !node.nullable, problem: (text) => fieldProblem(node, text, t) }],
+      onUse: (values, close) => (onSet(parsed(node, values.value ?? "")), close()),
+    };
     if ((node.type === "choice" || node.options.length > 0) && !hidden) {
-      const current = value === undefined ? node.default : value;
       const outside = current !== null && current !== undefined && !node.options.includes(current as string | number | boolean);
       const options = [...node.options.map((option) => ({ id: String(option), label: String(option) })), ...(node.nullable ? [{ id: UNSET, label: t.unset }] : [])];
       const level: PickLevel = {
         key: node.path.join("."),
         title: node.title,
-        list: { state: "ready", options },
+        list: listOf(source, options),
         chosen: current === null ? UNSET : current === undefined ? null : String(current),
-        ...(outside ? { kept: String(current) } : {}),
+        ...(outside && !node.custom ? { kept: String(current) } : {}),
         empty: t.noOptions,
-        onPick: (id, close) => {
-          onSet(id === UNSET ? null : node.options.find((option) => String(option) === id));
-          close();
-        },
-        ...(node.custom ? { custom: { label: t.custom, note: t.customLine, initial: outside ? String(current) : "", problem: (text: string) => fieldProblem(node, text, t), onUse: (text: string, close: () => void) => (onSet(text), close()) } } : {}),
+        onPick: (id, close) => (onSet(id === UNSET ? null : node.options.find((option) => String(option) === id)), close()),
+        ...(node.custom ? { editors: [typed] } : {}),
       };
-      return <PickerField label={node.title} value={current === null ? t.unset : shown(current, t)} levels={[level]} testID={`pick:${node.path.join(".")}`} />;
+      return (
+        <RowGroup>
+          <PickerField label={node.title} value={current === null ? t.unset : shown(current, t)} levels={[level]} testID={`pick:${node.path.join(".")}`} />
+        </RowGroup>
+      );
     }
-    const initial = hidden || value === undefined || value === null ? "" : String(value);
-    return <TypedField label={node.title} initial={initial} note={hidden ? t.hidden : (node.description ?? undefined)} problem={(text) => fieldProblem(node, text, t)} onCommit={(text) => onSet(parsed(node, text))} />;
+    return (
+      <RowGroup>
+        <PickerField label={node.title} value={shown(value, t, node.default)} editor={typed} disabled={source.state !== "read"} testID={`type:${node.path.join(".")}`} />
+      </RowGroup>
+    );
   })();
   return (
     <View style={styles.field} testID={`field:${node.path.join(".")}`}>
@@ -148,130 +181,164 @@ export function FieldEditor({ node, value, changed, onSet, onUnset, onRevert }: 
   );
 }
 
-/** A task's provider and model, and a server of one's own where its provider's API can stand in,
- * written where the task's module declares it (`server_path`, its key's variable `key_path`):
- * provider, model and server as the draft shows them (`valueOf`), for this field alone (its own
- * path, never another field's choice). A provider chosen only opens its models (`browsing`): the
- * field is written once one of them is chosen, provider and model together; left before that,
- * nothing changes (the handoff's §12.2). */
-export function TaskModelEditor({ model, label, valueOf, onSet, withServer = true }: { readonly model: TaskModel; readonly label?: string; readonly valueOf: (path: Path) => unknown; readonly onSet: (path: Path, value: unknown) => void; readonly withServer?: boolean }) {
+/** Which of a task's fields a picker is: provider and model together, or one of them where a page
+ * shows them as two (the model's then depending on the provider's). */
+export type TaskPart = "both" | "provider" | "model";
+
+/**
+ * A task's provider and model, and a server of one's own where a provider's API can stand in,
+ * written where the task's module declares it (`server_path`, its key's variable `key_path`),
+ * for this field alone (its own path, never another field's choice). A provider only opens its
+ * models (nothing written); a model chosen writes it with the provider it was opened from (and,
+ * over a server of one's own, goes back to that provider's service); a model of one's own is
+ * typed and used in its edit panel; a server of one's own is chosen from the providers, its
+ * address, model and key's variable typed and used together. As one of two fields (`part`), the
+ * model's lists the models of the provider chosen, or says that one is to be chosen first.
+ */
+export function TaskModelEditor({ model, label, valueOf, onSet, part = "both", source: given }: { readonly model: TaskModel; readonly label?: string; readonly valueOf: (path: Path) => unknown; readonly onSet: (path: Path, value: unknown) => void; readonly part?: TaskPart; readonly source?: PickSource }) {
+  const shared = useContext(SourceContext);
+  const source = given ?? shared;
   const t = useText().editing;
   const providerPath = [...model.path, "provider"];
   const modelPath = [...model.path, "model"];
   const provider = String(valueOf(providerPath) ?? model.provider);
   const chosen = String(valueOf(modelPath) ?? model.model);
-  // The provider whose models are listed in the picker, once one is opened (null: its providers).
-  const [browsing, setBrowsing] = useState<string | null>(null);
+  const rawServer = valueOf(model.server_path);
+  const server = rawServer === undefined ? model.server : typeof rawServer === "string" && !masked(rawServer) ? rawServer : rawServer === null ? null : model.server;
+  const keyValue = valueOf(model.key_path);
   const served = model.providers.find((one) => one.name === provider);
-  // A model chosen: with the provider it was opened from, where that is another than the field's.
+  const titleOf = (name: string) => model.providers.find((one) => one.name === name)?.title ?? name;
+  // What the picker shows: its first list (the providers, or the model's own list as one of two
+  // fields), or the models of a provider opened from it.
+  const [browsing, setBrowsing] = useState<{ readonly providers: true } | { readonly models: string } | null>(null);
+
   const choose = (opened: string, name: string) => {
     if (opened !== provider) onSet(providerPath, opened);
     onSet(modelPath, name);
+    if (server !== null) onSet(model.server_path, null); // A provider's model: its own service again
   };
-  const titleOf = (name: string) => model.providers.find((one) => one.name === name)?.title ?? name;
+  // A server of one's own, as each provider able to stand in for one offers it.
+  const servers = model.providers.filter((one) => one.server);
+  const ownServer = (one: (typeof servers)[number]): PickEditor => ({
+    key: `server:${one.name}`,
+    row: servers.length > 1 ? t.ownServerOf(one.title) : t.ownServer,
+    title: t.ownServer,
+    fields: [
+      { key: "address", label: t.serverAddress, initial: one.name === provider && server !== null ? server : "", required: true, problem: (text) => serverProblem(text, false, t) },
+      { key: "model", label: t.modelName, initial: one.name === provider && server !== null ? chosen : "", required: true, problem: () => null },
+      { key: "variable", label: t.keyVariable, initial: typeof keyValue === "string" && !masked(keyValue) ? keyValue : "", note: t.keyVariableLine, required: true, problem: (text) => variableProblem(text, t) },
+    ],
+    onUse: (values, close) => {
+      if (one.name !== provider) onSet(providerPath, one.name);
+      onSet(model.server_path, values.address);
+      onSet(modelPath, values.model);
+      onSet(model.key_path, values.variable);
+      close();
+    },
+  });
   const providers: PickLevel = {
     key: "providers",
     title: t.provider,
-    list: { state: "ready", options: model.providers.map((one) => ({ id: one.name, label: one.title })) },
-    chosen: provider,
-    ...(served === undefined ? { kept: provider } : {}),
-    empty: t.noOptions,
-    onPick: (name) => setBrowsing(name),
+    prompt: t.chooseProvider,
+    list: listOf(source, model.providers.map((one) => ({ id: one.name, label: one.title }))),
+    chosen: server !== null ? null : provider,
+    ...(served === undefined && server === null ? { kept: provider } : {}),
+    empty: t.noProviders,
+    onPick: (name) => setBrowsing({ models: name }),
+    editors: servers.map(ownServer),
   };
   const models = (opened: string): PickLevel => {
-    const offered = model.providers.find((one) => one.name === opened)?.models ?? [];
-    const own = opened === provider;
+    const offered = model.providers.find((one) => one.name === opened);
+    const names = offered?.models ?? [];
+    const own = opened === provider && server === null;
     return {
       key: `models:${opened}`,
-      title: t.modelsOf(titleOf(opened)),
-      list: { state: "ready", options: offered.map((name) => ({ id: name, label: name })) },
+      title: titleOf(opened),
+      prompt: t.chooseModel,
+      list: listOf(source, names.map((name) => ({ id: name, label: name }))),
       chosen: own ? chosen : null,
-      ...(own && !offered.includes(chosen) ? { kept: chosen } : {}),
-      empty: t.noModels(titleOf(opened)),
+      ...(own && !names.includes(chosen) ? { kept: chosen } : {}),
+      empty: t.noModels,
+      emptyAction: { label: t.chooseProviderAction, onPress: () => setBrowsing({ providers: true }) },
+      // Its provider not one offered here: the provider is chosen first.
+      ...(offered === undefined ? { upstream: { message: t.chooseProviderFirst, label: t.chooseProviderAction, onPress: () => setBrowsing({ providers: true }) } } : {}),
       onPick: (name, close) => (choose(opened, name), close()),
-      custom: { label: t.anotherModel, note: t.anotherModelLine, initial: "", problem: () => null, onUse: (name, close) => (choose(opened, name), close()) },
+      editors: [{ key: "custom", row: t.customInput, title: t.customInput, fields: [{ key: "value", label: t.modelName, initial: "", note: t.anotherModelLine, required: true, problem: () => null }], onUse: (values, close) => (choose(opened, values.value ?? ""), close()) }],
     };
   };
-  const serverPath = model.server_path;
-  const keyPath = model.key_path;
-  const server = valueOf(serverPath);
-  const own = typeof server === "string" && !masked(server) ? server : model.server;
-  const [ownServer, setOwnServer] = useState(own !== null);
-  return (
-    <View style={styles.stack}>
-      <PickerField
-        label={label ?? t.model}
-        value={`${titleOf(provider)} · ${chosen}`}
-        levels={browsing === null ? [providers] : [providers, models(browsing)]}
-        onBack={() => setBrowsing(null)}
-        onClosed={() => setBrowsing(null)}
-        testID={`pick:${model.path.join(".")}`}
-      />
-      {withServer && served?.server === true ? (
-        <View style={styles.stack}>
-          <Toggle label={t.ownServer} value={ownServer} note={t.serverLine} onChange={setOwnServer} />
-          {ownServer ? (
-            <>
-              <TypedField label={t.serverAddress} initial={own ?? ""} problem={(text) => serverProblem(text, false, t)} onCommit={(text) => onSet(serverPath, text)} />
-              <TypedField label={t.keyVariable} initial={typeof valueOf(keyPath) === "string" && !masked(valueOf(keyPath)) ? String(valueOf(keyPath)) : ""} note={t.keyVariableLine} problem={(text) => variableProblem(text, t)} onCommit={(text) => onSet(keyPath, text)} />
-            </>
-          ) : own !== null ? (
-            <ButtonRow>
-              <Button label={t.providerService} onPress={() => onSet(serverPath, null)} />
-            </ButtonRow>
-          ) : null}
-        </View>
-      ) : null}
-    </View>
-  );
+  const first = part === "model" ? models(provider) : providers;
+  const levels = browsing === null ? [first] : "models" in browsing ? (part === "model" ? [first, providers, models(browsing.models)] : [providers, models(browsing.models)]) : [first, providers];
+  const back = () => setBrowsing(browsing !== null && "models" in browsing && part === "model" ? { providers: true } : null);
+  const ownValue = server !== null ? t.ownServerValue(server) : null;
+  const value = part === "provider" ? (ownValue ?? titleOf(provider)) : part === "model" ? chosen : `${ownValue ?? titleOf(provider)} · ${chosen}`;
+  const name = part === "provider" ? t.provider : part === "model" ? t.model : (label ?? t.model);
+  return <PickerField label={name} value={value} levels={levels} onBack={back} onClosed={() => setBrowsing(null)} testID={`pick:${model.path.join(".")}${part === "both" ? "" : `:${part}`}`} />;
 }
 
-/** A value Setup asks (its options, any other where `custom`, none where `optional`). */
-export function AskedEditor({ setting, label, value, onSet }: { readonly setting: AskedSetting; readonly label?: string; readonly value: unknown; readonly onSet: (value: unknown) => void }) {
+/** A value Setup asks: its options (the default said), none where `optional`, any other typed
+ * in its edit panel where `custom`; its description the list's prompt. */
+export function AskedEditor({ setting, label, value, onSet, source: given }: { readonly setting: AskedSetting; readonly label?: string; readonly value: unknown; readonly onSet: (value: unknown) => void; readonly source?: PickSource }) {
+  const shared = useContext(SourceContext);
+  const source = given ?? shared;
   const t = useText().editing;
   const current = value === undefined ? setting.value : value;
   const outside = typeof current === "string" && !setting.options.includes(current);
+  const name = label ?? setting.path.join(".");
   const level: PickLevel = {
     key: setting.path.join("."),
-    title: label ?? setting.path.join("."),
-    list: { state: "ready", options: [...setting.options.map((option) => ({ id: option, label: option === setting.default ? `${option} · ${t.current}` : option })), ...(setting.optional ? [{ id: UNSET, label: t.unset }] : [])] },
+    title: name,
+    ...(setting.description !== null ? { prompt: setting.description } : {}),
+    list: listOf(source, [...setting.options.map((option) => ({ id: option, label: option === setting.default ? `${option} · ${t.current}` : option })), ...(setting.optional ? [{ id: UNSET, label: t.unset }] : [])]),
     chosen: current === null ? UNSET : typeof current === "string" ? current : null,
-    ...(outside ? { kept: current } : {}),
+    ...(outside && !setting.custom ? { kept: current } : {}),
     empty: t.noOptions,
     onPick: (id, close) => (onSet(id === UNSET ? null : id), close()),
-    ...(setting.custom ? { custom: { label: t.custom, note: t.customLine, initial: outside ? current : "", problem: () => null, onUse: (text: string, close: () => void) => (onSet(text), close()) } } : {}),
+    ...(setting.custom ? { editors: [{ key: "custom", row: t.customInput, title: t.customInput, fields: [{ key: "value", label: name, initial: outside ? current : "", required: true, problem: () => null }], onUse: (values: Readonly<Record<string, string>>, close: () => void) => (onSet(values.value), close()) }] } : {}),
   };
-  return (
-    <View style={styles.stack}>
-      {setting.description !== null ? <Text style={styles.note}>{setting.description}</Text> : null}
-      <PickerField label={label ?? setting.path.join(".")} value={current === null || current === undefined ? t.unset : String(current)} levels={[level]} testID={`pick:${setting.path.join(".")}`} />
-    </View>
-  );
+  return <PickerField label={name} value={current === null || current === undefined ? t.unset : String(current)} levels={[level]} testID={`pick:${setting.path.join(".")}`} />;
 }
 
-/** A server of one's own for `setting.of`, in place of its provider's (null), with the variable
- * holding its key where its mark declares it (`key_path`): never derived here, the person names
- * it. */
-export function ServerEditor({ setting, value, keyValue, onSet }: { readonly setting: ServerSetting; readonly value: unknown; readonly keyValue: unknown; readonly onSet: (path: Path, value: unknown) => void }) {
+/** A server of one's own for `setting.of`, in place of its provider's (null): the provider's
+ * service, or a server of one's own, its address and the variable holding its key (named by the
+ * person, never derived) typed and used together; either written only as chosen. */
+export function ServerEditor({ setting, label, value, keyValue, onSet, source: given }: { readonly setting: ServerSetting; readonly label?: string; readonly value: unknown; readonly keyValue: unknown; readonly onSet: (path: Path, value: unknown) => void; readonly source?: PickSource }) {
+  const shared = useContext(SourceContext);
+  const source = given ?? shared;
   const t = useText().editing;
   const current = value === undefined ? setting.value : value;
-  const [own, setOwn] = useState(typeof current === "string");
-  const keyPath = setting.key_path;
-  return (
-    <View style={styles.stack}>
-      <Toggle label={t.ownServer} value={own} note={t.serverLine} onChange={(next) => (setOwn(next), next ? undefined : onSet(setting.path, null))} />
-      {own ? (
-        <>
-          <TypedField label={t.serverAddress} initial={typeof current === "string" ? current : ""} problem={(text) => serverProblem(text, setting.remote_https, t)} onCommit={(text) => onSet(setting.path, text)} />
-          <TypedField label={t.keyVariable} initial={typeof keyValue === "string" && !masked(keyValue) ? keyValue : ""} note={t.keyVariableLine} problem={(text) => variableProblem(text, t)} onCommit={(text) => onSet(keyPath, text)} />
-        </>
-      ) : null}
-    </View>
-  );
+  const own = typeof current === "string" && !masked(current) ? current : null;
+  const name = label ?? t.useOwnServer;
+  const level: PickLevel = {
+    key: setting.path.join("."),
+    title: name,
+    list: listOf(source, [{ id: UNSET, label: t.providerService }]),
+    chosen: current === null || current === undefined ? UNSET : null,
+    empty: t.noOptions,
+    onPick: (_, close) => (onSet(setting.path, null), close()),
+    editors: [
+      {
+        key: "server",
+        row: t.ownServer,
+        title: t.ownServer,
+        fields: [
+          { key: "address", label: t.serverAddress, initial: own ?? "", required: true, problem: (text) => serverProblem(text, setting.remote_https, t) },
+          { key: "variable", label: t.keyVariable, initial: typeof keyValue === "string" && !masked(keyValue) ? keyValue : "", note: t.keyVariableLine, required: true, problem: (text) => variableProblem(text, t) },
+        ],
+        onUse: (values, close) => {
+          onSet(setting.path, values.address);
+          onSet(setting.key_path, values.variable);
+          close();
+        },
+      },
+    ],
+  };
+  return <PickerField label={name} value={own !== null ? t.ownServerValue(own) : t.providerService} levels={[level]} testID={`pick:${setting.path.join(".")}`} />;
 }
 
 /** A capability: on or off, with what it uses while on. */
-export function SwitchEditor({ capability, value, onSet }: { readonly capability: SetupSwitch; readonly value: unknown; readonly onSet: (value: boolean) => void }) {
+export function SwitchEditor({ capability, value, onSet, source: given }: { readonly capability: SetupSwitch; readonly value: unknown; readonly onSet: (value: boolean) => void; readonly source?: PickSource }) {
+  const shared = useContext(SourceContext);
+  const source = given ?? shared;
   const t = useText().editing;
   const on = value === undefined ? capability.value : value === true;
   const uses = [
@@ -281,7 +348,7 @@ export function SwitchEditor({ capability, value, onSet }: { readonly capability
   ].filter((line): line is string => line !== null);
   return (
     <View style={styles.field} testID={`switch:${capability.path.join(".")}`}>
-      <Toggle label={capability.description ?? capability.path.join(".")} value={on} note={capability.path.join(".")} onChange={onSet} />
+      <Toggle label={capability.description ?? capability.path.join(".")} value={on} note={capability.path.join(".")} onChange={onSet} disabled={source.state !== "read"} />
       {uses.map((line) => (
         <Text key={line} style={styles.note}>
           {line}
@@ -292,37 +359,38 @@ export function SwitchEditor({ capability, value, onSet }: { readonly capability
   );
 }
 
-/** Each profile a section can read, as the Host offers them: its full path, where it fits and
- * how, who else reads it; none (the bundle writing the section itself). */
-export function ProfilesEditor({ section, current, chosen, profiles, onChoose }: { readonly section: string; readonly current: string; readonly chosen: string | null | undefined; readonly profiles: readonly ProfileChoice[]; readonly onChoose: (name: string | null) => void }) {
+/** Each profile a section can read, as the Host offers them, in the shared picker: its full
+ * path, where it fits and how, who else reads it; one refused said so with why, never chosen;
+ * none (the bundle writing the section itself). Choosing changes the draft only: what it removes
+ * is reviewed before it is saved. */
+export function ProfilesEditor({ section, title, current, chosen, profiles, onChoose, disabled = false, source: given }: { readonly section: string; readonly title?: string; readonly current: string; readonly chosen: string | null | undefined; readonly profiles: readonly ProfileChoice[]; readonly onChoose: (name: string | null) => void; readonly disabled?: boolean; readonly source?: PickSource }) {
+  const shared = useContext(SourceContext);
+  const source = given ?? shared;
   const t = useText().editing;
   const offered = profiles.filter((one) => one.fits.some((fit) => fit.section === section));
-  const refused = profiles.filter((one) => one.refused.some((found) => found.section === section));
+  const refused = profiles.filter((one) => one.refused.some((found) => found.section === section) && !offered.includes(one));
   const selected = chosen === undefined ? current : chosen === null ? "bundles" : `profiles/${chosen}`;
-  return (
-    <View style={styles.stack}>
-      <ChoiceGroup label={t.profileOf(section)}>
-        {offered.map((profile) => {
-          const fit = profile.fits.find((one) => one.section === section)!;
-          const detail = [t.fits(`${section} · ${t.fitState[fit.state]}`), profile.bundles.length > 0 ? t.sharedBy(profile.bundles.join(", ")) : null, profile.link?.target ? t.linkTo(profile.link.target) : null].filter((part): part is string => part !== null).join(" · ");
-          return <ChoiceRow key={profile.name} label={profile.name === current ? `${profile.name} · ${t.current}` : profile.name} detail={detail} chosen={selected === profile.name} onPress={() => onChoose(profile.name.replace(/^profiles\//, ""))} />;
-        })}
-        <ChoiceRow label={t.writtenInBundle} chosen={selected.startsWith("bundles")} onPress={() => onChoose(null)} />
-      </ChoiceGroup>
-      {refused.length > 0 ? (
-        <RowGroup>
-          {refused.map((profile) => (
-            <InfoRow
-              key={profile.name}
-              label={profile.name}
-              value={t.profileRefused(section)}
-              lines={profile.refused.filter((found) => found.section === section).flatMap((found) => found.problems.map((problem) => `${problem.location}: ${problem.problem}`))}
-            />
-          ))}
-        </RowGroup>
-      ) : null}
-    </View>
-  );
+  const BUNDLE = "\u0000bundle";
+  const options: PickOption[] = [
+    ...offered.map((profile) => {
+      const fit = profile.fits.find((one) => one.section === section)!;
+      const detail = [t.fits(`${section} · ${t.fitState[fit.state]}`), profile.bundles.length > 0 ? t.sharedBy(profile.bundles.join(", ")) : null, profile.link?.target ? t.linkTo(profile.link.target) : null].filter((part): part is string => part !== null).join(" · ");
+      return { id: profile.name, label: profile.name === current ? `${profile.name} · ${t.current}` : profile.name, detail };
+    }),
+    ...refused.map((profile) => ({ id: profile.name, label: profile.name, unavailable: [t.profileRefused(section), ...profile.refused.filter((found) => found.section === section).flatMap((found) => found.problems.map((problem) => `${problem.location}: ${problem.problem}`))].join(" · ") })),
+    { id: BUNDLE, label: t.writtenInBundle },
+  ];
+  const name = title ?? t.profileOf(section);
+  const level: PickLevel = {
+    key: section,
+    title: name,
+    list: listOf(source, options),
+    chosen: selected.startsWith("bundles") ? BUNDLE : selected,
+    empty: t.noOptions,
+    onPick: (id, close) => (onChoose(id === BUNDLE ? null : id.replace(/^profiles\//, "")), close()),
+  };
+  const shownValue = selected.startsWith("bundles") ? t.writtenInBundle : selected.replace(/^profiles\//, "");
+  return <PickerField label={name} value={shownValue} levels={[level]} disabled={disabled} testID={`pick:profile:${section}`} />;
 }
 
 const styles = StyleSheet.create({

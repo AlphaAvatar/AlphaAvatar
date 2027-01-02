@@ -4,6 +4,7 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { paths, useNavigate } from "../../../../components/shell/navigation";
 import { textOut } from "../../../../platform/share";
 import { AccessScreen, type AccessFrame } from "../../../../screens/settings/hosts/host/access/devices/AccessScreen";
+import { LocalAccess } from "../../../../screens/settings/hosts/host/access/local/LocalAccessScreen";
 import { HostMissing } from "../../../../screens/settings/hosts/host/HostMissing";
 import { useManagedHost } from "../../../../screens/settings/hosts/host/managed";
 import { useNow } from "../../../../screens/settings/hosts/host/now";
@@ -67,16 +68,8 @@ function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; 
 
 export default function HostAccessPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const navigate = useNavigate();
-  const { localHost } = useServices();
   const managed = useManagedHost(id);
-  const local = managed.entry?.local === true;
-  // This computer's Host is managed in the application's own window, never from here.
-  useEffect(() => {
-    if (!local) return;
-    void localHost.devicesAndAccess();
-    navigate.replace(paths.host(id));
-  }, [id, local, localHost, navigate]);
-  if (managed.entry === null || local) return <HostMissing list={managed.list} />;
+  if (managed.entry === null) return <HostMissing list={managed.list} />;
+  if (managed.entry.local) return <LocalAccess key={managed.entry.id} entry={managed.entry} problem={managed.problem} onRetry={managed.retry} />;
   return <RemoteAccess key={managed.entry.id} entry={managed.entry} problem={managed.problem} onRetry={managed.retry} />;
 }

@@ -22,7 +22,7 @@ export default function HostAvatar() {
 function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost> }) {
   const entry = managed.entry!;
   const services = useServices();
-  const { client, localHost } = services;
+  const { client } = services;
   const navigate = useNavigate();
   const now = useNow();
   // One control per saved Host and its credential: another is another page.
@@ -45,7 +45,7 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       client={client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => navigate.replace(paths.hostAccess(entry.id))}
       control={state}
       onCheck={() => control.check()}
       onDone={() => control.done()}

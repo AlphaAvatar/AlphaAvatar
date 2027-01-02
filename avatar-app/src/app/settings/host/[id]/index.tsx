@@ -19,7 +19,7 @@ export default function HostOverview() {
 
 function Shown({ managed, entry }: { readonly managed: ReturnType<typeof useManagedHost>; readonly entry: HostEntry }) {
   const services = useServices();
-  const { pairing, localHost, client } = services;
+  const { pairing, client } = services;
   const navigate = useNavigate();
   const now = useNow();
   // A restart asked from this device and not confirmed back: shown as such, never the last reading.
@@ -43,7 +43,7 @@ function Shown({ managed, entry }: { readonly managed: ReturnType<typeof useMana
         void pairing.resume(entry.id);
         navigate.go(paths.pair());
       }}
-      onDevicesAndAccess={() => localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => navigate.replace(paths.hostAccess(entry.id))}
     />
   );
 }

@@ -681,6 +681,101 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     }
   });
 
+  it("review of fcbc9198: a page's content starts 24 below its header on a laptop or a tablet and 16 on a phone, its sides the layout's, the safe area's bottom counted once", async () => {
+    for (const [width, start, side] of [
+      [1440, 24, layoutFor(1440).gutter],
+      [1024, 24, layoutFor(1024).gutter],
+      [390, 16, layoutFor(390).gutter],
+    ] as const) {
+      mockWidth.value = width;
+      const shown = await render(
+        <HostShell entry={savedHost()} page="access" problem={null} onRetry={jest.fn()}>
+          <Text>Page</Text>
+        </HostShell>,
+      );
+      const content = StyleSheet.flatten(screen.getByTestId("page-scroll").props.contentContainerStyle) as ViewStyle;
+      expect(content).toMatchObject({ paddingTop: start, paddingHorizontal: side, paddingBottom: start }); // No bottom inset in tests: counted once
+      expect(content.padding).toBeUndefined();
+      await shown.unmount();
+    }
+  });
+
+  it("review of fcbc9198: with Reduce Transparency a secondary button keeps an opaque edge at rest and hovered and a stronger one pressed, the compact header's buttons theirs at rest and hovered; a row entry's face opaque, never dimmed", async () => {
+    const opaque = (color: unknown) => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color);
+    type Part = { readonly props: { readonly style?: unknown }; readonly children?: readonly (Part | string)[] };
+    const flat = (style: unknown) => StyleSheet.flatten((typeof style === "function" ? (style as (state: { pressed: boolean }) => unknown)({ pressed: false }) : style) as ViewStyle) as ViewStyle & { opacity?: number };
+    // A button's edge: the view over its fill that draws it.
+    const edgeOf = (button: Part) => (button.children ?? []).map((child) => (typeof child === "string" ? null : flat(child.props.style))).find((style) => style !== null && (style.borderWidth ?? 0) > 0);
+    mockWidth.value = 390;
+    await render(
+      <OwnReductionsProvider value={{ motion: false, transparency: true }}>
+        <HostShell entry={savedHost()} page="access" problem={null} onRetry={jest.fn()}>
+          <Button label="Keep" onPress={jest.fn()} />
+          <RowGroup>
+            <SettingRow label="Devices" onPress={jest.fn()} />
+          </RowGroup>
+        </HostShell>
+      </OwnReductionsProvider>,
+    );
+    const keep = () => screen.getByRole("button", { name: "Keep" }) as unknown as Part;
+    const rest = edgeOf(keep());
+    expect(rest?.borderWidth).toBe(1);
+    expect(opaque(rest?.borderColor)).toBe(true);
+    await act(async () => fireEvent(screen.getByRole("button", { name: "Keep" }), "hoverIn"));
+    expect(edgeOf(keep())?.borderColor).toBe(rest?.borderColor);
+    await act(async () => fireEvent(screen.getByRole("button", { name: "Keep" }), "pressIn"));
+    const held = edgeOf(keep());
+    expect(opaque(held?.borderColor)).toBe(true);
+    expect(held?.borderColor).not.toBe(rest?.borderColor);
+    for (const name of ["Access", "Back to app"]) {
+      const at = () => flat(screen.getByLabelText(name).props.style);
+      expect(opaque(at().borderColor)).toBe(true);
+      const edge = at().borderColor;
+      await act(async () => fireEvent(screen.getByLabelText(name), "hoverIn"));
+      expect(opaque(at().backgroundColor)).toBe(true);
+      expect(at().borderColor).toBe(edge);
+    }
+    await act(async () => fireEvent(screen.getByRole("button", { name: "Devices" }), "hoverIn"));
+    const hoveredRow = flat(screen.getByRole("button", { name: "Devices" }).props.style);
+    expect(hoveredRow.opacity ?? 1).toBe(1);
+    expect(opaque(hoveredRow.backgroundColor)).toBe(true);
+  });
+
+  it("review of fcbc9198: the functions' menu, once a function is chosen, goes at once as far as anything goes (no press, nothing read) and is taken down once it has faded; the move does not wait for it", async () => {
+    mockWidth.value = 390;
+    const onPress = jest.fn();
+    await render(
+      <Shell section="settings" location={{ title: "Access" }} trail={[{ label: "Settings", onPress: jest.fn() }]} nav={{ caption: "My Mac", items: [{ key: "overview", label: "Overview", current: false, onPress }, { key: "access", label: "Access", current: true, onPress: jest.fn() }] }}>
+        <Text>Page</Text>
+      </Shell>,
+    );
+    await act(async () => fireEvent.press(screen.getByRole("button", { name: "Access" })));
+    expect(screen.getAllByRole("menuitem").length).toBe(2);
+    await act(async () => fireEvent.press(screen.getByRole("menuitem", { name: "Overview" })));
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(screen.queryAllByRole("menuitem")).toEqual([]); // Read no more while it fades
+    await act(async () => new Promise((done) => setTimeout(done, 400)));
+    expect(screen.queryAllByRole("menuitem", { includeHiddenElements: true })).toEqual([]);
+  });
+
+  it("review of fcbc9198: a page reached through the path fades its content in; one reached otherwise shows it at once", async () => {
+    mockWidth.value = 1440;
+    const content = () => StyleSheet.flatten(screen.getByTestId("page-content").props.style) as ViewStyle & { opacity?: number };
+    const page = (title: string) => (
+      <Shell section="settings" location={{ title }} trail={[{ label: "Settings", onPress: jest.fn() }]}>
+        <Text>{title}</Text>
+      </Shell>
+    );
+    const first = await render(page("Hosts"));
+    expect(content().opacity).toBe(1); // Not after a change of context
+    await act(async () => fireEvent.press(screen.getAllByRole("link", { name: "Settings" })[0]!));
+    await first.unmount();
+    await render(page("Settings"));
+    expect(content().opacity).toBe(0);
+    await act(async () => new Promise((done) => setTimeout(done, 400)));
+    expect(content().opacity).toBe(1);
+  });
+
   it("review of ad7a96fc: with Reduce Transparency the compact header's buttons keep opaque faces at rest, hovered and pressed, never a see-through press; a secondary button's too, under way included", async () => {
     const opaque = (color: unknown) => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color);
     const faceOf = (node: { props: { style: unknown } }, pressed = false) => StyleSheet.flatten((typeof node.props.style === "function" ? (node.props.style as (state: { pressed: boolean }) => unknown)({ pressed }) : node.props.style) as ViewStyle) as ViewStyle & { opacity?: number };

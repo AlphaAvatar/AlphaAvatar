@@ -125,16 +125,22 @@ export const feedback = {
 } as const;
 
 /**
- * A control's faces where transparency is reduced (App / Surface / Reduced transparency): the
- * secondary button's and the compact navigation's, at rest, hovered, pressed and under way, each
- * opaque over the opaque surface (the translucent faces as they would show there). Nothing on top
- * of them is see-through either: a press changes the face, never its opacity.
+ * A control's faces where transparency is reduced (App / Surface / Reduced transparency; the
+ * opaque secondary button and the opaque compact navigation): the opaque surface at rest, the
+ * pre-composed hover and pressed faces (under way as hovered), each with a one-point opaque edge
+ * (`edge`; pressed, `pressedEdge`). Nothing on top of them is see-through either: a press changes
+ * the face and its edge, never its opacity; keyboard focus keeps its ring.
  */
 export const opaqueFaces = {
-  rest: "#1e222b",
-  hover: "#2a2e37",
-  pressed: "#343843",
-  working: "#2a2e37",
+  rest: "#121620",
+  hover: "#1d202a",
+  pressed: "#252932",
+  working: "#1d202a",
+  edge: "#344153",
+  pressedEdge: "#52647a",
+  /** An input's shell: darker than the surface it sits on, and its edge. */
+  input: "#0a0e16",
+  inputEdge: "#454b58",
 } as const;
 
 /** Gaps, padding and margins. */
@@ -177,6 +183,8 @@ export const size = {
  * background blur, a soft drop shadow and a one-point highlight along the top edge.
  * - `panel`: reading panels (Product UI / Glass / Panel);
  * - `navigation`: the full-height navigation column (4.5% white, 18 point blur), no shadow;
+ * - `floating`: a small control floating over the page (the compact header's Directory, the page
+ *   above and Back to app): 4.5% white, 24 point blur, the panels' shadow and top highlight;
  * - `overlay`: what opens over a page, a menu or a dialog (App / Surface / Overlay glass).
  * The blur is drawn where the platform draws one (the Web); elsewhere the fill stands alone.
  * With the system's Reduce Transparency every surface is `opaque`, with no blur, keeping its edge
@@ -185,6 +193,7 @@ export const size = {
 export const materials = {
   panel: { fill: "#12162085", edge: "#ffffff11", blur: 18, shadow: true },
   navigation: { fill: "#ffffff0b", edge: "#ffffff11", blur: 18, shadow: false },
+  floating: { fill: "#ffffff0b", edge: "#ffffff11", blur: 24, shadow: true },
   overlay: { fill: "#121620b8", edge: "#ffffff1f", blur: 32, shadow: true },
   opaque: "#121620",
   /** The drop shadow (y 12, blur 28, spread −8) and the top highlight (y 1) of panels and overlays. */
@@ -192,6 +201,45 @@ export const materials = {
 } as const;
 
 export type Material = keyof Omit<typeof materials, "opaque" | "shadow">;
+
+/**
+ * The liquid layer (Colors & Materials: Liquid Selection, Control and Input): drawn only behind a
+ * moving chosen face, a small control or an input's shell, never over its label, which stays a
+ * crisp sibling. Each kind's radius, depth, refraction and lighting, the light from −45°, no
+ * dispersion. What can be drawn here is its lighting (a gradient from the lit corner) and its depth
+ * (an inner top edge); refraction needs the backdrop sampled and displaced, which neither the Web's
+ * styles nor React Native can do safely, so it is left out and the surface stays neutral (the
+ * degradation the materials give). Drawn on the Web only, never with reduced transparency.
+ */
+export const liquid = {
+  selection: { radius: 8, depth: 2, refraction: 0.12, lighting: 0.22 },
+  control: { radius: 8, depth: 1, refraction: 0.06, lighting: 0.16 },
+  input: { radius: 12, depth: 1, refraction: 0.025, lighting: 0.12 },
+  angle: -45,
+} as const;
+
+export type Liquid = keyof Omit<typeof liquid, "angle">;
+
+/** The liquid layer of `kind`, as an absolutely placed view behind its content draws it (null:
+ * not drawn: reduced transparency, or a platform without it). */
+export function liquidLayer(kind: Liquid, reducedTransparency: boolean): ViewStyle | null {
+  if (reducedTransparency || Platform.OS !== "web") return null;
+  const { depth, lighting } = liquid[kind];
+  const lit = (alpha: number) => `rgba(255, 255, 255, ${Math.round(alpha * 1000) / 1000})`;
+  // Light from −45° (the top left): CSS angles run clockwise from the top, so it falls toward 135°.
+  const toward = 90 - liquid.angle;
+  // Web styles React Native's types do not name.
+  return {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: liquid[kind].radius,
+    backgroundImage: `linear-gradient(${toward}deg, ${lit(lighting * 0.5)} 0%, ${lit(0)} 55%)`,
+    boxShadow: `inset 0px ${depth}px 0px 0px ${lit(lighting * 0.4)}`,
+  } as ViewStyle;
+}
 
 /** A surface's fill, edge color, shadow and blur, as the system's transparency setting allows;
  * its edge's width, radius and placement stay with the view that has the edge. */
@@ -225,7 +273,7 @@ export const motion = {
   select: 220,
   selectTouch: 260,
   stretch: 0.035,
-  /** Another context (up, the path, Back to app): its content's opacity alone. */
+  /** Another context (up, the path, Back to app): its content's opacity alone, no travel. */
   context: 160,
   /** With Reduce Motion: nothing travels, stretches, scales or loops; opacity only, at most this. */
   reducedFade: 100,

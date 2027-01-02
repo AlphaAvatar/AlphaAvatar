@@ -139,7 +139,7 @@ function Shown({ managed, bundle, from }: { readonly managed: ReturnType<typeof 
     navigate.replace(method === "" ? paths.hostSetupCredentials(entry.id, name, true) : paths.hostSetupSignIn(entry.id, name, method, true, start));
   };
   const leave = () => navigate.replace(paths.hostSetup(entry.id));
-  const page = { entry, connection: managed.connection!, now, client: services.client, problem: managed.problem, onRetry: managed.retry, onDevicesAndAccess: () => services.localHost.devicesAndAccess() };
+  const page = { entry, connection: managed.connection!, now, client: services.client, problem: managed.problem, onRetry: managed.retry, onDevicesAndAccess: () => navigate.replace(paths.hostAccess(entry.id)) };
   // The bundle's form as read, where a check that needs attention is repaired (null: not read).
   const form = edited?.form.state === "read" ? edited.form.form : null;
 

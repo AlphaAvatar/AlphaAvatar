@@ -15,14 +15,14 @@
  * things: no page has a back or close of its own besides.
  */
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent, type StyleProp, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useText } from "../../i18n";
-import { colors, feedback, motion, opaqueFaces, radius, size, space, type } from "../../theme";
+import { colors, feedback, liquidLayer, motion, opaqueFaces, radius, size, space, type } from "../../theme";
 import { DestinationIcon, Icon, type Destination } from "../controls/icons";
 import { Button, FOCUS_RING, IconButton, INSET_FOCUS_RING, LINK_FOCUS, TextLink, useFaceTransition, useInteraction, useNavigationFace, useScrollFocus, type ButtonProps } from "../controls/inputs";
-import { useEntrance, useLayout, useMaterial, useReducedMotion, useReducedTransparency } from "./layout";
+import { useLayout, useMaterial, usePresence, useReducedMotion, useReducedTransparency } from "./layout";
 import { paths, useNavigate } from "./navigation";
 
 /** `host_window`: the Host's own local authorization window (Figma O30–O37, O50, O51), inside
@@ -109,6 +109,40 @@ function number(index: number): string {
   return String(index + 1).padStart(2, "0");
 }
 
+/**
+ * Another context: the path, the page above, the page just above (a phone's) or Back to app
+ * pressed (handoff: 160 ms of the content's opacity alone, no travel; with reduced motion at most
+ * 100). The press records it; the page it leads to fades its content in once, as it is shown. A
+ * move that leads nowhere (refused, left unsaved) leaves it to lapse.
+ */
+const contextShift = { at: 0 };
+const SHIFT_LAPSES = 2_000;
+
+/** `onPress`, recorded as a change of context first. */
+function shifting(onPress: () => void): () => void {
+  return () => {
+    contextShift.at = Date.now();
+    onPress();
+  };
+}
+
+/** The content's opacity on a page shown after a change of context: faded in from nothing, once;
+ * else as it is. */
+function useContextFade(): Animated.Value {
+  const reduced = useReducedMotion();
+  const [shifted] = useState(() => Date.now() - contextShift.at < SHIFT_LAPSES);
+  const [opacity] = useState(() => new Animated.Value(shifted ? 0 : 1));
+  useEffect(() => {
+    if (!shifted) return;
+    contextShift.at = 0;
+    // Driven here: a short fade whose end is the page shown, never left to a driver that may not report it.
+    const fade = Animated.timing(opacity, { toValue: 1, duration: reduced ? motion.reducedFade : motion.context, easing: Easing.bezier(...motion.easing), useNativeDriver: false });
+    fade.start();
+    return () => fade.stop();
+  }, [opacity, reduced, shifted]);
+  return opacity;
+}
+
 /** A destination of the column (Settings / Navigation row 2578:24343): its symbol and name on one
  * target, 12 inside at each side and 10 between, at least 44 high and taller with the text; the one
  * shown keeps a steady face (never a heavier weight), the others the shared feedback; keyboard
@@ -118,26 +152,47 @@ function number(index: number): string {
 const lastFace = new Map<string, { readonly top: number; readonly height: number }>();
 
 /** The column's chosen face (Settings / Selection): one face behind the destination shown, moving
- * to the next one in 220 ms as it is shown, at once where motion is reduced. Nothing waits on it. */
+ * to the next one as it is shown, in 220 ms (260 where it is touched), stretched at most 3.5% on
+ * the way and back; from wherever it stands then (a later destination turns it, nothing queued).
+ * With reduced motion it neither travels nor stretches: at its place at once, faded in within 100
+ * ms. Its liquid layer behind it; opaque with reduced transparency. Nothing waits on it. */
 function SelectionFace({ group, at }: { readonly group: string; readonly at: { readonly top: number; readonly height: number } }) {
   const reduced = useReducedMotion();
   const opaque = useReducedTransparency();
   const [from] = useState(() => lastFace.get(group) ?? at);
   const [top] = useState(() => new Animated.Value(from.top));
   const [height] = useState(() => new Animated.Value(from.height));
+  const [stretch] = useState(() => new Animated.Value(0));
+  const [shown] = useState(() => new Animated.Value(1));
   useEffect(() => {
+    const before = lastFace.get(group) ?? at;
     lastFace.set(group, at);
+    const moved = before.top !== at.top || before.height !== at.height;
+    const easing = Easing.bezier(...motion.easing);
+    const timing = (value: Animated.Value, toValue: number, duration: number) => Animated.timing(value, { toValue, duration, easing, useNativeDriver: false });
     if (reduced) {
       top.setValue(at.top);
       height.setValue(at.height);
-      return;
+      stretch.setValue(0);
+      if (!moved) return;
+      shown.setValue(0);
+      const fade = timing(shown, 1, motion.reducedFade);
+      fade.start();
+      return () => fade.stop();
     }
-    const easing = Easing.bezier(...motion.easing);
-    const moving = Animated.parallel([Animated.timing(top, { toValue: at.top, duration: motion.select, easing, useNativeDriver: false }), Animated.timing(height, { toValue: at.height, duration: motion.select, easing, useNativeDriver: false })]);
+    shown.setValue(1);
+    const duration = Platform.OS === "web" ? motion.select : motion.selectTouch;
+    const moving = Animated.parallel([timing(top, at.top, duration), timing(height, at.height, duration), ...(moved ? [Animated.sequence([timing(stretch, 1, duration / 2), timing(stretch, 0, duration / 2)])] : [])]);
     moving.start();
     return () => moving.stop();
-  }, [group, at, reduced, top, height]);
-  return <Animated.View pointerEvents="none" testID="selection-face" style={[styles.selectionFace, { top, height, backgroundColor: opaque ? feedback.opaque.current : feedback.current }]} />;
+  }, [group, at, reduced, top, height, stretch, shown]);
+  const scaleY = stretch.interpolate({ inputRange: [0, 1], outputRange: [1, 1 + motion.stretch] });
+  const layer = liquidLayer("selection", opaque);
+  return (
+    <Animated.View pointerEvents="none" testID="selection-face" style={[styles.selectionFace, { top, height, opacity: shown, transform: [{ scaleY }], backgroundColor: opaque ? feedback.opaque.current : feedback.current }]}>
+      {layer !== null ? <View style={layer} /> : null}
+    </Animated.View>
+  );
 }
 
 function NavRow({ item, hint, children, faced, onLayout }: { readonly item: NavItem; readonly hint?: string; readonly children: ReactNode; readonly faced: boolean; readonly onLayout: (event: LayoutChangeEvent) => void }) {
@@ -190,7 +245,7 @@ function Sidebar({ width, leave, exit, nav }: { readonly width: number } & Pick<
   return (
     <View style={[styles.sidebar, surface, { width, paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.md }]}>
       {exit !== undefined ? (
-        <ExitRow label={exit.label} onPress={exit.onPress} />
+        <ExitRow label={exit.label} onPress={shifting(exit.onPress)} />
       ) : leave !== undefined ? (
         <View style={styles.contextRow}>
           <IconButton icon={leave.icon} label={leave.label} onPress={leave.onPress} />
@@ -235,25 +290,32 @@ function Sidebar({ width, leave, exit, nav }: { readonly width: number } & Pick<
   );
 }
 
-/** The section menu's surface: overlay glass, coming in as what opens over a page does. */
-function MenuSurface({ style, label, children }: { readonly style: StyleProp<ViewStyle>; readonly label: string; readonly children: ReactNode }) {
+/** The section menu's surface: overlay glass, coming in and going out as what opens over a page
+ * does (`usePresence`); while it goes, nothing of it is pressed or read. */
+function MenuSurface({ style, label, shown, closing, children }: { readonly style: StyleProp<ViewStyle>; readonly label: string; readonly shown: ReturnType<typeof usePresence>["style"]; readonly closing: boolean; readonly children: ReactNode }) {
   const surface = useMaterial("overlay");
-  const entrance = useEntrance();
   return (
-    <Animated.View style={[style, surface, entrance]} accessibilityRole="menu" accessibilityLabel={label}>
+    <Animated.View
+      style={[style, surface, shown]}
+      accessibilityRole="menu"
+      accessibilityLabel={label}
+      pointerEvents={closing ? "none" : "auto"}
+      accessibilityElementsHidden={closing}
+      importantForAccessibility={closing ? "no-hide-descendants" : "auto"}
+    >
       {children}
     </Animated.View>
   );
 }
 
-/** The compact header's glass buttons' faces (Directory, Previous, Back to app): hovered a lighter
- * face, pressed a dimmer one; where transparency is reduced, opaque faces in every state
- * (`opaqueFaces`), never a see-through press or hover laid over the opaque surface. */
+/** The compact header's floating buttons' faces (Directory, Previous, Back to app): hovered the
+ * lighter face, pressed the stronger edge, never a dimmed press; where transparency is reduced,
+ * opaque faces and their opaque edge in every state (`opaqueFaces`). */
 function useChromeFace() {
   const opaque = useReducedTransparency();
   const transition = useFaceTransition();
   return ({ hovered, pressed }: { readonly hovered: boolean; readonly pressed: boolean }): ViewStyle => {
-    if (opaque) return { ...transition, backgroundColor: pressed ? opaqueFaces.pressed : hovered ? opaqueFaces.hover : opaqueFaces.rest };
+    if (opaque) return { ...transition, backgroundColor: pressed ? opaqueFaces.pressed : hovered ? opaqueFaces.hover : opaqueFaces.rest, borderColor: pressed ? opaqueFaces.pressedEdge : opaqueFaces.edge };
     return { ...transition, ...(pressed ? styles.menuPressed : hovered ? styles.menuHovered : null) };
   };
 }
@@ -300,9 +362,10 @@ function SectionMenu({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) 
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const sized = directorySize(compact, fontScale);
   const t = useText();
-  const surface = useMaterial("overlay");
+  const surface = useMaterial("floating");
   const chrome = useChromeFace();
-  const [open, setOpen] = useState(false);
+  const menu = usePresence();
+  const open = menu.open;
   const [at, setAt] = useState<{ readonly top: number; readonly left: number } | null>(null);
   // A host view, as far as measuring it goes.
   const button = useRef<{ measureInWindow?: (done: (x: number, y: number, width: number, height: number) => void) => void } | null>(null);
@@ -312,7 +375,7 @@ function SectionMenu({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) 
     button.current?.measureInWindow?.((x, y, width, height) =>
       setAt({ top: y + height + space.xxs, left: Math.max(space.md, Math.min(x + width / 2 - MENU_WIDTH / 2, windowWidth - MENU_WIDTH - space.md)) }),
     );
-    setOpen(true);
+    menu.show();
   };
   const scope = nav.scope ?? nav.caption;
   const { focused, hovered, handlers } = useInteraction();
@@ -333,11 +396,11 @@ function SectionMenu({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) 
         </Text>
         <Icon name="open-directory" />
       </Pressable>
-      <Modal visible={open} transparent animationType="none" onRequestClose={() => setOpen(false)}>
+      <Modal visible={menu.mounted} transparent animationType="none" onRequestClose={menu.hide}>
         {/* Closes the menu by pointer and for a screen reader; from the keyboard, Escape does,
             so it is no Tab stop. */}
-        <Pressable style={styles.scrim} focusable={false} accessibilityRole="button" accessibilityLabel={t.shell.closeMenu} onPress={() => setOpen(false)} />
-        <MenuSurface style={[styles.popover, at ?? { top: insets.top + 80, left: space.md }]} label={scope}>
+        {open ? <Pressable style={styles.scrim} focusable={false} accessibilityRole="button" accessibilityLabel={t.shell.closeMenu} onPress={menu.hide} /> : null}
+        <MenuSurface style={[styles.popover, at ?? { top: insets.top + 80, left: space.md }]} label={scope} shown={menu.style} closing={!open}>
           <Text style={styles.menuCaption} numberOfLines={2}>
             {scope}
           </Text>
@@ -347,7 +410,8 @@ function SectionMenu({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) 
               label={item.label}
               current={item.current === true}
               onPress={() => {
-                setOpen(false);
+                // Gone at once as far as anything goes: the move does not wait for it to fade.
+                menu.hide();
                 if (!item.current) item.onPress?.();
               }}
             />
@@ -362,7 +426,7 @@ function SectionMenu({ nav }: { readonly nav: NonNullable<ShellProps["nav"]> }) 
  * navigation link, its focus a link's outline inside it (as Back to app's). */
 function Previous({ crumb }: { readonly crumb: Crumb }) {
   const t = useText();
-  const surface = useMaterial("overlay");
+  const surface = useMaterial("floating");
   const chrome = useChromeFace();
   const { focused, hovered, handlers } = useInteraction();
   return (
@@ -371,7 +435,7 @@ function Previous({ crumb }: { readonly crumb: Crumb }) {
       accessibilityRole="link"
       accessibilityLabel={crumb.label}
       accessibilityHint={t.shell.up}
-      onPress={crumb.onPress}
+      onPress={shifting(crumb.onPress)}
       style={({ pressed }) => [styles.previous, surface, chrome({ hovered, pressed }), focused && LINK_FOCUS]}
     >
       <Icon name="previous" />
@@ -385,7 +449,7 @@ function Previous({ crumb }: { readonly crumb: Crumb }) {
 /** Back to app without the column (Compact / Back to app): a round button at the header's end,
  * its icon said as Back to app. Leaving cancels nothing under way. */
 function ExitButton({ exit }: { readonly exit: NonNullable<ShellProps["exit"]> }) {
-  const surface = useMaterial("overlay");
+  const surface = useMaterial("floating");
   const chrome = useChromeFace();
   const { focused, hovered, handlers } = useInteraction();
   return (
@@ -393,7 +457,7 @@ function ExitButton({ exit }: { readonly exit: NonNullable<ShellProps["exit"]> }
       {...handlers}
       accessibilityRole="link"
       accessibilityLabel={exit.label}
-      onPress={exit.onPress}
+      onPress={shifting(exit.onPress)}
       style={({ pressed }) => [styles.exit, surface, chrome({ hovered, pressed }), focused && LINK_FOCUS]}
     >
       <Icon name="exit" />
@@ -450,7 +514,7 @@ function CompactHeader({ location, trail, exit, nav }: Pick<ShellProps, "locatio
                       ›
                     </Text>
                   ) : null}
-                  <TextLink label={crumb.label} hint={t.shell.up} flush maxWidth={index === trail.length - 1 ? LABEL_MAX.tablet.previous : LABEL_MAX.tablet.ancestor} onPress={crumb.onPress} />
+                  <TextLink label={crumb.label} hint={t.shell.up} flush maxWidth={index === trail.length - 1 ? LABEL_MAX.tablet.previous : LABEL_MAX.tablet.ancestor} onPress={shifting(crumb.onPress)} />
                 </Fragment>
               ))}
             </View>
@@ -501,7 +565,7 @@ function SettingsHeader({ location, trail }: Pick<ShellProps, "location"> & { re
         <View style={[styles.crumbs, trail.length > 0 && styles.crumbsSetBack]}>
           {trail.map((crumb, index) => (
             <Fragment key={index}>
-              <TextLink label={crumb.label} hint={t.shell.up} flush onPress={crumb.onPress} />
+              <TextLink label={crumb.label} hint={t.shell.up} flush onPress={shifting(crumb.onPress)} />
               <Text style={styles.separator} aria-hidden accessibilityElementsHidden importantForAccessibility="no">
                 ›
               </Text>
@@ -601,6 +665,11 @@ export function Shell({ section, location, leave, trail, exit, nav, footer, clos
   const insets = useSafeAreaInsets();
   // The page's scrolling area: a Tab stop of its own where nothing in it takes focus, ringed.
   const scroll = useScrollFocus();
+  // Shown after a change of context: its content fades in, nothing travels.
+  const faded = useContextFade();
+  // The content's start (handoff: vertical rhythm): 24 wide, 16 on a phone, apart from the
+  // layout's sides; the bottom the same, above the safe area's bottom (counted once, here).
+  const start = layout.compact ? space.md : space.lg;
   // The Host window has no navigation column at any size.
   const sidebar = section === "host_window" ? null : layout.sidebar;
   // Large and Laptop (the column shown): the page above as a link over the content, "← Access"
@@ -621,19 +690,19 @@ export function Shell({ section, location, leave, trail, exit, nav, footer, clos
         ) : (
           <Header section={section} location={location} leave={leave} close={close} showLeave={sidebar === null} />
         )}
-        <ScrollView testID="page-scroll" style={[styles.scroll, scroll.style]} {...scroll.handlers} contentContainerStyle={[styles.scrollContent, { padding: layout.gutter, paddingBottom: layout.gutter + insets.bottom }]} keyboardShouldPersistTaps="handled">
-          <View style={[styles.content, layout.content !== null && { maxWidth: layout.content }]}>
+        <ScrollView testID="page-scroll" style={[styles.scroll, scroll.style]} {...scroll.handlers} contentContainerStyle={[styles.scrollContent, { paddingHorizontal: layout.gutter, paddingTop: start, paddingBottom: start + insets.bottom }]} keyboardShouldPersistTaps="handled">
+          <Animated.View testID="page-content" style={[styles.content, layout.content !== null && { maxWidth: layout.content }, { opacity: faded }]}>
             {/* Without the column a section's functions are the header's middle (CompactHeader);
                 a flow's steps, only shown, are left out (Figma D00's tablet). */}
             {parent !== null ? (
               <View style={styles.parent}>
-                <TextLink label={parent.label} icon="back" hint={t.shell.up} onPress={parent.onPress} />
+                <TextLink label={parent.label} icon="back" hint={t.shell.up} onPress={shifting(parent.onPress)} />
               </View>
             ) : null}
             {banner}
             {children}
             {footer !== undefined && footer.actions.length + (footer.status === undefined ? 0 : 1) > 0 ? <Actions footer={footer} /> : null}
-          </View>
+          </Animated.View>
         </ScrollView>
       </View>
     </View>
@@ -718,8 +787,9 @@ const styles = StyleSheet.create({
   previous: { minHeight: size.control, minWidth: 84, maxWidth: "100%", flexShrink: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingHorizontal: space.xs, borderRadius: 22, borderWidth: 1 },
   previousText: { ...type.labelMedium, color: colors.text, maxWidth: LABEL_MAX.phone.previous, flexShrink: 1 },
   exit: { width: size.control, height: size.control, alignItems: "center", justifyContent: "center", borderRadius: 22, borderWidth: 1 },
+  // Hovered, the lighter face; pressed, the same face with the stronger edge (never dimmed).
   menuHovered: { backgroundColor: colors.actionHover },
-  menuPressed: { opacity: 0.8 },
+  menuPressed: { backgroundColor: colors.actionHover, borderColor: feedback.pressedEdge },
   scrim: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: colors.scrim },
   popover: { position: "absolute", width: MENU_WIDTH, maxWidth: "90%", padding: space.xs, borderRadius: radius.lg, borderWidth: 1, gap: space.xxs },
   menuCaption: { ...type.caption, color: colors.textSecondary, paddingHorizontal: space.sm, paddingVertical: space.xs },

@@ -17,7 +17,7 @@ import type { RemoteAccess, RemoteSetting, RemoteStatus } from "../../src/protoc
 import { HostRemoteScreen, type HostRemoteFrame } from "../../src/screens/settings/hosts/host/access/window/remote/HostRemoteScreen";
 import { HeldChanges } from "../../src/services/hosts/host/access/held-changes";
 import { ownerPort } from "../../src/services/hosts/host/access/ports";
-import { AccessSwitch } from "../../src/services/hosts/host/access/remote/access-switch";
+import { AccessSwitch, type SwitchState } from "../../src/services/hosts/host/access/remote/access-switch";
 import { settle } from "../support/clock";
 import { HOST_INFO, nativeRest } from "../support/host-bridge";
 import { NOW } from "../support/screens";
@@ -497,5 +497,43 @@ describe("Access on this Mac, in the Host application's own window", () => {
     await pressAt("Cancel");
     expect(screen.getByText("Access on this Mac")).toBeTruthy();
     expect(of.changeRemote).not.toHaveBeenCalled();
+  });
+});
+
+describe("the heading's status mark on Access on this Mac (review of fcbc9198)", () => {
+  const view = settingOf(ACCESS, 1).setting;
+  const base: SwitchState = { setting: view, status: STATUS, readAt: NOW - 1000, stale: false, readOrder: 2, read: "ready", change: { step: "idle" } };
+  const held = { kind: "remote" as const, hostId: HOST, requestId: "cmVxdWVzdC0wMDAwMDAwMQ", access: ACCESS, what: "outside" as const, baseRevision: 1 };
+  const frame = ({ footer, children }: HostRemoteFrame): ReactNode => (
+    <View>
+      {children}
+      {(footer?.actions ?? []).map((action) => (
+        <Button key={action.label} {...action} />
+      ))}
+    </View>
+  );
+  const shown = (state: SwitchState) => (
+    <TextProvider language="en" system="en">
+      <HostRemoteScreen state={state} actions={{ load: async () => undefined, set: async () => undefined, checkOriginal: async () => undefined }} host="Studio Mac" now={NOW} onVerify={jest.fn()} frame={frame} />
+    </TextProvider>
+  );
+  const marks = () => screen.queryAllByTestId(/^activity:/, { includeHiddenElements: true }).map((one) => String(one.props.testID).slice("activity:".length));
+
+  it.each([
+    ["read, nothing under way: no mark", base, []],
+    ["the first reading", { ...base, setting: null, status: null, readAt: null, readOrder: 0, read: "loading" }, ["read"]],
+    ["no answer to the first reading", { ...base, setting: null, status: null, readAt: null, readOrder: 0, read: "failed" }, ["failed"]],
+    ["waiting for whoever is here to verify", { ...base, change: { step: "verifying", what: "outside", on: false } }, ["wait"]],
+    ["the change being sent", { ...base, change: { step: "sending", what: "outside", on: false } }, ["run"]],
+    ["applied, a reading since still to come", { ...base, readOrder: 1, change: { step: "done", what: "outside", on: false, after: 2 } }, ["read"]],
+    ["applied and read since: followed by itself, nothing to do", { ...base, readOrder: 3, change: { step: "done", what: "outside", on: false, after: 2 } }, []],
+    ["its result not known", { ...base, change: { step: "unknown", held, checking: false, unread: false } }, ["unknown"]],
+    ["its result read back now", { ...base, change: { step: "unknown", held, checking: true, unread: false } }, ["read"]],
+    ["readings failing since", { ...base, stale: true, read: "failed" }, ["failed"]],
+  ] as const)("%s", async (_, state, expected) => {
+    await render(shown(state as SwitchState));
+    expect(marks()).toEqual(expected);
+    // Checking by hand only where the result is not known: never while it is followed.
+    expect(screen.queryAllByRole("button", { name: /^(Check original change|Reading the change)/ }).length > 0).toBe(state.change.step === "unknown");
   });
 });

@@ -39,7 +39,7 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       client={services.client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => services.localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => navigate.replace(paths.hostAccess(entry.id))}
       state={state}
       onRead={() => repair.read()}
       onCheck={(bundle) => repair.check(bundle)}

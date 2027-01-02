@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, Platform, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 
 import { useText } from "../../i18n";
-import { colors, feedback, motion, opaqueFaces, radius, size, space, type } from "../../theme";
+import { colors, feedback, liquidLayer, motion, opaqueFaces, radius, size, space, type } from "../../theme";
 import { useReducedMotion, useReducedTransparency } from "../shell/layout";
 import { Icon, type IconName } from "./icons";
 
@@ -233,18 +233,25 @@ export function Button({ label, onPress, primary = false, disabled = false, busy
             ? colors.actionHover
             : colors.action;
   const ink = primary ? colors.onPrimary : confirm ? colors.onDestructive : danger === "quiet" && !working ? colors.dangerQuiet : colors.text;
+  // A secondary action with reduced transparency keeps a one-point opaque edge in every state
+  // (stronger pressed), its ring apart; otherwise the edge belongs to hover and press alone.
+  const secondary = !primary && !confirm;
   const edge = (pressed: boolean): ViewStyle | null =>
-    pressed && !inactive
-      ? opaque && !primary && !confirm
-        ? styles.edgePressedOpaque
-        : styles.edgePressed
-      : hovered && !inactive
-        ? styles.edgeHovered
-        : current
-          ? styles.edgeCurrent
-          : confirm
-            ? styles.edgeDestructive
-            : null;
+    current
+      ? styles.edgeCurrent
+      : opaque && secondary
+        ? pressed && !inactive
+          ? styles.edgePressedOpaque
+          : styles.edgeOpaque
+        : pressed && !inactive
+          ? styles.edgePressed
+          : hovered && !inactive
+            ? styles.edgeHovered
+            : confirm
+              ? styles.edgeDestructive
+              : null;
+  // The liquid control layer, behind the label (never over it): a secondary action's only.
+  const layer = secondary && !working ? liquidLayer("control", opaque) : null;
   const shown = told ?? label;
   const press = usePressScale(inactive);
   return (
@@ -270,11 +277,12 @@ export function Button({ label, onPress, primary = false, disabled = false, busy
     >
       {({ pressed }: { readonly pressed: boolean }) => (
         <>
+          {layer !== null ? <View pointerEvents="none" style={layer} /> : null}
           <Animated.View style={[styles.buttonContent, press.text]}>
             {icon !== undefined ? <Icon name={icon} /> : null}
             <Text style={[styles.buttonText, { color: ink }]}>{shown}</Text>
           </Animated.View>
-          <View pointerEvents="none" style={[styles.edge, edge(pressed)]} />
+          <View pointerEvents="none" style={[styles.edge, edge(pressed || down)]} />
           {working ? <Indeterminate /> : null}
         </>
       )}
@@ -298,6 +306,15 @@ export function IconButton({
   readonly round?: boolean;
 }) {
   const { focused, hovered, handlers } = useInteraction();
+  const face = useNavigationFace();
+  const opaque = useReducedTransparency();
+  const transition = useFaceTransition();
+  // Round (a control of its own): the secondary fill, opaque faces with reduced transparency; a
+  // plain one the navigation feedback. A press changes the face, never its opacity.
+  const roundFace = (pressed: boolean): ViewStyle =>
+    opaque
+      ? { ...transition, backgroundColor: pressed ? opaqueFaces.pressed : hovered ? opaqueFaces.hover : opaqueFaces.rest, borderColor: current ? colors.accent : pressed ? opaqueFaces.pressedEdge : opaqueFaces.edge }
+      : { ...transition, backgroundColor: pressed || hovered ? colors.actionHover : colors.action, borderColor: current ? colors.accent : pressed ? feedback.pressedEdge : colors.border };
   return (
     <Pressable
       {...handlers}
@@ -305,13 +322,7 @@ export function IconButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: current }}
-      style={({ pressed }) => [
-        styles.iconButton,
-        round ? styles.round : null,
-        round ? { borderColor: current ? colors.accent : colors.border, backgroundColor: hovered ? colors.actionHover : colors.action } : hovered && styles.hover,
-        pressed && styles.pressed,
-        focused && FOCUS_RING,
-      ]}
+      style={({ pressed }) => [styles.iconButton, round ? styles.round : styles.iconPlain, round ? roundFace(pressed) : face({ hovered, pressed }), focused && FOCUS_RING]}
     >
       <Icon name={icon} />
     </Pressable>
@@ -345,6 +356,13 @@ export function TextLink({
 }) {
   const { focused, hovered, handlers } = useInteraction();
   const face = useNavigationFace();
+  const opaque = useReducedTransparency();
+  // Outlined (a pill): the secondary fill, opaque faces with reduced transparency; pressed a face of
+  // its own, never its opacity.
+  const pillFace = (pressed: boolean): ViewStyle =>
+    opaque
+      ? { backgroundColor: pressed ? opaqueFaces.pressed : hovered ? opaqueFaces.hover : opaqueFaces.rest, borderColor: pressed ? opaqueFaces.pressedEdge : opaqueFaces.edge }
+      : { backgroundColor: pressed ? colors.actionHover : colors.action, borderColor: pressed ? feedback.pressedEdge : colors.border };
   return (
     <Pressable
       {...handlers}
@@ -352,7 +370,7 @@ export function TextLink({
       accessibilityRole="link"
       accessibilityLabel={label}
       accessibilityHint={hint}
-      style={({ pressed }) => [styles.link, !pill && face({ hovered, pressed }), flush && styles.linkFlush, icon !== undefined && !pill && !strong && styles.linkParent, pill && styles.linkPill, pill && hovered && styles.linkHover, pill && pressed && styles.pressed, focused && LINK_FOCUS]}
+      style={({ pressed }) => [styles.link, !pill && face({ hovered, pressed }), flush && styles.linkFlush, icon !== undefined && !pill && !strong && styles.linkParent, pill && styles.linkPill, pill && pillFace(pressed), focused && LINK_FOCUS]}
     >
       {icon !== undefined ? <Icon name={icon} /> : null}
       <Text style={[styles.linkText, strong && styles.linkStrong, maxWidth !== undefined && { maxWidth }]} numberOfLines={maxWidth !== undefined ? 1 : pill ? 2 : undefined}>
@@ -379,6 +397,9 @@ export function PressableCard({
   readonly testID?: string;
 }) {
   const { focused, hovered, handlers } = useInteraction();
+  // The row feedback (a whole-row entry's): hovered and pressed faces, opaque with reduced
+  // transparency, never a press that dims the row.
+  const face = useNavigationFace();
   return (
     <Pressable
       {...handlers}
@@ -387,11 +408,18 @@ export function PressableCard({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityHint={hint}
-      style={({ pressed }) => [style, hovered && styles.hover, pressed && styles.pressed, focused && FOCUS_RING]}
+      style={({ pressed }) => [style, (hovered || pressed) && face({ hovered, pressed }), focused && FOCUS_RING]}
     >
       {children}
     </Pressable>
   );
+}
+
+/** An input's shell as transparency allows: the secondary fill and its edge; opaque (the input's
+ * own shell color and edge) with reduced transparency. */
+function useInputShell(): ViewStyle {
+  const opaque = useReducedTransparency();
+  return opaque ? { backgroundColor: opaqueFaces.input, borderColor: opaqueFaces.inputEdge } : { backgroundColor: colors.action };
 }
 
 export function Field({
@@ -418,10 +446,16 @@ export function Field({
   readonly problem?: string | null;
 }) {
   const [focused, setFocused] = useState(false);
+  const shell = useInputShell();
+  const opaque = useReducedTransparency();
+  // The liquid input layer under the shell's translucent fill, never over the typed text.
+  const layer = liquidLayer("input", opaque);
   return (
     <View style={styles.field}>
       <Text style={styles.fieldLabel}>{label}</Text>
-      <TextInput
+      <View style={styles.inputShell}>
+        {layer !== null ? <View pointerEvents="none" style={[layer, styles.inputLayer]} /> : null}
+        <TextInput
         accessibilityLabel={label}
         accessibilityHint={note}
         value={value}
@@ -440,11 +474,13 @@ export function Field({
         onSubmitEditing={onDone}
         style={[
           styles.input,
+          shell,
           multiline && styles.multiline,
-          { borderColor: focused ? colors.accent : problem ? colors.textSecondary : colors.border },
+          focused ? { borderColor: colors.accent } : problem ? { borderColor: colors.textSecondary } : opaque ? null : { borderColor: colors.border },
           focused && FOCUS_RING,
         ]}
-      />
+        />
+      </View>
       {problem ? <Text style={styles.problem}>{problem}</Text> : null}
       {note !== undefined ? <Text style={styles.fieldNote}>{note}</Text> : null}
     </View>
@@ -478,6 +514,7 @@ export function Toggle({
 }) {
   const t = useText();
   const { focused, handlers } = useInteraction();
+  const opaque = useReducedTransparency();
   const onKeyDown = (event: { readonly nativeEvent: { readonly key?: string; readonly repeat?: boolean }; preventDefault(): void }) => {
     const { key, repeat } = event.nativeEvent;
     if (key !== " " && key !== "Spacebar") return;
@@ -502,7 +539,7 @@ export function Toggle({
         {note !== undefined ? <Text style={styles.fieldNote}>{note}</Text> : null}
       </View>
       <View style={styles.switchRow}>
-        <View style={[styles.track, value && styles.trackOn]}>
+        <View style={[styles.track, opaque && styles.trackOpaque, value && styles.trackOn]}>
           <View style={[styles.knob, value && styles.knobOn]} />
         </View>
         <Text style={styles.switchState}>{value ? t.controls.on : t.controls.off}</Text>
@@ -529,8 +566,10 @@ const styles = StyleSheet.create({
   edge: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: radius.sm },
   edgeHovered: { borderWidth: 1, borderColor: colors.hoverEdge },
   edgePressed: { borderWidth: 2, borderColor: colors.pressedEdge, backgroundColor: colors.pressedShade },
-  // Pressed over an opaque face: its edge alone, the face itself changed.
-  edgePressedOpaque: { borderWidth: 2, borderColor: colors.pressedEdge },
+  // Reduced transparency: the opaque edge at rest, hovered and under way; pressed, the stronger one,
+  // the face itself changed (nothing laid over it).
+  edgeOpaque: { borderWidth: 1, borderColor: opaqueFaces.edge },
+  edgePressedOpaque: { borderWidth: 1, borderColor: opaqueFaces.pressedEdge },
   edgeCurrent: { borderWidth: 1, borderColor: colors.accent },
   edgeDestructive: { borderWidth: 1, borderColor: colors.destructiveEdge },
   progressTrack: { position: "absolute", left: space.md, right: space.md, bottom: space.xxs, height: 3, borderRadius: radius.full, backgroundColor: colors.progressTrack, overflow: "hidden" },
@@ -559,6 +598,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  // Its edge drawn (clear at rest) so that no state moves its icon.
+  iconPlain: { borderWidth: 1 },
   round: { borderRadius: radius.full, borderWidth: 1 },
   field: { gap: space.xs },
   fieldLabel: { ...type.reading, color: colors.content },
@@ -572,8 +613,9 @@ const styles = StyleSheet.create({
     paddingVertical: space.xs,
     borderRadius: radius.sm,
     borderWidth: 1,
-    backgroundColor: colors.action,
   },
+  inputShell: { position: "relative" },
+  inputLayer: { borderRadius: radius.sm },
   multiline: { minHeight: size.multiline, textAlignVertical: "top" },
   toggle: {
     minHeight: size.control,
@@ -593,6 +635,8 @@ const styles = StyleSheet.create({
   switchState: { ...type.body, color: colors.textSecondary },
   // Off: 4.5% white with a 10% white edge, the knob at the start; on: brand blue, the knob at the end.
   track: { width: 48, height: 28, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, justifyContent: "center", paddingHorizontal: 3 },
+  // Reduced transparency: the off track opaque, its edge the opaque edge.
+  trackOpaque: { backgroundColor: opaqueFaces.rest, borderColor: opaqueFaces.edge },
   trackOn: { backgroundColor: colors.primary },
   knob: { width: 22, height: 22, borderRadius: 11, backgroundColor: colors.onPrimary },
   knobOn: { transform: [{ translateX: 18 }] },

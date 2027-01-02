@@ -14,7 +14,7 @@
 import { useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { Body, Notice, PageHeading } from "../../../../../../../components/content/blocks";
+import { Body, Notice, PageHeading, type Activity } from "../../../../../../../components/content/blocks";
 import type { ButtonProps } from "../../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow } from "../../../../../../../components/controls/settings-rows";
 import { ago } from "../../../../../../../components/host/facts";
@@ -104,6 +104,22 @@ function changeShown(state: SwitchState, r: Text, host: string, actions: HostRem
   }
 }
 
+/** What the heading's status mark says (the shared status mark): the first reading, or a reading
+ * after a change applied here; the person's step (verifying, or a verification needed); the change
+ * being sent; its result read back, not read, or not known; readings failing since. None while
+ * nothing is under way or once a change's end is said: the page says how it stands. */
+function switchActivity(state: SwitchState, before: boolean): Activity | undefined {
+  const change = state.change;
+  if (change.step === "verifying") return "wait";
+  if (change.step === "sending") return "run";
+  if (change.step === "unknown") return change.checking ? "read" : change.unread ? "failed" : "unknown";
+  if (change.step === "refused" && UNVERIFIED.includes(change.code)) return "wait";
+  if (state.read === "not_verified") return "wait";
+  if (state.setting === null) return state.read === "loading" ? "read" : "failed";
+  if (state.stale && state.read === "failed") return "failed";
+  return before && !state.stale ? "read" : undefined;
+}
+
 /** Routes the Host's settings keep open whatever remote access is (a public IP or EIP set as its
  * address): said on the list, managed apart from these switches. */
 function keptOpen(state: SwitchState): readonly string[] {
@@ -142,12 +158,12 @@ export function HostRemoteScreen({
   // Never read: reading the first time (MCheck), not verified, or no answer.
   if (state.setting === null) {
     if (state.read === "loading") {
-      return frame({ footer: { actions: [{ label: o.check.busy, onPress: () => undefined, busy: o.check.busy }] }, children: <PageHeading title={o.check.title} lead={o.check.lead} /> });
+      return frame({ footer: { actions: [{ label: o.check.busy, onPress: () => undefined, busy: o.check.busy }] }, children: <PageHeading title={o.check.title} lead={o.check.lead} activity={switchActivity(state, false)} /> });
     }
     const title = state.read === "not_verified" ? o.notVerified : o.unreadable(host);
     const lead = state.read === "not_verified" ? o.notVerifiedLead : o.lead;
     const footer = state.read === "not_verified" ? { actions: [verify] } : { actions: [{ label: o.tryAgain, onPress: () => actions.load(), primary: true }] };
-    return frame({ footer, children: <PageHeading title={title} lead={lead} /> });
+    return frame({ footer, children: <PageHeading title={title} lead={lead} activity={switchActivity(state, false)} /> });
   }
 
   const setting = state.setting;
@@ -198,7 +214,7 @@ export function HostRemoteScreen({
       },
       children: (
         <>
-          <PageHeading title={e.title} lead={state.change.code === "verify_canceled" ? e.canceledLead : e.lead} />
+          <PageHeading title={e.title} lead={state.change.code === "verify_canceled" ? e.canceledLead : e.lead} activity={switchActivity(state, before)} />
           <RowGroup>
             <InfoRow label={o.rows[part]} value={e.value(setting[part])} lines={[e.line(read)]} />
           </RowGroup>
@@ -217,7 +233,7 @@ export function HostRemoteScreen({
       children: (
         <>
           {notices}
-          <PageHeading title={l.title} lead={l.lead} />
+          <PageHeading title={l.title} lead={l.lead} activity={switchActivity(state, before)} />
           <View style={styles.blocks}>
             <RowGroup>
               {PARTS.map((part) => (
@@ -256,7 +272,7 @@ export function HostRemoteScreen({
       children: (
         <>
           {notices}
-          <PageHeading title={page.title} lead={page.lead(host)} />
+          <PageHeading title={page.title} lead={page.lead(host)} activity={switchActivity(state, before)} />
           <RowGroup>
             <InfoRow label={f.caption} value={f.value(o.rows[open], on)} lines={[last ? f.last(read) : f.current(read)]} />
             {/* On: how the Host says it stands (announced, routes published, linked), its own fact. */}
@@ -276,7 +292,7 @@ export function HostRemoteScreen({
     children: (
       <>
         {notices}
-        <PageHeading title={o.title} lead={o.lead} />
+        <PageHeading title={o.title} lead={o.lead} activity={switchActivity(state, before)} />
         <View style={styles.blocks}>
           <RowGroup>
             {PARTS.map((one) => (

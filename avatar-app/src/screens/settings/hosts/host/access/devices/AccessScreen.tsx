@@ -175,11 +175,14 @@ function nearbyPage(c: Ctx, problem: string, again: () => void): Shown {
   const on = read.setting!.nearby; // As last read
   const setting = (value: string): FactModel => ({ caption: n.caption, title: value, lines: [read.stale ? n.notNow(host, time) : n.read(host, time)] });
   const review: ButtonProps = { label: n.review, onPress: () => offer.setReviewed(true), primary: true };
+  // Whoever is at this computer verified first (the owner's window): the person's step, nothing sent.
+  if (change.step === "verifying") return { card: true, title: n.allowingTitle, lead: a.lock.verifyingLead, status: a.lock.verifyingStatus, activity: "wait" };
   if (change.step === "sending") return { card: true, title: n.allowingTitle, lead: n.allowingLead(host), progress: n.saving };
   if (change.step === "unknown") {
     if (change.checking) return { card: true, title: n.checkingTitle, lead: n.checkingLead, progress: n.checking, activity: "read" };
     return {
       card: true,
+      activity: change.unread ? "failed" : "unknown",
       title: n.unknownTitle,
       lead: n.unknownLead(host),
       facts: [{ caption: n.caption, title: n.lastKnown(on ? n.allowed : n.off), lines: [n.outdated(host, time)] }],
@@ -196,6 +199,7 @@ function nearbyPage(c: Ctx, problem: string, again: () => void): Shown {
     // setting is read again before anything is changed from it.
     return {
       card: true,
+      activity: "failed",
       title: n.title,
       lead: n.staleLead(host),
       facts: [setting(n.lastKnown(on ? n.allowed : n.off)), ...(applied !== null ? [{ caption: n.original, title: n.applied, lines: [n.confirmed(host)] }] : [])],

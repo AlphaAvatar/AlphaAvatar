@@ -14,6 +14,7 @@ import Start from "../../src/app/index";
 import Interaction from "../../src/app/interaction";
 import Pair from "../../src/app/pair";
 import HostOverview from "../../src/app/settings/host/[id]/index";
+import HostAccessRoute from "../../src/app/settings/host/[id]/access";
 import Hosts from "../../src/app/settings/hosts";
 import Settings from "../../src/app/settings/index";
 import Welcome from "../../src/app/welcome";
@@ -83,6 +84,7 @@ async function app(initialUrl = "/"): Promise<void> {
       "settings/hosts": Hosts,
       "settings/host/[id]/index": HostOverview,
       "settings/host/[id]/connection": () => null,
+      "settings/host/[id]/access": HostAccessRoute,
     },
     { initialUrl },
   );
@@ -240,7 +242,7 @@ describe("the desktop application, opened for the first time", () => {
     expect(link.starts).toBe(0); // Its service runs: not started again
   });
 
-  it("beside a remote Host the user chose: listed on this computer, the choice kept; its Access opens the application's window", async () => {
+  it("beside a remote Host the user chose: listed on this computer, the choice kept; its Access page asks the application's window, and says what it answered", async () => {
     const away = new FakeHost(new FakeIdentity());
     network.hosts.set("http://127.0.0.1:8092", away);
     await runtime.start();
@@ -260,6 +262,9 @@ describe("the desktop application, opened for the first time", () => {
     expect(screen.queryByLabelText("Pair this Host")).toBeNull();
     await press("Overview"); // The section menu (a phone): the function shown
     await act(() => fireEvent.press(screen.getByRole("menuitem", { name: "Access" })));
+    await settled();
+    // This computer's Access: the application's window asked, the page saying what it answered.
+    expect(screen).toHavePathname(`/settings/host/${mine.id}/access`);
     expect(link.opened).toBe(1);
     // Both still connected, each its own.
     expect(runtime.services.connections.of(remote.id).snapshot().authorization).toMatchObject({ value: { state: "authorized" } });

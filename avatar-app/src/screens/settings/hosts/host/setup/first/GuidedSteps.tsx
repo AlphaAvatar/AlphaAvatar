@@ -25,7 +25,7 @@ import { changedIn, empty, endedAs, keyOf, replacing, shownValue, switching } fr
 import { colors, space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import { trackedActivity, type HostPageProps } from "../../page";
-import { AskedEditor, ProfilesEditor, ServerEditor, TaskModelEditor } from "../edit/fields";
+import { AskedEditor, ProfilesEditor, ServerEditor, TaskModelEditor, useShownForm, type PickSource } from "../edit/fields";
 
 /** The steps these pages are, by their place among a Setup's five. */
 export type GuidedStage = "parts" | "install" | "capabilities" | "models";
@@ -338,7 +338,7 @@ function Conflicts({ props, draft }: { readonly props: GuidedStepsProps; readonl
 }
 
 /** 01 Parts: the bundle, and where each layer's sections are written, chosen by section. */
-function PartsStep({ props, form, draft }: { readonly props: GuidedStepsProps; readonly form: SetupForm; readonly draft: Draft }) {
+function PartsStep({ props, form, draft, source }: { readonly props: GuidedStepsProps; readonly form: SetupForm; readonly draft: Draft; readonly source: PickSource }) {
   const text = useText();
   const t = text.guided;
   const e = text.editing;
@@ -379,7 +379,9 @@ function PartsStep({ props, form, draft }: { readonly props: GuidedStepsProps; r
               </ButtonRow>
             </View>
           ) : (
-            <ProfilesEditor section={view.section} current={section?.file ?? ""} chosen={draft.profiles.find((one) => one.section === view.section)?.name} profiles={form.profiles} onChoose={(name) => props.onChoose(view.section, name)} />
+            <RowGroup>
+              <ProfilesEditor section={view.section} title={titleOf(view.section)} current={section?.file ?? ""} chosen={draft.profiles.find((one) => one.section === view.section)?.name} profiles={form.profiles} onChoose={(name) => props.onChoose(view.section, name)} source={source} />
+            </RowGroup>
           )}
         </SettingsGroup>
       </StepPage>
@@ -389,10 +391,16 @@ function PartsStep({ props, form, draft }: { readonly props: GuidedStepsProps; r
     const sections = layered.filter((section) => section.layer!.split("/")[0] === view.layer);
     return (
       <StepPage props={props} inner={t.layers[view.layer] ?? view.layer} actions={[listed]}>
+        {/* Each section's source chosen in the shared picker, here; one with a source left to
+            decide, or settings changed in this Setup, on a page of its own first. */}
         <RowGroup>
-          {sections.map((section) => (
-            <SettingRow key={section.section} label={titleOf(section.section)} detail={sourceOf(section.section) ?? t.writtenIn(props.bundle)} onPress={() => setView({ section: section.section })} />
-          ))}
+          {sections.map((section) =>
+            draft.profileConflicts.some((one) => one.section === section.section) || changedIn(draft, section.section) ? (
+              <SettingRow key={section.section} label={titleOf(section.section)} detail={sourceOf(section.section) ?? t.writtenIn(props.bundle)} onPress={() => setView({ section: section.section })} />
+            ) : (
+              <ProfilesEditor key={section.section} section={section.section} title={titleOf(section.section)} current={section.file} chosen={draft.profiles.find((one) => one.section === section.section)?.name} profiles={form.profiles} onChoose={(name) => props.onChoose(section.section, name)} source={source} />
+            ),
+          )}
         </RowGroup>
       </StepPage>
     );
@@ -518,7 +526,7 @@ function DefaultRow({ props }: { readonly props: GuidedStepsProps }) {
 
 /** 03 Capabilities: each switch, by the section it is in; the local inference its choices need,
  * recalculated as they change; then those packages installed. */
-function CapabilitiesStep({ props, form, draft }: { readonly props: GuidedStepsProps; readonly form: SetupForm; readonly draft: Draft }) {
+function CapabilitiesStep({ props, form, draft, source }: { readonly props: GuidedStepsProps; readonly form: SetupForm; readonly draft: Draft; readonly source: PickSource }) {
   const t = useText().guided;
   const { language } = useLanguage();
   const host = props.entry.name;
@@ -593,7 +601,7 @@ function CapabilitiesStep({ props, form, draft }: { readonly props: GuidedStepsP
                   label={named(one.shown, language, one.description ?? one.path.join("."))}
                   note={one.local.length > 0 ? t.runsOn(host) : (localized(one.shown.purpose, language) ?? one.description ?? undefined)}
                   value={shownValue(draft, form, one.path) === true}
-                  disabled={pending.includes(one.path[0]!)}
+                  disabled={pending.includes(one.path[0]!) || source.state !== "read"}
                   onChange={(value) => props.onSet(one.path, value)}
                 />
               ))}
@@ -643,10 +651,9 @@ function modelValue(model: TaskModel | AskedSetting | ServerSetting, draft: Draf
 
 /** 04 Models: the models of the parts selected and the capabilities on, by part; each chosen on its
  * own view; then the draft saved. */
-function ModelsStep({ props, form, draft }: { readonly props: GuidedStepsProps; readonly form: SetupForm; readonly draft: Draft }) {
+function ModelsStep({ props, form, draft, source }: { readonly props: GuidedStepsProps; readonly form: SetupForm; readonly draft: Draft; readonly source: PickSource }) {
   const t = useText().guided;
   const { language } = useLanguage();
-  const [open, setOpen] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const leave: ButtonProps = { label: t.leave, onPress: props.onLeave };
   const valueOf = (path: Path) => shownValue(draft, form, path);
@@ -658,17 +665,8 @@ function ModelsStep({ props, form, draft }: { readonly props: GuidedStepsProps; 
   const review = props.editor.review.state;
   if (reviewing && (review === "checked" || review === "refused")) return <SaveReview props={props} form={form} onBack={() => setReviewing(false)} />;
 
-  // A server address is edited on a page of its own (a task's own server, or a server setting);
-  // every other choice in the shared picker, on this step.
-  const model = open === null ? null : (form.models.find((one) => keyOf(one.path) === open) ?? null);
-  if (model !== null && model.kind !== "setting") {
-    return (
-      <StepPage props={props} inner={label(model)} actions={[{ label: t.continue, primary: true, onPress: () => setOpen(null) }]}>
-        {model.kind === "server" ? <ServerEditor setting={model} value={valueOf(model.path)} keyValue={valueOf(model.key_path)} onSet={props.onSet} /> : <TaskModelEditor model={model} label={label(model)} valueOf={valueOf} onSet={props.onSet} />}
-      </StepPage>
-    );
-  }
-  const ownServer = (one: TaskModel) => one.providers.find((provider) => provider.name === String(valueOf([...one.path, "provider"]) ?? one.provider))?.server === true;
+  // Every choice in the shared picker, on this step (a server of one's own, a model of one's own
+  // typed in its edit panel there); a part's only model as two rows, its provider and its model.
 
   const grouped = new Map<string, { readonly title: string; readonly models: (TaskModel | AskedSetting | ServerSetting)[] }>();
   for (const one of form.models) {
@@ -692,29 +690,19 @@ function ModelsStep({ props, form, draft }: { readonly props: GuidedStepsProps; 
     <StepPage props={props} actions={[{ label: t.continue, primary: true, disabled: deciding, onPress: onward }, ...back, leave]}>
       {[...grouped.entries()].map(([key, group]) => (
         <SettingsGroup key={key} title={group.title}>
-          <View style={styles.fields}>
-            {group.models.map((one) => {
-              const free = switching(draft, one.path[0]!) === null;
-              if (!free || one.kind === "server") {
-                return (
-                  <RowGroup key={keyOf(one.path)}>
-                    <SettingRow label={label(one)} detail={modelValue(one, draft, form, t)} onPress={free ? () => setOpen(keyOf(one.path)) : undefined} />
-                  </RowGroup>
-                );
-              }
-              if (one.kind === "setting") return <AskedEditor key={keyOf(one.path)} setting={one} label={label(one)} value={valueOf(one.path)} onSet={(value) => props.onSet(one.path, value)} />;
-              return (
-                <View key={keyOf(one.path)} style={styles.fields}>
-                  <TaskModelEditor model={one} label={label(one)} valueOf={valueOf} onSet={props.onSet} withServer={false} />
-                  {ownServer(one) ? (
-                    <RowGroup>
-                      <SettingRow label={t.serverOf(label(one))} detail={t.ownServer(typeof valueOf(one.server_path) === "string" ? String(valueOf(one.server_path)) : null)} onPress={() => setOpen(keyOf(one.path))} />
-                    </RowGroup>
-                  ) : null}
-                </View>
-              );
+          <RowGroup>
+            {group.models.flatMap((one) => {
+              const at = keyOf(one.path);
+              // Its section's new source not saved yet: shown, not changed here.
+              if (switching(draft, one.path[0]!) !== null) return [<SettingRow key={at} label={label(one)} detail={modelValue(one, draft, form, t)} />];
+              if (one.kind === "setting") return [<AskedEditor key={at} setting={one} label={label(one)} value={valueOf(one.path)} onSet={(value) => props.onSet(one.path, value)} source={source} />];
+              if (one.kind === "server") return [<ServerEditor key={at} setting={one} label={label(one)} value={valueOf(one.path)} keyValue={valueOf(one.key_path)} onSet={props.onSet} source={source} />];
+              const alone = group.models.filter((other) => other.kind === "llm" || other.kind === "embedding").length === 1;
+              return alone
+                ? [<TaskModelEditor key={`${at}:provider`} model={one} valueOf={valueOf} onSet={props.onSet} part="provider" source={source} />, <TaskModelEditor key={`${at}:model`} model={one} valueOf={valueOf} onSet={props.onSet} part="model" source={source} />]
+                : [<TaskModelEditor key={at} model={one} label={label(one)} valueOf={valueOf} onSet={props.onSet} source={source} />];
             })}
-          </View>
+          </RowGroup>
         </SettingsGroup>
       ))}
       {pending.length > 0 ? <Notice>{t.sourcePending(pending.map((section) => sectionName(form, section, language)).join(", "))}</Notice> : null}
@@ -729,6 +717,10 @@ export function GuidedSteps(props: GuidedStepsProps) {
   const t = useText().guided;
   const { editor } = props;
   const read = editor.form;
+  // Read again, or not read now, over a form read before: its step shown as last read, each
+  // picker saying the reading (nothing changed meanwhile); after a save, its own pages below.
+  const shown = useShownForm(read, props.onRead);
+  const held = read.state !== "read" && shown.form !== null && editor.draft !== null && !props.reloading;
   // Saved or installed and let go, its form read again before going on (ProfileReload).
   if (props.reloading && read.state !== "read") {
     return (
@@ -742,7 +734,7 @@ export function GuidedSteps(props: GuidedStepsProps) {
       </StepPage>
     );
   }
-  if (read.state === "failed") {
+  if (read.state === "failed" && !held) {
     return (
       <StepPage props={props} title={t.readFailed} actions={[{ label: t.tryAgain, primary: true, onPress: props.onRead }, { label: t.leave, onPress: props.onLeave }]}>
         <Body>{read.message}</Body>
@@ -757,7 +749,7 @@ export function GuidedSteps(props: GuidedStepsProps) {
       </StepPage>
     );
   }
-  if (read.state === "reading" || editor.draft === null) {
+  if (!held && (read.state === "reading" || editor.draft === null)) {
     return (
       <StepPage props={props} actions={[{ label: t.leave, onPress: props.onLeave }]}>
         <ActivityIndicator color={colors.progress} accessibilityLabel={t.reading} />
@@ -765,12 +757,13 @@ export function GuidedSteps(props: GuidedStepsProps) {
       </StepPage>
     );
   }
-  const { form } = read;
-  const draft = editor.draft;
-  if (props.stage === "parts") return <PartsStep props={props} form={form} draft={draft} />;
+  const form = shown.form!;
+  const draft = editor.draft!;
+  const source = shown.source;
+  if (props.stage === "parts") return <PartsStep props={props} form={form} draft={draft} source={source} />;
   if (props.stage === "install") return <InstallStep props={props} form={form} />;
-  if (props.stage === "capabilities") return <CapabilitiesStep props={props} form={form} draft={draft} />;
-  return <ModelsStep props={props} form={form} draft={draft} />;
+  if (props.stage === "capabilities") return <CapabilitiesStep props={props} form={form} draft={draft} source={source} />;
+  return <ModelsStep props={props} form={form} draft={draft} source={source} />;
 }
 
 const styles = StyleSheet.create({

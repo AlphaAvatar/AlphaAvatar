@@ -42,7 +42,7 @@ function Shown({ managed, bundle, inSetup }: { readonly managed: ReturnType<type
       client={services.client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => services.localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => navigate.replace(paths.hostAccess(entry.id))}
       bundle={bundle}
       state={state}
       inSetup={inSetup}

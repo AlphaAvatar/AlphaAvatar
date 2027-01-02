@@ -1639,3 +1639,98 @@ describe("Access in Settings reads the Host's remote connections once its Host i
     expect(screen.queryByText("Not read yet")).toBeNull();
   });
 });
+
+describe("this computer's Host's Devices & access, asked of the application (review of fcbc9198)", () => {
+  /** Services with this computer's Host saved, its application answering each ask as `answers` say. */
+  function local(answers: readonly ("opened" | "failed" | "unavailable")[]) {
+    const entry = savedHost({ id: "here", name: "Test Mac", address: null, routes: [], local: true, credential: { state: "none", stage: null } });
+    const registry = store<RegistrySnapshot>({ state: "ready", failure: null, hosts: [entry], selectedId: "here" });
+    const queue = [...answers];
+    const devicesAndAccess = jest.fn(async () => queue.shift() ?? "opened");
+    mockServices.current = {
+      client: DESKTOP,
+      registry: { ...registry, select: jest.fn(async () => undefined) },
+      supervisor: { ...store<ConnectionView>(connected(entry)), refresh: jest.fn() },
+      connections: { of: () => ({ ...store<ConnectionView>(connected(entry)), refresh: jest.fn() }) },
+      localHost: { devicesAndAccess },
+      pairing: {},
+    };
+    mockParams.id = "here";
+    return { devicesAndAccess };
+  }
+
+  it("says it is opening, then that it opened in its own window, and moves nowhere by itself; Open again asks again", async () => {
+    const { devicesAndAccess } = local(["opened", "opened"]);
+    mockRouter.replace.mockClear();
+    await render(<HostAccessPage />);
+    await act(() => settle());
+    expect(screen.getByRole("header", { name: "Open in its own window" })).toBeTruthy();
+    expect(devicesAndAccess).toHaveBeenCalledTimes(1);
+    expect(mockRouter.replace).not.toHaveBeenCalled(); // Never sent on to Overview
+    await act(() => fireEvent.press(screen.getByRole("button", { name: "Open again" })));
+    expect(devicesAndAccess).toHaveBeenCalledTimes(2);
+  });
+
+  it("not opened: said, nothing changed, tried again as asked (the mark says it failed), or back to Overview", async () => {
+    const { devicesAndAccess } = local(["failed", "opened"]);
+    mockRouter.replace.mockClear();
+    await render(<HostAccessPage />);
+    await act(() => settle());
+    expect(screen.getByRole("header", { name: "Devices & access didn't open" })).toBeTruthy();
+    expect(screen.getByTestId("activity:failed", { includeHiddenElements: true })).toBeTruthy();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    await act(() => fireEvent.press(screen.getByRole("button", { name: "Try again" })));
+    await act(() => settle());
+    expect(devicesAndAccess).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("header", { name: "Open in its own window" })).toBeTruthy();
+  });
+
+  it("no application here to ask (a browser): said plainly, nothing to change from here, its way back the Host's Overview", async () => {
+    local(["unavailable"]);
+    mockRouter.replace.mockClear();
+    await render(<HostAccessPage />);
+    await act(() => settle());
+    expect(screen.getByRole("header", { name: "Managed on the Host's computer" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await act(() => fireEvent.press(screen.getByRole("button", { name: "Back to Overview" })));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/here");
+  });
+
+  it("its remote access, opened from a link: the same ask, said for remote access, never sent to Overview by itself", async () => {
+    const { devicesAndAccess } = local(["opened"]);
+    mockRouter.replace.mockClear();
+    await render(<HostRemote />);
+    await act(() => settle());
+    expect(devicesAndAccess).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Remote access of this computer's Host is read and changed there, by whoever is verified at this computer.")).toBeTruthy();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["connection", "/settings/host/here/connection"],
+    ["remote", "/settings/host/here/remote"],
+  ])("its relay use, opened from %s (never through a relay): back where it was opened from", async (from, path) => {
+    local([]);
+    mockParams.from = from;
+    mockRouter.replace.mockClear();
+    try {
+      await render(<HostRelayUse />);
+      await act(() => settle());
+      expect(mockRouter.replace).toHaveBeenLastCalledWith(path);
+    } finally {
+      delete mockParams.from;
+    }
+  });
+
+  it("in Chinese: each state in Chinese, no English", async () => {
+    local(["failed"]);
+    await render(
+      <TextProvider language="zh-Hans" system="en">
+        <HostAccessPage />
+      </TextProvider>,
+    );
+    await act(() => settle());
+    expect(screen.getByRole("header", { name: "设备与访问权限没有打开" })).toBeTruthy();
+    expect(englishShown(["Test Mac", "AlphaAvatar", "Host"])).toEqual([]);
+  });
+});

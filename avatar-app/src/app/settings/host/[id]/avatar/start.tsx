@@ -24,7 +24,7 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
   const entry = managed.entry!;
   const connection = managed.connection!;
   const services = useServices();
-  const { client, localHost } = services;
+  const { client } = services;
   const navigate = useNavigate();
   const now = useNow();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the credential's generation stands for the entry
@@ -58,7 +58,7 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       client={client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => localHost.devicesAndAccess()}
+      onDevicesAndAccess={() => navigate.replace(paths.hostAccess(entry.id))}
       change="start"
       control={state}
       held={held}

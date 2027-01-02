@@ -8,9 +8,10 @@
  */
 import { describe, expect, it } from "@jest/globals";
 
-import type { OperationView, SignInStep } from "../../src/protocol";
+import type { EndedOperationView, OperationView, SignInStep } from "../../src/protocol";
+import type { HeldOperation } from "../../src/services/hosts/host/operations/held-operations";
 import { type CredentialSignIn, fillsOf, signInEnded } from "../../src/services/hosts/host/setup/credentials/credential-sign-in";
-import { FILLS, METHOD, SignInDevice as Device, SignInHost as Host, need, until } from "../support/sign-in-host";
+import { FILLS, HOST, METHOD, SignInDevice as Device, SignInHost as Host, need, until } from "../support/sign-in-host";
 
 async function opened(device: Device, host: Host): Promise<CredentialSignIn> {
   const page = device.page(host);
@@ -300,9 +301,85 @@ describe("credentials filled by signing in on the Host", () => {
     slow = new Promise<void>((done) => (release = done)); // A reading of the record, slow
     const reading = page.readHistory();
     host.move("op1", { state: "succeeded", phase: "done", result: { cleanups: [{ operation: "aaaaaaaaaaaaaaaa", readable: true, project: "Family", key: "forgotten", session: "forgotten", home: "removed" }] } });
-    await until(() => page.snapshot().kept && page.snapshot().history.state === "read");
+    await new Promise((done) => setTimeout(done, 20));
+    expect(await device.drafts.stopped("entry-1", "remembered").get("sign_in")).toBeNull(); // Merged only over the record read to its end (review of fcbc9198)
     release();
     await reading;
+    await until(() => page.snapshot().kept && page.snapshot().history.state === "read" && (page.snapshot().history as { stopped: { records?: unknown[] } | null }).stopped?.records !== undefined);
     expect(page.snapshot().history).toMatchObject({ state: "read", stopped: { records: [{ operation: "aaaaaaaaaaaaaaaa", project: "Family" }] } });
+    expect(await device.drafts.stopped("entry-1", "remembered").get("sign_in")).toMatchObject({ records: [{ operation: "aaaaaaaaaaaaaaaa", project: "Family" }] });
+  });
+
+  describe("review of fcbc9198 (P2): an ended check taken up again never writes over this device's record of earlier sign-ins unread", () => {
+    const A = { operation: "a".repeat(16), project: "alpha" };
+    const B = { operation: "b".repeat(16), project: "beta" };
+    const RECORD = { names: Object.values(FILLS), at: 7, records: [A, B] };
+    const ENDED: EndedOperationView = { created_at: "", ended_at: "", error: null, id: "op9", key: null, kind: "credentials.sign_in_cleanup", requested_by: { kind: "device", device: "d" }, state: "succeeded" };
+
+    /** This device after a restart: A and B kept unknown; B's check ended, how it ended written
+     * down, its letting go not done; the Host not reached. */
+    async function restarted() {
+      const device = new Device();
+      const host = new Host();
+      const record = device.drafts.stopped("entry-1", "remembered");
+      await record.put("sign_in", RECORD);
+      const held = device.held.scope("entry-1", "remembered");
+      const check: HeldOperation = { hostId: HOST, key: "c".repeat(22), endpoint: "credentials.sign_in_cleanup", bodySha256: "0".repeat(64), reading: null, operationId: "op9", copies: 1, askedAt: 1, purpose: "sign_in.setup.studio" };
+      await held.hold(check, "{}");
+      await held.conclude(check.key, { end: { step: "ended", summary: ENDED, kept: { cleanups: [{ ...B, forgotten: true }] } }, then: "return" });
+      host.offline = true;
+      const untouched = () => expect(host.unreached.filter((one) => one !== "signIns" && one !== "setupForm")).toEqual([]);
+      return { device, host, record, held, untouched };
+    }
+
+    it("its record read slowly: nothing written over it meanwhile; read, A and B both kept with the credentials they name, then the check let go and back where it was asked from", async () => {
+      const { device, host, record, held, untouched } = await restarted();
+      let release!: () => void;
+      const slow = new Promise<void>((done) => (release = done));
+      const page = device.page(host, "livekit_cloud", () => slow);
+      page.open();
+      await until(() => page.snapshot().asked.step === "storage"); // Taken up from its record first
+      const finished = page.finish();
+      await new Promise((done) => setTimeout(done, 20));
+      expect(await record.get("sign_in")).toEqual(RECORD); // Still being read: nothing written
+      expect(await held.list()).toHaveLength(1);
+      release();
+      expect(await finished).toEqual({ from: "setup", bundle: "studio" });
+      expect(await record.get("sign_in")).toEqual(RECORD);
+      expect(await held.list()).toEqual([]);
+      expect(host.asked).toEqual([]);
+      untouched();
+    });
+
+    it("its record not readable at first: nothing written and the check kept, as it was; readable again, merged and let go", async () => {
+      const { device, host, record, held, untouched } = await restarted();
+      let locked = true;
+      const page = device.page(host, "livekit_cloud", async () => {
+        if (locked) throw new Error("Keychain locked");
+      });
+      page.open();
+      await until(() => page.snapshot().asked.step === "storage" && page.snapshot().history.state === "failed");
+      expect(await page.finish()).toBeNull(); // Read again, still not: kept as it was
+      expect(await held.list()).toHaveLength(1);
+      expect(page.snapshot().asked).toMatchObject({ step: "storage", finishing: { step: "ended" } });
+      locked = false;
+      expect(await record.get("sign_in")).toEqual(RECORD);
+      expect(await page.finish()).toEqual({ from: "setup", bundle: "studio" });
+      expect(await record.get("sign_in")).toEqual(RECORD);
+      expect(await held.list()).toEqual([]);
+      expect(host.asked).toEqual([]);
+      untouched();
+    });
+
+    it("a record holding none, read as such: the let-go record kept there alone, with the credentials this page reads", async () => {
+      const { device, host, record } = await restarted();
+      await record.put("sign_in", null);
+      host.offline = false;
+      const page = device.page(host);
+      page.open();
+      await until(() => page.snapshot().asked.step === "storage" && page.snapshot().history.state === "read" && page.snapshot().offer.state === "read");
+      expect(await page.finish()).toEqual({ from: "setup", bundle: "studio" });
+      expect(await record.get("sign_in")).toMatchObject({ names: Object.values(FILLS), records: [B] });
+    });
   });
 });

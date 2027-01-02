@@ -430,6 +430,23 @@ export const access = {
     failed: "Couldn't load devices",
     failedLead: (host: string, problem: string | null) => `${host} couldn't be read: ${problem ?? "no answer"}`,
   },
+  /** This computer's Host: its Devices & access open in the application's own window, asked of
+   * the application here and said as it answered. */
+  local: {
+    title: "Devices & access",
+    opening: (host: string) => `Opening ${host}'s Devices & access in its own window…`,
+    openingStatus: "Opening…",
+    openedTitle: "Open in its own window",
+    openedLead: (host: string) => `${host}'s Devices & access is open in AlphaAvatar's own window, where this computer verifies whoever uses it. Devices, invitations and remote access are managed there.`,
+    remoteNote: "Remote access of this computer's Host is read and changed there, by whoever is verified at this computer.",
+    openAgain: "Open again",
+    failedTitle: "Devices & access didn't open",
+    failedLead: (host: string) => `AlphaAvatar didn't open ${host}'s Devices & access. Nothing was changed.`,
+    tryAgain: "Try again",
+    unavailableTitle: "Managed on the Host's computer",
+    unavailableLead: (host: string) => `${host}'s devices and access are managed in the AlphaAvatar application on that computer, which verifies whoever uses it. Nothing can be changed from here.`,
+    overview: "Back to Overview",
+  },
   /** P08 */
   revoked: {
     title: "This device no longer has access",

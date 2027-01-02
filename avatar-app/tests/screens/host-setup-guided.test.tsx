@@ -258,12 +258,12 @@ describe("a first Setup's steps, each a page of its own", () => {
     expect(buttons().indexOf("Continue to install")).toBeLessThan(buttons().indexOf("Back to Setup"));
 
     await fireEvent.press(screen.getByLabelText(/^Plugin configuration, /));
-    await fireEvent.press(screen.getByLabelText(/^Memory, /));
+    await fireEvent.press(screen.getByLabelText(/^Memory, /)); // Its source chosen in the picker, on the layer's page
     expect(screen.getAllByRole("radio").length).toBeGreaterThan(0);
     await fireEvent.press(screen.getAllByRole("radio").at(-1)!); // Written in the bundle
     expect(shown.props.onChoose).toHaveBeenCalledWith("memory", null);
     expect(shown.props.onAdvance).not.toHaveBeenCalled(); // Choosing moves nothing on
-    await fireEvent.press(screen.getByRole("button", { name: "Continue" })); // Back to the layer
+    expect(screen.queryByTestId("picker-panel")).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Continue" })); // Back to the step
 
     await fireEvent.press(screen.getByRole("button", { name: "Continue to install" }));
@@ -398,7 +398,9 @@ describe("a first Setup's steps, each a page of its own", () => {
     const page = await render(shown.element);
     expect(screen.getByRole("header", { name: "04  Models" })).toBeTruthy();
     expect(screen.getByRole("header", { name: "Conversation loop" })).toBeTruthy();
-    expect(screen.getByLabelText(/^Model, OpenAI · /)).toBeTruthy();
+    // A part's only model as two fields, its provider and its model (the handoff's 04 Models).
+    expect(screen.getByLabelText(/^Provider, OpenAI$/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Model, [^·]+$/)).toBeTruthy();
     expect(screen.getByLabelText(/^Conversation, OpenAI · gpt-4o/)).toBeTruthy();
     expect(screen.getAllByLabelText(/^Embedding, OpenAI · text-embedding-3-small/).length).toBe(2);
     expect(screen.getByRole("header", { name: "Speech recognition" })).toBeTruthy();
@@ -413,13 +415,29 @@ describe("a first Setup's steps, each a page of its own", () => {
     await page.rerender(changed.element);
     await fireEvent.press(screen.getByLabelText(/^Recognition model, whisper-1/)); // Chosen in the picker, on this step
     expect(screen.getAllByRole("radio").length).toBeGreaterThan(0);
-    await fireEvent.press(screen.getByRole("button", { name: "Close" }));
-    expect(changed.props.onSet).not.toHaveBeenCalled(); // Browsed and closed: nothing written
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(changed.props.onSet).not.toHaveBeenCalled(); // Browsed and cancelled: nothing written
     await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
     expect(changed.props.onReview).toHaveBeenCalledTimes(1); // Checked first, then saved as reviewed
 
     await page.rerender(steps("models", state({ review: { state: "checking" } }, draft)).element);
     expect(screen.getByRole("header", { name: "Checking the change" })).toBeTruthy();
+  });
+
+  it("review of fcbc9198: the form read again, or not read now, over one read before: its fields kept as last read, each picker saying so (nothing offered to change meanwhile), Read again reading the form alone", async () => {
+    const draft = newDraft(FORM, NOW);
+    const shown = steps("models", state({}, draft));
+    const page = await render(shown.element);
+    await page.rerender(steps("models", state({ form: { state: "reading" } }, draft), { onRead: shown.props.onRead }).element);
+    expect(screen.getByRole("header", { name: "04  Models" })).toBeTruthy(); // Still the step, as last read
+    await fireEvent.press(screen.getByLabelText(/^Recognition model, /));
+    expect(screen.getByText("Reading the list…")).toBeTruthy();
+    expect(screen.queryAllByRole("radio")).toEqual([]);
+    await page.rerender(steps("models", state({ form: { state: "failed", code: "unreachable", details: null, message: "no route" } }, draft), { onRead: shown.props.onRead }).element);
+    expect(screen.getByText("The list couldn’t be read. Your choice is kept.")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Read again"));
+    expect(shown.props.onRead).toHaveBeenCalledTimes(1);
+    expect(shown.props.onSet).not.toHaveBeenCalled();
   });
 
   it.each([

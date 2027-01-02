@@ -49,10 +49,11 @@ export default function HostRelayUse() {
   const navigate = useNavigate();
   const managed = useManagedHost(id);
   const local = managed.entry?.local === true;
-  // This computer's Host is reached by the application's link, never through a relay.
+  // This computer's Host is reached by the application's link, never through a relay: back where
+  // this page was opened from (its Connection, or its remote access, in the application's window).
   useEffect(() => {
-    if (local) navigate.replace(paths.host(id));
-  }, [id, local, navigate]);
+    if (local) navigate.replace(from === "connection" ? paths.hostConnection(id) : paths.hostRemote(id));
+  }, [from, id, local, navigate]);
   if (managed.entry === null || managed.connection === null || local) return <HostMissing list={managed.list} />;
   return <RelayUsePage key={managed.entry.id} entry={managed.entry} connection={managed.connection} problem={managed.problem} onRetry={managed.retry} from={from === "connection" ? "connection" : "remote"} />;
 }

@@ -225,6 +225,7 @@ Its home lists what is not settled first (a decision, an invitation or a removal
 ### This computer's Host: the owner's window
 
 On macOS the Host's own user decides who else gets access, in the AlphaAvatar application's Host window, opened from this computer's Host's pages in Settings, from the menu, or when a browser on this computer asks.
+From Settings, this computer's Host's Access (and its remote access, or a link to its relay use) is a page of its own in the App's window: it asks the application to open that window and says what the application answered. While it is asked it says so; opened, it says the window is open and where the change is made, with Open again; not opened, it says nothing was changed and offers to try again or go back to the Host's Overview; with no application to ask (a browser, iOS), it says these are managed in the application on that computer and nothing can be changed from here. Nothing moves on before the application answers. Its relay use, which this computer's Host never needs (it is reached by the application's link), returns to the page it was opened from.
 The application's native side verifies whoever is at the Mac (the system's authentication) and carries out each decision: it reads the request itself, has the system authenticate, reads it again, and approves it only as shown (its comparison code, credential hash and scopes); cancelled or failed, nothing is decided.
 
 Recovery is the owner's on this computer and depends on no browser authorized before: verified, the owner opens a window for one request, which a browser on this computer can ask in.
@@ -625,8 +626,10 @@ own:
   confirmed. What earlier sign-ins left is listed whole, each by its project and the end of its
   record's ID, and checked again; or their follow-up is stopped all together, the confirmation
   showing every record it lets go. A result that lets some go keeps their unknown on this device
-  (with the records) before it is let go, retried or left, and a later result that settles the
-  others still says them unknown; the Host's current credentials are then read, in one press,
+  (with the records) before it is let go, retried or left, merged only into this device's record
+  as read to its end (one still being read is waited for; one that cannot be read is never written
+  over, the result kept and its request held until it can), every other record and the
+  credentials it names kept; a later result that settles the others still says them unknown; the Host's current credentials are then read, in one press,
   before a new action. A check answered with no record says only that none is pending now.
   Typing them by hand stays offered throughout.
 - **Its check** shows each item as the Host reports it (the configuration, its storage, each
