@@ -42,9 +42,11 @@ const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGo
 const mockParams: { id: string; from?: string; view?: string } = { id: "host-b" };
 // The window's width where a test sets one (the four sizes); the test window's otherwise.
 const mockWidth: { value: number | null } = { value: null };
+// The page shown, as the router says it: its path, query and route segments.
+const mockPlace: { path: string; params: Record<string, string>; segments: string[] } = { path: "/", params: {}, segments: [] };
 const mockServices: { current: unknown } = { current: null };
 
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter, usePathname: () => "/", useGlobalSearchParams: () => ({}), useSegments: () => [], useRootNavigationState: () => undefined, useLocalSearchParams: () => mockParams }));
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, usePathname: () => mockPlace.path, useGlobalSearchParams: () => mockPlace.params, useSegments: () => mockPlace.segments, useRootNavigationState: () => undefined, useLocalSearchParams: () => mockParams }));
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
 jest.mock("../../src/components/shell/layout", () => {
   const actual = jest.requireActual<typeof import("../../src/components/shell/layout")>("../../src/components/shell/layout");
@@ -69,6 +71,9 @@ jest.mock("../../src/services/react", () => ({
 
 beforeEach(() => {
   mockWidth.value = null;
+  mockPlace.path = "/";
+  mockPlace.params = {};
+  mockPlace.segments = [];
   mockRouter.push.mockClear();
   mockRouter.replace.mockClear();
   mockRouter.back.mockClear();
@@ -174,15 +179,13 @@ describe("a Host's overview (C05)", () => {
       expect(screen.queryByLabelText(/^Devices & access/)).toBeNull();
     }
 
-    // This computer's Host: in the application's own window, where it can open it.
+    // This computer's Host: its own page asks the application to open it, back to this one.
     const local = savedHost({ id: "here", name: "Test Mac", address: null, routes: [], local: true, credential: { state: "none", stage: null } });
-    const onDevicesAndAccess = jest.fn();
-    await shown.rerender(overview(local, connected(local), { client: DESKTOP, onDevicesAndAccess }));
+    mockPlace.path = "/settings/host/here";
+    await shown.rerender(overview(local, connected(local), { client: DESKTOP }));
     expect(screen.getByText("This computer")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText(/^Devices & access, /));
-    expect(onDevicesAndAccess).toHaveBeenCalledTimes(1);
-    await shown.rerender(overview(local, connected(local), { client: DESKTOP }));
-    expect(screen.queryByLabelText(/^Devices & access/)).toBeNull();
+    expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/here/access?from=${encodeURIComponent("/settings/host/here")}`);
   });
 
   it("review of 3acfe649, item 8: another saved route taken says which, never that the usual one is unavailable (no failure was seen)", async () => {
@@ -397,7 +400,6 @@ describe("a Host's Setup (F00)", () => {
   it("review of cb5c08cc, item 2: the Running configuration folded by default to one summary and Show details; Show details shows the source, saved vs. running, the restart report, the files changed and when each was read; Hide details the summary again; neither saves, restarts nor reads anything", async () => {
     const entry = savedHost();
     const onRetry = jest.fn();
-    const onDevicesAndAccess = jest.fn();
     const run = runOf({ source: { bundle: null, default: false, file: "/home/owner/configs/studio.yaml" }, target: "/home/owner/configs/studio.yaml" });
     const state = connected(entry, {
       avatar: current(avatarView({ state: "running", run, restart_required: true, changed_files: ["studio.yaml", "voice.yaml"] }), NOW),
@@ -406,7 +408,7 @@ describe("a Host's Setup (F00)", () => {
     const details = ["Saved vs. running", "This Host started from studio.yaml.", "The saved default is home.", "Saving a default does not switch this run.", "Restart", "This Host requires a restart to apply the reported changes.", "Changed files", "studio.yaml, voice.yaml", "Avatar status read just now · saved settings read 5 min ago · Read only"];
     for (const width of [1920, 1440, 900, 390]) {
       mockWidth.value = width;
-      const shown = await render(<HostSetupScreen {...setupProps(entry, state, { onRetry, onDevicesAndAccess })} />);
+      const shown = await render(<HostSetupScreen {...setupProps(entry, state, { onRetry })} />);
       expect(screen.getByText("Explicit file · studio.yaml · Restart required")).toBeTruthy();
       for (const text of details) expect([width, text, screen.queryByText(text)]).toEqual([width, text, null]);
 
@@ -424,7 +426,6 @@ describe("a Host's Setup (F00)", () => {
     }
     // Disclosure only: nothing read again, nothing opened, nothing to save, restart or apply.
     expect(onRetry).not.toHaveBeenCalled();
-    expect(onDevicesAndAccess).not.toHaveBeenCalled();
     expect(mockRouter.replace).not.toHaveBeenCalled();
     expect(mockRouter.push).not.toHaveBeenCalled();
   });
@@ -1685,15 +1686,104 @@ describe("this computer's Host's Devices & access, asked of the application (rev
     expect(screen.getByRole("header", { name: "Open in its own window" })).toBeTruthy();
   });
 
-  it("no application here to ask (a browser): said plainly, nothing to change from here, its way back the Host's Overview", async () => {
+  it("no application here to ask (a browser): said plainly, nothing to change from here; opened from nowhere of its Host's, Back goes to the Host's Overview", async () => {
     local(["unavailable"]);
     mockRouter.replace.mockClear();
     await render(<HostAccessPage />);
     await act(() => settle());
     expect(screen.getByRole("header", { name: "Managed on the Host's computer" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    await act(() => fireEvent.press(screen.getByRole("button", { name: "Back to Overview" })));
+    await act(() => fireEvent.press(screen.getByRole("button", { name: "Back" })));
     expect(mockRouter.replace).toHaveBeenLastCalledWith("/settings/host/here");
+  });
+
+  it("review of 2b15ffb9: opened from a page of its Host's (the Host's own entry recording it), Back returns to that very page, its bundle and Setup's stage kept, nothing else asked; from elsewhere, or from itself, the Overview", async () => {
+    const SETUP = "/settings/host/here/setup/new?bundle=home&from=credentials";
+    // Its entry, on that page: the Host's Access item opens it, the page it is opened from kept.
+    const { devicesAndAccess } = local(["failed", "opened"]);
+    const entry = savedHost({ id: "here", name: "Test Mac", address: null, routes: [], local: true, credential: { state: "none", stage: null } });
+    mockPlace.path = "/settings/host/here/setup/new";
+    mockPlace.params = { bundle: "home", from: "credentials" };
+    mockWidth.value = 1440;
+    const overview = await render(<HostOverviewScreen {...pageProps(entry, connected(entry), { client: DESKTOP })} onContinuePairing={jest.fn()} />);
+    await act(() => fireEvent.press(screen.getByRole("button", { name: "Access" })));
+    expect(mockRouter.replace).toHaveBeenLastCalledWith(`/settings/host/here/access?from=${encodeURIComponent(SETUP)}`);
+    await overview.unmount();
+
+    for (const [from, back] of [
+      [SETUP, SETUP],
+      ["/settings/host/here/avatar", "/settings/host/here/avatar"],
+      ["/settings/host/other/setup", "/settings/host/here"], // Another Host's page
+      ["/settings/host/here/access", "/settings/host/here"], // Itself
+      ["/settings/host/here/remote?view=other", "/settings/host/here"],
+      ["https://example.com/settings/host/here", "/settings/host/here"],
+    ] as const) {
+      mockParams.from = from;
+      mockPlace.path = "/settings/host/here/access";
+      mockPlace.params = { from };
+      devicesAndAccess.mockClear();
+      mockRouter.replace.mockClear();
+      mockRouter.push.mockClear();
+      try {
+        const page = await render(<HostAccessPage />);
+        await act(() => settle());
+        await act(() => fireEvent.press(screen.getByRole("button", { name: "Back" })));
+        expect([from, mockRouter.replace.mock.calls]).toEqual([from, [[back]]]);
+        expect(mockRouter.push).not.toHaveBeenCalled();
+        expect(devicesAndAccess).toHaveBeenCalledTimes(1); // Asked as shown, never again by going back
+        await page.unmount();
+      } finally {
+        delete mockParams.from;
+      }
+    }
+  });
+
+  it.each([1440, 390])("review of 2b15ffb9: every state keeps its Host's pages, Devices & access the one shown, at %i wide; its item asks again, never while asking", async (width) => {
+    mockWidth.value = width;
+    let answer: (opened: "opened" | "failed" | "unavailable") => void = () => undefined;
+    const { devicesAndAccess } = local([]);
+    devicesAndAccess.mockImplementation(() => new Promise((done) => (answer = done)));
+    await render(<HostAccessPage />);
+    const current = () => (width === 1440 ? screen.getByRole("button", { name: "Access", selected: true }) : screen.getByRole("button", { name: /^Access/ }));
+    const pages = () => (width === 1440 ? ["Overview", "Access", "Avatar", "Setup"].map((name) => screen.getByRole("button", { name }).props.accessibilityState?.selected === true) : null);
+    expect(screen.getByRole("header", { name: "Devices & access" })).toBeTruthy(); // Opening
+    expect(current()).toBeTruthy();
+    if (width === 1440) {
+      expect(pages()).toEqual([false, true, false, false]);
+      await act(() => fireEvent.press(current()));
+      expect(devicesAndAccess).toHaveBeenCalledTimes(1); // Still asking: not asked twice
+    }
+    for (const step of ["opened", "failed", "unavailable"] as const) {
+      await act(async () => answer(step));
+      await act(() => settle());
+      expect(current()).toBeTruthy();
+      if (width === 1440) expect(pages()).toEqual([false, true, false, false]);
+      expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+      if (width === 1440 && step !== "unavailable") {
+        await act(() => fireEvent.press(current()));
+        expect(screen.getByRole("header", { name: "Devices & access" })).toBeTruthy(); // Asked again
+      }
+    }
+  });
+
+  it("review of 2b15ffb9: left while asking (Back), the application's later answer moves nothing and is said nowhere", async () => {
+    let answer: (opened: "opened" | "failed" | "unavailable") => void = () => undefined;
+    const { devicesAndAccess } = local([]);
+    devicesAndAccess.mockImplementation(() => new Promise((done) => (answer = done)));
+    mockParams.from = "/settings/host/here/setup";
+    mockRouter.replace.mockClear();
+    try {
+      const page = await render(<HostAccessPage />);
+      await act(() => fireEvent.press(screen.getByRole("button", { name: "Back" })));
+      expect(mockRouter.replace.mock.calls).toEqual([["/settings/host/here/setup"]]);
+      await page.unmount();
+      await act(async () => answer("failed"));
+      await act(() => settle());
+      expect(mockRouter.replace.mock.calls).toEqual([["/settings/host/here/setup"]]);
+      expect(mockRouter.push).not.toHaveBeenCalled();
+    } finally {
+      delete mockParams.from;
+    }
   });
 
   it("its remote access, opened from a link: the same ask, said for remote access, never sent to Overview by itself", async () => {

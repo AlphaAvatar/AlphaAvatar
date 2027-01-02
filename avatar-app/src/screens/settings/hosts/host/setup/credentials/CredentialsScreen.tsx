@@ -75,7 +75,7 @@ export function CredentialsScreen(props: CredentialsProps) {
   const toList = () => props.onEdit(null);
 
   const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[], lead?: string) => (
-    <HostShell entry={entry} page="setup" inner={t.title} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
+    <HostShell entry={entry} page="setup" inner={t.title} up={props.onBack} problem={props.problem} onRetry={props.onRetry} footer={{ actions }}>
       <Stack>
         <PageHeading title={title} lead={lead ?? t.context(host, bundle)} activity={trackedActivity(state.asked)} />
         {state.kept ? null : <Notice>{t.notKept}</Notice>}

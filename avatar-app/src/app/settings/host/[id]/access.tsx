@@ -67,9 +67,9 @@ function RemoteAccess({ entry, problem, onRetry }: { readonly entry: HostEntry; 
 }
 
 export default function HostAccessPage() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, from } = useLocalSearchParams<{ id: string; from?: string }>();
   const managed = useManagedHost(id);
   if (managed.entry === null) return <HostMissing list={managed.list} />;
-  if (managed.entry.local) return <LocalAccess key={managed.entry.id} entry={managed.entry} problem={managed.problem} onRetry={managed.retry} />;
+  if (managed.entry.local) return <LocalAccess key={managed.entry.id} entry={managed.entry} problem={managed.problem} onRetry={managed.retry} from={from} />;
   return <RemoteAccess key={managed.entry.id} entry={managed.entry} problem={managed.problem} onRetry={managed.retry} />;
 }

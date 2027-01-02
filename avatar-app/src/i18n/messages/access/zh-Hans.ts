@@ -411,7 +411,7 @@ export const access: Messages["access"] = {
     tryAgain: "重试",
     unavailableTitle: "在 Host 所在电脑上管理",
     unavailableLead: (host) => `${host} 的设备和访问权限在那台电脑上的 AlphaAvatar 应用中管理，应用会验证使用者的身份。这里不能做任何更改。`,
-    overview: "返回概览",
+    back: "返回",
   },
   revoked: {
     title: "这台设备已无访问权限",

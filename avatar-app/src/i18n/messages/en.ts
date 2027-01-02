@@ -64,6 +64,8 @@ export const en = {
       unavailable: (value: string) => `“${value}” is no longer available. Choose again.`,
       chooseAgain: "Choose again",
       unavailableOption: "Unavailable",
+      details: "Show details",
+      hideDetails: "Hide details",
     },
   },
   settings: {

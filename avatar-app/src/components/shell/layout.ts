@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform, useWindowDimensions } from "react-native";
 
 import { material, motion, type Material } from "../../theme";
@@ -117,36 +117,20 @@ export function useReducedTransparency(): boolean {
   return useSystemReducedTransparency() || own;
 }
 
-/** A surface's material as the system's transparency setting allows (theme `material`). */
+/** A surface's material as the platform and the transparency setting allow (theme `material`). */
 export function useMaterial(kind: Material) {
   return material(kind, useReducedTransparency());
 }
 
 /**
- * What opens over a page coming in (theme `motion`): it rises and fades in; with reduced motion it
- * only fades, briefly. It takes presses from its first frame: nothing waits for the motion, and
- * closing removes it at once.
- */
-export function useEntrance(): { readonly opacity: Animated.Value; readonly transform: { translateY: Animated.AnimatedInterpolation<number> }[] } {
-  const reduced = useReducedMotion();
-  const [progress] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    const easing = Easing.bezier(...motion.easing);
-    const animation = Animated.timing(progress, { toValue: 1, duration: reduced ? motion.reducedFade : motion.enter, easing, useNativeDriver: Platform.OS !== "web" });
-    animation.start();
-    return () => animation.stop();
-  }, [progress, reduced]);
-  const rise = reduced ? 0 : motion.rise;
-  return { opacity: progress as Animated.Value, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [rise, 0] }) }] };
-}
-
-/**
- * What opens over a page and closes again (a menu): it comes in as `useEntrance` does (240 ms,
- * rising at most 12), and goes out the same way back in 180 ms, from wherever it stands (closed
- * while still coming in, it turns back; opened while going, it turns again). With reduced motion,
- * opacity only, in 100 ms at most. `open` is what it is now, for everything but the drawing:
- * closed, it takes no press and is read no more while it fades; `mounted`, whether it is still
- * drawn. Shown and hidden from the events that ask it, nothing waiting on the motion.
+ * What opens over a page and closes again (a menu, a panel, a dialog; theme `motion`): it rises
+ * and fades in (240 ms, rising at most 12), and goes out the same way back in 180 ms, from
+ * wherever it stands (closed while still coming in, it turns back; opened while going, it turns
+ * again). With reduced motion, opacity only, in 100 ms at most. `open` is what it is now, for
+ * everything but the drawing: closed, it takes no press and is read no more while it fades;
+ * `mounted`, whether it is still drawn. Shown and hidden from the events that ask it (`show` and
+ * `hide` the same across renders), nothing waiting on the motion, and its end doing nothing but
+ * taking it down.
  */
 export function usePresence(): {
   readonly open: boolean;
@@ -159,18 +143,22 @@ export function usePresence(): {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [progress] = useState(() => new Animated.Value(0));
-  const to = (value: number, duration: number, done?: () => void) =>
-    Animated.timing(progress, { toValue: value, duration: reduced ? Math.min(duration, motion.reducedFade) : duration, easing: Easing.bezier(...motion.easing), useNativeDriver: Platform.OS !== "web" }).start(({ finished }) => (finished ? done?.() : undefined));
-  const show = () => {
-    setOpen(true);
-    setMounted(true);
-    to(1, motion.enter);
-  };
-  const hide = () => {
-    setOpen(false);
-    // Taken down once it has faded: turned back by another show meanwhile, it stays.
-    to(0, motion.exit, () => setMounted(false));
-  };
+  const { show, hide } = useMemo(() => {
+    const to = (value: number, duration: number, done?: () => void) =>
+      Animated.timing(progress, { toValue: value, duration: reduced ? Math.min(duration, motion.reducedFade) : duration, easing: Easing.bezier(...motion.easing), useNativeDriver: Platform.OS !== "web" }).start(({ finished }) => (finished ? done?.() : undefined));
+    return {
+      show: () => {
+        setOpen(true);
+        setMounted(true);
+        to(1, motion.enter);
+      },
+      hide: () => {
+        setOpen(false);
+        // Taken down once it has faded: turned back by another show meanwhile, it stays.
+        to(0, motion.exit, () => setMounted(false));
+      },
+    };
+  }, [progress, reduced]);
   const rise = reduced ? 0 : motion.rise;
   return { open, mounted, show, hide, style: { opacity: progress, transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [rise, 0] }) }] } };
 }

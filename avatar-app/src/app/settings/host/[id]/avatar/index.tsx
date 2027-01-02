@@ -45,7 +45,6 @@ function Shown({ managed }: { readonly managed: ReturnType<typeof useManagedHost
       client={client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => navigate.replace(paths.hostAccess(entry.id))}
       control={state}
       onCheck={() => control.check()}
       onDone={() => control.done()}

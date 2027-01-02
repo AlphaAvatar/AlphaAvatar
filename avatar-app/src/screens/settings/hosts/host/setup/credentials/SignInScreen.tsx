@@ -157,7 +157,7 @@ export function SignInScreen(props: SignInProps) {
   type Extra = { readonly up?: () => unknown; readonly activity?: Activity };
   const upOf = (extra: Extra) => extra.up ?? (asked.step === "idle" ? props.onBack : props.onLeave);
   const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[], extra: Extra = {}) => (
-    <HostShell entry={entry} page="setup" inner={t.title(service)} up={upOf(extra)} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions: actions.map(worded) }}>
+    <HostShell entry={entry} page="setup" inner={t.title(service)} up={upOf(extra)} problem={props.problem} onRetry={props.onRetry} footer={{ actions: actions.map(worded) }}>
       <Stack>
         <PageHeading title={title} lead={t.context(host, bundle)} activity={extra.activity} />
         {body}

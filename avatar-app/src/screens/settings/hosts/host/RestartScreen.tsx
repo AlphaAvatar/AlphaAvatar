@@ -52,7 +52,7 @@ export function RestartScreen(props: RestartProps) {
 
   // `activity`: what its work is doing, beside the title (App / Settings / Activity).
   const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[], activity?: Activity) => (
-    <HostShell entry={entry} page="setup" inner={t.title} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
+    <HostShell entry={entry} page="setup" inner={t.title} up={props.onBack} problem={props.problem} onRetry={props.onRetry} footer={{ actions }}>
       <Stack>
         <PageHeading title={title} lead={t.context(host)} activity={activity} />
         {body}

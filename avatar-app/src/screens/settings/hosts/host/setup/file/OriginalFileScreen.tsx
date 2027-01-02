@@ -65,7 +65,7 @@ export function OriginalFileScreen(props: OriginalFileProps) {
   const stopped = asked.step === "refused" && asked.code === "host_stopping";
   const reconnect = useReconnect(props.connection, props.onReconnect, stopped ? "write" : null);
   const shell = (content: React.ReactNode, actions: readonly ButtonProps[]) => (
-    <HostShell entry={props.entry} page="setup" inner={name} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
+    <HostShell entry={props.entry} page="setup" inner={name} up={props.onBack} problem={props.problem} onRetry={props.onRetry} footer={{ actions }}>
       <Stack>
         <PageHeading title={t.originalTitle} lead={t.originalLead} activity={trackedActivity(asked)} />
         {content}

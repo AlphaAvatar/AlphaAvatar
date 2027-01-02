@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 import { useState, type ReactElement } from "react";
 
 import { TextProvider } from "../../src/i18n";
@@ -127,12 +127,77 @@ describe("a saved bundle's editor", () => {
     const entry = savedHost();
     await render(editor(entry, state()).element);
     expect(screen.getAllByRole("header", { name: "Edit configuration" }).length).toBeGreaterThan(0);
-    for (const group of ["Models", "Capabilities", "Implementations", "Profiles", "Advanced settings", "Credentials", "Original files"]) expect(screen.getByRole("header", { name: group })).toBeTruthy();
+    // Models by the part each is of, as first Setup groups them, named as their modules name them.
+    for (const group of ["Conversation loop", "Memory", "Persona", "Speech recognition", "Speech synthesis", "Capabilities", "Implementations", "Profiles", "Advanced settings", "Credentials", "Original files"]) expect(screen.getByRole("header", { name: group })).toBeTruthy();
+    expect(screen.getAllByLabelText(/^Embedding, /).length).toBe(2); // Memory's and Persona's, each under its part
     // A value written outside the offered ones shown as written.
     expect(screen.getAllByText("my-own-transcriber").length).toBeGreaterThan(0);
     const check = screen.getByRole("button", { name: "Check changes" });
     expect(check.props.accessibilityState.disabled).toBe(true);
     expect(buttons().indexOf("Check changes")).toBeLessThan(buttons().indexOf("Back to Setup"));
+  });
+
+  it("review of 2b15ffb9: a part's implementation in the shared picker, named as its module names it: its candidates alone, the current one checked; chosen once, for that part alone; Cancel, Esc or outside nothing; its path and package in its details only", async () => {
+    const entry = savedHost();
+    const form: SetupForm = { ...FORM, parts: FORM.parts.map((part) => (part.location === "voice.tts.plugin" ? { ...part, offered: part.offered.map((one) => (one.name === "voiceai" ? { ...one, installed: false, package: "alphaavatar-plugins-voice" } : one)) } : part)) };
+    const shown = editor(entry, state({ form: { state: "read", form, at: NOW } }, newDraft(form, NOW)));
+    await render(shown.element);
+    // Its row: the module's name and the implementation written, no path.
+    const row = screen.getByLabelText("Speech synthesis, openai");
+    expect(screen.queryByText("voice.tts.plugin")).toBeNull();
+    for (const close of [
+      () => fireEvent.press(screen.getByRole("button", { name: "Cancel" })),
+      () => fireEvent(screen.getByTestId("picker-panel"), "keyDown", { nativeEvent: { key: "Escape" }, preventDefault: () => undefined }),
+      () => fireEvent.press(screen.getByTestId("picker-outside", { includeHiddenElements: true })),
+    ]) {
+      await act(async () => fireEvent.press(row));
+      expect(within(screen.getByTestId("picker-panel")).getByRole("header").props.children).toBe("Speech synthesis");
+      expect(screen.getAllByRole("radio").map((one) => [one.props.accessibilityLabel, one.props.accessibilityState?.checked])).toEqual([
+        ["openai", true],
+        ["voiceai, Not installed", false], // Chosen, the save installs it
+        ["Off", false], // Speech synthesis may be off
+      ]);
+      await act(async () => close());
+      expect(screen.queryByTestId("picker-panel")).toBeNull();
+    }
+    expect(shown.props.onSet).not.toHaveBeenCalled();
+    await act(async () => fireEvent.press(row));
+    expect(screen.queryByText("voice.tts.plugin")).toBeNull();
+    await act(async () => fireEvent.press(screen.getByRole("button", { name: "Show details", expanded: false })));
+    expect(screen.getByText("voice.tts.plugin")).toBeTruthy();
+    expect(screen.getByText("voiceai · Installed by alphaavatar-plugins-voice")).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByRole("radio", { name: "voiceai, Not installed" })));
+    expect(shown.props.onSet).toHaveBeenCalledTimes(1);
+    expect(shown.props.onSet).toHaveBeenCalledWith(["voice", "tts", "plugin"], "voiceai");
+    expect(screen.queryByTestId("picker-panel")).toBeNull();
+  });
+
+  it("review of 2b15ffb9: a part that may be off offers Off, checked while off; a value written that none offers is kept to compare, chosen again only as asked; being read again, the list says so", async () => {
+    const entry = savedHost();
+    const values = structuredClone(FORM.values) as { voice: { stt: { plugin: string } } };
+    values.voice.stt.plugin = "my-own-stt"; // Written by hand, offered by no installed package
+    const form: SetupForm = { ...FORM, values, parts: FORM.parts.map((part) => (part.location === "voice.stt.plugin" ? { ...part, value: "my-own-stt" } : part)) };
+    const shown = editor(entry, state({ form: { state: "read", form, at: NOW } }, newDraft(form, NOW)));
+    const view = await render(shown.element);
+    await act(async () => fireEvent.press(screen.getByLabelText("Virtual character, Off")));
+    expect(screen.getAllByRole("radio").map((one) => [one.props.accessibilityLabel, one.props.accessibilityState?.checked])).toEqual([
+      ["airi", false],
+      ["Off", true],
+    ]);
+    await act(async () => fireEvent.press(screen.getByRole("radio", { name: "airi" })));
+    expect(shown.props.onSet).toHaveBeenLastCalledWith(["character", "plugin"], "airi");
+    await act(async () => fireEvent.press(screen.getByLabelText("Speech recognition, my-own-stt")));
+    expect(screen.getByText("“my-own-stt” is no longer available. Choose again.")).toBeTruthy();
+    expect(screen.queryAllByRole("radio")).toEqual([]);
+    await act(async () => fireEvent.press(screen.getByRole("button", { name: "Choose again" })));
+    expect(screen.getAllByRole("radio").map((one) => [one.props.accessibilityLabel, one.props.accessibilityState?.checked])).toEqual([["openai_realtime", false], ["openai_segment", false], ["Off", false]]);
+    await act(async () => fireEvent.press(screen.getByRole("button", { name: "Cancel" })));
+    expect(shown.props.onSet).toHaveBeenCalledTimes(1);
+    // Read again: the page as last read, the list saying it is read.
+    await view.rerender(editor(entry, state({ form: { state: "reading" } }, newDraft(form, NOW)), connected(entry), { onSet: shown.props.onSet }).element);
+    await act(async () => fireEvent.press(screen.getByLabelText("Virtual character, Off")));
+    expect(screen.getByText("Reading the list…")).toBeTruthy();
+    expect(screen.queryAllByRole("radio")).toEqual([]);
   });
 
   it("lists a variable once for each source and state its reads find, never merged by its name", async () => {

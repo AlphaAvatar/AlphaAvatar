@@ -53,6 +53,24 @@ export function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/** Where a setting sends its key: a provider's service (no server of one's own), or a server. */
+export interface KeyRecipient {
+  readonly provider: string | null;
+  readonly server: unknown;
+}
+
+/**
+ * The variable a setting's key is read from as it goes to `provider`'s service from where it
+ * sent it before: the key's variable follows where its key is sent. Back to the service the
+ * form read (`read`: that provider, no server of one's own), the variable as the form read it
+ * (`key`); to any other service, none (null: the provider's own variable). A server's variable is
+ * never sent to a provider, nor one provider's to another; the key itself, stored on the Host, is
+ * never touched.
+ */
+export function serviceKey(read: KeyRecipient & { readonly key: unknown }, provider: string | null): unknown {
+  return read.server === null && read.provider === provider ? read.key : null;
+}
+
 type Schema = Readonly<Record<string, unknown>>;
 
 export type FieldType = "text" | "number" | "integer" | "boolean" | "choice";

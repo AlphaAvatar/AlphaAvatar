@@ -31,7 +31,7 @@ async function shown(host: SignInHost, device: SignInDevice) {
   const entry = savedHost();
   const signIn = device.page(host);
   const on = handlers();
-  const element = (one: typeof signIn, key: string) => <SignInPage key={key} entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={one} {...on} />;
+  const element = (one: typeof signIn, key: string) => <SignInPage key={key} entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} signIn={one} {...on} />;
   const view = await render(element(signIn, "first"));
   /** The page left and opened again (the App restarted): a new page over a new controller. */
   const reopened = async () => {
@@ -114,7 +114,7 @@ describe("the sign-in page over its controller", () => {
     const device = new SignInDevice();
     const entry = savedHost();
     const on = handlers();
-    const element = (one: ReturnType<SignInDevice["page"]>, key: string) => <SignInPage key={key} entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={one} {...on} />;
+    const element = (one: ReturnType<SignInDevice["page"]>, key: string) => <SignInPage key={key} entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} signIn={one} {...on} />;
     const view = await render(element(device.page(host), "setup"));
     await asked(host);
 
@@ -164,7 +164,7 @@ describe("the sign-in page over its controller", () => {
     const device = new SignInDevice();
     const entry = savedHost();
     const on = handlers();
-    const element = (one: ReturnType<SignInDevice["page"]>) => <SignInPage key="page" entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={one} {...on} />;
+    const element = (one: ReturnType<SignInDevice["page"]>) => <SignInPage key="page" entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} signIn={one} {...on} />;
     const view = await render(element(device.page(host)));
     await asked(host);
     await move(host, "op1", SAVED);
@@ -186,7 +186,7 @@ describe("the sign-in page over its controller", () => {
     const device = new SignInDevice();
     const entry = savedHost();
     const on = handlers();
-    const view = await render(<SignInPage entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={device.page(host)} {...on} />);
+    const view = await render(<SignInPage entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} signIn={device.page(host)} {...on} />);
     await asked(host);
     await move(host, "op1", SAVED);
     await title("Credentials saved");
@@ -204,7 +204,7 @@ describe("the sign-in page over its controller", () => {
     const device = new SignInDevice();
     const entry = savedHost();
     const on = handlers();
-    const element = (one: ReturnType<SignInDevice["page"]>, key: string) => <SignInPage key={key} entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} onDevicesAndAccess={jest.fn()} signIn={one} {...on} />;
+    const element = (one: ReturnType<SignInDevice["page"]>, key: string) => <SignInPage key={key} entry={entry} connection={connected(entry)} now={NOW} client={MOBILE} problem={null} onRetry={jest.fn()} signIn={one} {...on} />;
     const view = await render(element(device.page(host), "first"));
     await asked(host);
     await move(host, "op1", SAVED);

@@ -828,6 +828,46 @@ describe("Settings' frame (Figma 3914:13841, 3914:14030, 3914:14219, 3914:14408)
     expect(own.backgroundColor).toBe("transparent");
   });
 
+  it("review of 2b15ffb9: A → B → C before B is reached: C's face turns from where the face is drawn then (its place and stretch), never from B's place, nothing of B finishing after", async () => {
+    jest.useFakeTimers();
+    try {
+      mockWidth.value = 1440;
+      const page = (shown: "overview" | "access" | "avatar") => (
+        <HostShell entry={savedHost()} page={shown} problem={null} onRetry={jest.fn()}>
+          <Text>Page</Text>
+        </HostShell>
+      );
+      const ROWS = { Overview: 48, Access: 96, Avatar: 144 } as const;
+      const placed = async () => {
+        for (const [name, y] of Object.entries(ROWS)) await act(async () => fireEvent(screen.getByRole("button", { name }), "layout", { nativeEvent: { layout: { x: 0, y, width: 200, height: 44 } } }));
+      };
+      const face = () => StyleSheet.flatten(screen.getByTestId("selection-face", { includeHiddenElements: true }).props.style) as ViewStyle & { top: number; transform?: { scaleY: number }[] };
+      const a = await render(page("overview"));
+      await placed();
+      await act(async () => void jest.advanceTimersByTime(1000));
+      expect(face().top).toBe(48);
+      await a.unmount();
+      const b = await render(page("access"));
+      await placed();
+      await act(async () => void jest.advanceTimersByTime(90)); // On its way to B
+      const midway = face().top;
+      expect(midway).toBeGreaterThan(48);
+      expect(midway).toBeLessThan(96);
+      await b.unmount();
+      await render(page("avatar"));
+      await placed(); // Drawn once its destination is placed
+      expect(face().top).toBe(midway); // From where it was drawn, not from B's 96
+      await act(async () => void jest.advanceTimersByTime(40));
+      const turning = face().top;
+      expect(turning).toBeGreaterThan(midway); // Straight on to C, never back to B
+      await act(async () => void jest.advanceTimersByTime(1000));
+      expect(face().top).toBe(144);
+      expect(face().transform?.[0]?.scaleY ?? 1).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("the compact header keeps its middle centered while the room allows (the right as wide as the left), and moves it right of a long left (the right its button alone), never shortening the left while the three fit", async () => {
     mockWidth.value = 390;
     // The text at its usual size (React Native's test default is twice it).

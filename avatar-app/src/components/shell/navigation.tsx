@@ -65,9 +65,15 @@ export const paths = {
   hostAvatarStop: (id: string) => `/settings/host/${encodeURIComponent(id)}/avatar/stop`,
   /** Where the Host's credential is kept on this device (the Web): a page of its Connection's. */
   hostSaveMode: (id: string) => `/settings/host/${encodeURIComponent(id)}/save-mode`,
-  hostAccess: (id: string) => `/settings/host/${encodeURIComponent(id)}/access`,
-  /** A Host's Remote access; `view`: one of its own views opened first (the Host's relay service). */
-  hostRemote: (id: string, view?: "relay" | "other") => `/settings/host/${encodeURIComponent(id)}/remote${view === undefined ? "" : `?view=${view}`}`,
+  /** A Host's Devices & access. `from`: the page it was opened from (`Navigate.here`), which this
+   * computer's Host's page, asking the application to open it, goes back to (`backTo`). */
+  hostAccess: (id: string, from?: string) => `/settings/host/${encodeURIComponent(id)}/access${from === undefined ? "" : `?from=${encodeURIComponent(from)}`}`,
+  /** A Host's Remote access; `view`: one of its own views opened first (the Host's relay service).
+   * `from`: as for `hostAccess`. */
+  hostRemote: (id: string, view?: "relay" | "other", from?: string) => {
+    const query = new URLSearchParams([...(view === undefined ? [] : [["view", view]]), ...(from === undefined ? [] : [["from", from]])]).toString();
+    return `/settings/host/${encodeURIComponent(id)}/remote${query === "" ? "" : `?${query}`}`;
+  },
   /** This device's relay use for the Host (KD-63): its own choice, kept here. `from`: the page it
    * was opened from, which Back returns to (Connection details, or Remote access, the default). */
   hostRelay: (id: string, from?: "connection" | "remote") => `/settings/host/${encodeURIComponent(id)}/relay${from === undefined ? "" : `?from=${from}`}`,
@@ -85,6 +91,18 @@ export const paths = {
   hostRemoteAccess: "/host-window/remote",
   hostInvite: "/host-window/access?view=invite",
 } as const;
+
+/** Where a page of Host `id` opened from `from` goes back to: that page as it was opened (its
+ * bundle, its Setup's stage, its view), when it is one of this Host's own other than its Devices &
+ * access and Remote access; else the Host's Overview. Going back asks nothing of the page itself:
+ * its drafts, requests and records are as it left them. */
+export function backTo(id: string, from: string | undefined): string {
+  const host = paths.host(id);
+  const path = from?.split("?")[0] ?? "";
+  const own = path === host || path.startsWith(`${host}/`);
+  const self = path === `${host}/access` || path === `${host}/remote`;
+  return from !== undefined && own && !self ? from : host;
+}
 
 export type Flow = "settings" | "onboarding";
 
@@ -361,6 +379,8 @@ export interface Navigate {
   readonly below: (flow: Flow) => Flow | null;
   /** The flow of the page shown (null: a primary section). */
   readonly flow: Flow | null;
+  /** The page shown, as an address to return to (its path and query). */
+  readonly here: string;
 }
 
 export function useNavigate(): Navigate {
@@ -415,6 +435,7 @@ export function useNavigate(): Navigate {
       },
       below: (flow: Flow) => flows.below(flow),
       flow: flowOf(from),
+      here: from,
     };
   }, [at, flows, from, pathname, router]);
 }

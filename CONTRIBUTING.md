@@ -228,7 +228,8 @@ is stale. A change of behavior the contract's structure does not show increments
 
 iOS builds need a Mac with the Xcode version the App's Expo SDK supports (SDK 58: Xcode 26.4 or
 later), CocoaPods, Node and pnpm. `pnpm ios` generates the native project from `app.config.ts` (`ios/` is not committed),
-with the App's own module (`modules/alphaavatar-transport`, its Host transport), and runs a
+with the App's own modules (`modules/alphaavatar-transport`, its Host transport;
+`modules/alphaavatar-keys`, a hardware keyboard's keys), and runs a
 development build; Expo Go cannot load it. Sign with a Personal Team or a paid Apple Developer
 account. On a device, turn on Developer Mode; the development build loads its code from the
 Mac's Metro, so keep the iPhone on the Mac's network, and let it reach the Host there or by a

@@ -84,7 +84,7 @@ function attention(entry: HostEntry, connection: ConnectionState, now: number, t
   return facts;
 }
 
-export function HostOverviewScreen({ entry, connection, now, client, problem, onRetry, onContinuePairing, onDevicesAndAccess, restart = null }: HostPageProps & { readonly onContinuePairing: () => void; readonly restart?: RestartShown | null }) {
+export function HostOverviewScreen({ entry, connection, now, client, problem, onRetry, onContinuePairing, restart = null }: HostPageProps & { readonly onContinuePairing: () => void; readonly restart?: RestartShown | null }) {
   const navigate = useNavigate();
   const h = useText().host;
   const { sidebar } = useLayout();
@@ -93,15 +93,16 @@ export function HostOverviewScreen({ entry, connection, now, client, problem, on
   const avatar = restart === null ? avatarFact(connection, now, h.facts) : { title: h.avatarDuringRestart, lines: [] };
   // Setup, the one entry to what runs and what is saved, wherever the size puts it.
   const setup = <SettingRow icon="setup" label={h.pages.setup} detail={h.setupDetail} onPress={() => navigate.replace(paths.hostSetup(entry.id))} />;
-  // Devices & access: this computer's Host in the application's own window; a remote one once
-  // this device is paired and confirmed with it (as the section's own list has it).
+  // Devices & access: this computer's Host in the application's own window, asked on its own page,
+  // back here; a remote one once this device is paired and confirmed with it (as the section's own
+  // list has it).
   const access = entry.local
-    ? (onDevicesAndAccess ?? null)
+    ? () => navigate.replace(paths.hostAccess(entry.id, navigate.here))
     : entry.credential.state === "held" && entry.credential.stage === "confirmed"
       ? () => navigate.replace(paths.hostAccess(entry.id))
       : null;
   return (
-    <HostShell entry={entry} page="overview" onDevicesAndAccess={onDevicesAndAccess} problem={problem} onRetry={onRetry} footer={next === null ? undefined : { actions: [next] }}>
+    <HostShell entry={entry} page="overview" problem={problem} onRetry={onRetry} footer={next === null ? undefined : { actions: [next] }}>
       <HostHeading entry={entry} connection={connection} now={now} client={client} restart={restart} />
       {attention(entry, connection, now, h.facts).map((fact) => (
         <View key={fact.caption} style={styles.attention}>

@@ -40,12 +40,12 @@ function RemotePage({ entry, connection, problem, onRetry, start }: { readonly e
 }
 
 export default function HostRemoteAccessPage() {
-  const { id, view } = useLocalSearchParams<{ id: string; view?: string }>();
+  const { id, view, from } = useLocalSearchParams<{ id: string; view?: string; from?: string }>();
   const managed = useManagedHost(id);
   if (managed.entry === null) return <HostMissing list={managed.list} />;
   // This computer's Host: its remote access read and changed in the application's own window,
   // asked of the application here and said as it answered.
-  if (managed.entry.local) return <LocalAccess key={managed.entry.id} entry={managed.entry} problem={managed.problem} onRetry={managed.retry} remote />;
+  if (managed.entry.local) return <LocalAccess key={managed.entry.id} entry={managed.entry} problem={managed.problem} onRetry={managed.retry} from={from} remote />;
   if (managed.connection === null) return <HostMissing list={managed.list} />;
   return <RemotePage key={managed.entry.id} entry={managed.entry} connection={managed.connection} problem={managed.problem} onRetry={managed.retry} start={view === "relay" || view === "other" ? view : "main"} />;
 }

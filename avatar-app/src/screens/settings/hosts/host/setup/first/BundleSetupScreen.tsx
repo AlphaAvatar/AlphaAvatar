@@ -159,7 +159,7 @@ export function BundleSetupScreen(props: BundleSetupProps) {
   // `lead`: what it is about under its title (the Host, else as given: the Host and the bundle).
   // `activity`: what its work is doing, beside the title (App / Settings / Activity).
   const shell = (title: string, body: React.ReactNode, actions: readonly ButtonProps[], lead: string = t.context(host), activity?: Activity) => (
-    <HostShell entry={entry} page="setup" inner={t.title} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
+    <HostShell entry={entry} page="setup" inner={t.title} up={props.onBack} problem={props.problem} onRetry={props.onRetry} footer={{ actions }}>
       <Stack>
         <PageHeading title={title} lead={lead} activity={activity} />
         {state.unsaved ? <Notice>{t.notKept}</Notice> : null}

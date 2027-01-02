@@ -425,7 +425,12 @@ holding `manage` edits; this computer's Host is managed in the application's own
   state the Host reports, a variable read two ways shown twice; no value is shown. A setting that
   holds a credential takes only its name (`${oc.env:NAME}`, `<NAME>`, `Bearer <NAME>`); the value
   is stored on the Host. A server of one's own, and the variable holding its key, are written
-  where the module declares them (the form's `server_path` and `key_path`).
+  where the module declares them (the form's `server_path` and `key_path`). That variable goes
+  where its key is sent: it is named for the server (never prefilled with the variable a
+  provider's service reads, nor left empty, which would send the provider's own key to the
+  server), and going back to a provider's service, or to another provider, writes the variable
+  the form read for that same service, else none (the provider's own); the address, the model and
+  the variable change together, nothing else of the draft, and no stored key is touched.
 - **The draft is the person's.** Only what the person set is in the draft, each over the value the
   form read where it was set, and the profiles chosen, over the revisions the form read. It is kept
   on this device as a secret (as the Host's credential is), per saved Host and bundle, across a page

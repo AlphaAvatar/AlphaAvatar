@@ -18,6 +18,19 @@ import type { ServerSetting, TaskModel } from "../../src/protocol";
 import { ServerEditor, TaskModelEditor, type TaskPart } from "../../src/screens/settings/hosts/host/setup/edit/fields";
 
 jest.mock("react-native-safe-area-context", () => jest.requireActual<{ default: unknown }>("react-native-safe-area-context/jest/mock").default);
+// iOS's hardware keyboard, as its native view answers it (modules/alphaavatar-keys): the keys it
+// is given are sent as it would send them; whether it answers them (`active`) recorded.
+const mockKeys: { send: ((key: string) => void) | null; active: boolean | null } = { send: null, active: null };
+jest.mock("../../modules/alphaavatar-keys", () => {
+  const { View } = jest.requireActual<typeof import("react-native")>("react-native");
+  return {
+    KeyCommands: ({ active, onKey, ...view }: { readonly active: boolean; readonly onKey: (key: string) => void }) => {
+      mockKeys.send = onKey;
+      mockKeys.active = active;
+      return <View {...view} />;
+    },
+  };
+});
 
 const SHOWN = { purpose: {}, title: {}, use: {} };
 const providers = [
@@ -25,21 +38,29 @@ const providers = [
   { name: "anthropic", title: "Anthropic", models: ["claude-opus-5-6", "claude-sonnet-5-6"], server: false },
   { name: "empty", title: "Nobody", models: [], server: false },
 ];
-const task = (path: string[], provider = "openai"): TaskModel => ({ kind: "llm", path, provider, model: "gpt-5", providers, key_path: [...path, "key"], server_path: [...path, "server"], server: null, shown: SHOWN });
+const task = (path: string[], provider = "openai", server: string | null = null, model = "gpt-5"): TaskModel => ({ kind: "llm", path, provider, model, providers, key_path: [...path, "key"], server_path: [...path, "server"], server, shown: SHOWN });
 
-/** One draft, its fields each their own editor (the main model and Memory's, or one task's
- * provider and model as two fields). */
-function Draft({ writes, fields }: { readonly writes: string[]; readonly fields: readonly { readonly model: TaskModel; readonly label?: string; readonly part?: TaskPart }[] }) {
+/** One draft over what the form read (`read`, by path), its fields each their own editor (the
+ * main model and Memory's, or one task's provider and model as two fields). As Setup's draft
+ * does, a value set back to what the form read is no change. */
+function Draft({ writes, fields, read = {}, changes }: { readonly writes: string[]; readonly fields: readonly { readonly model: TaskModel; readonly label?: string; readonly part?: TaskPart }[]; readonly read?: Readonly<Record<string, unknown>>; readonly changes?: (draft: Readonly<Record<string, unknown>>) => void }) {
   const [draft, setDraft] = useState<Record<string, unknown>>({});
-  const valueOf = (path: readonly string[]) => draft[path.join(".")];
+  const valueOf = (path: readonly string[]) => (path.join(".") in draft ? draft[path.join(".")] : read[path.join(".")]);
+  const readOf = (path: readonly string[]) => read[path.join(".")];
   const onSet = (path: readonly string[], value: unknown) => {
-    writes.push(`${path.join(".")}=${String(value)}`);
-    setDraft((before) => ({ ...before, [path.join(".")]: value }));
+    const key = path.join(".");
+    writes.push(`${key}=${String(value)}`);
+    setDraft((before) => {
+      const { [key]: _, ...others } = before;
+      const after = key in read && read[key] === value ? others : { ...others, [key]: value };
+      changes?.(after);
+      return after;
+    });
   };
   return (
     <TextProvider language="en" system="en">
       {fields.map((field) => (
-        <TaskModelEditor key={`${field.model.path.join(".")}:${field.part ?? "both"}`} model={field.model} label={field.label} part={field.part} valueOf={valueOf} onSet={onSet} />
+        <TaskModelEditor key={`${field.model.path.join(".")}:${field.part ?? "both"}`} model={field.model} label={field.label} part={field.part} valueOf={valueOf} readOf={readOf} onSet={onSet} />
       ))}
     </TextProvider>
   );
@@ -63,7 +84,7 @@ describe("a task's provider and model, in the shared picker", () => {
     expect(writes).toEqual([]); // Opened only
     expect(header()).toBe("Anthropic");
     await radio("claude-opus-5-6");
-    expect(writes).toEqual(["memory.model.provider=anthropic", "memory.model.model=claude-opus-5-6"]);
+    expect(writes).toEqual(["memory.model.provider=anthropic", "memory.model.model=claude-opus-5-6", "memory.model.key=null"]); // Another provider: its own variable
     expect(panel()).toBeNull();
     expect(screen.getByLabelText("Main model, OpenAI · gpt-5")).toBeTruthy(); // The other field as it was
   });
@@ -121,7 +142,7 @@ describe("a task's provider and model, in the shared picker", () => {
 
   it("a server of one's own, chosen among the providers: its address, model and key's variable typed and used together, only by Use this value; a provider's model chosen afterwards goes back to its service", async () => {
     const writes: string[] = [];
-    await render(<Draft writes={writes} fields={TWO} />);
+    await render(<Draft writes={writes} fields={TWO} read={{ "loop.model.key": null }} />);
     await press("Main model, OpenAI · gpt-5");
     await press("Own server");
     expect(header()).toBe("Own server");
@@ -146,7 +167,78 @@ describe("a task's provider and model, in the shared picker", () => {
     await press(field);
     await radio("OpenAI");
     await radio("gpt-5-mini");
-    expect(writes).toEqual(["loop.model.model=gpt-5-mini", "loop.model.server=null"]); // Its provider's service again, as chosen
+    // Its provider's service again, as chosen, the key's variable as the form read it for it:
+    // the server's never sent to the provider.
+    expect(writes).toEqual(["loop.model.model=gpt-5-mini", "loop.model.server=null", "loop.model.key=null"]);
+  });
+
+  it.each([["a server's variable", "ALPHAAVATAR_SERVER_KEY_0123456789AB"], ["a variable of one's own", "MY_SERVER_KEY"]])("review of 2b15ffb9 (P2): back to a provider's service from a server of one's own, the key's variable follows it: %s never sent to the provider", async (_, key) => {
+    const writes: string[] = [];
+    const shown: Record<string, unknown>[] = [];
+    const model = task(["loop", "model"], "openai", "http://127.0.0.1:8000/v1", "local-70b");
+    const field = "Main model, Own server · http://127.0.0.1:8000/v1 · local-70b";
+    await render(<Draft writes={writes} fields={[{ model, label: "Main model" }, TWO[1]!]} read={{ "loop.model.key": key, "memory.model.key": "MEMORY_KEY" }} changes={(draft) => shown.push(draft)} />);
+    await press(field);
+    await press("Own server");
+    expect(screen.getByLabelText("Variable holding its key").props.value).toBe(key); // This server's, kept
+    await press("Cancel");
+    await press(field);
+    await radio("OpenAI");
+    await radio("gpt-5-mini");
+    expect(writes).toEqual(["loop.model.model=gpt-5-mini", "loop.model.server=null", "loop.model.key=null"]);
+    // Its own fields alone: Memory's model and key untouched, nothing of the stored key touched.
+    expect(shown.at(-1)).toEqual({ "loop.model.model": "gpt-5-mini", "loop.model.server": null, "loop.model.key": null });
+    expect(screen.getByLabelText("Main model, OpenAI · gpt-5-mini")).toBeTruthy();
+  });
+
+  it("review of 2b15ffb9 (P2): a provider's own variable, as the form read it, is never offered to a server of one's own; back to that service it is as read, to another provider none", async () => {
+    const writes: string[] = [];
+    await render(<Draft writes={writes} fields={[{ model: task(["loop", "model"]), label: "Main model" }]} read={{ "loop.model.key": "MY_OPENAI_KEY" }} />);
+    await press("Main model, OpenAI · gpt-5");
+    await press("Own server");
+    expect(screen.getByLabelText("Variable holding its key").props.value).toBe(""); // Not the provider's
+    await type("Server address", "https://llm.example");
+    await type("Model name", "local-70b");
+    await type("Variable holding its key", "LOCAL_KEY");
+    await press("Use this value");
+    writes.length = 0;
+    await press("Main model, Own server · https://llm.example · local-70b");
+    await radio("Anthropic");
+    await radio("claude-sonnet-5-6");
+    expect(writes).toEqual(["loop.model.provider=anthropic", "loop.model.model=claude-sonnet-5-6", "loop.model.server=null", "loop.model.key=null"]); // Not OpenAI's either
+    writes.length = 0;
+    await press("Main model, Anthropic · claude-sonnet-5-6");
+    await radio("OpenAI");
+    await radio("gpt-5-mini");
+    expect(writes).toEqual(["loop.model.provider=openai", "loop.model.model=gpt-5-mini", "loop.model.key=MY_OPENAI_KEY"]); // The service the form read: its variable as read
+    writes.length = 0;
+    await press("Main model, OpenAI · gpt-5-mini");
+    await radio("OpenAI");
+    await radio("gpt-5");
+    expect(writes).toEqual(["loop.model.model=gpt-5"]); // The same service: its variable as it is
+  });
+
+  it("review of 2b15ffb9 (P2): going back to a provider's service cancelled (Cancel, Esc, a press outside, the system's Back out of its models): nothing written, the server of one's own kept", async () => {
+    const writes: string[] = [];
+    const model = task(["loop", "model"], "openai", "http://127.0.0.1:8000/v1", "local-70b");
+    const field = "Main model, Own server · http://127.0.0.1:8000/v1 · local-70b";
+    await render(<Draft writes={writes} fields={[{ model, label: "Main model" }]} read={{ "loop.model.key": "MY_SERVER_KEY" }} />);
+    await press(field);
+    await radio("OpenAI");
+    await press("Cancel");
+    await press(field);
+    await radio("OpenAI");
+    await act(async () => fireEvent(screen.getByTestId("picker-panel"), "keyDown", { nativeEvent: { key: "Escape" }, preventDefault: () => undefined }));
+    await press(field);
+    await radio("OpenAI");
+    await act(async () => fireEvent.press(screen.getByTestId("picker-outside", { includeHiddenElements: true })));
+    await press(field);
+    await radio("OpenAI");
+    await act(async () => fireEvent(screen.getByTestId("picker-panel"), "requestClose")); // The system's Back: out of its models
+    expect(header()).toBe("Provider"); // Back among the providers
+    await press("Cancel");
+    expect(writes).toEqual([]);
+    expect(screen.getByLabelText(field)).toBeTruthy();
   });
 
   it("as two fields, the model's lists its provider's models; a provider not offered: choose a provider first, there, nothing written until a model is chosen", async () => {
@@ -160,7 +252,7 @@ describe("a task's provider and model, in the shared picker", () => {
     expect(header()).toBe("Provider");
     await radio("Anthropic");
     await radio("claude-sonnet-5-6");
-    expect(writes).toEqual(["loop.model.provider=anthropic", "loop.model.model=claude-sonnet-5-6"]);
+    expect(writes).toEqual(["loop.model.provider=anthropic", "loop.model.model=claude-sonnet-5-6", "loop.model.key=null"]);
     await press("Provider, Anthropic"); // The provider's own field: its value, as now written
     expect(checkedOf()).toEqual(["Anthropic"]);
   });
@@ -180,15 +272,16 @@ describe("a task's provider and model, in the shared picker", () => {
 describe("a server setting of one's own", () => {
   const setting: ServerSetting = { kind: "server", path: ["voice", "stt", "server"], key_path: ["voice", "stt", "key"], of: "openai", remote_https: true, value: "https://old.example", shown: SHOWN };
 
-  function Server({ writes }: { readonly writes: string[] }) {
-    const [draft, setDraft] = useState<Record<string, unknown>>({ "voice.stt.key": "STT_KEY" });
+  function Server({ writes, of = setting, read = { "voice.stt.key": "STT_KEY" } }: { readonly writes: string[]; readonly of?: ServerSetting; readonly read?: Readonly<Record<string, unknown>> }) {
+    const [draft, setDraft] = useState<Record<string, unknown>>({});
+    const shown = (key: string) => (key in draft ? draft[key] : key === "voice.stt.server" ? of.value : read[key]);
     const onSet = (path: readonly string[], value: unknown) => {
       writes.push(`${path.join(".")}=${String(value)}`);
       setDraft((before) => ({ ...before, [path.join(".")]: value }));
     };
     return (
       <TextProvider language="en" system="en">
-        <ServerEditor setting={setting} label="Recognition server" value={draft["voice.stt.server"]} keyValue={draft["voice.stt.key"]} onSet={onSet} />
+        <ServerEditor setting={of} label="Recognition server" value={shown("voice.stt.server")} keyValue={shown("voice.stt.key")} readKey={read["voice.stt.key"]} onSet={onSet} />
       </TextProvider>
     );
   }
@@ -205,7 +298,27 @@ describe("a server setting of one's own", () => {
     await press("Cancel");
     await press("Recognition server, Own server · https://old.example");
     await radio("Provider service");
-    expect(writes).toEqual(["voice.stt.server=null"]);
+    expect(writes).toEqual(["voice.stt.server=null", "voice.stt.key=null"]); // The server's variable not sent to the provider
+  });
+
+  it("review of 2b15ffb9 (P2): the provider's service as the form read it, its own variable never offered to a server of one's own, and as read again once back to it", async () => {
+    const writes: string[] = [];
+    await render(<Server writes={writes} of={{ ...setting, value: null }} read={{ "voice.stt.key": "MY_OPENAI_KEY" }} />);
+    await press("Recognition server, Provider service");
+    await press("Own server");
+    expect(screen.getByLabelText("Variable holding its key").props.value).toBe("");
+    await type("Server address", "https://stt.example");
+    await type("Variable holding its key", "STT_SERVER_KEY");
+    await press("Use this value");
+    expect(writes).toEqual(["voice.stt.server=https://stt.example", "voice.stt.key=STT_SERVER_KEY"]);
+    writes.length = 0;
+    await press("Recognition server, Own server · https://stt.example");
+    await radio("Provider service");
+    expect(writes).toEqual(["voice.stt.server=null", "voice.stt.key=MY_OPENAI_KEY"]);
+    writes.length = 0;
+    await press("Recognition server, Provider service");
+    await radio("Provider service");
+    expect(writes).toEqual([]); // Already its service: nothing to change, its variable as it is
   });
 });
 
@@ -285,6 +398,45 @@ describe("the shared picker's lists", () => {
     await act(async () => fireEvent(screen.getByLabelText("Another voice"), "submitEditing"));
     expect(writes).toEqual(["my-voice"]);
     expect(panel()).toBeNull();
+  });
+
+  it("review of 2b15ffb9: iOS's hardware keyboard: arrows, Home and End move among the options (the one moved to ringed, unavailable ones passed), Return or Space chooses it once, Escape closes; an edit panel's fields keep their keys; closed, no key is answered", async () => {
+    const writes: string[] = [];
+    const list: PickList = { state: "ready", options: [...voices(3), { id: "gone", label: "Voice Z", unavailable: "Not installed" }] };
+    const ringed = () => screen.getAllByRole("radio").filter((one) => (StyleSheet.flatten(one.props.style) as { outlineStyle?: string }).outlineStyle === "solid").map((one) => one.props.accessibilityLabel);
+    await render(<One list={list} writes={writes} custom />);
+    await press("Voice, Not set");
+    expect(mockKeys.active).toBe(true);
+    const send = (key: string) => act(async () => mockKeys.send?.(key));
+    expect(ringed()).toEqual([]);
+    await send("ArrowDown");
+    expect(ringed()).toEqual(["Voice A"]);
+    await send("End");
+    expect(ringed()).toEqual(["Voice C"]); // Voice Z unavailable: passed
+    await send("ArrowDown");
+    expect(ringed()).toEqual(["Voice C"]);
+    await send("Home");
+    await send("ArrowDown");
+    expect(ringed()).toEqual(["Voice B"]);
+    await send(" ");
+    expect(writes).toEqual(["voice-1"]);
+    expect(panel()).toBeNull();
+    expect(mockKeys.active).toBe(false); // Closed: nothing more answered while it fades
+    // An edit panel: its fields keep Return (it uses the value there, as typed); Escape closes.
+    await press("Voice, Not set");
+    await press("Custom input");
+    await type("Another voice", "my-voice");
+    await send("Enter");
+    await send("ArrowDown");
+    expect(writes).toEqual(["voice-1"]);
+    await send("Escape");
+    expect(panel()).toBeNull();
+    expect(writes).toEqual(["voice-1"]);
+    // Return with no option moved to chooses nothing.
+    await press("Voice, Not set");
+    await send("Enter");
+    expect(writes).toEqual(["voice-1"]);
+    expect(panel()).not.toBeNull();
   });
 
   it("a phone's keyboard shown: the panel sits over it, its height left free, its actions still reachable", async () => {

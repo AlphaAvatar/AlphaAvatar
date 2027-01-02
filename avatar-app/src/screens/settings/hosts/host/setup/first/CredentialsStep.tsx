@@ -95,7 +95,7 @@ export function CredentialsStep(props: CredentialsStepProps) {
   const missing = services.filter((need) => need.required && need.state !== "set");
 
   const shell = (children: React.ReactNode, actions: readonly ButtonProps[]) => (
-    <HostShell entry={entry} page="setup" inner={t.stepNames.credentials} up={props.onLeave} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
+    <HostShell entry={entry} page="setup" inner={t.stepNames.credentials} up={props.onLeave} problem={props.problem} onRetry={props.onRetry} footer={{ actions }}>
       <Stack>
         <PageHeading title={t.stepTitle(5, t.stepNames.credentials!)} lead={t.stepOf(5, 5, bundle)} />
         {children}

@@ -108,7 +108,8 @@ export function HostShell({
   readonly home?: () => void;
   readonly problem: string | null;
   readonly onRetry: () => void;
-  /** This computer's Host's Access, in the application's own window. */
+  /** On this computer's Host's own Devices & access page: what its item does there (asks the
+   * application again). Elsewhere the item opens that page, back to the page it was opened from. */
   readonly onDevicesAndAccess?: () => void;
   readonly footer?: Footer;
   readonly children: ReactNode;
@@ -118,11 +119,12 @@ export function HostShell({
   const h = t.host;
   const { id, name } = entry;
   // Access: this computer's Host in the application's own window (the system verifies whoever is
-  // at it there); a remote one this device holds access to on its own page (which says so when
-  // this device may not manage access); none before it is paired. Connection has no such gate:
-  // it is how a Host not paired, unreachable or of another identity is seen and repaired.
+  // at it there), asked on its own page, back to this one; a remote one this device holds access
+  // to on its own page (which says so when this device may not manage access); none before it is
+  // paired. Connection has no such gate: it is how a Host not paired, unreachable or of another
+  // identity is seen and repaired.
   const access = entry.local
-    ? (onDevicesAndAccess ?? null)
+    ? (onDevicesAndAccess ?? (() => navigate.replace(paths.hostAccess(id, navigate.here))))
     : entry.credential.state === "held" && entry.credential.stage === "confirmed"
       ? () => navigate.replace(paths.hostAccess(id))
       : null;

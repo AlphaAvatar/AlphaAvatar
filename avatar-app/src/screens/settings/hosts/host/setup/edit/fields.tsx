@@ -19,11 +19,11 @@ import { ButtonRow } from "../../../../../../components/content/blocks";
 import { Button, Toggle } from "../../../../../../components/controls/inputs";
 import { PickerField, type PickEditor, type PickLevel, type PickList, type PickOption } from "../../../../../../components/controls/picker";
 import { RowGroup } from "../../../../../../components/controls/settings-rows";
-import { useText, type Messages } from "../../../../../../i18n";
-import type { AskedSetting, ProfileChoice, ServerSetting, SetupForm, SetupSwitch, TaskModel } from "../../../../../../protocol";
+import { localized, useLanguage, useText, type Language, type Messages } from "../../../../../../i18n";
+import type { AskedSetting, FormPart, ProfileChoice, ServerSetting, SetupForm, SetupSwitch, Shown, TaskModel } from "../../../../../../protocol";
 import type { FieldNode, Path } from "../../../../../../services/hosts/host/setup/edit/form-model";
 import type { FormRead } from "../../../../../../services/hosts/host/setup/edit/setup-editor";
-import { masked } from "../../../../../../services/react";
+import { masked, serviceKey } from "../../../../../../services/react";
 import { colors, space, type } from "../../../../../../theme";
 
 type Words = Messages["editing"];
@@ -112,6 +112,35 @@ export function useShownForm(read: FormRead, retry: () => void): { readonly form
   return { form, source };
 }
 
+/** What a field is called on a page: its module's name for it in `language` (`shown`), else
+ * `fallback` (what it is: its role). */
+export function named(shown: Shown | null | undefined, language: Language, fallback: string): string {
+  return (shown && localized(shown.title, language)) ?? fallback;
+}
+
+/** The part whose section holds `path`, among the form's parts. */
+function partOf(parts: readonly FormPart[], path: readonly string[]): FormPart | null {
+  return (
+    parts.find((part) => {
+      const section = part.location.split(".").slice(0, -1);
+      return section.length > 0 && section.every((key, index) => path[index] === key);
+    }) ?? null
+  );
+}
+
+/** A form's models by the part each is of, as a page groups them: the part's name (`named`; the
+ * section's key where no part holds it) and its models, in the form's order. */
+export function modelGroups(form: Pick<SetupForm, "models" | "parts">, language: Language): readonly { readonly key: string; readonly title: string; readonly models: readonly SetupForm["models"][number][] }[] {
+  const grouped = new Map<string, { readonly key: string; readonly title: string; readonly models: SetupForm["models"][number][] }>();
+  for (const one of form.models) {
+    const part = partOf(form.parts, one.path);
+    const key = part?.location ?? one.path[0]!;
+    if (!grouped.has(key)) grouped.set(key, { key, title: part === null ? one.path[0]! : named(part.shown, language, part.title), models: [] });
+    grouped.get(key)!.models.push(one);
+  }
+  return [...grouped.values()];
+}
+
 /** `options` as the picker lists them, the form's state said in their place while it is read
  * again or could not be. */
 function listOf(source: PickSource, options: readonly PickOption[]): PickList {
@@ -190,12 +219,13 @@ export type TaskPart = "both" | "provider" | "model";
  * written where the task's module declares it (`server_path`, its key's variable `key_path`),
  * for this field alone (its own path, never another field's choice). A provider only opens its
  * models (nothing written); a model chosen writes it with the provider it was opened from (and,
- * over a server of one's own, goes back to that provider's service); a model of one's own is
+ * over a server of one's own, goes back to that provider's service), the key's variable following
+ * where its key is sent (`serviceKey`: `readOf`, what the form read); a model of one's own is
  * typed and used in its edit panel; a server of one's own is chosen from the providers, its
  * address, model and key's variable typed and used together. As one of two fields (`part`), the
  * model's lists the models of the provider chosen, or says that one is to be chosen first.
  */
-export function TaskModelEditor({ model, label, valueOf, onSet, part = "both", source: given }: { readonly model: TaskModel; readonly label?: string; readonly valueOf: (path: Path) => unknown; readonly onSet: (path: Path, value: unknown) => void; readonly part?: TaskPart; readonly source?: PickSource }) {
+export function TaskModelEditor({ model, label, valueOf, readOf, onSet, part = "both", source: given }: { readonly model: TaskModel; readonly label?: string; readonly valueOf: (path: Path) => unknown; readonly readOf: (path: Path) => unknown; readonly onSet: (path: Path, value: unknown) => void; readonly part?: TaskPart; readonly source?: PickSource }) {
   const shared = useContext(SourceContext);
   const source = given ?? shared;
   const t = useText().editing;
@@ -212,10 +242,13 @@ export function TaskModelEditor({ model, label, valueOf, onSet, part = "both", s
   // fields), or the models of a provider opened from it.
   const [browsing, setBrowsing] = useState<{ readonly providers: true } | { readonly models: string } | null>(null);
 
+  // A provider's model: that provider's service, the key's variable following where its key is
+  // now sent (as the form read it for that same service, else the provider's own).
   const choose = (opened: string, name: string) => {
     if (opened !== provider) onSet(providerPath, opened);
     onSet(modelPath, name);
-    if (server !== null) onSet(model.server_path, null); // A provider's model: its own service again
+    if (server !== null) onSet(model.server_path, null);
+    if (server !== null || opened !== provider) onSet(model.key_path, serviceKey({ provider: model.provider, server: model.server, key: readOf(model.key_path) }, opened));
   };
   // A server of one's own, as each provider able to stand in for one offers it.
   const servers = model.providers.filter((one) => one.server);
@@ -226,7 +259,8 @@ export function TaskModelEditor({ model, label, valueOf, onSet, part = "both", s
     fields: [
       { key: "address", label: t.serverAddress, initial: one.name === provider && server !== null ? server : "", required: true, problem: (text) => serverProblem(text, false, t) },
       { key: "model", label: t.modelName, initial: one.name === provider && server !== null ? chosen : "", required: true, problem: () => null },
-      { key: "variable", label: t.keyVariable, initial: typeof keyValue === "string" && !masked(keyValue) ? keyValue : "", note: t.keyVariableLine, required: true, problem: (text) => variableProblem(text, t) },
+      // The variable of this server's key, never the one a provider's service reads.
+      { key: "variable", label: t.keyVariable, initial: one.name === provider && server !== null && typeof keyValue === "string" && !masked(keyValue) ? keyValue : "", note: t.keyVariableLine, required: true, problem: (text) => variableProblem(text, t) },
     ],
     onUse: (values, close) => {
       if (one.name !== provider) onSet(providerPath, one.name);
@@ -236,10 +270,13 @@ export function TaskModelEditor({ model, label, valueOf, onSet, part = "both", s
       close();
     },
   });
+  // Where the task is written, for one who needs it: its details.
+  const details = [model.path.join(".")];
   const providers: PickLevel = {
     key: "providers",
     title: t.provider,
     prompt: t.chooseProvider,
+    details,
     list: listOf(source, model.providers.map((one) => ({ id: one.name, label: one.title }))),
     chosen: server !== null ? null : provider,
     ...(served === undefined && server === null ? { kept: provider } : {}),
@@ -255,6 +292,7 @@ export function TaskModelEditor({ model, label, valueOf, onSet, part = "both", s
       key: `models:${opened}`,
       title: titleOf(opened),
       prompt: t.chooseModel,
+      details,
       list: listOf(source, names.map((name) => ({ id: name, label: name }))),
       chosen: own ? chosen : null,
       ...(own && !names.includes(chosen) ? { kept: chosen } : {}),
@@ -288,6 +326,7 @@ export function AskedEditor({ setting, label, value, onSet, source: given }: { r
     key: setting.path.join("."),
     title: name,
     ...(setting.description !== null ? { prompt: setting.description } : {}),
+    details: [setting.path.join(".")],
     list: listOf(source, [...setting.options.map((option) => ({ id: option, label: option === setting.default ? `${option} · ${t.current}` : option })), ...(setting.optional ? [{ id: UNSET, label: t.unset }] : [])]),
     chosen: current === null ? UNSET : typeof current === "string" ? current : null,
     ...(outside && !setting.custom ? { kept: current } : {}),
@@ -300,8 +339,9 @@ export function AskedEditor({ setting, label, value, onSet, source: given }: { r
 
 /** A server of one's own for `setting.of`, in place of its provider's (null): the provider's
  * service, or a server of one's own, its address and the variable holding its key (named by the
- * person, never derived) typed and used together; either written only as chosen. */
-export function ServerEditor({ setting, label, value, keyValue, onSet, source: given }: { readonly setting: ServerSetting; readonly label?: string; readonly value: unknown; readonly keyValue: unknown; readonly onSet: (path: Path, value: unknown) => void; readonly source?: PickSource }) {
+ * person, never derived) typed and used together; either written only as chosen. Back to the
+ * provider's service, the key's variable follows (`serviceKey`, over `readKey` as the form read it). */
+export function ServerEditor({ setting, label, value, keyValue, readKey, onSet, source: given }: { readonly setting: ServerSetting; readonly label?: string; readonly value: unknown; readonly keyValue: unknown; readonly readKey: unknown; readonly onSet: (path: Path, value: unknown) => void; readonly source?: PickSource }) {
   const shared = useContext(SourceContext);
   const source = given ?? shared;
   const t = useText().editing;
@@ -311,10 +351,19 @@ export function ServerEditor({ setting, label, value, keyValue, onSet, source: g
   const level: PickLevel = {
     key: setting.path.join("."),
     title: name,
+    details: [setting.path.join("."), setting.key_path.join(".")],
     list: listOf(source, [{ id: UNSET, label: t.providerService }]),
     chosen: current === null || current === undefined ? UNSET : null,
     empty: t.noOptions,
-    onPick: (_, close) => (onSet(setting.path, null), close()),
+    // The provider's service: from a server of one's own, the key's variable follows (as the form
+    // read it for that service, else the provider's own).
+    onPick: (_, close) => {
+      if (current !== null && current !== undefined) {
+        onSet(setting.path, null);
+        onSet(setting.key_path, serviceKey({ provider: setting.of, server: setting.value, key: readKey }, setting.of));
+      }
+      close();
+    },
     editors: [
       {
         key: "server",
@@ -322,7 +371,7 @@ export function ServerEditor({ setting, label, value, keyValue, onSet, source: g
         title: t.ownServer,
         fields: [
           { key: "address", label: t.serverAddress, initial: own ?? "", required: true, problem: (text) => serverProblem(text, setting.remote_https, t) },
-          { key: "variable", label: t.keyVariable, initial: typeof keyValue === "string" && !masked(keyValue) ? keyValue : "", note: t.keyVariableLine, required: true, problem: (text) => variableProblem(text, t) },
+          { key: "variable", label: t.keyVariable, initial: own !== null && typeof keyValue === "string" && !masked(keyValue) ? keyValue : "", note: t.keyVariableLine, required: true, problem: (text) => variableProblem(text, t) },
         ],
         onUse: (values, close) => {
           onSet(setting.path, values.address);
@@ -333,6 +382,37 @@ export function ServerEditor({ setting, label, value, keyValue, onSet, source: g
     ],
   };
   return <PickerField label={name} value={own !== null ? t.ownServerValue(own) : t.providerService} levels={[level]} testID={`pick:${setting.path.join(".")}`} />;
+}
+
+/**
+ * A part's implementation, in the shared picker: named as its module names it (`named`), its
+ * short purpose the list's prompt; each implementation offered (one not installed said so, the
+ * save then installing it), Off where the part may be off; a value written that none offered is
+ * kept to compare, chosen again only as asked. Its setting's path and what installs each are its
+ * details. `note`: what to know of it on its row (not installed, edited).
+ */
+export function PartEditor({ part, value, note, onSet, source: given }: { readonly part: FormPart; readonly value: unknown; readonly note?: string; readonly onSet: (value: string | null) => void; readonly source?: PickSource }) {
+  const shared = useContext(SourceContext);
+  const source = given ?? shared;
+  const t = useText().editing;
+  const { language } = useLanguage();
+  const name = named(part.shown, language, part.title);
+  const purpose = localized(part.shown.purpose, language);
+  const current = value === undefined ? part.value : value;
+  const outside = typeof current === "string" && !part.offered.some((one) => one.name === current);
+  const options = part.offered.map((one) => ({ id: one.name, label: one.name, ...(one.installed ? {} : { detail: t.notInstalled }) }));
+  const level: PickLevel = {
+    key: part.location,
+    title: name,
+    ...(purpose !== null ? { prompt: purpose } : {}),
+    details: [part.location, ...part.offered.flatMap((one) => (one.package === null ? [] : [`${one.name} · ${t.installs(one.package)}`]))],
+    list: listOf(source, [...options, ...(part.optional ? [{ id: UNSET, label: t.off }] : [])]),
+    chosen: current === null ? UNSET : typeof current === "string" && !outside ? current : null,
+    ...(outside ? { kept: current } : {}),
+    empty: t.noOptions,
+    onPick: (id, close) => (onSet(id === UNSET ? null : id), close()),
+  };
+  return <PickerField label={name} value={current === null || current === undefined ? t.off : String(current)} {...(note === undefined ? {} : { note })} levels={[level]} testID={`pick:${part.location}`} />;
 }
 
 /** A capability: on or off, with what it uses while on. */

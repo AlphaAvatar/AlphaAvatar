@@ -91,7 +91,7 @@ export function RepairScreen(props: RepairProps) {
   const reconnect = useReconnect(props.connection, props.onReconnect, stopped ? "check" : null);
   const read = state.upgrade;
   const shell = (content: React.ReactNode, actions: readonly ButtonProps[]) => (
-    <HostShell entry={props.entry} page="setup" inner={t.repairTitle} up={props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
+    <HostShell entry={props.entry} page="setup" inner={t.repairTitle} up={props.onBack} problem={props.problem} onRetry={props.onRetry} footer={{ actions }}>
       <Stack>
         <PageHeading title={t.repairTitle} lead={t.repairLead} activity={trackedActivity(state.asked)} />
         {content}

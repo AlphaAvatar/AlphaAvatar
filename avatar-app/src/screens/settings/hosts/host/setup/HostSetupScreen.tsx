@@ -113,7 +113,7 @@ export interface HostSetupProps extends HostPageProps {
   readonly onContinue?: (bundle: string) => void;
 }
 
-export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDevicesAndAccess, drafts, editable, onEdit, onRepair, restartNeeded, onRestart, onNew, flows = [], onContinue }: HostSetupProps) {
+export function HostSetupScreen({ entry, connection, now, problem, onRetry, drafts, editable, onEdit, onRepair, restartNeeded, onRestart, onNew, flows = [], onContinue }: HostSetupProps) {
   const text = useText();
   const t = text.host;
   const e = text.editing;
@@ -121,7 +121,7 @@ export function HostSetupScreen({ entry, connection, now, problem, onRetry, onDe
   const [bundles, saved] = savedFacts(connection, now, t);
   const listed = connection.configs.freshness === "unknown" ? [] : connection.configs.value.bundles;
   return (
-    <HostShell entry={entry} page="setup" problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess}>
+    <HostShell entry={entry} page="setup" problem={problem} onRetry={onRetry}>
       <PageHeading title={t.pages.setup} lead={s.lead} />
       <Grid>
         <GridCell>

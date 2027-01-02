@@ -206,7 +206,7 @@ cd avatar-app && pnpm protocol                        # src/protocol/generated.t
 
 两份产物都提交到仓库；Quality 工作流分别以 `--check` 运行它们，任何一份过期都会失败。行为发生变化、而契约结构上看不出来时，递增 `api/contract.py` 中的 `SEMANTIC_REVISION`。
 
-构建 iOS 版本需要一台 Mac，装有 App 所用 Expo SDK 支持的 Xcode（SDK 58：Xcode 26.4 或更新）、CocoaPods、Node 和 pnpm。`pnpm ios` 根据 `app.config.ts` 生成原生工程（`ios/` 不提交，其中包括 App 自己的模块 `modules/alphaavatar-transport`，即它的 Host 传输层）并运行开发构建；Expo Go 无法加载它。可以用 Personal Team 或付费的 Apple Developer 账号签名。在真机上，要打开开发者模式；开发构建从 Mac 上的 Metro 加载代码，所以 iPhone 要与 Mac 在同一网络，再经同一网络或安全的远程地址（`alphaavatar host pair --url`）访问 Host。扫码需要真机的相机：模拟器没有相机，App 在那里改为提供邀请链接、地址和配对码。模拟器也没有本地网络隐私设置（TN3179）：首次使用时的提示、允许和不允许，都要在 iPhone 上验证。
+构建 iOS 版本需要一台 Mac，装有 App 所用 Expo SDK 支持的 Xcode（SDK 58：Xcode 26.4 或更新）、CocoaPods、Node 和 pnpm。`pnpm ios` 根据 `app.config.ts` 生成原生工程（`ios/` 不提交，其中包括 App 自己的模块：`modules/alphaavatar-transport`，即它的 Host 传输层；`modules/alphaavatar-keys`，即硬件键盘的按键）并运行开发构建；Expo Go 无法加载它。可以用 Personal Team 或付费的 Apple Developer 账号签名。在真机上，要打开开发者模式；开发构建从 Mac 上的 Metro 加载代码，所以 iPhone 要与 Mac 在同一网络，再经同一网络或安全的远程地址（`alphaavatar host pair --url`）访问 Host。扫码需要真机的相机：模拟器没有相机，App 在那里改为提供邀请链接、地址和配对码。模拟器也没有本地网络隐私设置（TN3179）：首次使用时的提示、允许和不允许，都要在 iPhone 上验证。
 
 原生模块（`modules/alphaavatar-transport`）的 Swift 代码按使用方分在两处。`apple/` 是 iOS App 与 macOS 桌面应用共用的部分：证书公钥固定的传输层、SPKI 公钥指纹、身份签名验证和网络路径。`ios/` 只属于 iOS 模块：Expo 模块注册（包括共用传输层所用的记录类型）和本地网络检查。在 iOS 上，模块根目录的 podspec（`AlphaAvatarTransport.podspec`，由 `expo-module.config.json` 的 `podspecPath` 指定）同时编译两处。在 macOS 上，`packaging/macos/AlphaAvatar`（SwiftPM）通过 `Sources/AlphaAvatar/Shared` 编译 `apple/`，它是指向该目录的链接：只有一份代码，没有复制。只有两端都用到的文件才放进 `apple/`，放进去后两端都会编译它。两者的改动会触发哪些检查，见 [CI 检查](#ci-检查)。
 

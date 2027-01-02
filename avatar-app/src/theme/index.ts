@@ -209,7 +209,8 @@ export type Material = keyof Omit<typeof materials, "opaque" | "shadow">;
  * dispersion. What can be drawn here is its lighting (a gradient from the lit corner) and its depth
  * (an inner top edge); refraction needs the backdrop sampled and displaced, which neither the Web's
  * styles nor React Native can do safely, so it is left out and the surface stays neutral (the
- * degradation the materials give). Drawn on the Web only, never with reduced transparency.
+ * degradation the materials give). Drawn where the backdrop is sampled (the Web) only, never with
+ * reduced transparency.
  */
 export const liquid = {
   selection: { radius: 8, depth: 2, refraction: 0.12, lighting: 0.22 },
@@ -223,7 +224,7 @@ export type Liquid = keyof Omit<typeof liquid, "angle">;
 /** The liquid layer of `kind`, as an absolutely placed view behind its content draws it (null:
  * not drawn: reduced transparency, or a platform without it). */
 export function liquidLayer(kind: Liquid, reducedTransparency: boolean): ViewStyle | null {
-  if (reducedTransparency || Platform.OS !== "web") return null;
+  if (reducedTransparency || !samplesBackdrop()) return null;
   const { depth, lighting } = liquid[kind];
   const lit = (alpha: number) => `rgba(255, 255, 255, ${Math.round(alpha * 1000) / 1000})`;
   // Light from −45° (the top left): CSS angles run clockwise from the top, so it falls toward 135°.
@@ -241,13 +242,27 @@ export function liquidLayer(kind: Liquid, reducedTransparency: boolean): ViewSty
   } as ViewStyle;
 }
 
-/** A surface's fill, edge color, shadow and blur, as the system's transparency setting allows;
- * its edge's width, radius and placement stay with the view that has the edge. */
+/**
+ * Whether this platform draws a surface over what it samples behind it: the Web's backdrop blur.
+ * Where none is sampled safely (iOS's views), a translucent surface would show whatever lies
+ * behind it unblurred, so surfaces are opaque there, as with reduced transparency (the materials'
+ * own degradation): #121620, their edges, shadows, text and focus kept. A control's face drawn
+ * over such a surface samples nothing and keeps its own values (pre-composited with reduced
+ * transparency, which stays the person's setting, apart from reduced motion).
+ */
+export function samplesBackdrop(): boolean {
+  return Platform.OS === "web";
+}
+
+/** A surface's fill, edge color, shadow and blur, as the platform (`samplesBackdrop`) and the
+ * transparency setting allow; its edge's width, radius and placement stay with the view that has
+ * the edge. */
 export function material(kind: Material, reducedTransparency: boolean): ViewStyle {
   const { fill, edge, blur, shadow } = materials[kind];
+  const opaque = reducedTransparency || !samplesBackdrop();
   // The blur is a Web style React Native's types do not name.
-  const backdrop = !reducedTransparency && Platform.OS === "web" ? ({ backdropFilter: `blur(${blur}px)` } as ViewStyle) : {};
-  return { backgroundColor: reducedTransparency ? materials.opaque : fill, borderColor: edge, ...(shadow ? { boxShadow: materials.shadow } : {}), ...backdrop };
+  const backdrop = opaque ? {} : ({ backdropFilter: `blur(${blur}px)` } as ViewStyle);
+  return { backgroundColor: opaque ? materials.opaque : fill, borderColor: edge, ...(shadow ? { boxShadow: materials.shadow } : {}), ...backdrop };
 }
 
 /**

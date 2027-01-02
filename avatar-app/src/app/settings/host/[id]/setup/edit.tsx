@@ -58,7 +58,6 @@ function Shown({ managed, bundle, focus, inSetup, server }: { readonly managed: 
       client={services.client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => navigate.replace(paths.hostAccess(entry.id))}
       bundle={bundle}
       editor={state}
       focus={focus}

@@ -16,16 +16,16 @@ import { Body, ButtonRow, Notice, PageHeading, ProgressBar, Stack } from "../../
 import { Button, Toggle, type ButtonProps } from "../../../../../../components/controls/inputs";
 import { InfoRow, RowGroup, SettingRow, SettingsGroup } from "../../../../../../components/controls/settings-rows";
 import { localized, useLanguage, useText } from "../../../../../../i18n";
-import type { AskedSetting, FormPart, InstallPlan, ServerSetting, SetupForm, Shown, TaskModel } from "../../../../../../protocol";
+import type { AskedSetting, InstallPlan, ServerSetting, SetupForm, TaskModel } from "../../../../../../protocol";
 import type { Draft, DraftProfile } from "../../../../../../services/hosts/host/setup/edit/draft";
 import type { FlowStage } from "../../../../../../services/hosts/host/setup/edit/drafts";
 import type { Path } from "../../../../../../services/hosts/host/setup/edit/form-model";
 import type { InstallStage, SetupEditorState } from "../../../../../../services/hosts/host/setup/edit/setup-editor";
-import { changedIn, empty, endedAs, keyOf, replacing, shownValue, switching } from "../../../../../../services/react";
+import { changedIn, empty, endedAs, formValue, keyOf, replacing, shownValue, switching } from "../../../../../../services/react";
 import { colors, space } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import { trackedActivity, type HostPageProps } from "../../page";
-import { AskedEditor, ProfilesEditor, ServerEditor, TaskModelEditor, useShownForm, type PickSource } from "../edit/fields";
+import { AskedEditor, ProfilesEditor, ServerEditor, TaskModelEditor, modelGroups, named, useShownForm, type PickSource } from "../edit/fields";
 
 /** The steps these pages are, by their place among a Setup's five. */
 export type GuidedStage = "parts" | "install" | "capabilities" | "models";
@@ -70,18 +70,6 @@ export interface GuidedStepsProps extends HostPageProps {
 }
 
 /** What a module names `shown` in the language shown, else `fallback`. */
-function named(shown: Shown | null | undefined, language: Parameters<typeof localized>[1], fallback: string): string {
-  return (shown && localized(shown.title, language)) ?? fallback;
-}
-
-/** The part whose section holds `path`, among the form's parts. */
-function partOf(parts: readonly FormPart[], path: readonly string[]): FormPart | null {
-  return parts.find((part) => {
-    const section = part.location.split(".").slice(0, -1);
-    return section.length > 0 && section.every((key, index) => path[index] === key);
-  }) ?? null;
-}
-
 /** A step's page: its number and name, the bundle, what it shows, and its actions. */
 function StepPage({ props, title, children, actions, inner }: { readonly props: GuidedStepsProps; readonly title?: string; readonly children: React.ReactNode; readonly actions: readonly ButtonProps[]; readonly inner?: string }) {
   const t = useText().guided;
@@ -89,7 +77,7 @@ function StepPage({ props, title, children, actions, inner }: { readonly props: 
   const n = STEP_NUMBER[stage];
   const name = t.stepNames[stage] ?? stage;
   return (
-    <HostShell entry={entry} page="setup" inner={inner ?? name} up={props.onLeave} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions }}>
+    <HostShell entry={entry} page="setup" inner={inner ?? name} up={props.onLeave} problem={props.problem} onRetry={props.onRetry} footer={{ actions }}>
       <Stack>
         <PageHeading title={title ?? t.stepTitle(n, name)} lead={t.stepOf(n, STEP_COUNT, bundle)} activity={trackedActivity(props.editor.asked)} />
         {props.editor.kept === "unwritable" ? <Notice>{t.notKept}</Notice> : null}
@@ -657,6 +645,7 @@ function ModelsStep({ props, form, draft, source }: { readonly props: GuidedStep
   const [reviewing, setReviewing] = useState(false);
   const leave: ButtonProps = { label: t.leave, onPress: props.onLeave };
   const valueOf = (path: Path) => shownValue(draft, form, path);
+  const readOf = (path: Path) => formValue(form, path);
   const label = (model: TaskModel | AskedSetting | ServerSetting) => named(model.shown, language, t.roles[model.kind] ?? model.kind);
 
   // Saved as its check answered it, reviewed first, as the Host answers: then on, once read again.
@@ -668,14 +657,7 @@ function ModelsStep({ props, form, draft, source }: { readonly props: GuidedStep
   // Every choice in the shared picker, on this step (a server of one's own, a model of one's own
   // typed in its edit panel there); a part's only model as two rows, its provider and its model.
 
-  const grouped = new Map<string, { readonly title: string; readonly models: (TaskModel | AskedSetting | ServerSetting)[] }>();
-  for (const one of form.models) {
-    const part = partOf(form.parts, one.path);
-    const key = part?.location ?? one.path[0]!;
-    const title = part === null ? one.path[0]! : named(part.shown, language, part.title);
-    if (!grouped.has(key)) grouped.set(key, { title, models: [] });
-    grouped.get(key)!.models.push(one);
-  }
+  const grouped = modelGroups(form, language);
   // A section whose new source is not saved yet is not edited here (nothing changed would be
   // kept): said so, its rows shown and not opened.
   const pending = [...new Set(form.models.map((one) => one.path[0]!).filter((section) => switching(draft, section) !== null))];
@@ -688,19 +670,19 @@ function ModelsStep({ props, form, draft, source }: { readonly props: GuidedStep
   const back: ButtonProps[] = pending.length > 0 ? [{ label: t.backToParts, onPress: () => props.onAdvance("parts") }] : [];
   return (
     <StepPage props={props} actions={[{ label: t.continue, primary: true, disabled: deciding, onPress: onward }, ...back, leave]}>
-      {[...grouped.entries()].map(([key, group]) => (
-        <SettingsGroup key={key} title={group.title}>
+      {grouped.map((group) => (
+        <SettingsGroup key={group.key} title={group.title}>
           <RowGroup>
             {group.models.flatMap((one) => {
               const at = keyOf(one.path);
               // Its section's new source not saved yet: shown, not changed here.
               if (switching(draft, one.path[0]!) !== null) return [<SettingRow key={at} label={label(one)} detail={modelValue(one, draft, form, t)} />];
               if (one.kind === "setting") return [<AskedEditor key={at} setting={one} label={label(one)} value={valueOf(one.path)} onSet={(value) => props.onSet(one.path, value)} source={source} />];
-              if (one.kind === "server") return [<ServerEditor key={at} setting={one} label={label(one)} value={valueOf(one.path)} keyValue={valueOf(one.key_path)} onSet={props.onSet} source={source} />];
+              if (one.kind === "server") return [<ServerEditor key={at} setting={one} label={label(one)} value={valueOf(one.path)} keyValue={valueOf(one.key_path)} readKey={readOf(one.key_path)} onSet={props.onSet} source={source} />];
               const alone = group.models.filter((other) => other.kind === "llm" || other.kind === "embedding").length === 1;
               return alone
-                ? [<TaskModelEditor key={`${at}:provider`} model={one} valueOf={valueOf} onSet={props.onSet} part="provider" source={source} />, <TaskModelEditor key={`${at}:model`} model={one} valueOf={valueOf} onSet={props.onSet} part="model" source={source} />]
-                : [<TaskModelEditor key={at} model={one} label={label(one)} valueOf={valueOf} onSet={props.onSet} source={source} />];
+                ? [<TaskModelEditor key={`${at}:provider`} model={one} valueOf={valueOf} readOf={readOf} onSet={props.onSet} part="provider" source={source} />, <TaskModelEditor key={`${at}:model`} model={one} valueOf={valueOf} readOf={readOf} onSet={props.onSet} part="model" source={source} />]
+                : [<TaskModelEditor key={at} model={one} label={label(one)} valueOf={valueOf} readOf={readOf} onSet={props.onSet} source={source} />];
             })}
           </RowGroup>
         </SettingsGroup>

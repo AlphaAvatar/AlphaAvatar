@@ -62,6 +62,8 @@ export const zhHans: Messages = {
       unavailable: (value) => `“${value}”已不可用，请重新选择。`,
       chooseAgain: "重新选择",
       unavailableOption: "不可用",
+      details: "显示详情",
+      hideDetails: "隐藏详情",
     },
   },
   settings: {

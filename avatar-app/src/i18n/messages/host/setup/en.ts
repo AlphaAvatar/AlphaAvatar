@@ -44,7 +44,6 @@ export const editing = {
   revertField: "Undo this change",
   removeKey: "Use the default",
   off: "Off",
-  asWritten: (value: string) => `${value} · as written`,
   notInstalled: "Not installed",
   installs: (pkg: string) => `Installed by ${pkg}`,
   custom: "Another value",
@@ -86,7 +85,7 @@ export const editing = {
   serverAddress: "Server address",
   serverLine: "Enter the server address without a key. Credentials are checked separately.",
   keyVariable: "Variable holding its key",
-  keyVariableLine: "The credential this server is sent: named here, its value set on the Host.",
+  keyVariableLine: "Only this server is sent this key, never the provider’s. Enter the variable’s name here; the key itself is set in Credentials.",
   // A service's server address, edited on a page of its own (from a check that didn't reach it).
   editServer: "Edit server address",
   editField: "Edit",
@@ -114,7 +113,8 @@ export const editing = {
   reviewMine: "Review my edit",
   keepLatest: "Keep latest",
   compareAddresses: "Compare",
-  modelOf: (task: string) => `Model · ${task}`,
+  /** A model's field where its module names none: by what it is. */
+  roles: { llm: "Model", embedding: "Embedding", setting: "Setting", server: "Use your own server" } as Record<string, string>,
   // Capabilities.
   capabilityOff: "Its models and keys are no longer needed while it is off.",
   usesModels: (models: string) => `Models: ${models}`,

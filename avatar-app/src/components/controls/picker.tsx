@@ -25,9 +25,10 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type LayoutRectangle, type ViewStyle } from "react-native";
 
 import { useText } from "../../i18n";
-import { colors, feedback, material, opaqueFaces, radius, size, space, type } from "../../theme";
+import { colors, feedback, fonts, material, opaqueFaces, radius, size, space, type } from "../../theme";
 import { useLayout, usePresence, useReducedTransparency } from "../shell/layout";
 import { Icon } from "./icons";
+import { KeyCommands } from "../../../modules/alphaavatar-keys";
 import { Button, FOCUS_RING, INSET_FOCUS_RING, useFaceTransition, useInteraction } from "./inputs";
 
 /** An option of a list: its ID, its name and what it means (`detail`); `unavailable`: why it
@@ -61,7 +62,9 @@ export interface PickEditor {
   readonly onUse: (values: Readonly<Record<string, string>>, close: () => void) => void;
 }
 
-/** One list of a picker. `prompt`: what it asks; `chosen`: the option checked (null: none);
+/** One list of a picker. `prompt`: what it asks (the field's short purpose); `details`: what
+ * names it for one who needs that (its setting's path, what installs each option), shown only as
+ * asked, in the identifiers' type; `chosen`: the option checked (null: none);
  * `kept`: the value as the draft holds it where no option is it (no longer offered); `empty`: what
  * an empty list says, `emptyAction` its way on; `upstream`: a field this one depends on not chosen
  * yet, said with its way there, in place of the list. `onPick` is given a way to close the panel
@@ -70,6 +73,7 @@ export interface PickLevel {
   readonly key: string;
   readonly title: string;
   readonly prompt?: string;
+  readonly details?: readonly string[];
   readonly list: PickList;
   readonly chosen: string | null;
   readonly kept?: string;
@@ -114,7 +118,7 @@ function useKeyboardHeight(): number {
 
 /** A row of the panel (an option, a way on): its name and detail, checked when chosen; the
  * shared face when hovered or pressed, the focus ring inside. */
-function Row({ label, detail, chosen = false, off = false, touch, role = "radio", onPress, onFocused, rowRef }: { readonly label: string; readonly detail?: string; readonly chosen?: boolean; readonly off?: boolean; readonly touch: boolean; readonly role?: "radio" | "button"; readonly onPress: () => void; readonly onFocused?: () => void; readonly rowRef?: (row: Host) => void }) {
+function Row({ label, detail, chosen = false, off = false, expanded, ringed = false, touch, role = "radio", onPress, onFocused, onPlaced, rowRef }: { readonly label: string; readonly detail?: string; readonly chosen?: boolean; readonly off?: boolean; readonly expanded?: boolean; readonly ringed?: boolean; readonly touch: boolean; readonly role?: "radio" | "button"; readonly onPress: () => void; readonly onFocused?: () => void; readonly onPlaced?: (at: { readonly y: number; readonly height: number }) => void; readonly rowRef?: (row: Host) => void }) {
   const { focused, hovered, handlers } = useInteraction();
   const opaque = useReducedTransparency();
   const transition = useFaceTransition();
@@ -128,11 +132,13 @@ function Row({ label, detail, chosen = false, off = false, touch, role = "radio"
         onFocused?.();
       }}
       accessibilityRole={role}
-      accessibilityState={role === "radio" ? { checked: chosen, disabled: off } : { disabled: off }}
+      accessibilityState={role === "radio" ? { checked: chosen, disabled: off } : { disabled: off, ...(expanded === undefined ? {} : { expanded }) }}
       accessibilityLabel={detail === undefined ? label : `${label}, ${detail}`}
       disabled={off}
       onPress={onPress}
-      style={({ pressed }) => [styles.row, transition, touch && styles.rowTouch, face(pressed), focused && INSET_FOCUS_RING]}
+      onLayout={onPlaced === undefined ? undefined : (event) => onPlaced(event.nativeEvent.layout)}
+      // Ringed where a key moved to it that no focus of the platform's follows (iOS's keyboard).
+      style={({ pressed }) => [styles.row, transition, touch && styles.rowTouch, face(pressed), (focused || ringed) && INSET_FOCUS_RING]}
     >
       <View style={styles.rowText}>
         <Text style={[styles.rowLabel, off && styles.off]}>{label}</Text>
@@ -243,7 +249,7 @@ type Shown = { readonly kind: "list" } | { readonly kind: "reselect" } | { reado
 
 /** The panel of `levels` (the last one shown), placed beside `at` (the field, in the window), or
  * of `direct`, a field only typed. */
-function Panel({ levels, direct, at, close, appear }: { readonly levels: readonly PickLevel[]; readonly direct: PickEditor | null; readonly at: LayoutRectangle | null; readonly close: () => void; readonly appear: ViewStyle }) {
+function Panel({ levels, direct, at, close, appear, keys }: { readonly levels: readonly PickLevel[]; readonly direct: PickEditor | null; readonly at: LayoutRectangle | null; readonly close: () => void; readonly appear: ViewStyle; readonly keys: boolean }) {
   const p = useText().controls.picker;
   const window = useWindowDimensions();
   const layout = useLayout();
@@ -268,6 +274,15 @@ function Panel({ levels, direct, at, close, appear }: { readonly levels: readonl
   const search = useRef<Host>(null);
   const rows = useRef<Host[]>([]);
   const [focus, setFocus] = useState(-1);
+  // The level's details shown, as asked (folded again on another level).
+  const [details, setDetails] = useState<string | null>(null);
+  const detailed = details === levelKey;
+  const setDetailed = (shown: boolean) => setDetails(shown ? levelKey : null);
+  // A hardware keyboard's keys where the platform gives no focus to follow (iOS, `KeyCommands`):
+  // the row they moved to ringed, brought into the list's view.
+  const [keyed, setKeyed] = useState(false);
+  const list = useRef<{ scrollTo?: (to: { readonly y: number; readonly animated: boolean }) => void } | null>(null);
+  const placed = useRef<{ top: number; viewport: number; offset: number; rows: Record<number, { readonly y: number; readonly height: number }> }>({ top: 0, viewport: 0, offset: 0, rows: {} });
 
   const editor = view.kind === "editor" ? (direct?.key === view.key ? direct : (level?.editors?.find((one) => one.key === view.key) ?? null)) : null;
   const options = level !== null && level.list.state === "ready" ? level.list.options : [];
@@ -280,6 +295,13 @@ function Panel({ levels, direct, at, close, appear }: { readonly levels: readonl
     const index = choosable.length === 0 ? -1 : Math.max(choosable[0]!, Math.min(choosable.at(-1)!, to));
     setFocus(index);
     rows.current[index]?.focus?.();
+    // Into the list's view, where the platform's focus does not bring it there.
+    const row = placed.current.rows[index];
+    if (row === undefined) return;
+    const { top, viewport, offset } = placed.current;
+    const y = top + row.y;
+    if (y < offset) list.current?.scrollTo?.({ y, animated: false });
+    else if (viewport > 0 && y + row.height > offset + viewport) list.current?.scrollTo?.({ y: y + row.height - viewport, animated: false });
   };
   const onKeyDown = (event: Keyed) => {
     const key = keyOf(event);
@@ -292,6 +314,19 @@ function Panel({ levels, direct, at, close, appear }: { readonly levels: readonl
     if (key === "End") return (event.preventDefault?.(), move(choosable.at(-1) ?? -1));
     // A letter typed goes to the search, where there is one.
     if (searching && key.length === 1 && /\S/.test(key)) search.current?.focus?.();
+  };
+  // A key `KeyCommands` answered (iOS's hardware keyboard, never a field's typing): as the Web's,
+  // and Return or Space choosing the row moved to (the Web's focused row takes them itself).
+  const command = (key: string) => {
+    if (key === "Escape") return close();
+    if (editor !== null) return; // An edit panel's fields keep their keys; Return uses it there
+    setKeyed(true);
+    if (key === "Enter" || key === " ") {
+      const option = matching[focus];
+      if (option !== undefined && option.unavailable === undefined && level !== null) level.onPick(option.id, close);
+      return;
+    }
+    onKeyDown({ key });
   };
 
   // Placed beside the field where there is room (below, else above); a touch panel on a phone,
@@ -325,7 +360,7 @@ function Panel({ levels, direct, at, close, appear }: { readonly levels: readonl
       <>
         {options.length === 0 ? said(level.empty, level.emptyAction) : level.prompt !== undefined ? <Text style={styles.prompt}>{level.prompt}</Text> : null}
         {matching.length === 0 && needle !== "" ? said(p.noMatches(query.trim()), { label: p.clearSearch, onPress: () => setQuery({ level: levelKey, text: "" }) }) : null}
-        <View accessibilityRole="radiogroup" accessibilityLabel={level.title}>
+        <View accessibilityRole="radiogroup" accessibilityLabel={level.title} onLayout={(event) => void (placed.current.top = event.nativeEvent.layout.y)}>
           {matching.map((option, index) => (
             <Row
               key={option.id}
@@ -333,26 +368,36 @@ function Panel({ levels, direct, at, close, appear }: { readonly levels: readonl
               detail={option.unavailable !== undefined ? `${p.unavailableOption} · ${option.unavailable}` : option.detail}
               chosen={option.id === level.chosen}
               off={option.unavailable !== undefined}
+              ringed={keyed && index === focus}
               touch={touch}
               rowRef={(row) => void (rows.current[index] = row)}
               onFocused={() => setFocus(index)}
+              onPlaced={(at) => void (placed.current.rows[index] = at)}
               onPress={() => level.onPick(option.id, close)}
             />
           ))}
         </View>
         {needle === "" ? editors.map((one) => <Row key={one.key} label={one.row!} touch={touch} role="button" onPress={() => show({ kind: "editor", key: one.key })} />) : null}
+        {needle === "" && level.details !== undefined && level.details.length > 0 ? (
+          <>
+            <Row label={detailed ? p.hideDetails : p.details} touch={touch} role="button" expanded={detailed} onPress={() => setDetailed(!detailed)} />
+            {detailed ? level.details.map((line) => <Text key={line} selectable style={styles.details}>{line}</Text>) : null}
+          </>
+        ) : null}
       </>
     );
   })();
 
   return (
-    <Animated.View
-      // A keyboard's keys, where the platform gives them (the Web).
-      {...({ onKeyDown } as object)}
-      accessibilityViewIsModal
-      style={[styles.panel, material("overlay", opaque), placement, { width }, appear]}
-      testID="picker-panel"
-    >
+    // A hardware keyboard's keys where the platform gives none to a view (iOS), while open.
+    <KeyCommands active={keys} onKey={command} style={StyleSheet.absoluteFill} pointerEvents="box-none" testID="picker-keys">
+      <Animated.View
+        // A keyboard's keys, where the platform gives them (the Web).
+        {...({ onKeyDown } as object)}
+        accessibilityViewIsModal
+        style={[styles.panel, material("overlay", opaque), placement, { width }, appear]}
+        testID="picker-panel"
+      >
       <Text accessibilityRole="header" style={styles.title}>
         {editor?.title ?? level?.title ?? ""}
       </Text>
@@ -373,24 +418,34 @@ function Panel({ levels, direct, at, close, appear }: { readonly levels: readonl
               style={[styles.input, styles.search]}
             />
           ) : null}
-          <ScrollView style={styles.body} contentContainerStyle={styles.listBody} keyboardShouldPersistTaps="handled">
+          <ScrollView
+            ref={list as never}
+            style={styles.body}
+            contentContainerStyle={styles.listBody}
+            keyboardShouldPersistTaps="handled"
+            scrollEventThrottle={16}
+            onLayout={(event) => void (placed.current.viewport = event.nativeEvent.layout.height)}
+            onScroll={(event) => void (placed.current.offset = event.nativeEvent.contentOffset.y)}
+          >
             {content}
           </ScrollView>
           <CancelAction onPress={close} touch={touch} />
         </>
       )}
-    </Animated.View>
+      </Animated.View>
+    </KeyCommands>
   );
 }
 
 /**
  * A field whose value is chosen in the panel (or, with `editor`, only typed in an edit panel): a
- * row with its name, its value as the draft holds it and the selector's mark, the panel with
+ * row with its name, its value as the draft holds it (and `note`, what to know of it: not
+ * installed, edited) and the selector's mark, the panel with
  * `levels` (the last one shown) while open. The system's Back returns a level (`onBack`);
  * `onClosed` is told once it closes, however (what the picker's own levels hold is its owner's
  * to drop then).
  */
-export function PickerField({ label, value, levels = [], editor = null, onBack, onClosed, disabled = false, testID }: { readonly label: string; readonly value: string; readonly levels?: readonly PickLevel[]; readonly editor?: PickEditor | null; readonly onBack?: () => void; readonly onClosed?: () => void; readonly disabled?: boolean; readonly testID?: string }) {
+export function PickerField({ label, value, note, levels = [], editor = null, onBack, onClosed, disabled = false, testID }: { readonly label: string; readonly value: string; readonly note?: string; readonly levels?: readonly PickLevel[]; readonly editor?: PickEditor | null; readonly onBack?: () => void; readonly onClosed?: () => void; readonly disabled?: boolean; readonly testID?: string }) {
   const p = useText().controls.picker;
   const { focused, hovered, handlers } = useInteraction();
   const opaque = useReducedTransparency();
@@ -426,7 +481,7 @@ export function PickerField({ label, value, levels = [], editor = null, onBack, 
         ref={field as never}
         {...handlers}
         accessibilityRole="button"
-        accessibilityLabel={`${label}, ${value}`}
+        accessibilityLabel={note === undefined ? `${label}, ${value}` : `${label}, ${value}, ${note}`}
         accessibilityState={{ expanded: open, disabled }}
         disabled={disabled}
         onPress={show}
@@ -436,6 +491,7 @@ export function PickerField({ label, value, levels = [], editor = null, onBack, 
         <View style={styles.rowText}>
           <Text style={styles.rowLabel}>{label}</Text>
           <Text style={styles.rowDetail}>{value}</Text>
+          {note !== undefined ? <Text style={styles.rowDetail}>{note}</Text> : null}
         </View>
         <Icon name="open-directory" />
       </Pressable>
@@ -444,7 +500,7 @@ export function PickerField({ label, value, levels = [], editor = null, onBack, 
         {open ? <Pressable focusable={false} accessibilityRole="button" accessibilityLabel={p.dismiss} style={StyleSheet.absoluteFill} onPress={close} testID="picker-outside" /> : null}
         {presence.mounted && has ? (
           <View style={StyleSheet.absoluteFill} pointerEvents={open ? "box-none" : "none"} accessibilityElementsHidden={!open} importantForAccessibility={open ? "auto" : "no-hide-descendants"}>
-            <Panel key={opening} levels={levels} direct={editor} at={at} close={close} appear={presence.style as unknown as ViewStyle} />
+            <Panel key={opening} levels={levels} direct={editor} at={at} close={close} appear={presence.style as unknown as ViewStyle} keys={open} />
           </View>
         ) : null}
       </Modal>
@@ -468,6 +524,8 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, minWidth: 0, gap: space.xxs },
   rowLabel: { ...type.reading, color: colors.content },
   rowDetail: { ...type.body, color: colors.textSecondary },
+  // A field's identifiers in its details: the detail body's size, in Geist Mono.
+  details: { ...type.body, fontFamily: fonts.mono, color: colors.textSecondary, paddingHorizontal: space.sm, paddingBottom: space.xxs },
   off: { color: colors.textSecondary },
   check: { tintColor: colors.accent },
   cancel: { minHeight: size.control, alignItems: "center", justifyContent: "center", marginHorizontal: space.xs, marginBottom: space.xs, borderRadius: radius.sm },

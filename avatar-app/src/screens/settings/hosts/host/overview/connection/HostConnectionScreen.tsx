@@ -126,7 +126,6 @@ function ConnectionPage({
   client,
   problem,
   onRetry,
-  onDevicesAndAccess,
   onRefresh,
   onConnected,
   onReread,
@@ -330,7 +329,7 @@ function ConnectionPage({
     const x = c.technical;
     const full = technicalRows(connection, entry, now, client, text);
     const out = (what: "key" | "fingerprint", value: string) => void copy?.(value).then((done) => setCopied({ what, done }));
-    const shell = { entry, page: "connection" as const, problem, onRetry, onDevicesAndAccess };
+    const shell = { entry, page: "connection" as const, problem, onRetry };
     // Up goes to Connection details, as the path says, from the copy's page too.
     const up = () => {
       setCopied(null);
@@ -371,7 +370,7 @@ function ConnectionPage({
   const top = heading(connection, entry, client, text);
   const shownKept = kept(entry, c, h.facts.authorization.owner);
   return (
-    <HostShell entry={entry} page="connection" problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess}>
+    <HostShell entry={entry} page="connection" problem={problem} onRetry={onRetry}>
       <PageHeading title={top.failed ? c.heading.failedTitle : h.pages.connection} lead={top.lead} />
       {/* Standing as it should, checking again is a quiet action under the heading (Figma D1);
           otherwise it is the step to take, under the facts (TE). */}

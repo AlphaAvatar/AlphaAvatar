@@ -147,45 +147,72 @@ function useContextFade(): Animated.Value {
  * target, 12 inside at each side and 10 between, at least 44 high and taller with the text; the one
  * shown keeps a steady face (never a heavier weight), the others the shared feedback; keyboard
  * focus a ring inside it, apart from that face. */
-/** Where the column's chosen face stood last, by group (each page draws its own column): the
- * destination shown next moves it from there. */
-const lastFace = new Map<string, { readonly top: number; readonly height: number }>();
+/** The column's chosen face as it is drawn now, by group (each page draws its own column): its
+ * place, height, stretch and opacity as they stand at this moment, and which face draws it (the one
+ * shown last). The face shown next starts from there, where it is, never from where the last one
+ * was going; a face no longer the last writes nothing more. */
+interface FaceDrawn {
+  readonly owner: number;
+  readonly top: number;
+  readonly height: number;
+  readonly stretch: number;
+  readonly shown: number;
+}
+const drawnFace = new Map<string, FaceDrawn>();
+let faces = 0;
 
 /** The column's chosen face (Settings / Selection): one face behind the destination shown, moving
  * to the next one as it is shown, in 220 ms (260 where it is touched), stretched at most 3.5% on
- * the way and back; from wherever it stands then (a later destination turns it, nothing queued).
+ * the way and back; from wherever it is drawn then, a destination chosen on the way turning it (as
+ * it stands: place, height, stretch, opacity), nothing queued, no earlier move finishing after.
  * With reduced motion it neither travels nor stretches: at its place at once, faded in within 100
  * ms. Its liquid layer behind it; opaque with reduced transparency. Nothing waits on it. */
 function SelectionFace({ group, at }: { readonly group: string; readonly at: { readonly top: number; readonly height: number } }) {
   const reduced = useReducedMotion();
   const opaque = useReducedTransparency();
-  const [from] = useState(() => lastFace.get(group) ?? at);
+  const [id] = useState(() => (faces += 1));
+  const [from] = useState<Omit<FaceDrawn, "owner">>(() => {
+    const drawn = drawnFace.get(group);
+    return drawn === undefined ? { top: at.top, height: at.height, stretch: 0, shown: 1 } : { top: drawn.top, height: drawn.height, stretch: drawn.stretch, shown: drawn.shown };
+  });
   const [top] = useState(() => new Animated.Value(from.top));
   const [height] = useState(() => new Animated.Value(from.height));
-  const [stretch] = useState(() => new Animated.Value(0));
-  const [shown] = useState(() => new Animated.Value(1));
+  const [stretch] = useState(() => new Animated.Value(from.stretch));
+  const [shown] = useState(() => new Animated.Value(from.shown));
+  // This face draws the group's now: each of its values written as it is drawn, while it is the
+  // last face shown (an earlier one, still moving on a page going away, then writes nothing).
   useEffect(() => {
-    const before = lastFace.get(group) ?? at;
-    lastFace.set(group, at);
-    const moved = before.top !== at.top || before.height !== at.height;
+    drawnFace.set(group, { ...from, owner: id });
+    const write = (key: keyof Omit<FaceDrawn, "owner">) => ({ value }: { readonly value: number }) => {
+      const now = drawnFace.get(group);
+      if (now?.owner === id) drawnFace.set(group, { ...now, [key]: value });
+    };
+    const values = { top, height, stretch, shown } as const;
+    const listening = (Object.keys(values) as (keyof typeof values)[]).map((key) => [values[key], values[key].addListener(write(key))] as const);
+    return () => listening.forEach(([value, listener]) => value.removeListener(listener));
+  }, [group, id, from, top, height, stretch, shown]);
+  useEffect(() => {
+    // Where it is drawn now (this face's own, once it draws it), against where it goes.
+    const now = drawnFace.get(group) ?? from;
+    const moved = now.top !== at.top || now.height !== at.height;
     const easing = Easing.bezier(...motion.easing);
     const timing = (value: Animated.Value, toValue: number, duration: number) => Animated.timing(value, { toValue, duration, easing, useNativeDriver: false });
     if (reduced) {
       top.setValue(at.top);
       height.setValue(at.height);
       stretch.setValue(0);
-      if (!moved) return;
+      if (!moved) return shown.setValue(1);
       shown.setValue(0);
       const fade = timing(shown, 1, motion.reducedFade);
       fade.start();
       return () => fade.stop();
     }
-    shown.setValue(1);
     const duration = Platform.OS === "web" ? motion.select : motion.selectTouch;
-    const moving = Animated.parallel([timing(top, at.top, duration), timing(height, at.height, duration), ...(moved ? [Animated.sequence([timing(stretch, 1, duration / 2), timing(stretch, 0, duration / 2)])] : [])]);
+    // From where it is drawn (its stretch too, rising to its most, then back), to this destination.
+    const moving = Animated.parallel([timing(top, at.top, duration), timing(height, at.height, duration), timing(shown, 1, duration / 2), ...(moved ? [Animated.sequence([timing(stretch, 1, duration / 2), timing(stretch, 0, duration / 2)])] : [timing(stretch, 0, duration / 2)])]);
     moving.start();
     return () => moving.stop();
-  }, [group, at, reduced, top, height, stretch, shown]);
+  }, [at, from, group, reduced, top, height, stretch, shown]);
   const scaleY = stretch.interpolate({ inputRange: [0, 1], outputRange: [1, 1 + motion.stretch] });
   const layer = liquidLayer("selection", opaque);
   return (

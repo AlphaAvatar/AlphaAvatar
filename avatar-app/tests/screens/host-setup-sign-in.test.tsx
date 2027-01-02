@@ -59,7 +59,6 @@ function signIn(entry: ReturnType<typeof savedHost>, state: Partial<CredentialSi
     client: MOBILE,
     problem: null,
     onRetry: jest.fn(),
-    onDevicesAndAccess: jest.fn(),
     bundle: "studio",
     method: "livekit_cloud",
     state: { offer: OFFER, asked: { step: "idle" }, step: { state: "none" }, picked: null, choice: { state: "none" }, history: { state: "read", stopped: null }, kept: true, current: { state: "none" }, ...state },

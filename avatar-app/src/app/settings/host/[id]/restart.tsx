@@ -62,7 +62,6 @@ function Shown({ managed, setup }: { readonly managed: ReturnType<typeof useMana
       client={services.client}
       problem={managed.problem}
       onRetry={managed.retry}
-      onDevicesAndAccess={() => navigate.replace(paths.hostAccess(entry.id))}
       state={state}
       needed={needed}
       avatarActive={active}

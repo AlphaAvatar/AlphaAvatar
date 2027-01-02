@@ -22,7 +22,7 @@ import { colors, space, type } from "../../../../../../theme";
 import { HostShell } from "../../../../shells";
 import { trackedActivity, type HostPageProps } from "../../page";
 import { stoppedPage } from "../../stopped";
-import { AskedEditor, FieldEditor, PickSourceProvider, ProfilesEditor, ServerEditor, SwitchEditor, TaskModelEditor, shown, useShownForm } from "./fields";
+import { AskedEditor, FieldEditor, PartEditor, PickSourceProvider, ProfilesEditor, ServerEditor, SwitchEditor, TaskModelEditor, modelGroups, named, shown, useShownForm } from "./fields";
 
 type Words = Messages["editing"];
 
@@ -148,6 +148,11 @@ function NodeEditor({ node, form, draft, props, focus }: { readonly node: FormNo
 /** The overview: every part of the form, each opening its editor. */
 function Overview({ form, draft, props, setView }: { readonly form: SetupForm; readonly draft: Draft; readonly props: BundleEditorProps; readonly setView: (view: EditorView) => void }) {
   const t = useText().editing;
+  const { language } = useLanguage();
+  const partName = (location: string) => {
+    const part = form.parts.find((one) => one.location === location);
+    return part === undefined ? location : named(part.shown, language, part.title);
+  };
   const sections = sectionNodes(form);
   const nodes = sections.map((one) => one.node);
   const unmapped = form.refused.filter((one) => fieldAtLocation(nodes, one.location) === null);
@@ -158,7 +163,7 @@ function Overview({ form, draft, props, setView }: { readonly form: SetupForm; r
         <RowGroup>
           <SettingRow
             label={t.installMissing}
-            detail={form.unavailable.map((one) => `${one.location}: ${one.implementation}`).join(" · ")}
+            detail={form.unavailable.map((one) => `${partName(one.location)}: ${one.implementation}`).join(" · ")}
             onPress={() => {
               setView({ kind: "plan" });
               props.onPlan();
@@ -186,21 +191,21 @@ function Overview({ form, draft, props, setView }: { readonly form: SetupForm; r
           </RowGroup>
         </SettingsGroup>
       ) : null}
-      {form.models.length > 0 ? (
-        <SettingsGroup title={t.models}>
+      {modelGroups(form, language).map((group) => (
+        <SettingsGroup key={group.key} title={group.title}>
           <RowGroup>
-            {form.models.map((model) => {
-              const label = model.path.includes("tasks") ? model.path[model.path.length - 1]! : model.path.join(".");
+            {group.models.map((model) => {
+              const label = named(model.shown, language, t.roles[model.kind] ?? model.kind);
               const valueOf = (path: readonly string[]) => shownValue(draft, form, path);
               // Its section's new source not saved yet: its own page says so, nothing changed here.
               if (switching(draft, model.path[0]!) !== null) return <SettingRow key={keyOf(model.path)} label={label} value={t.edited} onPress={() => setView({ kind: "model", key: keyOf(model.path) })} />;
               if (model.kind === "setting") return <AskedEditor key={keyOf(model.path)} setting={model} label={label} value={valueOf(model.path)} onSet={(value) => props.onSet(model.path, value)} />;
-              if (model.kind === "server") return <ServerEditor key={keyOf(model.path)} setting={model} label={label} value={valueOf(model.path)} keyValue={valueOf(model.key_path)} onSet={props.onSet} />;
-              return <TaskModelEditor key={keyOf(model.path)} model={model} label={label} valueOf={valueOf} onSet={props.onSet} />;
+              if (model.kind === "server") return <ServerEditor key={keyOf(model.path)} setting={model} label={label} value={valueOf(model.path)} keyValue={valueOf(model.key_path)} readKey={formValue(form, model.key_path)} onSet={props.onSet} />;
+              return <TaskModelEditor key={keyOf(model.path)} model={model} label={label} valueOf={valueOf} readOf={(path) => formValue(form, path)} onSet={props.onSet} />;
             })}
           </RowGroup>
         </SettingsGroup>
-      ) : null}
+      ))}
       {form.switches.length > 0 ? (
         <SettingsGroup title={t.capabilities}>
           <View style={styles.stack}>
@@ -215,16 +220,11 @@ function Overview({ form, draft, props, setView }: { readonly form: SetupForm; r
           {form.parts.map((part) => {
             const path = part.location.split(".");
             const value = shownValue(draft, form, path);
-            const unserved = form.unavailable.find((one) => one.location === part.location);
-            return (
-              <SettingRow
-                key={part.location}
-                label={part.title}
-                detail={[part.location, unserved !== undefined ? `${t.notInstalled}${unserved.package !== null ? ` · ${t.installs(unserved.package)}` : ""}` : null, changeAt(draft, path) !== null ? t.edited : null].filter((one): one is string => one !== null).join(" · ")}
-                value={value === null || value === undefined ? t.off : String(value)}
-                onPress={() => setView({ kind: "part", location: part.location })}
-              />
-            );
+            const unserved = form.unavailable.some((one) => one.location === part.location);
+            const note = [unserved ? t.notInstalled : null, changeAt(draft, path) !== null ? t.edited : null].filter((one): one is string => one !== null).join(" · ");
+            // Its section's new source not saved yet: its own page says so, nothing changed here.
+            if (switching(draft, path[0]!) !== null) return <SettingRow key={part.location} label={named(part.shown, language, part.title)} value={t.edited} onPress={() => setView({ kind: "part", location: part.location })} />;
+            return <PartEditor key={part.location} part={part} value={value} {...(note === "" ? {} : { note })} onSet={(chosen) => props.onSet(path, chosen)} />;
           })}
         </RowGroup>
       </SettingsGroup>
@@ -540,7 +540,7 @@ function Editor({ props, form }: { readonly props: BundleEditorProps; readonly f
   let body: ReactNode;
   let actions: ButtonProps[] = [];
   const shell = (inner: string | null, content: ReactNode, footer: readonly ButtonProps[]) => (
-    <HostShell entry={entry} page="setup" inner={inner ?? undefined} up={inner === null ? undefined : props.onBack} problem={props.problem} onRetry={props.onRetry} onDevicesAndAccess={props.onDevicesAndAccess} footer={{ actions: footer }}>
+    <HostShell entry={entry} page="setup" inner={inner ?? undefined} up={inner === null ? undefined : props.onBack} problem={props.problem} onRetry={props.onRetry} footer={{ actions: footer }}>
       {content}
     </HostShell>
   );
@@ -622,7 +622,7 @@ function Editor({ props, form }: { readonly props: BundleEditorProps; readonly f
   switch (view.kind) {
     case "model": {
       const model = form.models.find((one) => keyOf(one.path) === view.key);
-      title = model === undefined ? t.models : model.path.includes("tasks") ? t.modelOf(model.path[model.path.length - 1]!) : model.path.join(".");
+      title = model === undefined ? t.models : named(model.shown, language, t.roles[model.kind] ?? model.kind);
       const waiting = model === undefined ? null : switching(draft, model.path[0]!);
       body =
         model === undefined ? null : waiting !== null ? (
@@ -632,9 +632,9 @@ function Editor({ props, form }: { readonly props: BundleEditorProps; readonly f
             {model.kind === "setting" ? (
               <AskedEditor setting={model} value={shownValue(draft, form, model.path)} onSet={(value) => props.onSet(model.path, value)} />
             ) : model.kind === "server" ? (
-              <ServerEditor setting={model} value={shownValue(draft, form, model.path)} keyValue={shownValue(draft, form, model.key_path)} onSet={props.onSet} />
+              <ServerEditor setting={model} value={shownValue(draft, form, model.path)} keyValue={shownValue(draft, form, model.key_path)} readKey={formValue(form, model.key_path)} onSet={props.onSet} />
             ) : (
-              <TaskModelEditor model={model} valueOf={(path) => shownValue(draft, form, path)} onSet={props.onSet} />
+              <TaskModelEditor model={model} valueOf={(path) => shownValue(draft, form, path)} readOf={(path) => formValue(form, path)} onSet={props.onSet} />
             )}
           </RowGroup>
         );
@@ -642,28 +642,19 @@ function Editor({ props, form }: { readonly props: BundleEditorProps; readonly f
       break;
     }
     case "part": {
+      // A part whose section's new source is not saved yet: said so, its choice made once saved.
       const part = form.parts.find((one) => one.location === view.location)!;
       const path = part.location.split(".");
-      const value = shownValue(draft, form, path);
       const waiting = switching(draft, path[0]!);
-      title = part.title;
-      if (waiting !== null) {
-        body = <SwitchNotice draft={draft} section={path[0]!} t={t} />;
-        actions = [done];
-        break;
-      }
-      body = (
-        <View style={styles.stack}>
-          <Text style={styles.note}>{part.location}</Text>
+      title = named(part.shown, language, part.title);
+      body =
+        waiting !== null ? (
+          <SwitchNotice draft={draft} section={path[0]!} t={t} />
+        ) : (
           <RowGroup>
-            {part.offered.map((one) => (
-              <SettingRow key={one.name} label={one.name} detail={one.installed ? (value === one.name ? t.current : undefined) : `${t.notInstalled}${one.package !== null ? ` · ${t.installs(one.package)}` : ""}`} value={value === one.name ? "✓" : ""} onPress={() => props.onSet(path, one.name)} />
-            ))}
-            {typeof value === "string" && !part.offered.some((one) => one.name === value) ? <SettingRow label={t.asWritten(value)} value="✓" /> : null}
-            {part.optional ? <SettingRow label={t.off} value={value === null ? "✓" : ""} onPress={() => props.onSet(path, null)} /> : null}
+            <PartEditor part={part} value={shownValue(draft, form, path)} onSet={(chosen) => props.onSet(path, chosen)} />
           </RowGroup>
-        </View>
-      );
+        );
       actions = [done];
       break;
     }

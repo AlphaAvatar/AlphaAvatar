@@ -174,7 +174,7 @@ export interface AvatarScreenProps extends HostPageProps {
 }
 
 export function AvatarScreen(props: AvatarScreenProps) {
-  const { entry, connection, now, control, problem, onRetry, onDevicesAndAccess, onCheck, onDone, onReviewStart, onReviewStop, onSetup } = props;
+  const { entry, connection, now, control, problem, onRetry, onCheck, onDone, onReviewStart, onReviewStop, onSetup } = props;
   const text = useText();
   const t = text.avatar;
   const { compact } = useLayout();
@@ -250,7 +250,7 @@ export function AvatarScreen(props: AvatarScreenProps) {
   })();
 
   return (
-    <HostShell entry={entry} page="avatar" problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess}>
+    <HostShell entry={entry} page="avatar" problem={problem} onRetry={onRetry}>
       <PageHeading title={text.host.pages.avatar} lead={entry.name} />
       <FactCard outlined fact={fact} />
       <View style={styles.gap} />
@@ -286,7 +286,7 @@ export interface AvatarReviewProps extends HostPageProps {
  * Avatar page (its route goes there), but a refusal is said here; anything asked before and not
  * let go takes the page: nothing else is asked meanwhile. */
 export function AvatarReviewScreen(props: AvatarReviewProps) {
-  const { entry, connection, now, change, control, onConfirm, onKeep, onDone, problem, onRetry, onDevicesAndAccess } = props;
+  const { entry, connection, now, change, control, onConfirm, onKeep, onDone, problem, onRetry } = props;
   const text = useText();
   const t = text.avatar;
   const { compact } = useLayout();
@@ -298,7 +298,7 @@ export function AvatarReviewScreen(props: AvatarReviewProps) {
   const stopping = control.step === "refused" && control.code === "host_stopping";
   const reconnect = useReconnect(connection, props.onReconnect, stopping ? change : null);
   return (
-    <HostShell entry={entry} page="avatar" inner={change === "start" ? t.startTitle(entry.name) : t.stopTitle(entry.name)} problem={problem} onRetry={onRetry} onDevicesAndAccess={onDevicesAndAccess}>
+    <HostShell entry={entry} page="avatar" inner={change === "start" ? t.startTitle(entry.name) : t.stopTitle(entry.name)} problem={problem} onRetry={onRetry}>
       {control.step === "sending" ? (
         // Sent: leaving stops only the waiting, and the request may still run; returning goes on
         // checking what became of this request (read back, never asked anew).

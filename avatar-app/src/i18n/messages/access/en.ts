@@ -445,7 +445,7 @@ export const access = {
     tryAgain: "Try again",
     unavailableTitle: "Managed on the Host's computer",
     unavailableLead: (host: string) => `${host}'s devices and access are managed in the AlphaAvatar application on that computer, which verifies whoever uses it. Nothing can be changed from here.`,
-    overview: "Back to Overview",
+    back: "Back",
   },
   /** P08 */
   revoked: {
